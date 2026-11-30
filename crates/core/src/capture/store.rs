@@ -1,0 +1,232 @@
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::{Color, ColorFormat, Command, CommandSettings, Destination, Hotkey, Preferences};
+
+/// An error reading or writing capture preferences.
+#[derive(Debug, thiserror::Error)]
+#[error("could not access capture preferences")]
+pub struct StoreError(#[from] rusqlite::Error);
+
+/// SQLite preferences and a five-entry color history in the caller's data directory.
+#[derive(Debug)]
+pub struct Store(Connection);
+
+impl Store {
+    /// Open or create the capture database in an existing data directory.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot be opened or initialized.
+    pub fn open(directory: &Path) -> Result<Self, StoreError> {
+        Self::initialize(Connection::open(directory.join("capture.sqlite3"))?)
+    }
+
+    fn initialize(connection: Connection) -> Result<Self, StoreError> {
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS preferences (
+                slot INTEGER PRIMARY KEY CHECK(slot = 0),
+                screenshots INTEGER NOT NULL, color_picker INTEGER NOT NULL,
+                destination INTEGER NOT NULL, folder BLOB,
+                show_own_windows INTEGER NOT NULL, color_format INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS commands (
+                id TEXT PRIMARY KEY, alias TEXT, key_code INTEGER,
+                modifiers INTEGER, shown INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS recent_colors (hex TEXT NOT NULL UNIQUE);",
+        )?;
+        Ok(Self(connection))
+    }
+
+    /// Read preferences, with defaults for a new store and unknown destination or format.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot be read.
+    pub fn preferences(&self) -> Result<Preferences, StoreError> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT screenshots, color_picker, destination, folder,
+            show_own_windows, color_format FROM preferences WHERE slot = 0",
+                [],
+                |row| {
+                    Ok(Preferences {
+                        screenshots: row.get(0)?,
+                        color_picker: row.get(1)?,
+                        destination: match row.get::<_, i64>(2)? {
+                            1 => Destination::File,
+                            2 => Destination::Both,
+                            _ => Destination::Clipboard,
+                        },
+                        screenshot_folder: row
+                            .get::<_, Option<Vec<u8>>>(3)?
+                            .map(|bytes| PathBuf::from(std::ffi::OsString::from_vec(bytes))),
+                        show_own_windows: row.get(4)?,
+                        color_format: ColorFormat::from_storage(row.get(5)?),
+                    })
+                },
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    /// Replace the preferences as one atomic update.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot be written.
+    pub fn save_preferences(&self, preferences: &Preferences) -> Result<(), StoreError> {
+        let destination = match preferences.destination {
+            Destination::Clipboard => 0,
+            Destination::File => 1,
+            Destination::Both => 2,
+        };
+        let folder = preferences
+            .screenshot_folder
+            .as_deref()
+            .map(|path| path.as_os_str().as_bytes());
+        self.0.execute(
+            "INSERT OR REPLACE INTO preferences VALUES (0, ?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                preferences.screenshots,
+                preferences.color_picker,
+                destination,
+                folder,
+                preferences.show_own_windows,
+                preferences.color_format.storage()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Read launcher and shortcut settings for a built-in command.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot be read.
+    pub fn command(&self, command: Command) -> Result<CommandSettings, StoreError> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT alias, key_code, modifiers, shown FROM commands WHERE id = ?1",
+                [command.id()],
+                |row| {
+                    let key_code = row.get(1)?;
+                    Ok(CommandSettings {
+                        alias: row.get(0)?,
+                        hotkey: row.get::<_, Option<u32>>(2)?.map(|modifiers| Hotkey {
+                            key_code,
+                            modifiers,
+                        }),
+                        shown: row.get(3)?,
+                    })
+                },
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    /// Create or edit a command override, removing aliases made only of whitespace.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot be written.
+    pub fn save_command(
+        &self,
+        command: Command,
+        settings: &CommandSettings,
+    ) -> Result<(), StoreError> {
+        let alias = settings
+            .alias
+            .as_deref()
+            .filter(|alias| !alias.trim().is_empty());
+        let hotkey = settings
+            .hotkey
+            .filter(|key| key.key_code.is_some() || key.modifiers != 0);
+        self.0.execute(
+            "INSERT OR REPLACE INTO commands VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                command.id(),
+                alias,
+                hotkey.and_then(|key| key.key_code),
+                hotkey.map(|key| key.modifiers),
+                settings.shown
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Delete an override and restore the built-in command defaults.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot be written.
+    pub fn reset_command(&self, command: Command) -> Result<(), StoreError> {
+        self.0
+            .execute("DELETE FROM commands WHERE id = ?1", [command.id()])?;
+        Ok(())
+    }
+
+    /// List enabled commands for Settings, including hidden launcher commands.
+    ///
+    /// # Errors
+    /// Returns an error if preferences or command overrides cannot be read.
+    pub fn list(&self) -> Result<Vec<(Command, CommandSettings)>, StoreError> {
+        let preferences = self.preferences()?;
+        Command::ALL
+            .into_iter()
+            .filter(|command| preferences.enabled(command.feature()))
+            .map(|command| Ok((command, self.command(command)?)))
+            .collect()
+    }
+
+    /// Find visible enabled commands by case-insensitive title, search terms or alias.
+    ///
+    /// # Errors
+    /// Returns an error if preferences or command overrides cannot be read.
+    pub fn search(&self, query: &str) -> Result<Vec<Command>, StoreError> {
+        let query = query.to_lowercase();
+        let matches = |value: &str| value.to_lowercase().contains(query.trim());
+        Ok(self
+            .list()?
+            .into_iter()
+            .filter(|(command, settings)| {
+                settings.shown
+                    && (matches(command.title())
+                        || command.keywords().iter().any(|term| matches(term))
+                        || settings.alias.as_deref().is_some_and(matches))
+            })
+            .map(|(command, _)| command)
+            .collect())
+    }
+
+    /// Read valid recent colors, newest first, in their stored 8-bit precision.
+    ///
+    /// # Errors
+    /// Returns an error if history cannot be read.
+    pub fn recent_colors(&self) -> Result<Vec<Color>, StoreError> {
+        let mut query = self
+            .0
+            .prepare("SELECT hex FROM recent_colors ORDER BY rowid DESC LIMIT 5")?;
+        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
+        let mut colors = Vec::new();
+        for row in rows {
+            if let Some(color) = Color::from_hex(&row?) {
+                colors.push(color);
+            }
+        }
+        Ok(colors)
+    }
+
+    pub(super) fn record_color(&mut self, color: Color) -> Result<(), StoreError> {
+        let entry = color.format(ColorFormat::Hex);
+        let transaction = self.0.transaction()?;
+        transaction.execute("DELETE FROM recent_colors WHERE hex = ?1", [&entry])?;
+        transaction.execute("INSERT INTO recent_colors(hex) VALUES (?1)", [&entry])?;
+        transaction.execute(
+            "DELETE FROM recent_colors WHERE rowid NOT IN
+            (SELECT rowid FROM recent_colors ORDER BY rowid DESC LIMIT 5)",
+            [],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+}
