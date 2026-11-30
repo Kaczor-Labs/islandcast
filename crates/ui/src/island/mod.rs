@@ -1,6 +1,6 @@
 //! The island's views.
 
-use gpui::{App, Context, MouseButton, Window, div, hsla, prelude::*, px};
+use gpui_kit::{App, Context, MouseButton, Window, div, hsla, prelude::*, px};
 
 /// The resting island: a dark tint and a thin light edge over the window's blur.
 pub struct Pill {

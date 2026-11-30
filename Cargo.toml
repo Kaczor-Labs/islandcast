@@ -12,7 +12,7 @@ islandcast-core = { path = "crates/core" }
 islandcast-mac = { path = "crates/mac" }
 islandcast-ui = { path = "crates/ui" }
 
-# gpui is pinned exactly: this snapshot idles at 0.0% CPU. Re-measure before moving it.
-gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false }
-# `runtime_shaders` compiles the Metal shaders at launch, so the build needs no Xcode.
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["runtime_shaders"] }
+# The app runs on the latest GPUI Kit. It brings gpui, the macOS backend and the styled
+# components, and has the backend compile its Metal shaders at launch, so the build needs no
+# Xcode. Repeat the idle measurement in docs/features/island.md after an update.
+gpui-kit = "0.12.0"
