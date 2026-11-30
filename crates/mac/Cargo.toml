@@ -14,9 +14,17 @@ block2 = "0.6"
 dispatch2 = "0.3"
 libc = "0.2"
 objc2 = "0.6"
+objc2-application-services = { version = "0.3", default-features = false, features = [
+    "std", "libc", "HIServices", "AXError", "AXUIElement", "AXValue",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std", "CFArray", "CFDictionary", "CFMachPort", "CFNumber", "CFRunLoop", "CFString", "CFUUID",
+] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
+    "NSAccessibility",
     "NSAppearance",
+    "libc",
     "NSApplication",
     "NSEvent",
     "NSGraphics",
@@ -31,18 +39,16 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSVisualEffectView",
     "NSWindow",
     "NSWorkspace",
-    "libc",
     "objc2-core-foundation",
     "objc2-core-graphics",
     "objc2-quartz-core",
 ] }
-objc2-application-services = { version = "0.3", default-features = false, features = ["std", "HIServices", "AXUIElement", "libc"] }
 objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "block2", "dispatch2", "objc2", "objc2-core-audio-types"] }
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFMachPort", "CFRunLoop", "CFString", "CFUUID"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGEvent", "CGEventSource", "CGEventTypes", "CGError", "objc2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "NSArray",
+    "NSDate",
     "NSDictionary",
     "NSEnumerator",
     "NSGeometry",

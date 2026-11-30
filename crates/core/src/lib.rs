@@ -5,6 +5,7 @@
 
 pub mod display_sound;
 pub mod island;
+pub mod window_management;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
