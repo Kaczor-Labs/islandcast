@@ -1,6 +1,6 @@
 # Islandcast
 
-A Dynamic Island for macOS in Rust with gpui. Keep it lean: the smallest code that does the job.
+A Dynamic Island for macOS in Rust with GPUI Kit. Keep it lean: the smallest code that does the job.
 
 ## Layout
 
@@ -8,6 +8,10 @@ A Dynamic Island for macOS in Rust with gpui. Keep it lean: the smallest code th
 - `core` holds pure logic and builds on Linux. Put a rule there when it can be tested without a screen.
 - `mac` is the only crate that calls macOS (objc2), organised by capability, such as the panel and the display list. Its public functions take and return plain Rust types, so no other crate imports objc2.
 - `ui` holds gpui views. `app` is the binary and only wires the others.
+
+## Interface
+
+- Build every surface from GPUI Kit's stock styled components with its default dark theme. The owner decides the design later.
 
 ## Features and proposals
 
@@ -18,11 +22,21 @@ A Dynamic Island for macOS in Rust with gpui. Keep it lean: the smallest code th
 
 ## Build and checks
 
-- Check the build with only Apple's Command Line Tools selected: `DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo build`. gpui's `runtime_shaders` feature is what makes that work; keep it.
-- gpui is pinned to an exact version in `Cargo.toml` because not every gpui version idles. Repeat the idle measurement in `docs/features/island.md` before moving the pin.
+- Check the build with only Apple's Command Line Tools selected: `DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo build`. GPUI Kit turns on gpui's `runtime_shaders` feature, which is what makes that work.
+- The app runs on the latest GPUI Kit, which brings gpui. An update repeats the idle measurement in `docs/features/island.md`.
 - The minimum is macOS 14 (`.cargo/config.toml`): on older systems gpui wakes the app on every display refresh.
-- CI uses plain workflow steps. Linux tests `core` and type-checks `mac` and `ui` for the macOS target, each with only its own dependency features. gpui's macOS backend builds only on a Mac, so `app` is linted and built in the macOS job.
+- CI uses plain workflow steps. Linux tests `core` and type-checks `mac` for the macOS target. gpui's macOS backend builds only on a Mac, so `ui` and `app` are linted and built in the macOS job.
 - Run what the README's Develop section lists before pushing.
+
+## Skills
+
+Load the skill in `.agents/skills` that matches the work.
+
+| Work                          | Skill                                                                |
+| ----------------------------- | -------------------------------------------------------------------- |
+| Any view, window or component | `gpui-kit`, plus `gpui-kit-design-guides` when the change is visible |
+| Writing or changing Rust      | `rust-best-practices`                                                |
+| Before opening a pull request | `rust-review` on your own diff; fix what it finds                    |
 
 ## Public repository
 

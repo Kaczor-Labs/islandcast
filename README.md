@@ -1,6 +1,6 @@
 # Islandcast
 
-A Dynamic Island for macOS that grows into a launcher, written in Rust with [gpui](https://gpui.rs). It shows a frosted pill at the top centre of an external display.
+A Dynamic Island for macOS that grows into a launcher, written in Rust with [GPUI Kit](https://github.com/longbridge/gpui-kit), which builds on [gpui](https://gpui.rs). It shows a frosted pill at the top centre of an external display.
 
 Status: experimental.
 
