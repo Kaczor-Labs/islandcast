@@ -2,9 +2,9 @@ use gpui::{
     App, AppContext, Bounds, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
     WindowingRequest, point, px, size,
 };
-use islandcast_core::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
+use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
 use islandcast_mac::{Panel, displays, on_displays_changed};
-use islandcast_ui::Pill;
+use islandcast_ui::island::Pill;
 
 fn main() {
     gpui_platform::application()
