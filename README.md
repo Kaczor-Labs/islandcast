@@ -36,3 +36,7 @@ cargo test --workspace
 ```
 
 `AGENTS.md` holds the rules for changes.
+
+## Licence
+
+AGPL-3.0-or-later. `NOTICE.md` lists the projects Islandcast ports code from.

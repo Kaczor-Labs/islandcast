@@ -10,7 +10,13 @@ A Dynamic Island for macOS in Rust with GPUI Kit. Keep it lean: the smallest cod
 
 ## Interface
 
-- Build every surface from GPUI Kit's stock styled components with its default dark theme. The owner decides the design later.
+- The launcher and Settings follow Tinycast's look and behaviour. The one difference: the launcher grows out of the island pill.
+
+## Porting
+
+- Features are ported to Rust from the projects in `NOTICE.md`, with the same logic and behaviour as the source. Port the source's tests with the code.
+- A ported file starts with a comment naming the source project, the source file, its commit and its licence. A project missing from `NOTICE.md` needs the owner's word before anything is ported from it.
+- Port only from sources whose licence allows use under AGPL-3.0: AGPL-3.0, GPL-3.0, MIT, BSD, Apache-2.0.
 
 ## Features and proposals
 
