@@ -5,8 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-gpui.workspace = true
-gpui_platform.workspace = true
+gpui-kit.workspace = true
 islandcast-core.workspace = true
 islandcast-mac.workspace = true
 islandcast-ui.workspace = true

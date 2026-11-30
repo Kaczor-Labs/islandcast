@@ -1,4 +1,5 @@
-use gpui::{
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{
     App, AppContext, Bounds, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
     WindowingRequest, point, px, size,
 };
@@ -7,10 +8,15 @@ use islandcast_mac::{Panel, displays, on_displays_changed};
 use islandcast_ui::island::Pill;
 
 fn main() {
-    gpui_platform::application()
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
         // On macOS this only makes the app an accessory from launch: no Dock icon, no menu bar.
         .with_windowing(WindowingRequest::Headless)
         .run(|cx: &mut App| {
+            // Before any window: the kit's components read what this sets up.
+            gpui_kit::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     point(px(0.0), px(0.0)),
