@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 islandcast-core.workspace = true
 block2 = "0.6"
+dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-application-services = { version = "0.3", default-features = false, features = [
     "std", "libc", "HIServices", "AXError", "AXUIElement", "AXValue",
@@ -29,6 +30,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSMenu",
     "NSMenuItem",
     "NSPanel",
+    "NSPasteboard",
+    "NSPasteboardItem",
     "NSResponder",
     "NSRunningApplication",
     "NSScreen",
@@ -38,17 +41,29 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSWorkspace",
     "objc2-quartz-core",
 ] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGEvent", "CGEventTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "libc",
+    "CGDirectDisplay",
+    "CGDisplayConfiguration",
+    "CGEvent",
+    "CGEventSource",
+    "CGEventTypes",
+    "CGRemoteOperation",
+] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "NSArray",
+    "NSBundle",
     "NSDate",
     "NSDictionary",
     "NSEnumerator",
     "NSGeometry",
+    "NSLocale",
     "NSNotification",
     "NSOperation",
     "NSString",
+    "NSUserDefaults",
     "NSValue",
     "block2",
 ] }

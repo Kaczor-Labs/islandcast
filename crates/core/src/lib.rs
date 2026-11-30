@@ -3,6 +3,7 @@
 //! Geometry is in AppKit's global coordinates: points, y grows upward, and the primary display's
 //! bottom-left corner is the origin.
 
+pub mod emoji;
 pub mod island;
 pub mod window_management;
 
