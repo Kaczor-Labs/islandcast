@@ -131,7 +131,7 @@ pub fn show_menu() {
             ns_string!(""),
         )
     };
-    // SAFETY: the target is retained by the item for as long as the menu is open.
+    // SAFETY: the item does not retain its target; NSApplication lives as long as the process.
     unsafe { quit.setTarget(Some(&NSApplication::sharedApplication(mtm))) };
     menu.addItem(&quit);
     menu.popUpMenuPositioningItem_atLocation_inView(None, NSEvent::mouseLocation(), None);
