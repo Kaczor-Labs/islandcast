@@ -19,6 +19,7 @@ To quit, right-click the pill and choose Quit Islandcast, or run `pkill -x islan
 ## Map
 
 - `crates/core`: pure logic with no OS calls, one folder per feature (`island`: where the pill goes).
+- `capture`: command preferences, selection, editing and output in core, with native services in mac.
 - `crates/ui`: the gpui views, one folder per feature.
 - `crates/mac`: everything that touches macOS, through objc2.
 - `crates/app`: the `islandcast` binary, which wires the three together.

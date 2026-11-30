@@ -7,3 +7,14 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+default = ["storage"]
+storage = ["dep:rusqlite"]
+
+[dependencies]
+png = "0.18"
+rusqlite = { version = "0.43", features = ["bundled"], optional = true }
+tempfile = "3"
+thiserror = "2"
+tiny-skia = "0.12"

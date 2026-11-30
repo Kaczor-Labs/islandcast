@@ -14,13 +14,24 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
+    "block2",
     "NSAppearance",
     "NSApplication",
+    "NSColor",
+    "NSColorSampler",
+    "NSColorSpace",
+    "NSOpenPanel",
+    "NSPasteboard",
+    "NSPasteboardItem",
+    "NSSavePanel",
+    "objc2-uniform-type-identifiers",
+    "NSWorkspace",
     "NSEvent",
     "NSGraphics",
     "NSMenu",
     "NSMenuItem",
     "NSPanel",
+    "objc2-core-foundation",
     "NSResponder",
     "NSScreen",
     "NSView",
@@ -28,10 +39,16 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSWindow",
     "objc2-quartz-core",
 ] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "bitflags", "CGBitmapContext", "CGColor", "CGColorSpace", "CGDataProvider", "CGContext", "CGEvent", "CGEventSource", "CGEventTypes", "CGGeometry", "CGImage", "CGWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "NSArray",
+    "NSData",
+    "NSError",
+    "NSFileManager",
+    "NSLocale",
+    "NSPathUtilities",
+    "NSURL",
     "NSDictionary",
     "NSEnumerator",
     "NSGeometry",
@@ -43,3 +60,11 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
 raw-window-handle = "0.6"
+
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+getrandom = "0.4"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFAttributedString", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFont", "CTLine", "CTStringAttributes", "objc2-core-graphics"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCShareableContent", "SCScreenshotManager", "SCStream", "block2", "libc", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNObservation", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
