@@ -647,11 +647,15 @@ fn disabling_screenshots_cancels_the_worker_and_rejects_late_results() {
     let dir = tempfile::tempdir().unwrap();
     let mut capture = Capture::new(Store::open(dir.path()).unwrap()).unwrap();
     let fake = Fake::default();
-    let Start::Screen(job, _, cancellation) = capture.run(Command::Screen, &fake).unwrap() else {
+    let mut settings = capture.preferences().clone();
+    settings.show_own_windows = false;
+    capture.update_preferences(settings.clone()).unwrap();
+    let Start::Screen(job, WindowSharing::Hide, cancellation) =
+        capture.run(Command::Screen, &fake).unwrap()
+    else {
         panic!("expected direct capture");
     };
     assert!(!cancellation.is_cancelled());
-    let mut settings = capture.preferences().clone();
     settings.screenshots = false;
     capture.update_preferences(settings).unwrap();
     assert!(cancellation.is_cancelled());

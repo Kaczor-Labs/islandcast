@@ -56,7 +56,7 @@ impl System for Mac {
         screen::capture(
             sharing,
             &self.private_windows,
-            screen::Target::Pointer,
+            screen::Target::Pointer(pointer().unwrap_or_default()),
             cancellation,
         )
         .and_then(|(mut displays, _)| {

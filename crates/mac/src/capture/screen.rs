@@ -33,7 +33,7 @@ use objc2_screen_capture_kit::{
 };
 
 pub(super) enum Target {
-    Pointer,
+    Pointer(Point),
     All,
 }
 
@@ -119,16 +119,15 @@ fn capture_inner(
         .collect();
 
     let mut frozen = Vec::new();
-    if matches!(target, Target::Pointer) {
+    if let Target::Pointer(point) = target {
         check_active(cancellation)?;
-        let chosen = pointer()
-            .and_then(|point| {
-                display_frames.iter().position(|(_, frame)| {
-                    point.x >= frame.x
-                        && point.x < frame.x + frame.width
-                        && point.y >= frame.y
-                        && point.y < frame.y + frame.height
-                })
+        let chosen = display_frames
+            .iter()
+            .position(|(_, frame)| {
+                point.x >= frame.x
+                    && point.x < frame.x + frame.width
+                    && point.y >= frame.y
+                    && point.y < frame.y + frame.height
             })
             .ok_or(Error::Unavailable)?;
         let display = displays.get(chosen).ok_or(Error::Unavailable)?;
@@ -152,6 +151,7 @@ fn capture_inner(
     }
 
     check_active(cancellation)?;
+    let windows = front_to_back();
     let current = shareable()?;
     // SAFETY: The retained shareable content is an immutable snapshot.
     let current = unsafe { current.windows() };
