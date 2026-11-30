@@ -12,7 +12,7 @@ Needs macOS 14 or newer, Apple's Command Line Tools (`xcode-select --install`) a
 cargo run --release
 ```
 
-The pill sits above the menu bar on the first external display, on every Space. The app has no Dock icon and does not take keyboard focus. With no external display connected the pill is hidden.
+The pill sits at the top centre of the first external display, its bottom edge on the menu bar's bottom edge, on every Space. The app has no Dock icon and does not take keyboard focus. With no external display connected the pill is hidden.
 
 To quit, right-click the pill and choose Quit Islandcast, or run `pkill -x islandcast`.
 
