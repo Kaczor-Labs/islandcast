@@ -21,7 +21,7 @@ A Dynamic Island for macOS in Rust with gpui. Keep it lean: the smallest code th
 ## Build and checks
 
 - The app builds with Apple's Command Line Tools alone. Keep gpui's `runtime_shaders` feature, and check with `DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo build`.
-- CI uses GitHub-hosted runners and plain workflow steps. Linux cannot build gpui for macOS, so the macOS job is the one that lints and builds `mac`, `ui` and `app`.
+- CI uses GitHub-hosted runners and plain workflow steps. Linux tests `core` and type-checks `mac` and `ui` for the macOS target, each with only its own dependency features. gpui's macOS backend builds only on a Mac, so `app` is linted and built in the macOS job.
 - Run what the README's Develop section lists before pushing.
 
 ## Public repository

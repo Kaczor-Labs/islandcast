@@ -1,5 +1,4 @@
 //! Everything that touches macOS. Public AppKit API only, called on the main thread.
-#![cfg(target_os = "macos")]
 
 use islandcast_core::{Display, Rect};
 use objc2::rc::Retained;
