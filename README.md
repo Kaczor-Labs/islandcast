@@ -6,7 +6,7 @@ Status: experimental.
 
 ## Run
 
-Needs macOS, Apple's Command Line Tools (`xcode-select --install`) and [rustup](https://rustup.rs). Xcode is not needed.
+Needs macOS 14 or newer, Apple's Command Line Tools (`xcode-select --install`) and [rustup](https://rustup.rs). Xcode is not needed.
 
 ```sh
 cargo run --release

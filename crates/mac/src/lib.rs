@@ -1,17 +1,22 @@
 //! Everything that touches macOS. Public AppKit API only, called on the main thread.
 
+use std::ptr::NonNull;
+
+use block2::RcBlock;
 use islandcast_core::{Display, Rect};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
-    NSAutoresizingMaskOptions, NSEvent, NSMainMenuWindowLevel, NSMenu, NSMenuItem, NSPanel,
-    NSScreen, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView, NSWindowCollectionBehavior, NSWindowLevel, NSWindowOrderingMode,
-    NSWindowStyleMask,
+    NSApplicationDidChangeScreenParametersNotification, NSAutoresizingMaskOptions, NSEvent,
+    NSMainMenuWindowLevel, NSMenu, NSMenuItem, NSPanel, NSScreen, NSView,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+    NSWindowCollectionBehavior, NSWindowLevel, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_core_graphics::CGDisplayIsBuiltin;
-use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, ns_string};
+use objc2_foundation::{
+    NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, ns_string,
+};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// Above the menu bar (24) and its status items (25), below pop-up menus (101).
@@ -46,7 +51,26 @@ pub fn displays() -> Vec<Display> {
         .collect()
 }
 
+/// Calls `callback` when a display is connected, disconnected, rearranged or changes mode,
+/// for as long as the app runs.
+pub fn on_displays_changed(callback: impl Fn() + 'static) {
+    main_thread();
+    let block = RcBlock::new(move |_: NonNull<NSNotification>| callback());
+    // SAFETY: AppKit posts this notification on the main thread and, with no queue, the block
+    // runs right there, so it never leaves the thread it was made on. The notification centre
+    // keeps the returned observer, and with it the block, alive.
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSApplicationDidChangeScreenParametersNotification),
+            None,
+            None,
+            &block,
+        );
+    }
+}
+
 /// The island's window: a borderless panel over the menu bar with the system's blur behind it.
+#[derive(Clone)]
 pub struct Panel {
     window: Retained<NSPanel>,
 }

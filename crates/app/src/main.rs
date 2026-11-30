@@ -3,7 +3,7 @@ use gpui::{
     WindowingRequest, point, px, size,
 };
 use islandcast_core::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
-use islandcast_mac::{Panel, displays};
+use islandcast_mac::{Panel, displays, on_displays_changed};
 use islandcast_ui::Pill;
 
 fn main() {
@@ -34,9 +34,18 @@ fn main() {
                 .expect("the island window opens")
                 .expect("gpui windows are AppKit windows");
 
-            panel.place(pill_frame(&displays()));
-            cx.observe_displays(move |_, _| panel.place(pill_frame(&displays())))
-                .detach();
+            // Moving the panel to a display with another scale makes gpui update the window, and
+            // gpui drops that update while its app state is borrowed, as it is here and may be
+            // when AppKit reports a display change. So every move runs as its own task.
+            let executor = cx.foreground_executor().clone();
+            let place = move || {
+                let panel = panel.clone();
+                executor
+                    .spawn(async move { panel.place(pill_frame(&displays())) })
+                    .detach();
+            };
+            place();
+            on_displays_changed(place);
         });
 }
 
