@@ -13,10 +13,17 @@ islandcast-core.workspace = true
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
+objc2-application-services = { version = "0.3", default-features = false, features = [
+    "std", "libc", "HIServices", "AXError", "AXUIElement", "AXValue",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std", "CFArray", "CFDictionary", "CFMachPort", "CFNumber", "CFString",
+] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
-    "libc",
+    "NSAccessibility",
     "NSAppearance",
+    "libc",
     "NSApplication",
     "NSEvent",
     "NSGraphics",
@@ -34,8 +41,6 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSWorkspace",
     "objc2-quartz-core",
 ] }
-objc2-application-services = { version = "0.3", default-features = false, features = ["AXUIElement", "HIServices"] }
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFDictionary", "CFNumber", "CFString"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
     "libc",
