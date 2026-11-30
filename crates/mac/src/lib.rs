@@ -1,4 +1,5 @@
 //! Everything that touches macOS. Public AppKit API only, called on the main thread.
+pub mod keyboard_mouse;
 
 use std::ptr::NonNull;
 

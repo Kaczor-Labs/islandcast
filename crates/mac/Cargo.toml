@@ -9,11 +9,16 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-islandcast-core.workspace = true
+# The Linux cross-check of this crate has no macOS C SDK to build bundled SQLite.
+islandcast-core = { path = "../core", default-features = false }
 block2 = "0.6"
+dispatch2 = "0.3"
+log = "0.4"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
+    "block2",
+    "libc",
     "NSAppearance",
     "NSApplication",
     "NSEvent",
@@ -22,13 +27,20 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSMenuItem",
     "NSPanel",
     "NSResponder",
+    "NSRunningApplication",
     "NSScreen",
     "NSView",
     "NSVisualEffectView",
     "NSWindow",
+    "NSWorkspace",
     "objc2-quartz-core",
 ] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std", "block2", "CFData", "CFDate", "CFDictionary", "CFNotificationCenter", "CFRunLoop", "CFString",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow",
+] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "NSArray",
@@ -38,8 +50,11 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSNotification",
     "NSOperation",
     "NSString",
+    "NSURL",
+    "NSUserDefaults",
     "NSValue",
     "block2",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
 raw-window-handle = "0.6"
+thiserror = "2"
