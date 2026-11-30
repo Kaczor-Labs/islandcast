@@ -84,6 +84,11 @@ impl<H: DisplayHardware> DisplayWorker<H> {
 
 impl<H: DisplayHardware> Drop for DisplayWorker<H> {
     fn drop(&mut self) {
-        self.restore_before_exit();
+        // Exclusive access means no transaction is in flight.
+        if let Ok((brightness, hardware)) = self.state.get_mut()
+            && brightness.has_restore_debt()
+        {
+            brightness.restore_all(hardware);
+        }
     }
 }

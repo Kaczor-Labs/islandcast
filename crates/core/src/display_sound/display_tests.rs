@@ -667,3 +667,24 @@ fn queued_keys_use_current_pointer_display_and_the_coreaudio_failure_path() {
     assert_eq!(change.uuid, rack.id(0).uuid);
     assert_eq!(change.level.volume.percent(), 56);
 }
+
+#[test]
+fn pending_slider_keeps_the_latest_request_and_resets_to_confirmed_after_a_refusal() {
+    let mut rack = Rack::new(vec![Monitor::new(1)]);
+    let id = rack.id(0);
+    let mut brightness = Brightness::default();
+    rack.refresh(&mut brightness, at(0));
+    let first = brightness.request_slider(&id, 0.25).unwrap().unwrap();
+    assert!(brightness.request_slider(&id, 0.5).unwrap().is_none());
+    assert!(brightness.request_slider(&id, 0.75).unwrap().is_none());
+    assert_eq!(brightness.rows().unwrap()[0].level().value(), 0.75);
+    let latest = brightness.apply_slider(first, &mut rack).unwrap();
+    rack.monitors[0].accepts_gamma = false;
+    assert!(brightness.apply_slider(latest, &mut rack).is_none());
+    assert_eq!(brightness.rows().unwrap()[0].level().value(), 0.25);
+    assert!(brightness.rows().unwrap()[0].failed());
+    assert_eq!(
+        rack.monitors[0].gamma,
+        baseline().scaled(0.05 + 0.95 * 0.25)
+    );
+}
