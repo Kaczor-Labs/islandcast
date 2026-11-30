@@ -3,6 +3,7 @@
 //! Geometry is in AppKit's global coordinates: points, y grows upward, and the primary display's
 //! bottom-left corner is the origin.
 
+pub mod display_sound;
 pub mod island;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

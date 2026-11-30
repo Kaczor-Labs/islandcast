@@ -11,24 +11,35 @@ workspace = true
 [dependencies]
 islandcast-core.workspace = true
 block2 = "0.6"
+dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
     "NSAppearance",
     "NSApplication",
+    "NSColor",
     "NSEvent",
     "NSGraphics",
+    "NSGraphicsContext",
     "NSMenu",
     "NSMenuItem",
     "NSPanel",
     "NSResponder",
+    "NSRunningApplication",
     "NSScreen",
     "NSView",
     "NSVisualEffectView",
     "NSWindow",
+    "NSWorkspace",
+    "libc",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
     "objc2-quartz-core",
 ] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration"] }
+objc2-application-services = { version = "0.3", default-features = false, features = ["std", "HIServices", "AXUIElement", "libc"] }
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "block2", "dispatch2", "objc2", "objc2-core-audio-types"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFMachPort", "CFRunLoop", "CFString", "CFUUID"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGEvent", "CGEventSource", "CGEventTypes", "CGError", "CGRemoteOperation", "objc2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "NSArray",
@@ -37,7 +48,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSGeometry",
     "NSNotification",
     "NSOperation",
+    "NSProcessInfo",
     "NSString",
+    "NSURL",
+    "NSUserDefaults",
     "NSValue",
     "block2",
 ] }

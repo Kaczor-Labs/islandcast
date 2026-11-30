@@ -18,6 +18,7 @@ use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, ns_string,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+pub mod display_sound;
 
 /// Above the menu bar (24) and its status items (25), below pop-up menus (101).
 const ISLAND_LEVEL: NSWindowLevel = NSMainMenuWindowLevel + 2;
