@@ -1,15 +1,22 @@
-//! Everything that touches macOS. Public AppKit API only, called on the main thread.
+//! Everything that touches macOS, through public Apple APIs.
 
-use std::ptr::NonNull;
+mod applications;
+mod shortcut;
+
+pub use applications::{InstalledApp, installed_apps, open_application};
+pub use shortcut::{ShortcutError, register_launcher_shortcut};
+
+use std::{cell::RefCell, ptr::NonNull};
 
 use block2::RcBlock;
 use islandcast_core::{Display, Rect};
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
     NSApplicationDidChangeScreenParametersNotification, NSAutoresizingMaskOptions, NSEvent,
-    NSMainMenuWindowLevel, NSMenu, NSMenuItem, NSPanel, NSScreen, NSView,
+    NSEventMask, NSMainMenuWindowLevel, NSMenu, NSMenuItem, NSPanel, NSScreen, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
     NSWindowCollectionBehavior, NSWindowLevel, NSWindowOrderingMode, NSWindowStyleMask,
 };
@@ -73,40 +80,19 @@ pub fn on_displays_changed(callback: impl Fn() + 'static) {
 }
 
 /// The island's window: a borderless panel over the menu bar with the system's blur behind it.
-#[derive(Clone)]
 pub struct Panel {
     window: Retained<NSPanel>,
+    outside_click: RefCell<Option<OutsideClick>>,
 }
 
 impl Panel {
     /// Turns an existing panel into the island's. `None` if `window` is not an AppKit panel.
-    pub fn adopt(window: &impl HasWindowHandle) -> Option<Self> {
-        let mtm = main_thread();
-        let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
-            return None;
-        };
-        // SAFETY: an AppKit window handle points at a live NSView, and we are on the main thread.
-        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
-        let window = view.window()?.downcast::<NSPanel>().ok()?;
-
-        // No title bar: AppKit keeps titled windows below the menu bar and rounds their corners.
-        window.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
-        window.setLevel(ISLAND_LEVEL);
-        window.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces
-                | NSWindowCollectionBehavior::Stationary
-                | NSWindowCollectionBehavior::FullScreenAuxiliary
-                | NSWindowCollectionBehavior::IgnoresCycle,
-        );
-        // The app is never active, and a panel hides itself in an inactive app by default.
-        window.setHidesOnDeactivate(false);
-        // A click must not take the keyboard from the front app.
-        window.setBecomesKeyOnlyIfNeeded(true);
-        window.setHasShadow(true);
-
-        let content = window.contentView()?;
+    pub fn adopt_pill(window: &impl HasWindowHandle) -> Option<Self> {
+        let panel = Self::adopt(window)?;
+        let content = panel.window.contentView()?;
         let bounds = content.bounds();
-        let blur = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), bounds);
+        let blur =
+            NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(main_thread()), bounds);
         blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
         blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
         // Active even though the panel is never the key window.
@@ -126,12 +112,61 @@ impl Panel {
         }
         content.addSubview_positioned_relativeTo(&blur, NSWindowOrderingMode::Below, None);
 
-        Some(Self { window })
+        Some(panel)
+    }
+
+    /// Adopts a non-activating AppKit panel for the launcher.
+    pub fn adopt(window: &impl HasWindowHandle) -> Option<Self> {
+        main_thread();
+        let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
+            return None;
+        };
+        // SAFETY: an AppKit window handle points at a live NSView, and we are on the main thread.
+        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        let window = view.window()?.downcast::<NSPanel>().ok()?;
+
+        // A title bar keeps the panel below the menu bar and changes its frame.
+        window.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
+        window.setLevel(ISLAND_LEVEL);
+        window.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::Stationary
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::IgnoresCycle,
+        );
+        window.setHidesOnDeactivate(false);
+        window.setBecomesKeyOnlyIfNeeded(true);
+        window.setHasShadow(true);
+        Some(Self {
+            window,
+            outside_click: RefCell::new(None),
+        })
+    }
+
+    /// Whether the panel is currently shown.
+    pub fn is_visible(&self) -> bool {
+        self.window.isVisible()
+    }
+
+    /// Gives the visible launcher keyboard focus without making the app active.
+    pub fn make_key(&self) {
+        self.window.makeKeyWindow();
+    }
+
+    /// Detects mouse clicks in other apps until the launcher panel is hidden.
+    pub fn watch_outside_click(&self, callback: impl Fn() + 'static) {
+        let block = RcBlock::new(move |_: NonNull<NSEvent>| callback());
+        // The launcher is the only visible window we own while this monitor exists.
+        let mask =
+            NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+        let monitor = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &block);
+        self.outside_click.replace(monitor.map(OutsideClick));
     }
 
     /// Shows the panel at `frame`, or hides it when there is nowhere to put it.
     pub fn place(&self, frame: Option<Rect>) {
         let Some(frame) = frame else {
+            self.outside_click.take();
             self.window.orderOut(None);
             return;
         };
@@ -142,6 +177,15 @@ impl Panel {
         self.window.setFrame_display(frame, true);
         // Shows the panel without activating the app.
         self.window.orderFrontRegardless();
+    }
+}
+
+struct OutsideClick(Retained<AnyObject>);
+
+impl Drop for OutsideClick {
+    fn drop(&mut self) {
+        // SAFETY: This token came from NSEvent and is removed exactly once, on the main thread.
+        unsafe { NSEvent::removeMonitor(&self.0) };
     }
 }
 

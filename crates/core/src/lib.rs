@@ -4,6 +4,7 @@
 //! bottom-left corner is the origin.
 
 pub mod island;
+pub mod launcher;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
