@@ -4,7 +4,9 @@
 //! bottom-left corner is the origin.
 
 pub mod capture;
+pub mod emoji;
 pub mod island;
+pub mod window_management;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
