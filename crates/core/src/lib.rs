@@ -5,6 +5,9 @@
 
 pub mod island;
 pub mod launcher;
+mod preferences;
+
+pub use preferences::{Preferences, Usage};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
