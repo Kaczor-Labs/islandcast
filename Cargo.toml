@@ -9,7 +9,8 @@ publish = false
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
-islandcast-core = { path = "crates/core" }
+# `storage` is off here so `mac` type-checks on Linux; the app turns it on.
+islandcast-core = { path = "crates/core", default-features = false }
 islandcast-mac = { path = "crates/mac" }
 islandcast-ui = { path = "crates/ui" }
 
