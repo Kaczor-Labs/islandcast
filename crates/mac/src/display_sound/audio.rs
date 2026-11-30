@@ -16,10 +16,13 @@ use objc2_core_audio::{
     AudioObjectAddPropertyListenerBlock, AudioObjectGetPropertyData, AudioObjectHasProperty,
     AudioObjectIsPropertySettable, AudioObjectPropertyAddress,
     AudioObjectRemovePropertyListenerBlock, AudioObjectSetPropertyData, kAudioDevicePropertyMute,
-    kAudioDevicePropertyPreferredChannelsForStereo, kAudioDevicePropertyVolumeScalar,
-    kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyElementWildcard,
-    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
+    kAudioDevicePropertyPreferredChannelsForStereo, kAudioDevicePropertyTransportType,
+    kAudioDevicePropertyVolumeScalar, kAudioDeviceTransportTypeDisplayPort,
+    kAudioDeviceTransportTypeHDMI, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioObjectPropertyElementWildcard, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
+    kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
 };
+use objc2_core_foundation::{CFRetained, CFString};
 
 // kAudioHardwareServiceDeviceProperty_VirtualMainVolume in AudioToolbox.
 const VIRTUAL_MAIN: u32 = u32::from_be_bytes(*b"vmvc");
@@ -50,7 +53,7 @@ fn volume_address(control: VolumeControl) -> AudioObjectPropertyAddress {
 fn read<T: Copy + Default>(device: u32, mut property: AudioObjectPropertyAddress) -> Option<T> {
     let mut value = T::default();
     let mut size = u32::try_from(size_of::<T>()).ok()?;
-    // SAFETY: Every call uses an SDK integer, float, or fixed-size integer array for the
+    // SAFETY: Every call uses an SDK integer, float, fixed-size integer array, or nullable CF reference for the
     // selected address. CoreAudio may write up to size bytes into this initialized value.
     let status = unsafe {
         AudioObjectGetPropertyData(
@@ -101,6 +104,29 @@ fn write<T>(device: u32, mut property: AudioObjectPropertyAddress, value: T) -> 
 pub struct CoreAudio;
 
 impl AudioOutput for CoreAudio {
+    fn display_audio_name(&self) -> Option<String> {
+        let device = self.default_output()?;
+        let property = |m_selector| AudioObjectPropertyAddress {
+            mSelector: m_selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: 0,
+        };
+        let transport = read::<u32>(device.0, property(kAudioDevicePropertyTransportType))?;
+        if transport != kAudioDeviceTransportTypeHDMI
+            && transport != kAudioDeviceTransportTypeDisplayPort
+        {
+            return None;
+        }
+        let name = read::<Option<NonNull<CFString>>>(device.0, property(kAudioObjectPropertyName))
+            .flatten()
+            .map(|name| {
+                // SAFETY: CoreAudio returns an owned CFString for kAudioObjectPropertyName.
+                unsafe { CFRetained::from_raw(name) }.to_string()
+            })
+            .unwrap_or_default();
+        (self.default_output() == Some(device)).then_some(name)
+    }
+
     fn default_output(&self) -> Option<OutputId> {
         read::<u32>(SYSTEM, DEFAULT_OUTPUT)
             .filter(|&id| id != 0)

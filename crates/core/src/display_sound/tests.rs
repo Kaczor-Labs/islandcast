@@ -1,11 +1,9 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     time::Duration,
 };
 
 use super::*;
-use crate::Rect;
 
 fn fraction(value: f32) -> Fraction {
     Fraction::new(value).unwrap()
@@ -13,226 +11,6 @@ fn fraction(value: f32) -> Fraction {
 
 fn seconds(value: u64) -> Duration {
     Duration::from_secs(value)
-}
-
-fn screen(number: u32, uuid: &str, x: f64, built_in: bool) -> Screen {
-    Screen {
-        id: DisplayId {
-            number,
-            uuid: uuid.to_string(),
-        },
-        name: "Display".to_string(),
-        bounds: Rect {
-            x,
-            y: 0.0,
-            width: 100.0,
-            height: 100.0,
-        },
-        built_in,
-    }
-}
-
-#[derive(Default)]
-struct FakeShades {
-    output: HashMap<DisplayId, Fraction>,
-    fail: bool,
-}
-
-impl PictureDimming for FakeShades {
-    fn set_picture_output(
-        &mut self,
-        display: &DisplayId,
-        output: Fraction,
-    ) -> Result<(), BrightnessError> {
-        if self.fail {
-            return Err(BrightnessError::NotResponding);
-        }
-        if output == Fraction::FULL {
-            self.output.remove(display);
-        } else {
-            self.output.insert(display.clone(), output);
-        }
-        Ok(())
-    }
-
-    fn clear_shades(&mut self) {
-        self.output.clear();
-    }
-}
-
-#[test]
-fn same_name_displays_have_independent_levels_and_keep_system_order() {
-    let a = screen(4, "a", 0.0, true);
-    let b = screen(2, "b", 100.0, false);
-    let mut shades = FakeShades::default();
-    let mut brightness = Brightness::default();
-    assert!(brightness.rows().is_none());
-    brightness.refresh(Vec::new(), &mut shades);
-    assert!(brightness.rows().unwrap().is_empty());
-    brightness.refresh(vec![a.clone(), b.clone()], &mut shades);
-    let write = brightness.request_slider(&b.id, 0.125).unwrap().unwrap();
-    brightness.apply_slider(write, &mut shades);
-    let rows = brightness.rows().unwrap();
-    assert_eq!(rows[0].screen, a);
-    assert_eq!(rows[0].level(), Fraction::FULL);
-    assert_eq!(rows[1].screen, b);
-    assert_eq!(rows[1].level().percent(), 13);
-    assert_eq!(shades.output.len(), 1);
-    let unnamed = Screen {
-        name: String::new(),
-        ..b
-    };
-    assert_eq!(unnamed.label(), "b");
-}
-
-#[test]
-fn slider_coalesces_writes_and_rolls_back_after_failure() {
-    let display = screen(1, "a", 0.0, false);
-    let mut shades = FakeShades::default();
-    let mut brightness = Brightness::default();
-    brightness.refresh(vec![display.clone()], &mut shades);
-    let write = brightness
-        .request_slider(&display.id, 0.25)
-        .unwrap()
-        .unwrap();
-    assert!(
-        brightness
-            .request_slider(&display.id, 0.5)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        brightness
-            .request_slider(&display.id, 0.75)
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(brightness.rows().unwrap()[0].level(), fraction(0.75));
-
-    let latest = brightness.apply_slider(write, &mut shades).unwrap();
-    assert_eq!(shades.output[&display.id], picture_output(0.25));
-    shades.fail = true;
-    assert!(brightness.apply_slider(latest, &mut shades).is_none());
-    assert_eq!(brightness.rows().unwrap()[0].level(), fraction(0.25));
-    assert!(brightness.rows().unwrap()[0].failed());
-
-    shades.fail = false;
-    let write = brightness
-        .request_slider(&display.id, 2.0)
-        .unwrap()
-        .unwrap();
-    brightness.apply_slider(write, &mut shades);
-    assert_eq!(brightness.rows().unwrap()[0].level(), Fraction::FULL);
-    assert!(!brightness.rows().unwrap()[0].failed());
-    assert!(matches!(
-        brightness.request_slider(&display.id, f32::NAN),
-        Err(BrightnessError::InvalidLevel)
-    ));
-    assert!(matches!(
-        brightness.request_slider(&display.id, f32::INFINITY),
-        Err(BrightnessError::InvalidLevel)
-    ));
-}
-
-fn picture_output(level: f32) -> Fraction {
-    fraction(0.95_f32.mul_add(level, 0.05))
-}
-
-#[test]
-fn shade_recovery_caps_darkness_and_rejects_recycled_display_numbers() {
-    let original = screen(1, "a", 0.0, false);
-    let replacement = screen(1, "b", 0.0, false);
-    let reconnected = screen(2, "a", 0.0, false);
-    let mut shades = FakeShades::default();
-    let mut brightness = Brightness::default();
-    brightness.refresh(vec![original.clone()], &mut shades);
-    let write = brightness
-        .request_slider(&original.id, -1.0)
-        .unwrap()
-        .unwrap();
-    brightness.apply_slider(write, &mut shades);
-    assert_eq!(shades.output[&original.id], fraction(0.05));
-
-    let stale = brightness
-        .request_slider(&original.id, 0.5)
-        .unwrap()
-        .unwrap();
-    brightness.refresh(vec![replacement.clone()], &mut shades);
-    assert!(brightness.apply_slider(stale, &mut shades).is_none());
-    assert!(shades.output.is_empty());
-    brightness.refresh(vec![replacement.clone(), reconnected.clone()], &mut shades);
-    assert_eq!(shades.output[&reconnected.id], fraction(0.25));
-    assert!(!shades.output.contains_key(&replacement.id));
-
-    let write = brightness
-        .request_slider(&reconnected.id, 0.0)
-        .unwrap()
-        .unwrap();
-    brightness.apply_slider(write, &mut shades);
-    brightness.sleep(&mut shades);
-    assert!(shades.output.is_empty());
-    brightness.refresh(vec![reconnected.clone()], &mut shades);
-    assert!(shades.output.is_empty());
-    brightness.wake(vec![reconnected.clone()], &mut shades);
-    assert_eq!(shades.output[&reconnected.id], fraction(0.25));
-}
-
-#[test]
-fn disabling_extra_dimming_clears_shade_and_cancels_pending_writes() {
-    let display = screen(1, "a", 0.0, false);
-    let mut shades = FakeShades::default();
-    let mut brightness = Brightness::default();
-    brightness.refresh(vec![display.clone()], &mut shades);
-    let write = brightness
-        .request_slider(&display.id, 0.0)
-        .unwrap()
-        .unwrap();
-    brightness.apply_slider(write, &mut shades);
-    let pending = brightness
-        .request_slider(&display.id, 0.5)
-        .unwrap()
-        .unwrap();
-
-    brightness.set_switches(Switch::On, Switch::Off, &mut shades);
-    assert_eq!(brightness.rows().unwrap()[0].level(), Fraction::FULL);
-    assert!(matches!(
-        brightness.request_slider(&display.id, 0.5),
-        Err(BrightnessError::Disabled)
-    ));
-    brightness.set_switches(Switch::Off, Switch::Off, &mut shades);
-    assert!(brightness.rows().is_none());
-    brightness.set_switches(Switch::On, Switch::On, &mut shades);
-    brightness.apply_slider(pending, &mut shades);
-    assert!(shades.output.is_empty());
-}
-
-#[test]
-fn brightness_steps_to_the_next_grid_point_and_stops_at_ends() {
-    let display = screen(1, "a", 0.0, false);
-    let mut shades = FakeShades::default();
-    let mut brightness = Brightness::default();
-    brightness.refresh(vec![display.clone()], &mut shades);
-    for (initial, direction, step, expected) in [
-        (0.51, Direction::Up, Step::Normal, 0.5625),
-        (0.51, Direction::Down, Step::Normal, 0.5),
-        (0.5, Direction::Down, Step::Fine, 0.484375),
-        (0.0, Direction::Down, Step::Fine, 0.0),
-        (1.0, Direction::Up, Step::Normal, 1.0),
-    ] {
-        let write = brightness
-            .request_slider(&display.id, initial)
-            .unwrap()
-            .unwrap();
-        brightness.apply_slider(write, &mut shades);
-        let feedback = brightness
-            .step(&display.id, direction, step, &mut shades)
-            .unwrap();
-        assert_eq!(feedback.fraction(), fraction(expected));
-        assert_eq!(
-            feedback.percent(),
-            brightness.rows().unwrap()[0].level().percent()
-        );
-    }
 }
 
 fn event(key: Key, phase: KeyPhase) -> KeyEvent {
@@ -249,17 +27,16 @@ fn event(key: Key, phase: KeyPhase) -> KeyEvent {
 
 #[test]
 fn level_keys_own_only_an_eligible_press_and_its_release() {
-    let brightness = Brightness::default();
     let mut keys = MediaKeys::default();
     let volume = Key::VolumeUp;
-    let tap = |keys: &mut MediaKeys<()>, phase| keys.route(event(volume, phase), (), &brightness);
+    let tap = |keys: &mut MediaKeys<()>, phase| keys.route(event(volume, phase), ());
     assert_eq!(tap(&mut keys, KeyPhase::Up), Disposition::Pass);
     assert_eq!(tap(&mut keys, KeyPhase::Repeat), Disposition::Pass);
     let shortcut = KeyEvent {
         modifiers: Modifiers::Other,
         ..event(volume, KeyPhase::Down)
     };
-    assert_eq!(keys.route(shortcut, (), &brightness), Disposition::Pass);
+    assert_eq!(keys.route(shortcut, ()), Disposition::Pass);
     assert_eq!(tap(&mut keys, KeyPhase::Down), Disposition::Consume);
     assert_eq!(tap(&mut keys, KeyPhase::Down), Disposition::Consume);
     assert_eq!(tap(&mut keys, KeyPhase::Repeat), Disposition::Consume);
@@ -270,16 +47,13 @@ fn level_keys_own_only_an_eligible_press_and_its_release() {
         origin: KeyOrigin::Keyboard,
         ..event(volume, KeyPhase::Up)
     };
-    assert_eq!(
-        keys.route(unrelated_release, (), &brightness),
-        Disposition::Pass
-    );
+    assert_eq!(keys.route(unrelated_release, ()), Disposition::Pass);
     assert_eq!(tap(&mut keys, KeyPhase::Up), Disposition::Consume);
     let replay = KeyEvent {
         replay: true,
         ..event(volume, KeyPhase::Down)
     };
-    assert_eq!(keys.route(replay, (), &brightness), Disposition::Pass);
+    assert_eq!(keys.route(replay, ()), Disposition::Pass);
     assert_eq!(keys.next_press().unwrap().event.phase, KeyPhase::Down);
     assert_eq!(keys.next_press().unwrap().event.phase, KeyPhase::Repeat);
     assert_eq!(keys.next_press().unwrap().event.phase, KeyPhase::Down);
@@ -288,7 +62,6 @@ fn level_keys_own_only_an_eligible_press_and_its_release() {
 
 #[test]
 fn repeated_volume_keeps_latest_adjacent_event_and_mute_fires_once() {
-    let brightness = Brightness::default();
     let mut keys = MediaKeys::default();
     for (phase, token) in [
         (KeyPhase::Down, 1),
@@ -296,7 +69,7 @@ fn repeated_volume_keeps_latest_adjacent_event_and_mute_fires_once() {
         (KeyPhase::Repeat, 3),
     ] {
         assert_eq!(
-            keys.route(event(Key::VolumeDown, phase), token, &brightness),
+            keys.route(event(Key::VolumeDown, phase), token),
             Disposition::Consume
         );
     }
@@ -306,7 +79,7 @@ fn repeated_volume_keeps_latest_adjacent_event_and_mute_fires_once() {
         (KeyPhase::Up, 6),
     ] {
         assert_eq!(
-            keys.route(event(Key::Mute, phase), token, &brightness),
+            keys.route(event(Key::Mute, phase), token),
             Disposition::Consume
         );
     }
@@ -317,53 +90,38 @@ fn repeated_volume_keeps_latest_adjacent_event_and_mute_fires_once() {
 }
 
 #[test]
-fn brightness_targets_pointer_and_leaves_native_keys_available() {
-    let builtin = screen(1, "a", 0.0, true);
-    let external = screen(2, "b", 100.0, false);
-    let mut brightness = Brightness::default();
-    brightness.refresh(vec![builtin, external.clone()], &mut FakeShades::default());
+fn enabled_brightness_owns_both_key_routes_until_the_worker_picks_a_display() {
     let mut keys = MediaKeys::default();
     let f14 = KeyEvent {
         origin: KeyOrigin::Keyboard,
-        pointer: (110.0, 0.0),
         ..event(Key::F14, KeyPhase::Down)
     };
-    assert_eq!(keys.route(f14, (), &brightness), Disposition::Pass);
-    keys.configure(BrightnessKeys::ExternalPicture, Switch::Off, Switch::Off);
-    assert_eq!(keys.route(f14, (), &brightness), Disposition::Pass);
-    keys.configure(BrightnessKeys::ExternalPicture, Switch::On, Switch::Off);
+    keys.configure(BrightnessKeys::Native, Switch::On, Switch::On);
+    assert_eq!(keys.route(f14, ()), Disposition::Pass);
+    keys.configure(BrightnessKeys::Enabled, Switch::Off, Switch::Off);
+    assert_eq!(keys.route(f14, ()), Disposition::Pass);
+    keys.configure(BrightnessKeys::Enabled, Switch::On, Switch::Off);
     assert_eq!(
         keys.route(
             KeyEvent {
                 modifiers: Modifiers::OptionShift,
                 ..f14
             },
-            (),
-            &brightness
+            ()
         ),
         Disposition::Pass
     );
-    assert_eq!(keys.route(f14, (), &brightness), Disposition::Consume);
+    assert_eq!(keys.route(f14, ()), Disposition::Consume);
     assert_eq!(
         keys.next_press().unwrap().action,
-        KeyAction::Brightness(external.id.clone(), Direction::Down, Step::Normal)
+        KeyAction::Brightness(Direction::Down, Step::Normal)
     );
     assert_eq!(
-        keys.route(event(Key::BrightnessUp, KeyPhase::Down), (), &brightness),
-        Disposition::Pass
-    );
-    let fine = KeyEvent {
-        key: Key::BrightnessUp,
-        modifiers: Modifiers::OptionShift,
-        ..f14
-    };
-    assert_eq!(keys.route(fine, (), &brightness), Disposition::Consume);
-    assert_eq!(
-        keys.next_press().unwrap().action,
-        KeyAction::Brightness(external.id, Direction::Up, Step::Fine)
+        keys.route(event(Key::BrightnessUp, KeyPhase::Down), ()),
+        Disposition::Consume
     );
     assert_eq!(
-        keys.route(event(Key::VolumeUp, KeyPhase::Down), (), &brightness),
+        keys.route(event(Key::VolumeUp, KeyPhase::Down), ()),
         Disposition::Pass
     );
 }
@@ -563,12 +321,13 @@ fn disabling_music_block_forgets_processes_that_may_exit_while_disabled() {
 }
 
 #[derive(Debug)]
-struct FakeAudio {
+pub(super) struct FakeAudio {
     output: Cell<Option<OutputId>>,
     controls: Vec<(VolumeControl, Fraction)>,
     channels: Vec<u32>,
     muted: Option<bool>,
-    refuse_writes: bool,
+    pub(super) refuse_writes: bool,
+    pub(super) display_name: Option<String>,
     refuse_mute: bool,
     round_below: Option<Fraction>,
     swap_on_readback: bool,
@@ -584,6 +343,7 @@ impl Default for FakeAudio {
             channels: Vec::new(),
             muted: Some(false),
             refuse_writes: false,
+            display_name: None,
             refuse_mute: false,
             round_below: None,
             swap_on_readback: false,
@@ -594,6 +354,10 @@ impl Default for FakeAudio {
 }
 
 impl AudioOutput for FakeAudio {
+    fn display_audio_name(&self) -> Option<String> {
+        self.display_name.clone()
+    }
+
     fn default_output(&self) -> Option<OutputId> {
         self.output.get()
     }
@@ -843,7 +607,7 @@ fn audio_observation_stays_quiet_on_first_read_same_value_or_device_change() {
 fn level_feedback_replaces_previous_kind_refreshes_dwell_and_masks_mute() {
     let mut island = LevelPresentation::default();
     let brightness = Level::Brightness {
-        picture: fraction(0.125),
+        level: BrightnessLevel::new(0.125, BrightnessControl::Software, Switch::On),
     };
     let volume = sound(0.5, true);
     assert_eq!(brightness.percent(), 13);

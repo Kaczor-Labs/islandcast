@@ -35,6 +35,11 @@ impl AudioReading {
 
 /// A fakeable boundary for applying and observing output levels.
 pub trait AudioOutput {
+    /// Names the default output when it is an HDMI or DisplayPort device.
+    fn display_audio_name(&self) -> Option<String> {
+        None
+    }
+
     /// Returns the current default output, if present.
     fn default_output(&self) -> Option<OutputId>;
 

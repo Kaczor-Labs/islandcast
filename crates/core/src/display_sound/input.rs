@@ -1,7 +1,10 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
-use super::{Brightness, BrightnessKeys, DisplayId, Switch};
+use super::{
+    AudioAction, AudioError, AudioLevels, AudioOutput, Brightness, BrightnessError, BrightnessKeys,
+    DisplayHardware, DisplaySpeakers, Level, Screen, SpeakerChange, Switch,
+};
 
 /// A step toward or away from the top of a level range.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,10 +98,10 @@ pub enum Disposition {
     Consume,
 }
 
-/// A queued action whose target is captured when the key was received.
+/// A queued action resolved against the current displays when executed.
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeyAction {
-    Brightness(DisplayId, Direction, Step),
+    Brightness(Direction, Step),
     Volume(Direction, Step),
     Mute,
 }
@@ -126,7 +129,7 @@ impl<T> Default for MediaKeys<T> {
         Self {
             owned: HashSet::new(),
             pending: VecDeque::new(),
-            brightness: BrightnessKeys::Native,
+            brightness: BrightnessKeys::Enabled,
             function_keys: Switch::On,
             volume: Switch::On,
         }
@@ -143,13 +146,19 @@ impl<T> MediaKeys<T> {
             }
             KeyAction::Volume(..) | KeyAction::Mute => volume.enabled(),
         });
+        self.owned.retain(|(key, _)| match key {
+            Key::BrightnessDown | Key::BrightnessUp | Key::F14 | Key::F15 => {
+                brightness == BrightnessKeys::Enabled
+            }
+            _ => volume.enabled(),
+        });
         self.brightness = brightness;
         self.function_keys = function_keys;
         self.volume = volume;
     }
 
     /// Returns an event to macOS or owns its down, repeat and matching release.
-    pub fn route(&mut self, event: KeyEvent, replay: T, displays: &Brightness) -> Disposition {
+    pub fn route(&mut self, event: KeyEvent, replay: T) -> Disposition {
         if event.replay {
             return Disposition::Pass;
         }
@@ -168,7 +177,7 @@ impl<T> MediaKeys<T> {
         if !owned && event.phase == KeyPhase::Repeat {
             return Disposition::Pass;
         }
-        let Some(action) = self.action(event, displays) else {
+        let Some(action) = self.action(event) else {
             return if owned {
                 Disposition::Consume
             } else {
@@ -193,10 +202,11 @@ impl<T> MediaKeys<T> {
         Disposition::Consume
     }
 
-    fn action(&self, event: KeyEvent, displays: &Brightness) -> Option<KeyAction> {
+    fn action(&self, event: KeyEvent) -> Option<KeyAction> {
         let step = match event.modifiers {
             Modifiers::Unmodified => Step::Normal,
             Modifiers::OptionShift => Step::Fine,
+            Modifiers::Other if event.phase == KeyPhase::Repeat => Step::Normal,
             Modifiers::Other => return None,
         };
         let direction = match event.key {
@@ -209,12 +219,20 @@ impl<T> MediaKeys<T> {
             Key::Mute if self.volume.enabled() => return Some(KeyAction::Mute),
             Key::BrightnessDown => Direction::Down,
             Key::BrightnessUp => Direction::Up,
-            Key::F14 if self.function_keys.enabled() && step == Step::Normal => Direction::Down,
-            Key::F15 if self.function_keys.enabled() && step == Step::Normal => Direction::Up,
+            Key::F14
+                if self.function_keys.enabled() && event.modifiers == Modifiers::Unmodified =>
+            {
+                Direction::Down
+            }
+            Key::F15
+                if self.function_keys.enabled() && event.modifiers == Modifiers::Unmodified =>
+            {
+                Direction::Up
+            }
             _ => return None,
         };
-        let id = displays.target_at(event.pointer.0, event.pointer.1, self.brightness)?;
-        Some(KeyAction::Brightness(id.clone(), direction, step))
+        (self.brightness == BrightnessKeys::Enabled)
+            .then_some(KeyAction::Brightness(direction, step))
     }
 
     /// Takes the next owned action for processing outside the session tap.
@@ -226,5 +244,76 @@ impl<T> MediaKeys<T> {
     pub fn reset(&mut self) {
         self.owned.clear();
         self.pending.clear();
+    }
+}
+
+/// The result of handling an owned key on the serial display and audio worker.
+#[derive(Debug, PartialEq)]
+pub enum KeyFeedback<T> {
+    Level(Level),
+    Speaker(SpeakerChange),
+    Replay(T),
+    Cancelled,
+}
+
+/// The feature state and active screen snapshot for a queued key.
+pub struct KeyState<'a> {
+    pub brightness: &'a mut Brightness,
+    pub audio: &'a mut AudioLevels,
+    pub speakers: &'a mut DisplaySpeakers,
+    pub screens: &'a [Screen],
+}
+
+impl<T> Press<T> {
+    /// Applies brightness or volume, trying monitor speakers before replaying a failed audio key.
+    pub fn apply(
+        self,
+        state: KeyState<'_>,
+        hardware: &mut impl DisplayHardware,
+        output: &mut impl AudioOutput,
+        cancelled: impl Fn() -> bool,
+    ) -> KeyFeedback<T> {
+        if cancelled() {
+            return KeyFeedback::Cancelled;
+        }
+        let KeyState {
+            brightness,
+            audio,
+            speakers,
+            screens,
+        } = state;
+        let action = match self.action {
+            KeyAction::Brightness(direction, step) => {
+                let Some(id) = brightness
+                    .target_at(self.event.pointer.0, self.event.pointer.1)
+                    .cloned()
+                else {
+                    return KeyFeedback::Replay(self.replay);
+                };
+                return match brightness
+                    .step_while_active(&id, direction, step, hardware, &cancelled)
+                {
+                    _ if cancelled() => KeyFeedback::Cancelled,
+                    Ok(level) if hardware.available(&id) => KeyFeedback::Level(level),
+                    Ok(_) | Err(BrightnessError::Disabled) => KeyFeedback::Cancelled,
+                    Err(_) => KeyFeedback::Replay(self.replay),
+                };
+            }
+            KeyAction::Volume(direction, step) => AudioAction::Step(direction, step),
+            KeyAction::Mute => AudioAction::MediaMute,
+        };
+        match audio.run(action, output, &cancelled) {
+            Ok(level) => KeyFeedback::Level(level),
+            Err(AudioError::Cancelled) => KeyFeedback::Cancelled,
+            Err(AudioError::Unavailable) => {
+                let level = output.display_audio_name().and_then(|name| {
+                    speakers.apply_while_active(action, &name, screens, hardware, &cancelled)
+                });
+                if cancelled() {
+                    return KeyFeedback::Cancelled;
+                }
+                level.map_or(KeyFeedback::Replay(self.replay), KeyFeedback::Speaker)
+            }
+        }
     }
 }

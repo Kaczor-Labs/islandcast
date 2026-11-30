@@ -2,15 +2,23 @@
 
 mod audio;
 mod brightness;
+mod ddc;
 mod input;
 mod music;
+#[cfg(feature = "storage")]
 mod preferences;
+mod speakers;
+mod worker;
 
 pub use audio::*;
 pub use brightness::*;
+pub use ddc::*;
 pub use input::*;
 pub use music::*;
+#[cfg(feature = "storage")]
 pub use preferences::*;
+pub use speakers::*;
+pub use worker::DisplayWorker;
 
 use std::time::Duration;
 
@@ -18,7 +26,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Level {
     Brightness {
-        picture: Fraction,
+        level: BrightnessLevel,
     },
     Volume {
         volume: Option<Fraction>,
@@ -47,7 +55,7 @@ impl Level {
     /// Returns the icon role corresponding to the actual brightness or mute state.
     pub fn icon(self) -> LevelIcon {
         match self {
-            Self::Brightness { picture } if picture < Fraction::FULL => LevelIcon::DimmedSun,
+            Self::Brightness { level } if level.picture() < 1.0 => LevelIcon::DimmedSun,
             Self::Brightness { .. } => LevelIcon::Sun,
             Self::Volume { muted: true, .. } => LevelIcon::MutedSpeaker,
             Self::Volume { .. } => LevelIcon::Speaker,
@@ -57,7 +65,7 @@ impl Level {
     /// Returns the fraction the island should fill.
     pub fn fraction(self) -> Fraction {
         match self {
-            Self::Brightness { picture } => picture,
+            Self::Brightness { level } => level.fraction(),
             Self::Volume {
                 volume,
                 muted: false,
@@ -138,3 +146,6 @@ impl Switch {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod display_tests;

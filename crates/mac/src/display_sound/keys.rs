@@ -84,16 +84,10 @@ pub enum TapEvent {
     Disabled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum KeyCode {
-    Media(u16),
-    Keyboard(u16),
-}
-
-/// The original key code and modifiers needed to send the key back to macOS.
+/// The equivalent media code and original flags used for the native fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReplayKey {
-    code: KeyCode,
+    code: u16,
     flags: u64,
 }
 
@@ -229,23 +223,24 @@ unsafe extern "C-unwind" fn handle_event(
 }
 
 fn decode(kind: CGEventType, event: &CGEvent) -> Option<(KeyEvent, ReplayKey)> {
-    let (key, code, phase) = if kind == SYSTEM_DEFINED {
+    let (key, code, phase, origin) = if kind == SYSTEM_DEFINED {
         let native = NSEvent::eventWithCGEvent(event)?;
         if native.r#type() != NSEventType::SystemDefined || native.subtype().0 != MEDIA_SUBTYPE {
             return None;
         }
-        decode_media(native.data1())?
+        let (key, code, phase) = decode_media(native.data1())?;
+        (key, code, phase, KeyOrigin::Media)
     } else {
         let code = u16::try_from(CGEvent::integer_value_field(
             Some(event),
             CGEventField::KeyboardEventKeycode,
         ))
         .ok()?;
-        let key = match code {
-            107 => Key::F14,
-            113 => Key::F15,
-            144 => Key::BrightnessUp,
-            145 => Key::BrightnessDown,
+        let (key, media_code) = match code {
+            107 => (Key::F14, 3),
+            113 => (Key::F15, 2),
+            144 => (Key::BrightnessUp, 2),
+            145 => (Key::BrightnessDown, 3),
             _ => return None,
         };
         let phase = if kind == CGEventType::KeyUp {
@@ -257,7 +252,7 @@ fn decode(kind: CGEventType, event: &CGEvent) -> Option<(KeyEvent, ReplayKey)> {
         } else {
             KeyPhase::Down
         };
-        (key, KeyCode::Keyboard(code), phase)
+        (key, media_code, phase, KeyOrigin::Keyboard)
     };
     let flags = CGEvent::flags(Some(event));
     let fine = CGEventFlags::MaskAlternate | CGEventFlags::MaskShift;
@@ -272,10 +267,7 @@ fn decode(kind: CGEventType, event: &CGEvent) -> Option<(KeyEvent, ReplayKey)> {
     let pointer = CGEvent::location(Some(event));
     let decoded = KeyEvent {
         key,
-        origin: match code {
-            KeyCode::Media(_) => KeyOrigin::Media,
-            KeyCode::Keyboard(_) => KeyOrigin::Keyboard,
-        },
+        origin,
         phase,
         modifiers,
         pointer: (pointer.x, pointer.y),
@@ -291,7 +283,7 @@ fn decode(kind: CGEventType, event: &CGEvent) -> Option<(KeyEvent, ReplayKey)> {
     ))
 }
 
-fn decode_media(data: isize) -> Option<(Key, KeyCode, KeyPhase)> {
+fn decode_media(data: isize) -> Option<(Key, u16, KeyPhase)> {
     let code = u16::try_from((data >> 16) & 0xFFFF).ok()?;
     let key = match code {
         0 => Key::VolumeUp,
@@ -312,46 +304,33 @@ fn decode_media(data: isize) -> Option<(Key, KeyCode, KeyPhase)> {
         (0xB, _) => KeyPhase::Up,
         _ => return None,
     };
-    Some((key, KeyCode::Media(code), phase))
+    Some((key, code, phase))
 }
 
 /// Posts a tagged down/up pair with the original modifiers so macOS can handle a failed owned key.
 pub fn replay_key(key: ReplayKey) -> bool {
     main_thread();
-    match key.code {
-        KeyCode::Keyboard(code) => {
-            let Some(down) = CGEvent::new_keyboard_event(None, code, true) else {
-                return false;
-            };
-            let Some(up) = CGEvent::new_keyboard_event(None, code, false) else {
-                return false;
-            };
-            post_pair(&down, &up, key.flags);
-        }
-        KeyCode::Media(code) => {
-            let Ok(code) = isize::try_from(code) else {
-                return false;
-            };
-            let Ok(flags) = usize::try_from(key.flags) else {
-                return false;
-            };
-            let make_event = |state: u8| {
-                NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
-                    NSEventType::SystemDefined, NSPoint::ZERO,
-                    NSEventModifierFlags::from_bits_retain(flags),
-                    0.0, 0, None, MEDIA_SUBTYPE,
-                    (code << 16) | (isize::from(state) << 8), -1,
-                )?.CGEvent()
-            };
-            let Some(down) = make_event(0xA) else {
-                return false;
-            };
-            let Some(up) = make_event(0xB) else {
-                return false;
-            };
-            post_pair(&down, &up, key.flags);
-        }
-    }
+    let Ok(code) = isize::try_from(key.code) else {
+        return false;
+    };
+    let Ok(flags) = usize::try_from(key.flags) else {
+        return false;
+    };
+    let make_event = |state: u8| {
+        NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+            NSEventType::SystemDefined, NSPoint::ZERO,
+            NSEventModifierFlags::from_bits_retain(flags),
+            0.0, 0, None, MEDIA_SUBTYPE,
+            (code << 16) | (isize::from(state) << 8), -1,
+        )?.CGEvent()
+    };
+    let Some(down) = make_event(0xA) else {
+        return false;
+    };
+    let Some(up) = make_event(0xB) else {
+        return false;
+    };
+    post_pair(&down, &up, key.flags);
     true
 }
 
@@ -392,7 +371,7 @@ mod tests {
             ] {
                 assert_eq!(
                     decode_media((isize::try_from(code).unwrap() << 16) | flags),
-                    Some((key, KeyCode::Media(code), phase))
+                    Some((key, code, phase))
                 );
             }
         }

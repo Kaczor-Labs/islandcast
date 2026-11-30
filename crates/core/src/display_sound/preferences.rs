@@ -113,6 +113,11 @@ impl Preferences {
             "CREATE TABLE IF NOT EXISTS toggles (
                 key TEXT PRIMARY KEY NOT NULL,
                 enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+            );
+            CREATE TABLE IF NOT EXISTS monitor_speakers (
+                uuid TEXT PRIMARY KEY NOT NULL,
+                volume REAL NOT NULL CHECK (volume BETWEEN 0 AND 1),
+                muted INTEGER NOT NULL CHECK (muted IN (0, 1))
             );",
         )?;
         Ok(Self(connection))
@@ -154,9 +159,66 @@ impl Preferences {
     }
 }
 
+impl Preferences {
+    /// Loads remembered monitor speaker levels by display UUID.
+    pub fn speaker_levels(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, super::SpeakerLevel>, PreferencesError> {
+        let mut query = self
+            .0
+            .prepare("SELECT uuid, volume, muted FROM monitor_speakers")?;
+        let rows = query.query_map([], |row| {
+            let volume = row.get::<_, f32>(1)?;
+            Ok((
+                row.get::<_, String>(0)?,
+                super::Fraction::new(volume),
+                row.get::<_, bool>(2)?,
+            ))
+        })?;
+        let mut levels = std::collections::BTreeMap::new();
+        for row in rows {
+            let (uuid, volume, muted) = row?;
+            if let Some(volume) = volume {
+                levels.insert(uuid, super::SpeakerLevel { volume, muted });
+            }
+        }
+        Ok(levels)
+    }
+
+    /// Persists an applied DDC volume change for the monitor's next reconnection.
+    pub fn write_speaker(&self, change: &super::SpeakerChange) -> Result<(), PreferencesError> {
+        self.0.execute(
+            "INSERT INTO monitor_speakers (uuid, volume, muted) VALUES (?1, ?2, ?3)
+             ON CONFLICT(uuid) DO UPDATE SET volume = excluded.volume, muted = excluded.muted",
+            params![change.uuid, change.level.volume.get(), change.level.muted],
+        )?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn monitor_levels_are_saved_independently_of_settings() {
+        let preferences = Preferences::initialize(Connection::open_in_memory().unwrap()).unwrap();
+        let change = super::super::SpeakerChange {
+            uuid: "MONITOR".to_owned(),
+            level: super::super::SpeakerLevel {
+                volume: super::super::Fraction::HALF,
+                muted: true,
+            },
+        };
+        preferences.write_speaker(&change).unwrap();
+        preferences
+            .write(Toggle::VolumeInIsland, Switch::Off)
+            .unwrap();
+        assert_eq!(
+            preferences.speaker_levels().unwrap().get(&change.uuid),
+            Some(&change.level)
+        );
+    }
 
     #[test]
     fn settings_default_on_and_extra_dimming_is_independent() -> Result<(), PreferencesError> {

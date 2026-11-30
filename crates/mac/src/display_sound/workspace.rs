@@ -8,10 +8,9 @@ use islandcast_core::display_sound::{MusicApp, MusicApplications, MusicProcess};
 use objc2::{rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSRunningApplication, NSWorkspace,
-    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceApplicationKey,
-    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
-    NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
-    NSWorkspaceWillLaunchApplicationNotification,
+    NSWorkspaceApplicationKey, NSWorkspaceDidLaunchApplicationNotification,
+    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceScreensDidSleepNotification,
+    NSWorkspaceScreensDidWakeNotification, NSWorkspaceWillLaunchApplicationNotification,
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{
@@ -27,7 +26,6 @@ pub enum WorkspaceEvent {
     DisplaysChanged,
     DisplaysSleeping,
     DisplaysWoke,
-    SpaceChanged,
 }
 
 /// A workspace notification for either of the system music players.
@@ -152,11 +150,6 @@ impl WorkspaceEvents {
                     &workspace,
                     NSWorkspaceScreensDidWakeNotification,
                     WorkspaceEvent::DisplaysWoke,
-                ),
-                (
-                    &workspace,
-                    NSWorkspaceActiveSpaceDidChangeNotification,
-                    WorkspaceEvent::SpaceChanged,
                 ),
             ]
         };
