@@ -6,7 +6,7 @@ Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (th
 
 ## Invariants
 
-- Idle CPU is 0.0%. React to events (`islandcast_mac::on_displays_changed`); add no timers or polling. After a change that could wake the app, and after every GPUI Kit update, measure a release build left alone for a minute: `top -l 61 -s 1 -pid <pid> -stats cpu,idlew`.
+- Idle CPU is 0.0%. React to events (`islandcast_mac::on_displays_changed`); add no timers or polling. After a change that could wake the app, and after every GPUI Kit update, measure a release build left alone for a minute: `top -l 61 -s 1 -pid <pid> -stats cpu,idlew`. Measure a release build of `main` the same way on the same Mac with the same displays, and put the CPU and idle wake-ups of both in the pull request.
 - The app never becomes active and its panel never takes the keyboard on a click. Keep the window a non-activating panel that becomes key only when it needs typing.
 - The blur is the system's (`NSVisualEffectView` behind the window). Use public AppKit API only, and nothing that needs a privacy permission, such as screen capture.
 - A placement rule covers every display layout: none, one, several, built-in only. Test it in `crates/core/src/island`.

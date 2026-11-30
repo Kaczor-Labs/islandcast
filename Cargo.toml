@@ -16,3 +16,8 @@ islandcast-ui = { path = "crates/ui" }
 # components, and has the backend compile its Metal shaders at launch, so the build needs no
 # Xcode. Repeat the idle measurement in docs/features/island.md after an update.
 gpui-kit = "0.12.0"
+
+[workspace.lints.clippy]
+# Leftover debugging and unfinished code must not reach main.
+dbg_macro = "deny"
+todo = "deny"
