@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: cargo fmt --all --check
       - run: cargo clippy -p islandcast-core --all-targets --locked -- -D warnings
       - run: cargo test -p islandcast-core --locked
@@ -26,11 +28,18 @@ jobs:
       - run: cargo clippy -p islandcast-mac --all-targets --target aarch64-apple-darwin --locked -- -D warnings
 
   macos:
-    runs-on: macos-26
+    # Our own Macs take this job, because GitHub's free Macs often queue for minutes. Code from a
+    # fork must never run on our machines, so a pull request from a fork gets a GitHub-hosted Mac.
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["macos-26"]' || '["self-hosted", "macOS", "pool"]') }}
     env:
       # Apple's Command Line Tools only: the build must not need Xcode.
       DEVELOPER_DIR: /Library/Developer/CommandLineTools
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # Keeps `target` between runs on our Macs, so only what changed is rebuilt.
+          clean: false
+      - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --release --locked
