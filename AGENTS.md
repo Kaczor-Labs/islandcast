@@ -14,6 +14,7 @@ A Dynamic Island for macOS in Rust with gpui. Keep it lean: the smallest code th
 - Each feature has a document in `docs/features/` with the invariants that must hold. Read it before changing the feature.
 - A pull request that adds or changes a feature updates that feature's document in the same pull request.
 - Read `docs/not-planned.md` before proposing something new.
+- A pull request that changes anything visible stays open until the owner has seen it running and approved it.
 
 ## Build and checks
 
