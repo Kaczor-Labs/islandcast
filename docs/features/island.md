@@ -11,3 +11,9 @@ Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (th
 - The blur is the system's (`NSVisualEffectView` behind the window). Use public AppKit API only, and nothing that needs a privacy permission, such as screen capture.
 - A placement rule covers every display layout: none, one, several, built-in only. Test it in `crates/core/src/island`.
 - Move the panel from a task of its own, never while gpui's app state is borrowed: gpui drops the scale update that a move to another display causes.
+
+## Gallery
+
+- The gallery's idle state uses the existing 96×24 pill. Live activity and the launcher share a single centered outline with a visible inset from the top of the display.
+- Launcher motion changes size and corner radius together, can reverse from the current frame and follows the kit's reduced-motion preference.
+- Gallery activities use fixed data. Their keyboard focus and transfer completion are local to the development binary.

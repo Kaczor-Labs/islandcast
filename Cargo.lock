@@ -2087,6 +2087,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gallery"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "islandcast-ui",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3867,6 +3875,7 @@ name = "islandcast-ui"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "islandcast-core",
 ]
 
 [[package]]

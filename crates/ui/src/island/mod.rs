@@ -1,6 +1,12 @@
 //! The island's views.
 
-use gpui_kit::{App, Context, MouseButton, Window, div, hsla, prelude::*, px};
+mod surface;
+
+pub use surface::{Activity, ActivityView, IslandSurface};
+
+use gpui_kit::{App, Context, MouseButton, Window, div, prelude::*};
+
+use crate::theme::{ISLAND_EDGE, ISLAND_EDGE_WIDTH, PILL_FILL};
 
 /// The resting island: a dark tint and a thin light edge over the window's blur.
 pub struct Pill {
@@ -20,9 +26,9 @@ impl Render for Pill {
         div()
             .size_full()
             .rounded_full()
-            .bg(hsla(0.0, 0.0, 0.0, 0.6))
-            .border(px(0.5))
-            .border_color(hsla(0.0, 0.0, 1.0, 0.25))
+            .bg(PILL_FILL)
+            .border(ISLAND_EDGE_WIDTH)
+            .border_color(ISLAND_EDGE)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|pill, _, _, cx| (pill.on_secondary_click)(cx)),
