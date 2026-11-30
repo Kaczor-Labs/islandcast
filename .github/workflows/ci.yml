@@ -41,6 +41,13 @@ jobs:
           # Keeps `target` between runs on our Macs, so only what changed is rebuilt.
           clean: false
       - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Where cargo-gc is installed, builds go through it: after each one it removes the build
+      # units the lock file and toolchain can no longer use, so `target` stops growing on our
+      # Macs. Without it, GC stays empty and these are the plain Cargo commands.
+      - run: if command -v cargo-gc >/dev/null; then echo "GC=gc" >> "$GITHUB_ENV"; fi
+      - run: cargo $GC clippy --workspace --all-targets --locked -- -D warnings
+      # Tests are built through cargo-gc and run without it: it reads Cargo's log from the
+      # stream a test program also writes to.
+      - run: cargo $GC test -p islandcast-ui --lib --no-run --locked
       - run: cargo test -p islandcast-ui --lib --locked
-      - run: cargo build --release --locked
+      - run: cargo $GC build --release --locked
