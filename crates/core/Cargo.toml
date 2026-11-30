@@ -11,20 +11,22 @@ workspace = true
 [features]
 default = ["storage"]
 # SQLite stores. Bundled SQLite is C code, which Linux cannot compile for macOS.
-storage = ["dep:rusqlite", "dep:serde_json", "dep:time", "dep:unicase"]
+storage = ["dep:rusqlite", "dep:serde_json", "dep:unicase", "dep:time"]
 
 [dependencies]
 caseless = "0.2"
-rusqlite = { version = "0.43", default-features = false, features = ["bundled"], optional = true }
+rusqlite = { version = "0.43", default-features = false, optional = true, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
-tempfile = "3"
 thiserror = "2"
-time = { version = "0.3", features = ["formatting", "parsing"], optional = true }
 unicase = { version = "2", optional = true }
 uuid = { version = "1", features = ["serde", "v4"] }
 unicode-normalization = "0.1"
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
 unicode-script = "0.5"
 unicode-segmentation = "1"
+png = "0.18"
+tempfile = "3"
+tiny-skia = "0.12"
+time = { version = "0.3", optional = true, features = ["formatting", "parsing"] }
 url = "2"
