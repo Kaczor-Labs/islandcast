@@ -2,9 +2,19 @@
 
 mod applications;
 mod shortcut;
+mod symbols;
+mod system_actions;
 
-pub use applications::{InstalledApp, installed_apps, open_application};
+pub use applications::{
+    abbreviate_path, file_icon_png, is_application_running, on_running_applications_changed,
+    open_application, quit_all_target_count, quit_application, running_applications,
+    scan_applications, show_in_finder,
+};
 pub use shortcut::{ShortcutError, register_launcher_shortcut};
+pub use symbols::{SymbolImage, SymbolWeight, symbol_image};
+pub use system_actions::{
+    Failure, finder_warns_before_emptying_trash, open_settings_url, run_system_action,
+};
 
 use std::{cell::RefCell, ptr::NonNull};
 
@@ -21,9 +31,12 @@ use objc2_app_kit::{
     NSWindowCollectionBehavior, NSWindowLevel, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_core_graphics::CGDisplayIsBuiltin;
+use islandcast_core::launcher::romanization::{self, Transform};
 use objc2_foundation::{
-    NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, ns_string,
+    NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, NSString,
+    NSStringTransformMandarinToLatin, NSStringTransformToLatin, ns_string,
 };
+use objc2_quartz_core::kCACornerCurveContinuous;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// Above the menu bar (24) and its status items (25), below pop-up menus (101).
@@ -82,41 +95,54 @@ pub fn on_displays_changed(callback: impl Fn() + 'static) {
 /// The island's window: a borderless panel over the menu bar with the system's blur behind it.
 pub struct Panel {
     window: Retained<NSPanel>,
+    blur: Option<Retained<NSVisualEffectView>>,
     outside_click: RefCell<Option<OutsideClick>>,
 }
 
 impl Panel {
-    /// Turns an existing panel into the island's. `None` if `window` is not an AppKit panel.
+    /// Turns an existing panel into the resting pill's. `None` if `window` is not an AppKit panel.
     pub fn adopt_pill(window: &impl HasWindowHandle) -> Option<Self> {
-        let panel = Self::adopt(window)?;
+        let mut panel = Self::adopt(window)?;
         let content = panel.window.contentView()?;
-        let bounds = content.bounds();
-        let blur =
-            NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(main_thread()), bounds);
-        blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
-        blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-        // Active even though the panel is never the key window.
-        blur.setState(NSVisualEffectState::Active);
-        // SAFETY: reading an AppKit constant.
-        blur.setAppearance(
-            NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref(),
-        );
+        let height = content.bounds().size.height;
+        let blur = add_blur(&content);
         blur.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
-        blur.setWantsLayer(true);
         if let Some(layer) = blur.layer() {
-            layer.setCornerRadius(bounds.size.height / 2.0);
-            layer.setMasksToBounds(true);
+            layer.setCornerRadius(height / 2.0);
         }
-        content.addSubview_positioned_relativeTo(&blur, NSWindowOrderingMode::Below, None);
-
+        panel.blur = Some(blur);
         Some(panel)
     }
 
-    /// Adopts a non-activating AppKit panel for the launcher.
-    pub fn adopt(window: &impl HasWindowHandle) -> Option<Self> {
+    /// Turns an existing panel into the launcher's: the blur sits wherever [`Self::set_outline`]
+    /// puts it, so it can grow out of the pill.
+    pub fn adopt_launcher(window: &impl HasWindowHandle) -> Option<Self> {
+        let mut panel = Self::adopt(window)?;
+        panel.blur = Some(add_blur(&*panel.window.contentView()?));
+        Some(panel)
+    }
+
+    /// Moves the blur to `outline`, given in the window's points from its top left corner, and
+    /// rounds it by `radius`. The window's shadow follows.
+    pub fn set_outline(&self, outline: Rect, radius: f64) {
+        let (Some(blur), Some(content)) = (&self.blur, self.window.contentView()) else {
+            return;
+        };
+        let height = content.bounds().size.height;
+        blur.setFrame(NSRect::new(
+            NSPoint::new(outline.x, height - outline.y - outline.height),
+            NSSize::new(outline.width, outline.height),
+        ));
+        if let Some(layer) = blur.layer() {
+            layer.setCornerRadius(radius);
+        }
+        self.window.invalidateShadow();
+    }
+
+    fn adopt(window: &impl HasWindowHandle) -> Option<Self> {
         main_thread();
         let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
             return None;
@@ -139,6 +165,7 @@ impl Panel {
         window.setHasShadow(true);
         Some(Self {
             window,
+            blur: None,
             outside_click: RefCell::new(None),
         })
     }
@@ -178,6 +205,47 @@ impl Panel {
         // Shows the panel without activating the app.
         self.window.orderFrontRegardless();
     }
+}
+
+/// Puts the system's dark blur behind everything else in `content`.
+fn add_blur(content: &NSView) -> Retained<NSVisualEffectView> {
+    let blur = NSVisualEffectView::initWithFrame(
+        NSVisualEffectView::alloc(main_thread()),
+        content.bounds(),
+    );
+    blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
+    blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    // Active even though the panel is never the main window.
+    blur.setState(NSVisualEffectState::Active);
+    // SAFETY: reading an AppKit constant.
+    blur.setAppearance(
+        NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref(),
+    );
+    blur.setWantsLayer(true);
+    if let Some(layer) = blur.layer() {
+        // SAFETY: reading a Core Animation constant.
+        layer.setCornerCurve(unsafe { kCACornerCurveContinuous });
+        layer.setMasksToBounds(true);
+    }
+    content.addSubview_positioned_relativeTo(&blur, NSWindowOrderingMode::Below, None);
+    blur
+}
+
+/// Lets the launcher's search read Chinese, Japanese, Korean and other scripts as the Latin
+/// letters a user types for them. Call once at startup.
+pub fn install_romanization() {
+    romanization::set_transform(|text, transform| {
+        // SAFETY: reading Foundation constants.
+        let transform = unsafe {
+            match transform {
+                Transform::MandarinToLatin => NSStringTransformMandarinToLatin,
+                Transform::ToLatin => NSStringTransformToLatin,
+            }
+        };
+        NSString::from_str(text)
+            .stringByApplyingTransform_reverse(transform, false)
+            .map(|latin| latin.to_string())
+    });
 }
 
 struct OutsideClick(Retained<AnyObject>);

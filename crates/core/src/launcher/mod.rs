@@ -4,6 +4,7 @@
 //! Islandcast's own: the launcher grows out of the island pill.
 
 pub mod aliases;
+pub mod bundle_names;
 pub mod calc;
 pub mod edge_dissolve;
 pub mod escape;
