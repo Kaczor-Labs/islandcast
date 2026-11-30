@@ -27,6 +27,7 @@ A Dynamic Island for macOS in Rust with GPUI Kit. Keep it lean: the smallest cod
 - The macOS job runs on our own Macs. A pull request from a fork gets a GitHub-hosted Mac, so outside code never runs on our machines; keep that condition.
 - CI uses plain workflow steps. gpui's macOS backend builds only on a Mac, so `ui` and `app` are checked in the macOS job.
 - Run what the README's Develop section lists before pushing.
+- Where `cargo-gc` is installed, build through it so `target` stops growing: `cargo gc build`, `cargo gc clippy`, `cargo gc test --no-run`. Run the tests with plain `cargo test`: `cargo gc test` reads the test program's output as Cargo's log and can remove units still in use.
 
 ## Skills
 
