@@ -5,9 +5,9 @@
 
 pub mod island;
 pub mod launcher;
-mod preferences;
+mod tint;
 
-pub use preferences::{Preferences, Usage};
+pub use tint::IconTint;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {

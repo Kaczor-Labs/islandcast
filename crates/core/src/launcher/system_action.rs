@@ -1,144 +1,237 @@
-//! The system actions the launcher lists.
+// Ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
+// ea30b309809b1337a7716c4239a28a119d831fc5,
+// Tinycast/Features/SystemActions/Model/SystemAction.swift and the confirmation rules of
+// Tinycast/Features/SystemActions/UI/SystemActionCoordinator.swift, with the tests from
+// Tests/SystemActionTests.swift. AGPL-3.0-or-later.
+//
+// Changed in the port: the catalog holds the fourteen actions Islandcast lists, not the
+// source's thirty-two.
 
-/// One action on the Mac itself. `ALL` is the order the launcher and Settings list them in.
+//! The system actions the launcher lists, and what each asks before it runs.
+
+use crate::IconTint;
+
+/// One action on the Mac itself. [`ALL`] is the catalog's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SystemAction {
     LockScreen,
     Restart,
     ShutDown,
     ToggleMute,
-    /// Sets the output volume to this percentage.
-    Volume(u8),
+    Volume0,
+    Volume25,
+    Volume50,
+    Volume75,
+    Volume100,
     OpenTrash,
     EmptyTrash,
     EjectAllDisks,
-    QuitAllApplications,
+    QuitAllApps,
     DismissNotifications,
 }
 
-/// The colour of an action's icon tile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tint {
-    Graphite,
-    Orange,
-    Red,
-    Gray,
+pub const ALL: [SystemAction; 14] = [
+    SystemAction::LockScreen,
+    SystemAction::Restart,
+    SystemAction::ShutDown,
+    SystemAction::ToggleMute,
+    SystemAction::Volume0,
+    SystemAction::Volume25,
+    SystemAction::Volume50,
+    SystemAction::Volume75,
+    SystemAction::Volume100,
+    SystemAction::OpenTrash,
+    SystemAction::EmptyTrash,
+    SystemAction::EjectAllDisks,
+    SystemAction::QuitAllApps,
+    SystemAction::DismissNotifications,
+];
+
+/// Whether an action confirms first, and the copy; every such action is destructive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Confirmation {
+    None,
+    Required {
+        title: &'static str,
+        message: &'static str,
+    },
+    /// Asks only while Finder's own "Show warning before emptying the Trash" is on.
+    FollowsFinder {
+        title: &'static str,
+        message: &'static str,
+    },
+    /// Quit All alone counts its targets before asking, so its copy is built at call time.
+    Computed,
 }
 
-/// The question an action asks before it runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Confirmation {
-    pub title: &'static str,
-    pub message: &'static str,
-    /// The confirming button's label.
-    pub confirm: &'static str,
+/// The question put to the user before an action runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prompt {
+    pub title: String,
+    pub message: String,
+    pub symbol: &'static str,
+    pub confirm_title: String,
 }
 
-const SESSION_ENDING: &str = "Applications with unsaved changes may ask you to save.";
+/// What an action reports on success; only the ones whose effect is invisible do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Feedback {
+    pub title: String,
+    /// Set when there was nothing to do, so it reads as information, not a change.
+    pub is_no_op: bool,
+}
+
+const SESSION_ENDING_MESSAGE: &str = "Applications with unsaved changes may ask you to save.";
 
 impl SystemAction {
-    pub const ALL: [Self; 14] = [
-        Self::LockScreen,
-        Self::Restart,
-        Self::ShutDown,
-        Self::ToggleMute,
-        Self::Volume(0),
-        Self::Volume(25),
-        Self::Volume(50),
-        Self::Volume(75),
-        Self::Volume(100),
-        Self::OpenTrash,
-        Self::EmptyTrash,
-        Self::EjectAllDisks,
-        Self::QuitAllApplications,
-        Self::DismissNotifications,
-    ];
-
-    /// The identity stored in favourites, usage and Settings.
-    pub fn id(self) -> String {
-        let name = match self {
+    /// The identity stored with the entry.
+    pub fn id(self) -> &'static str {
+        match self {
             Self::LockScreen => "lock-screen",
             Self::Restart => "restart",
             Self::ShutDown => "shut-down",
             Self::ToggleMute => "toggle-mute",
-            Self::Volume(percent) => return format!("system-action:volume-{percent}"),
+            Self::Volume0 => "volume-0",
+            Self::Volume25 => "volume-25",
+            Self::Volume50 => "volume-50",
+            Self::Volume75 => "volume-75",
+            Self::Volume100 => "volume-100",
             Self::OpenTrash => "open-trash",
             Self::EmptyTrash => "empty-trash",
             Self::EjectAllDisks => "eject-all-disks",
-            Self::QuitAllApplications => "quit-all-apps",
+            Self::QuitAllApps => "quit-all-apps",
             Self::DismissNotifications => "dismiss-notifications",
-        };
-        format!("system-action:{name}")
+        }
     }
 
-    pub fn title(self) -> String {
+    /// Stable identity for the entry, and with it every persisted key it owns.
+    pub fn entry_id(self) -> String {
+        format!("system-action:{}", self.id())
+    }
+
+    pub fn for_entry_id(entry_id: &str) -> Option<Self> {
+        ALL.into_iter().find(|action| action.entry_id() == entry_id)
+    }
+
+    pub fn name(self) -> &'static str {
         match self {
             Self::LockScreen => "Lock Screen",
             Self::Restart => "Restart",
             Self::ShutDown => "Shut Down",
             Self::ToggleMute => "Toggle Mute",
-            Self::Volume(percent) => return format!("Set Volume to {percent}%"),
+            Self::Volume0 => "Set Volume to 0%",
+            Self::Volume25 => "Set Volume to 25%",
+            Self::Volume50 => "Set Volume to 50%",
+            Self::Volume75 => "Set Volume to 75%",
+            Self::Volume100 => "Set Volume to 100%",
             Self::OpenTrash => "Open Trash",
             Self::EmptyTrash => "Empty Trash",
             Self::EjectAllDisks => "Eject All Disks",
-            Self::QuitAllApplications => "Quit All Applications",
+            Self::QuitAllApps => "Quit All Applications",
             Self::DismissNotifications => "Dismiss Notifications",
         }
-        .to_owned()
     }
 
-    /// The system symbol drawn on the action's tile.
-    pub fn symbol(self) -> &'static str {
+    pub fn sf_symbol(self) -> &'static str {
         match self {
             Self::LockScreen => "lock.fill",
             Self::Restart => "arrow.clockwise",
             Self::ShutDown => "power",
             Self::ToggleMute => "speaker.slash.fill",
-            Self::Volume(0) => "speaker.fill",
-            Self::Volume(1..=25) => "speaker.wave.1.fill",
-            Self::Volume(26..=50) => "speaker.wave.2.fill",
-            Self::Volume(_) => "speaker.wave.3.fill",
+            Self::Volume0 => "speaker.fill",
+            Self::Volume25 => "speaker.wave.1.fill",
+            Self::Volume50 => "speaker.wave.2.fill",
+            Self::Volume75 | Self::Volume100 => "speaker.wave.3.fill",
             Self::OpenTrash => "trash.fill",
             Self::EmptyTrash => "trash.slash.fill",
             Self::EjectAllDisks => "eject.fill",
-            Self::QuitAllApplications => "xmark.circle.fill",
+            Self::QuitAllApps => "xmark.circle.fill",
             Self::DismissNotifications => "bell.slash.fill",
         }
     }
 
-    pub fn tint(self) -> Tint {
+    pub fn tint(self) -> IconTint {
         match self {
-            Self::LockScreen => Tint::Graphite,
-            Self::Restart => Tint::Orange,
-            Self::OpenTrash | Self::EjectAllDisks => Tint::Gray,
+            Self::LockScreen => IconTint::Graphite,
+            Self::Restart => IconTint::Orange,
+            Self::OpenTrash | Self::EjectAllDisks => IconTint::Gray,
             Self::ShutDown
             | Self::ToggleMute
-            | Self::Volume(_)
+            | Self::Volume0
+            | Self::Volume25
+            | Self::Volume50
+            | Self::Volume75
+            | Self::Volume100
             | Self::EmptyTrash
-            | Self::QuitAllApplications
-            | Self::DismissNotifications => Tint::Red,
+            | Self::QuitAllApps
+            | Self::DismissNotifications => IconTint::Red,
         }
     }
 
-    /// What the launcher asks before running a destructive action; `None` runs at once.
-    pub fn confirmation(self) -> Option<Confirmation> {
-        let (title, message, confirm) = match self {
-            Self::Restart => ("Restart your Mac?", SESSION_ENDING, "Restart"),
-            Self::ShutDown => ("Shut down your Mac?", SESSION_ENDING, "Shut Down"),
-            Self::EmptyTrash => (
-                "Empty Trash?",
-                "The items in the Trash will be permanently deleted.",
-                "Empty Trash",
-            ),
-            Self::QuitAllApplications => ("Quit all applications?", SESSION_ENDING, "Quit All"),
-            _ => return None,
+    pub fn confirmation(self) -> Confirmation {
+        match self {
+            Self::Restart => Confirmation::Required {
+                title: "Restart your Mac?",
+                message: SESSION_ENDING_MESSAGE,
+            },
+            Self::ShutDown => Confirmation::Required {
+                title: "Shut down your Mac?",
+                message: SESSION_ENDING_MESSAGE,
+            },
+            Self::EmptyTrash => Confirmation::FollowsFinder {
+                title: "Empty Trash?",
+                message: "The items in the Trash will be permanently deleted.",
+            },
+            Self::QuitAllApps => Confirmation::Computed,
+            _ => Confirmation::None,
+        }
+    }
+
+    /// The level a volume preset sets, from 0 to 1.
+    pub fn volume(self) -> Option<f32> {
+        match self {
+            Self::Volume0 => Some(0.0),
+            Self::Volume25 => Some(0.25),
+            Self::Volume50 => Some(0.5),
+            Self::Volume75 => Some(0.75),
+            Self::Volume100 => Some(1.0),
+            _ => None,
+        }
+    }
+
+    /// Level and mute actions; macOS draws its own display only for real media keys.
+    pub fn shows_volume_feedback(self) -> bool {
+        self == Self::ToggleMute || self.volume().is_some()
+    }
+
+    /// What to ask before running, or `None` to run at once. Quit All asks through
+    /// [`quit_all_prompt`], once its targets are counted.
+    pub fn prompt(self, finder_warns_before_emptying_trash: bool) -> Option<Prompt> {
+        let (title, message) = match self.confirmation() {
+            Confirmation::None | Confirmation::Computed => return None,
+            Confirmation::FollowsFinder { .. } if !finder_warns_before_emptying_trash => {
+                return None;
+            }
+            Confirmation::Required { title, message }
+            | Confirmation::FollowsFinder { title, message } => (title, message),
         };
-        Some(Confirmation {
-            title,
-            message,
-            confirm,
+        Some(Prompt {
+            title: title.to_owned(),
+            message: message.to_owned(),
+            symbol: self.sf_symbol(),
+            confirm_title: self.name().to_owned(),
         })
     }
+}
+
+/// Quit All confirms first, and the resolved list is both counted and terminated.
+pub fn quit_all_prompt(targets: usize) -> Option<Prompt> {
+    (targets > 0).then(|| Prompt {
+        title: format!("Quit {targets} applications?"),
+        message: "Applications with unsaved changes will ask you to save.".to_owned(),
+        symbol: SystemAction::QuitAllApps.sf_symbol(),
+        confirm_title: "Quit All".to_owned(),
+    })
 }
 
 #[cfg(test)]
@@ -148,31 +241,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_action_has_its_own_id_and_title() {
-        let ids: HashSet<_> = SystemAction::ALL.iter().map(|action| action.id()).collect();
-        let titles: HashSet<_> = SystemAction::ALL
-            .iter()
-            .map(|action| action.title())
-            .collect();
-        assert_eq!(ids.len(), SystemAction::ALL.len());
-        assert_eq!(titles.len(), SystemAction::ALL.len());
-        assert_eq!(SystemAction::Volume(50).id(), "system-action:volume-50");
+    fn the_catalog_names_every_action_once() {
+        assert_eq!(ALL.len(), 14);
+        let names: HashSet<String> = ALL.iter().map(|action| action.name().to_lowercase()).collect();
+        assert_eq!(names.len(), ALL.len(), "names are unique");
+        for action in ALL {
+            assert!(!action.name().is_empty() && !action.sf_symbol().is_empty());
+            assert_eq!(SystemAction::for_entry_id(&action.entry_id()), Some(action));
+            assert_eq!(action.entry_id(), format!("system-action:{}", action.id()));
+        }
+        assert_eq!(SystemAction::for_entry_id("system-action:unknown"), None);
     }
 
     #[test]
-    fn only_destructive_actions_ask_first() {
-        let asking: Vec<_> = SystemAction::ALL
+    fn only_the_disruptive_actions_confirm() {
+        let confirmed: Vec<SystemAction> = ALL
             .into_iter()
-            .filter(|action| action.confirmation().is_some())
+            .filter(|action| action.confirmation() != Confirmation::None)
             .collect();
         assert_eq!(
-            asking,
+            confirmed,
             [
                 SystemAction::Restart,
                 SystemAction::ShutDown,
                 SystemAction::EmptyTrash,
-                SystemAction::QuitAllApplications
+                SystemAction::QuitAllApps
             ]
+        );
+        for action in ALL {
+            if let Confirmation::Required { title, message }
+            | Confirmation::FollowsFinder { title, message } = action.confirmation()
+            {
+                assert!(!title.is_empty() && !message.is_empty());
+            }
+        }
+        let follows_finder: Vec<SystemAction> = ALL
+            .into_iter()
+            .filter(|action| matches!(action.confirmation(), Confirmation::FollowsFinder { .. }))
+            .collect();
+        assert_eq!(follows_finder, [SystemAction::EmptyTrash]);
+        assert_eq!(SystemAction::QuitAllApps.confirmation(), Confirmation::Computed);
+    }
+
+    #[test]
+    fn a_prompt_follows_finder_and_the_target_count() {
+        assert_eq!(SystemAction::LockScreen.prompt(true), None);
+        let restart = SystemAction::Restart.prompt(false).expect("restart always asks");
+        assert_eq!(restart.title, "Restart your Mac?");
+        assert_eq!(restart.confirm_title, "Restart");
+        assert!(SystemAction::EmptyTrash.prompt(true).is_some());
+        assert_eq!(SystemAction::EmptyTrash.prompt(false), None);
+        assert_eq!(SystemAction::QuitAllApps.prompt(true), None);
+        assert_eq!(quit_all_prompt(0), None);
+        assert_eq!(
+            quit_all_prompt(3).map(|prompt| prompt.title).as_deref(),
+            Some("Quit 3 applications?")
         );
     }
 }
