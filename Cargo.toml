@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+islandcast-core = { path = "crates/core" }
+islandcast-mac = { path = "crates/mac" }
+islandcast-ui = { path = "crates/ui" }
+
+# gpui is pinned exactly: this snapshot idles at 0.0% CPU. Re-measure before moving it.
+gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false }
+# `runtime_shaders` compiles the Metal shaders at launch, so the build needs no Xcode.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["runtime_shaders"] }
