@@ -1,0 +1,796 @@
+// Ported from Tinycast ea30b309809b1337a7716c4239a28a119d831fc5 (AGPL-3.0-or-later).
+// Tests/ClipboardTests.swift and Tests/PasteboardTests.swift.
+
+use std::cell::Cell;
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use super::*;
+
+const DAY: i64 = 86_400_000;
+
+#[derive(Default)]
+struct FakeBoard {
+    version: i64,
+    source: Option<String>,
+    clips: Vec<Vec<(Format, Option<Vec<u8>>)>>,
+    reads: Cell<usize>,
+    writes: Vec<(BoardWrite, WriteOrigin)>,
+    fail_write: Option<BoardError>,
+}
+
+impl FakeBoard {
+    fn copy(&mut self, formats: &[(Format, &str)]) {
+        self.version += 1;
+        self.clips = vec![
+            formats
+                .iter()
+                .map(|(format, data)| (*format, Some(data.as_bytes().to_vec())))
+                .collect(),
+        ];
+    }
+
+    fn fixture(&mut self, items: Vec<Vec<(Format, Option<Vec<u8>>)>>) {
+        self.version += 1;
+        self.clips = items;
+    }
+}
+
+impl Board for FakeBoard {
+    fn version(&self) -> i64 {
+        self.version
+    }
+    fn items(&self) -> Vec<BoardItem> {
+        self.reads.set(self.reads.get() + 1);
+        self.clips
+            .iter()
+            .map(|item| BoardItem {
+                flavors: item
+                    .iter()
+                    .map(|(format, _)| Flavor {
+                        name: format!("{format:?}"),
+                        format: *format,
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+    fn text(&self, index: usize, flavor: &Flavor) -> Option<String> {
+        String::from_utf8(self.data(index, flavor)?).ok()
+    }
+    fn data(&self, index: usize, flavor: &Flavor) -> Option<Vec<u8>> {
+        self.reads.set(self.reads.get() + 1);
+        self.clips
+            .get(index)?
+            .iter()
+            .find(|(format, _)| format == &flavor.format)?
+            .1
+            .clone()
+    }
+    fn rich_text(&self, index: usize, flavor: &Flavor, limit: Option<usize>) -> Option<String> {
+        self.text(index, flavor)
+            .filter(|text| limit.is_none_or(|limit| text.len() <= limit))
+    }
+    fn source(&self) -> Option<String> {
+        self.source.clone()
+    }
+    fn media_filename(&self, name: &str) -> bool {
+        name.ends_with(".png") || name.ends_with(".pdf")
+    }
+    fn write(&mut self, value: &BoardWrite, origin: WriteOrigin) -> Result<i64, BoardError> {
+        if let Some(error) = self.fail_write.take() {
+            if let BoardError::WriteChanged(version) = error {
+                self.version = version;
+                self.clips.clear();
+            }
+            return Err(error);
+        }
+        self.writes.push((value.clone(), origin));
+        match value {
+            BoardWrite::Text(text) => self.copy(&[(Format::PlainText, text)]),
+            BoardWrite::Link { url, .. } => self.copy(&[(Format::PlainText, url)]),
+            _ => self.version += 1,
+        }
+        if origin == WriteOrigin::Internal
+            && let Some(item) = self.clips.first_mut()
+        {
+            item.push((Format::Internal, Some(Vec::new())));
+        }
+        Ok(self.version)
+    }
+}
+
+fn captured(content: Captured) -> Copy {
+    Copy {
+        content,
+        source: Some("example.editor".into()),
+    }
+}
+
+fn add(history: &mut History, text: &str, now: i64) -> EntryId {
+    history
+        .create(captured(Captured::Text(text.to_owned())), now)
+        .expect("insert fixture")[0]
+}
+
+fn image(history: &mut History, now: i64) -> Entry {
+    let ids = history
+        .create(
+            captured(Captured::Image {
+                bytes: b"image-fixture".to_vec(),
+                format: Format::Png,
+            }),
+            now,
+        )
+        .expect("insert image fixture");
+    history
+        .entry(ids[0])
+        .expect("read row")
+        .expect("image exists")
+}
+
+#[test]
+fn pin_order_and_preferred_landing_survive_a_reopen() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    let first = add(&mut store, "new project", 1);
+    let next = add(&mut store, "project tasks", 2);
+    let link = add(&mut store, "https://example.com/project", 3);
+    store.toggle_pin(next, 4)?;
+    store.toggle_pin(first, 4)?;
+    store.promote(next, 7)?;
+    assert_eq!(store.list()?.landing, Some(link));
+    assert_eq!(
+        store.search("PROJECT", TypeFilter::All)?.landing,
+        Some(next)
+    );
+    assert_eq!(
+        store
+            .search("project", TypeFilter::Text)?
+            .pin(0)
+            .map(|row| row.id),
+        Some(next)
+    );
+    assert_eq!(
+        store
+            .search("project", TypeFilter::Text)?
+            .pin(1)
+            .map(|row| row.id),
+        Some(first)
+    );
+    assert_eq!(
+        store.search("project", TypeFilter::Link)?.entries[0].id,
+        link
+    );
+    let reopened = History::open(temp.path(), 8)?;
+    assert_eq!(
+        reopened.list()?.pin(0).map(|row| (row.id, row.copied_at)),
+        Some((next, 2))
+    );
+    drop(reopened);
+    store.toggle_pin(next, 9)?;
+    assert_eq!(store.list()?.landing, Some(next));
+    assert_eq!(store.entry(next)?.map(|row| row.copied_at), Some(9));
+    Ok(())
+}
+
+#[test]
+fn skips_consecutive_duplicates_but_preserves_file_order_and_repeated_batches()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    add(&mut store, "alpha", 1);
+    assert!(
+        store
+            .create(captured(Captured::Text("alpha".into())), 2)?
+            .is_empty()
+    );
+    assert_eq!(store.list()?.entries[0].copied_at, 1);
+    add(&mut store, "beta", 3);
+    add(&mut store, "alpha", 4);
+    let files = vec![PathBuf::from("/examples/a"), PathBuf::from("/examples/b")];
+    let ids = store.create(captured(Captured::Files(files.clone())), 5)?;
+    assert_eq!(
+        store.list()?.entries[..2]
+            .iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>(),
+        ids
+    );
+    assert_eq!(
+        store
+            .create(captured(Captured::Files(files.clone())), 6)?
+            .len(),
+        2
+    );
+    assert!(
+        store
+            .create(captured(Captured::Files(vec![files[0].clone()])), 7)?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn retention_respects_pins_and_clear_preserves_them() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    let pin = add(&mut store, "pinned", 1);
+    add(&mut store, "expired", 2);
+    let boundary = add(&mut store, "on boundary", 3);
+    store.toggle_pin(pin, 3)?;
+    store.set_settings(
+        Settings {
+            retention: Retention::Day,
+            ..Settings::default()
+        },
+        DAY + 3,
+    )?;
+    assert_eq!(
+        store
+            .retained()?
+            .iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>(),
+        [boundary, pin]
+    );
+    store.clear()?;
+    assert_eq!(
+        History::open(temp.path(), DAY * 20)?.list()?.entries[0].id,
+        pin
+    );
+    Ok(())
+}
+
+#[test]
+fn disk_trigram_search_reaches_older_rows_and_filters_after_its_limit() -> Result<(), HistoryError>
+{
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    let old = add(&mut store, "old unique word", 0);
+    for n in 1..=1_001 {
+        add(&mut store, &format!("plain common word {n}"), n);
+    }
+    assert_eq!(store.list()?.entries.len(), 1_000);
+    assert!(store.search("ol", TypeFilter::All)?.entries.is_empty());
+    assert_eq!(store.search("OLD", TypeFilter::All)?.entries[0].id, old);
+    assert_eq!(
+        store.search("common word", TypeFilter::All)?.entries.len(),
+        200
+    );
+    let shortcut = store.toggle_pin(old, 1_002)?.expect("pinned disk-only hit");
+    assert_eq!(store.search("ol", TypeFilter::All)?.pin(0), Some(&shortcut));
+    assert_eq!(
+        store
+            .edit(old, "edited word")?
+            .expect("edit existing pin")
+            .id,
+        old
+    );
+    assert!(store.search("unique", TypeFilter::All)?.entries.is_empty());
+    assert_eq!(store.retained()?.len(), 1_002);
+    store.clear()?;
+    assert_eq!(
+        store.retained()?,
+        [store.entry(old)?.expect("pin survived disk clear")]
+    );
+    Ok(())
+}
+
+#[test]
+fn cleans_owned_blobs_and_derivatives_without_touching_referenced_files() -> Result<(), HistoryError>
+{
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    let recorded = image(&mut store, 1);
+    let Content::Image(blob) = recorded.content else {
+        panic!("expected an image");
+    };
+    let copies = store.thumbnails()?;
+    let name = blob.file_name().expect("owned filename").to_string_lossy();
+    for edge in [256, 1_080] {
+        fs::write(copies.join(format!("{name}-{edge}.png")), b"preview")?;
+    }
+    let external = temp.path().join("keep.txt");
+    fs::write(&external, b"example document")?;
+    store.create(captured(Captured::Files(vec![external.clone()])), 2)?;
+    store.clear()?;
+    assert!(!blob.exists());
+    assert_eq!(fs::read_dir(copies)?.count(), 0);
+    assert!(external.is_file());
+    Ok(())
+}
+
+#[test]
+fn corrupt_disk_rebuilds_and_unwritable_location_falls_back_to_session() -> Result<(), HistoryError>
+{
+    let temp = tempfile::tempdir()?;
+    fs::write(temp.path().join("clipboard.sqlite3"), b"broken file")?;
+    assert_eq!(
+        History::open(temp.path(), 0)?.storage(),
+        Storage::Persistent
+    );
+    let blocked = temp.path().join("already-a-file");
+    fs::write(&blocked, b"unrelated file")?;
+    let mut session = History::open(&blocked, 0)?;
+    assert_eq!(session.storage(), Storage::Session);
+    add(&mut session, "live data", 1);
+    assert_eq!(session.list()?.entries.len(), 1);
+    assert_eq!(fs::read(&blocked)?, b"unrelated file");
+    Ok(())
+}
+
+#[test]
+fn command_visibility_and_reopening_keep_the_users_preferences() -> Result<(), HistoryError> {
+    let folder = tempfile::tempdir()?;
+    let mut store = History::open(folder.path(), 0)?;
+    let id = add(&mut store, "persist", 1);
+    let mut settings = store.settings().clone();
+    assert!(settings.command_visible(Command::History));
+    assert!(settings.switches.is_empty());
+    settings.history_enabled = false;
+    settings.excluded_apps.clear();
+    settings.links.extra = "tracking".into();
+    settings.switches.insert(Switch::CopyPath);
+    settings.commands.insert(
+        Command::CopyPath,
+        CommandSettings {
+            alias: String::new(),
+            shortcut: Some(Shortcut {
+                key_code: 3,
+                modifiers: 7,
+            }),
+            show_in_launcher: false,
+        },
+    );
+    store.set_settings(settings, 2)?;
+    assert_eq!(store.storage(), Storage::Disabled);
+    assert!(matches!(store.list(), Err(HistoryError::Disabled)));
+    let mut reopened = History::open(folder.path(), 3)?;
+    assert!(reopened.settings().excluded_apps.is_empty());
+    assert_eq!(reopened.settings().links.extra, "tracking");
+    assert!(reopened.settings().command_enabled(Command::CopyPath));
+    assert!(!reopened.settings().command_visible(Command::CopyPath));
+    assert!(reopened.settings().shortcut(Command::CopyPath).is_some());
+    let mut settings = reopened.settings().clone();
+    settings.history_enabled = true;
+    reopened.set_settings(settings, 4)?;
+    assert_eq!(reopened.list()?.landing, Some(id));
+    Ok(())
+}
+
+#[test]
+fn unchanged_or_excluded_copies_never_read_payloads() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    let mut board = FakeBoard::default();
+    let environment = CaptureEnvironment::default();
+    board.copy(&[(Format::PlainText, "existing")]);
+    history.capture().start(&board);
+    history.poll(&mut board, &environment, 1)?;
+    assert_eq!(board.reads.get(), 0);
+    board.copy(&[(Format::PlainText, "sensitive"), (Format::Sensitive, "")]);
+    history.poll(&mut board, &environment, 2)?;
+    assert_eq!(board.reads.get(), 1);
+    board.source = Some("com.apple.Passwords".into());
+    board.copy(&[(Format::PlainText, "excluded")]);
+    history.poll(&mut board, &environment, 3)?;
+    assert_eq!(board.reads.get(), 2);
+    board.source = None;
+    board.copy(&[(Format::PlainText, "internal"), (Format::Internal, "")]);
+    history.poll(&mut board, &environment, 4)?;
+    assert_eq!(board.reads.get(), 3);
+    history.capture().stop();
+    board.copy(&[(Format::PlainText, "inactive")]);
+    history.capture().start(&board);
+    history.poll(&mut board, &environment, 5)?;
+    assert_eq!(board.reads.get(), 3);
+    assert!(history.list()?.entries.is_empty());
+    Ok(())
+}
+
+#[test]
+fn file_capture_ignores_scratch_and_preserves_eligible_slots() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(&temp.path().join("store"), 0)?;
+    let scratch = temp.path().join("scratch");
+    fs::create_dir(&scratch)?;
+    fs::write(scratch.join("volatile.png"), [])?;
+    let kept: Vec<_> = (0..35)
+        .map(|index| temp.path().join(format!("{index}.txt")))
+        .collect();
+    for path in &kept {
+        fs::write(path, [])?;
+    }
+    let mut board = FakeBoard::default();
+    history.capture().start(&board);
+    board.fixture(
+        std::iter::once(scratch.join("volatile.png"))
+            .chain(kept.iter().cloned())
+            .map(|path| {
+                vec![
+                    (
+                        Format::FileUrl,
+                        Some(path.to_string_lossy().as_bytes().to_vec()),
+                    ),
+                    (Format::PlainText, Some(b"an incidental name".to_vec())),
+                ]
+            })
+            .collect(),
+    );
+    history.poll(
+        &mut board,
+        &CaptureEnvironment {
+            volatile_roots: vec![scratch.canonicalize()?],
+            containers: None,
+        },
+        1,
+    )?;
+    let file_rows = history.list()?.entries;
+    assert_eq!(file_rows.len(), 32);
+    for (row, path) in file_rows.iter().zip(&kept) {
+        assert_eq!(&row.content, &Content::File(path.clone()));
+    }
+    Ok(())
+}
+
+#[test]
+fn captures_images_before_rich_text_and_rejects_an_oversized_plain_copy_as_a_whole()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    let mut board = FakeBoard::default();
+    let env = CaptureEnvironment::default();
+    history.capture().start(&board);
+    board.copy(&[
+        (Format::PlainText, "   "),
+        (Format::Tiff, "tiff"),
+        (Format::Png, "png"),
+        (Format::Rtf, "text"),
+    ]);
+    assert_eq!(
+        history
+            .poll(&mut board, &env, 1)?
+            .expect("encoded work")
+            .format,
+        Format::Png
+    );
+    board.copy(&[
+        (Format::PlainText, &"a".repeat(MAX_TEXT_LENGTH + 1)),
+        (Format::Png, "png"),
+    ]);
+    assert!(history.poll(&mut board, &env, 2)?.is_none());
+    board.copy(&[(Format::Html, &"a".repeat(256 * 1_024 + 1))]);
+    assert!(history.poll(&mut board, &env, 3)?.is_none());
+    assert!(history.list()?.entries.is_empty());
+    board.copy(&[
+        (Format::Html, "html fallback"),
+        (Format::Rtf, "  plain form  "),
+    ]);
+    history.poll(&mut board, &env, 4)?;
+    assert_eq!(
+        history.list()?.entries[0].content,
+        Content::Text("  plain form  ".into())
+    );
+    Ok(())
+}
+
+#[test]
+fn secret_prompt_discards_prompt_copies_and_retires_pending_images() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    let mut board = FakeBoard::default();
+    let env = CaptureEnvironment::default();
+    let old_pin = add(&mut history, "test-passphrase-ñ", 1);
+    history.toggle_pin(old_pin, 1)?;
+    history.capture().start(&board);
+    board.copy(&[(Format::Png, "in-flight")]);
+    let pending = history.poll(&mut board, &env, 2)?.expect("pending image");
+    history.begin_secret_prompt();
+    board.copy(&[(Format::PlainText, "test-passphrase-ñ")]);
+    assert!(history.poll(&mut board, &env, 3)?.is_none());
+    assert!(history.finish_image(pending, b"raw".to_vec(), 3)?.is_none());
+    assert!(history.end_secret_prompt(&board, None)?);
+    history.poll(&mut board, &env, 4)?;
+    assert_eq!(history.list()?.entries.len(), 1);
+    assert!(history.end_secret_prompt(&board, Some("test-passphrase-ñ"))?);
+    assert!(history.list()?.entries.is_empty());
+    Ok(())
+}
+
+#[test]
+fn exact_secret_purge_reaches_disk_and_retries_a_blocked_wal() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    let secret = "test-passphrase-ñ";
+    let pin = add(&mut store, secret, 1);
+    store.toggle_pin(pin, 2)?;
+    for ending in ["\r\n", "\r", "\n"] {
+        add(&mut store, &format!("{secret}{ending}"), 3);
+    }
+    for text in [
+        "Test-passphrase-ñ",
+        "test-passphrase-n\u{303}",
+        "test-passphrase-ñ\n\n",
+    ] {
+        add(&mut store, text, 4);
+    }
+    let mut reader = rusqlite::Connection::open(temp.path().join("clipboard.sqlite3"))?;
+    let snapshot = reader.transaction()?;
+    assert_eq!(
+        snapshot.query_row("SELECT count(*) FROM items", [], |row| row.get::<_, i64>(0))?,
+        7
+    );
+    assert!(!store.purge_secret(&format!("{secret}\r\n"))?);
+    assert_eq!(store.retained()?.len(), 3);
+    drop(snapshot);
+    drop(store);
+    drop(reader);
+    let reopened = History::open(temp.path(), 5)?;
+    assert!(reopened.retry_secret_checkpoint()?);
+    assert_eq!(reopened.retained()?.len(), 3);
+    assert!(reopened.entry(pin)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn unavailable_paths_have_distinct_actions_and_never_clear_the_board() -> Result<(), HistoryError> {
+    let folder = tempfile::tempdir()?;
+    let mut history = History::open(folder.path(), 0)?;
+    let path: PathBuf = folder.path().join("gone");
+    let file = history.create(captured(Captured::Files(vec![path.clone()])), 1)?[0];
+    let image = image(&mut history, 2);
+    let Content::Image(blob) = image.content else {
+        panic!("expected image");
+    };
+    fs::remove_file(blob)?;
+    let mut board = FakeBoard::default();
+    let environment = CaptureEnvironment::default();
+    for action in [
+        HistoryAction::Open,
+        HistoryAction::Reveal,
+        HistoryAction::Drag,
+        HistoryAction::Reuse(PasteAction::Paste),
+    ] {
+        assert_eq!(
+            history.run(
+                file,
+                action,
+                HistoryTarget::Session,
+                (&mut board, &environment),
+                3
+            )?,
+            HistoryEffect::MissingFile
+        );
+    }
+    assert_eq!(
+        history.run(
+            image.id,
+            HistoryAction::Reuse(PasteAction::Copy),
+            HistoryTarget::Session,
+            (&mut board, &environment),
+            3
+        )?,
+        HistoryEffect::MissingImage
+    );
+    assert!(board.writes.is_empty());
+    history.run(
+        file,
+        HistoryAction::Reuse(PasteAction::PlainText),
+        HistoryTarget::Session,
+        (&mut board, &environment),
+        3,
+    )?;
+    assert_eq!(
+        board.writes,
+        [(
+            BoardWrite::Text(path.to_string_lossy().into()),
+            WriteOrigin::Internal
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn editing_preserves_identity_and_refuses_excess_text() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    let id = add(&mut history, "an older row", 1);
+    history.toggle_pin(id, 2)?;
+    let old = history.entry(id)?.expect("old exists");
+    let mut board = FakeBoard::default();
+    let env = CaptureEnvironment::default();
+    let excess = "x".repeat(MAX_TEXT_LENGTH + 1);
+    assert!(matches!(
+        history.edit_and_copy(id, &excess, (&mut board, &env), 3),
+        Err(HistoryError::TooLong(MAX_TEXT_LENGTH))
+    ));
+    let text = "https://example.com/";
+    history.edit_and_copy(id, text, (&mut board, &env), 3)?;
+    let updated = history.entry(id)?.expect("same row exists");
+    assert_eq!(
+        (updated.source, updated.pinned_at, updated.copied_at),
+        (old.source, old.pinned_at, old.copied_at)
+    );
+    assert_eq!(
+        history.search("example", TypeFilter::Link)?.landing,
+        Some(id)
+    );
+    history.delete(id)?;
+    history.edit_and_copy(id, "ordinary replacement", (&mut board, &env), 4)?;
+    assert_eq!(
+        board.writes.last().map(|write| write.1),
+        Some(WriteOrigin::Ordinary)
+    );
+    Ok(())
+}
+
+#[test]
+fn color_and_link_classification_uses_exclusive_types() {
+    let mut entry = Entry {
+        id: EntryId(1),
+        content: Content::Text(String::new()),
+        copied_at: 0,
+        source: None,
+        pinned_at: None,
+    };
+    for (kind, texts) in [
+        (
+            TypeFilter::Link,
+            &[
+                "https://example.com",
+                "example.com/path",
+                "www.Example.com",
+                "vscode://file/tmp/x",
+                "bit.ly/a",
+            ][..],
+        ),
+        (
+            TypeFilter::Email,
+            &[
+                "hi@example.com",
+                "mailto:hi@example.com",
+                "first.last@mail.example.co.uk",
+            ][..],
+        ),
+        (
+            TypeFilter::Text,
+            &[
+                "report.pdf",
+                "index.html",
+                "Safari.app",
+                "two@at@signs.com",
+                "@example.com",
+                "hello world",
+                "rgb(0 255 / 0.5)",
+                "hsl(0, 100, 50)",
+                "rgb(0, 0, 0 / 0.5)",
+            ][..],
+        ),
+        (
+            TypeFilter::Color,
+            &[
+                "#FF5733",
+                "#0f08",
+                "rgb(255, 87, 51)",
+                "rgba(255, 87, 51, 0.5)",
+                "hsl(10.6deg 100% 60%)",
+                "oklch(0.627955 64.42% 29.2338deg / 0.5)",
+            ][..],
+        ),
+    ] {
+        for text in texts {
+            entry.content = Content::Text((*text).to_owned());
+            assert_eq!(entry.kind(), kind, "{text}");
+        }
+    }
+    let [red, green, blue, alpha] = entry.color().expect("color is valid");
+    assert!((red - 1.).abs() < 0.002 && green < 0.002 && blue < 0.002);
+    assert_eq!(alpha, 0.5);
+}
+
+#[test]
+fn ocr_runs_only_when_idle_and_keeps_recognition_out_of_the_payload() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    let photo = image(&mut history, 1);
+    let first = add(&mut history, "indexed ordinary", 2);
+    history.set_settings(
+        Settings {
+            index_text: true,
+            ..Settings::default()
+        },
+        3,
+    )?;
+    let mut queue = OcrQueue::default();
+    assert!(
+        queue
+            .next(&history, 0, Duration::ZERO, |_| FileKind::Other)?
+            .is_none()
+    );
+    let queued = queue
+        .next(&history, 2_250, Duration::from_secs(2), |_| FileKind::Other)?
+        .expect("eligible idle work");
+    assert_eq!(queued.entry, photo.id);
+    queue.finish(
+        &mut history,
+        queued,
+        OcrResult::Text("Indexed picture".into()),
+        2_250,
+    )?;
+    let results = history.search("indexed", TypeFilter::All)?.entries;
+    assert_eq!(
+        results.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+        [first, photo.id]
+    );
+    assert_eq!(results[1].content, photo.content);
+    history.set_settings(Settings::default(), 2_251)?;
+    assert!(
+        history
+            .search("indexed", TypeFilter::Image)?
+            .entries
+            .is_empty()
+    );
+    let mut board = FakeBoard::default();
+    let mut manual = CopyText::default();
+    let request = manual
+        .begin(&photo, &board, 10, |_| FileKind::Other)
+        .expect("manual OCR works with indexing off");
+    board.copy(&[(Format::PlainText, "newer")]);
+    assert_eq!(
+        manual.finish(
+            request,
+            OcrResult::Text("Photo text".into()),
+            &mut board,
+            11
+        ),
+        CopyTextResult::ClipboardChanged
+    );
+    let request = manual
+        .begin(&photo, &board, 10, |_| FileKind::Other)
+        .expect("retry starts a new manual request");
+    assert_eq!(
+        manual.finish(request, OcrResult::Unavailable, &mut board, 11),
+        CopyTextResult::Unavailable
+    );
+    let request = manual
+        .begin(&photo, &board, 10, |_| FileKind::Other)
+        .expect("manual job");
+    assert_eq!(
+        manual.finish(request, OcrResult::NoText, &mut board, 11),
+        CopyTextResult::NoText
+    );
+    let request = manual
+        .begin(&photo, &board, 10, |_| FileKind::Other)
+        .expect("manual job");
+    board.fail_write = Some(BoardError::Write);
+    assert_eq!(
+        manual.finish(
+            request,
+            OcrResult::Text("recognized".into()),
+            &mut board,
+            12
+        ),
+        CopyTextResult::Failed
+    );
+    let request = manual
+        .begin(&photo, &board, 10, |_| FileKind::Other)
+        .expect("manual job");
+    assert_eq!(
+        manual.finish(
+            request,
+            OcrResult::Text("recognized".into()),
+            &mut board,
+            12
+        ),
+        CopyTextResult::Copied
+    );
+    assert_eq!(
+        board.writes.last().map(|write| write.1),
+        Some(WriteOrigin::Ordinary)
+    );
+    Ok(())
+}
+
+mod commands;

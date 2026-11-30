@@ -15,6 +15,8 @@ storage = ["dep:rusqlite", "dep:serde_json", "dep:unicase"]
 
 [dependencies]
 caseless = "0.2"
+csscolorparser = { version = "0.6", default-features = false }
+percent-encoding = "2"
 rusqlite = { version = "0.43", default-features = false, optional = true, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
@@ -28,3 +30,4 @@ unicode-segmentation = "1"
 png = "0.18"
 tempfile = "3"
 tiny-skia = "0.12"
+url = "2"
