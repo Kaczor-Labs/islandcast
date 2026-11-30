@@ -42,4 +42,5 @@ jobs:
           clean: false
       - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test -p islandcast-ui --lib --locked
       - run: cargo build --release --locked
