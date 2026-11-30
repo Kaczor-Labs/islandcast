@@ -121,11 +121,10 @@ pub(super) fn rank<'a>(
 
     let mut frequent: Vec<_> = usage.iter().collect();
     frequent.sort_by_key(|used| Reverse((used.count, used.last_used)));
-    let bonuses: HashMap<_, _> = (1..=USAGE_LIMIT)
-        .rev()
-        .zip(frequent)
-        .map(|(bonus, used)| (used.glyph.as_str(), bonus))
-        .collect();
+    let mut bonuses = HashMap::new();
+    for (bonus, used) in (1..=USAGE_LIMIT).rev().zip(frequent) {
+        bonuses.entry(used.glyph.as_str()).or_insert(bonus);
+    }
 
     let mut scores: Vec<_> = candidates
         .iter()

@@ -3,9 +3,9 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::path::Path;
+use std::{error, fmt};
 
 use rusqlite::{Connection, TransactionBehavior, params};
-use thiserror::Error;
 
 use super::{Action, Catalog, Columns, Entry, Library, PinMove, Preferences, Tone, Usage};
 
@@ -13,9 +13,26 @@ const PIN_CAP: u16 = 3_000;
 const HISTORY_CAP: u16 = 300;
 
 /// Opening or changing the emoji database failed.
-#[derive(Debug, Error)]
-#[error("couldn't access Emoji & Symbols storage")]
-pub struct StoreError(#[from] rusqlite::Error);
+#[derive(Debug)]
+pub struct StoreError(rusqlite::Error);
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("couldn't access Emoji & Symbols storage")
+    }
+}
+
+impl error::Error for StoreError {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self(error)
+    }
+}
 
 /// SQLite-backed settings, ordered favorites, and capped history.
 #[derive(Debug)]
