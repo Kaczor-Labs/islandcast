@@ -3,7 +3,7 @@
 //! Geometry is in AppKit's global coordinates: points, y grows upward, and the primary display's
 //! bottom-left corner is the origin.
 
-pub mod display_sound;
+pub mod capture;
 pub mod emoji;
 pub mod island;
 pub mod window_management;
@@ -23,3 +23,5 @@ pub struct Display {
     pub menu_bar_height: f64,
     pub built_in: bool,
 }
+
+pub mod display_sound;
