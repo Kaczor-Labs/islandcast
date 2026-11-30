@@ -18,10 +18,12 @@ To quit, right-click the pill and choose Quit Islandcast, or run `pkill -x islan
 
 ## Map
 
-- `crates/core`: pure logic with no OS calls, such as where the pill goes.
+- `crates/core`: pure logic with no OS calls, one folder per feature (`island`: where the pill goes).
+- `crates/ui`: the gpui views, one folder per feature.
 - `crates/mac`: everything that touches macOS, through objc2.
-- `crates/ui`: the gpui views.
 - `crates/app`: the `islandcast` binary, which wires the three together.
+- `docs/features`: one document per feature, with the rules that must not break.
+- `docs/not-planned.md`: what this project has decided not to build.
 - `.github/workflows/ci.yml`: the checks.
 
 ## Develop
