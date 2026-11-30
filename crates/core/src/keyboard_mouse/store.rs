@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs;
 use std::path::Path;
 
@@ -15,10 +16,8 @@ fn key(feature: Feature) -> &'static str {
 }
 
 /// Failure to open or update the SQLite preferences.
-#[derive(Debug, thiserror::Error)]
-#[error("keyboard and mouse settings: {source}")]
+#[derive(Debug)]
 pub struct StoreError {
-    #[source]
     source: Box<dyn std::error::Error + Send + Sync>,
 }
 
@@ -27,6 +26,18 @@ impl StoreError {
         Self {
             source: Box::new(error),
         }
+    }
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "keyboard and mouse settings: {}", self.source)
+    }
+}
+
+impl std::error::Error for StoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
     }
 }
 

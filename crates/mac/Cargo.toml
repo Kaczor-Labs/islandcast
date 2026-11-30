@@ -9,8 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-# The Linux cross-check of this crate has no macOS C SDK to build bundled SQLite.
-islandcast-core = { path = "../core", default-features = false }
+islandcast-core.workspace = true
 block2 = "0.6"
 dispatch2 = "0.3"
 log = "0.4"
