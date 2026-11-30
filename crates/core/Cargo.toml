@@ -10,11 +10,12 @@ workspace = true
 
 [features]
 default = ["storage"]
+# SQLite stores. Bundled SQLite is C code, which Linux cannot compile for macOS.
 storage = ["dep:rusqlite"]
 
 [dependencies]
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"], optional = true }
 png = "0.18"
-rusqlite = { version = "0.43", features = ["bundled"], optional = true }
 tempfile = "3"
 thiserror = "2"
 tiny-skia = "0.12"
