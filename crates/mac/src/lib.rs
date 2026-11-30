@@ -18,6 +18,7 @@ use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, ns_string,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+pub mod text_items;
 pub mod window_management;
 
 pub mod emoji;
