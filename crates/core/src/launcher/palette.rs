@@ -1,0 +1,1161 @@
+// Ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
+// ea30b309809b1337a7716c4239a28a119d831fc5,
+// Tinycast/Features/Launcher/UI/LauncherScreen.swift, the section order of
+// Tinycast/Features/Launcher/UI/LauncherList.swift, the key handling and menu state of
+// Tinycast/Palette/RootPaletteView.swift, and the launch and copy rules of
+// Tinycast/Features/Launcher/UI/LauncherCoordinator.swift and
+// Tinycast/Features/Calculator/UI/CalculatorCoordinator.swift. AGPL-3.0-or-later.
+//
+// Changed in the port: the source spreads this over a SwiftUI view, a screen value and three
+// coordinators that act at once. Here one value owns the state and returns what the app must
+// do as `Effect`s, so every rule runs in a test without a screen and without launching,
+// quitting or copying anything. ⌘1…⌘0 arrive as digits rather than key codes, because gpui
+// reports keys by name. Meetings, colors, files, fallbacks, argument fields, the compact bar
+// and input-method composition are left out with the features they belong to.
+
+//! The launcher's state: what is listed, what is highlighted, and what each key does.
+
+use std::collections::HashSet;
+
+use super::aliases::Aliases;
+use super::calc::{self, CalcResult, Payload};
+use super::escape::EscapeAction;
+use super::favorites::{self, Favorites};
+use super::index::{Entry, Index, Kind, Stores};
+use super::menu::{self, FavoriteActions, MenuAction, MenuContent, SearchQuery};
+use super::order::CategoryQuery;
+use super::ranking::RankingStore;
+use super::search_text::SearchSensitivity;
+use super::shortcut::{Modifiers, PaletteShortcut};
+use super::system_action::SystemAction;
+use super::visibility::Visibility;
+
+/// What the app must do after the launcher handled an input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Shrink the launcher back into the pill.
+    Hide,
+    /// Open the application at this bundle path.
+    Launch(String),
+    /// Ask where the action needs it, then run it.
+    RunSystemAction(SystemAction),
+    /// Run the built-in command with this entry id.
+    RunCommand(String),
+    ShowInFinder(String),
+    /// Quit the application; the launcher hides only when something was running.
+    Quit {
+        path: String,
+        bundle_id: String,
+        force: bool,
+    },
+    Restart {
+        path: String,
+        bundle_id: String,
+    },
+    /// Put plain text on the clipboard.
+    Copy(String),
+    /// Favorites, visibility or ranking changed and must be stored.
+    Save,
+    QuitIslandcast,
+}
+
+/// A key the launcher answers, by what it is rather than where it sits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Down,
+    Up,
+    Left,
+    Right,
+    Return,
+    Escape,
+    Tab,
+    Delete,
+    Character(char),
+}
+
+/// What only the running system knows.
+#[derive(Clone, Copy, Debug)]
+pub struct Environment<'env> {
+    /// Seconds since the Unix epoch.
+    pub now: f64,
+    /// Bundle paths of the running applications.
+    pub running: &'env HashSet<String>,
+    pub version: &'env str,
+}
+
+impl Environment<'_> {
+    pub fn is_running(&self, entry: &Entry) -> bool {
+        entry.kind == Kind::Application
+            && entry.bundle_id.is_some()
+            && self.running.contains(&entry.id)
+    }
+}
+
+/// Where the list should scroll after the highlight moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollKind {
+    /// To the origin, so the first section header shows.
+    Top,
+    /// The least movement that brings the highlight between the bars.
+    Follow,
+    Center,
+}
+
+/// One scroll request; `token` moves with every request, so the same kind twice still scrolls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollIntent {
+    pub kind: ScrollKind,
+    pub token: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuKind {
+    /// ⌘K, at the bottom right.
+    Actions,
+    /// The button at the bottom left.
+    App,
+}
+
+#[derive(Clone, Debug)]
+struct OpenMenu {
+    kind: MenuKind,
+    query: String,
+    selection: usize,
+    /// Sampled on open, so Restart and Quit can't move while the menu is up.
+    running: bool,
+}
+
+/// An open menu as the view draws it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuView {
+    pub kind: MenuKind,
+    pub content: MenuContent,
+    pub selection: usize,
+    pub query: String,
+}
+
+/// The card is a row like any other, so the flat selection indexes `rows` with no offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    Calc,
+    /// An index into the launcher index's entries.
+    Entry(usize),
+}
+
+/// One line of the list, in the order it is drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListItem {
+    Header {
+        title: &'static str,
+        is_first: bool,
+    },
+    Card {
+        row: usize,
+    },
+    Entry {
+        row: usize,
+        entry: usize,
+        /// The digit of this favorite's ⌘ chord.
+        slot: Option<char>,
+    },
+}
+
+/// The list for one query: favorites, suggestions, then one section per kind, led by any card.
+#[derive(Clone, Debug)]
+pub struct Screen {
+    calc: Option<CalcResult>,
+    /// Only the empty query pins favorites.
+    pins_favorites: bool,
+    pinned: Vec<usize>,
+    /// What follows the favorites.
+    results: Vec<usize>,
+    suggestion_count: usize,
+    match_count: usize,
+    rows: Vec<Row>,
+}
+
+impl Screen {
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    pub fn calc(&self) -> Option<&CalcResult> {
+        self.calc.as_ref()
+    }
+
+    fn lead(&self) -> usize {
+        usize::from(self.calc.is_some())
+    }
+
+    fn row(&self, selection: usize) -> Option<Row> {
+        self.rows.get(selection).copied()
+    }
+
+    fn entry(&self, selection: usize) -> Option<usize> {
+        match self.row(selection)? {
+            Row::Entry(entry) => Some(entry),
+            Row::Calc => None,
+        }
+    }
+
+    fn favorite_index(&self, row: Row) -> Option<usize> {
+        let Row::Entry(entry) = row else { return None };
+        self.pinned.iter().position(|&pinned| pinned == entry)
+    }
+
+    /// The pinned favorites followed by the rest, without the card.
+    fn entry_rows(&self) -> Vec<Row> {
+        self.rows[self.lead()..].to_vec()
+    }
+
+    /// False when the selection can't be acted on, which hides the footer pill and swallows ⌘K.
+    pub fn has_primary_action(&self, selection: usize) -> bool {
+        match (self.row(selection), &self.calc) {
+            (Some(Row::Calc), Some(result)) => result.is_actionable(),
+            _ => true,
+        }
+    }
+
+    pub fn primary_action_title(&self, index: &Index, selection: usize) -> &'static str {
+        match self.row(selection) {
+            Some(Row::Calc) => "Copy Answer",
+            Some(Row::Entry(entry)) => index.entries()[entry].kind.descriptor().open_verb,
+            None => "Open Application",
+        }
+    }
+
+    /// The headers, the card and the rows in drawing order; empty when nothing is listed.
+    pub fn list(&self, index: &Index) -> Vec<ListItem> {
+        let mut items = Vec::new();
+        let header = |items: &mut Vec<ListItem>, title| {
+            let is_first = items.is_empty();
+            items.push(ListItem::Header { title, is_first });
+        };
+        let mut row = 0;
+        if self.calc.is_some() {
+            header(&mut items, "Calculator");
+            items.push(ListItem::Card { row });
+            row += 1;
+        }
+        let mut section = |items: &mut Vec<ListItem>, title, entries: &[usize], slots: bool| {
+            if entries.is_empty() {
+                return;
+            }
+            header(items, title);
+            for (position, &entry) in entries.iter().enumerate() {
+                let slot = slots.then(|| favorites::slot_digit(position)).flatten();
+                items.push(ListItem::Entry { row, entry, slot });
+                row += 1;
+            }
+        };
+        section(&mut items, "Favorites", &self.pinned, true);
+        let suggestions = self.suggestion_count.min(self.results.len());
+        let matches = (suggestions + self.match_count).min(self.results.len());
+        section(
+            &mut items,
+            "Suggestions",
+            &self.results[..suggestions],
+            false,
+        );
+        section(
+            &mut items,
+            "Results",
+            &self.results[suggestions..matches],
+            false,
+        );
+        let rest = &self.results[matches..];
+        let mut start = 0;
+        while start < rest.len() {
+            let kind = index.entries()[rest[start]].kind;
+            let run = rest[start..]
+                .iter()
+                .take_while(|&&entry| index.entries()[entry].kind == kind)
+                .count();
+            let title = kind.descriptor().section_title;
+            section(&mut items, title, &rest[start..start + run], false);
+            start += run;
+        }
+        items
+    }
+}
+
+/// The launcher: its index, its stores and what the user is doing in it.
+#[derive(Clone, Debug)]
+pub struct Palette {
+    pub index: Index,
+    pub favorites: Favorites,
+    pub visibility: Visibility,
+    pub ranking: RankingStore,
+    pub aliases: Aliases,
+    pub shows_suggestions: bool,
+    pub sensitivity: SearchSensitivity,
+    query: String,
+    selection: usize,
+    scroll: ScrollIntent,
+    menu: Option<OpenMenu>,
+}
+
+impl Palette {
+    pub fn new(index: Index) -> Self {
+        Self {
+            index,
+            favorites: Favorites::default(),
+            visibility: Visibility::default(),
+            ranking: RankingStore::default(),
+            aliases: Aliases::default(),
+            shows_suggestions: true,
+            sensitivity: SearchSensitivity::default(),
+            query: String::new(),
+            selection: 0,
+            scroll: ScrollIntent {
+                kind: ScrollKind::Top,
+                token: 0,
+            },
+            menu: None,
+        }
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub fn scroll(&self) -> ScrollIntent {
+        self.scroll
+    }
+
+    pub fn is_menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    pub fn menu_query(&self) -> Option<&str> {
+        self.menu.as_ref().map(|menu| menu.query.as_str())
+    }
+
+    /// The highlight, clamped to the rows that exist.
+    pub fn selection(&self, screen: &Screen) -> usize {
+        match screen.rows.len() {
+            0 => 0,
+            count => self.selection.min(count - 1),
+        }
+    }
+
+    pub fn screen(&self, environment: Environment<'_>) -> Screen {
+        let stores = Stores {
+            visibility: &self.visibility,
+            favorites: &self.favorites,
+            ranking: &self.ranking,
+            aliases: &self.aliases,
+            shows_suggestions: self.shows_suggestions,
+            sensitivity: self.sensitivity,
+            now: environment.now,
+        };
+        let ordered = self.index.ordered_results(&self.query, stores);
+        let mut results = ordered.entries;
+        let calc = calc::evaluate(&self.query);
+        let pins_favorites = self.query.trim().is_empty();
+        let favorite_count = ordered.favorite_count.min(results.len());
+        let entries = self.index.entries();
+        let (pinned, _) = self.favorites.ordered(&results[..favorite_count], |entry| {
+            entries[entry].preference_key()
+        });
+        results.drain(..favorite_count);
+        let mut rows: Vec<Row> = calc.iter().map(|_| Row::Calc).collect();
+        rows.extend(
+            pinned
+                .iter()
+                .chain(&results)
+                .map(|&entry| Row::Entry(entry)),
+        );
+        Screen {
+            calc,
+            pins_favorites,
+            pinned,
+            results,
+            suggestion_count: if pins_favorites {
+                ordered.suggestion_count
+            } else {
+                0
+            },
+            match_count: ordered.match_count,
+            rows,
+        }
+    }
+
+    /// The launcher was summoned: an empty field, the first row, no menu.
+    pub fn opened(&mut self) {
+        self.menu = None;
+        self.query.clear();
+        self.land();
+    }
+
+    /// The search field's text changed.
+    pub fn set_query(&mut self, query: &str) {
+        if self.query != query {
+            query.clone_into(&mut self.query);
+            self.land();
+        }
+    }
+
+    /// The open menu's search text changed: the highlight takes the best match.
+    pub fn set_menu_query(&mut self, query: &str, environment: Environment<'_>) {
+        let Some(menu) = &mut self.menu else { return };
+        if menu.query == query {
+            return;
+        }
+        query.clone_into(&mut menu.query);
+        let Some((content, preferred)) = self.filtered_menu(environment) else {
+            return;
+        };
+        let first = content.items.iter().position(menu::MenuItem::is_selectable);
+        if let Some(menu) = &mut self.menu {
+            menu.selection = preferred.or(first).unwrap_or(0);
+        }
+    }
+
+    /// The pointer moved onto a menu row.
+    pub fn hover_menu_row(&mut self, row: usize) {
+        if let Some(menu) = &mut self.menu {
+            menu.selection = row;
+        }
+    }
+
+    pub fn menu(&self, environment: Environment<'_>) -> Option<MenuView> {
+        let menu = self.menu.as_ref()?;
+        let (content, _) = self.filtered_menu(environment)?;
+        Some(MenuView {
+            kind: menu.kind,
+            content,
+            selection: menu.selection,
+            query: menu.query.clone(),
+        })
+    }
+
+    /// False when ⌘K would open on nothing, which hides the Actions half of the footer group.
+    pub fn has_actions(&self, screen: &Screen, environment: Environment<'_>) -> bool {
+        self.actions(screen, self.selection(screen), false, environment)
+            .is_some()
+    }
+
+    pub fn key(&mut self, key: Key, modifiers: Modifiers, environment: Environment<'_>) -> Handled {
+        let mut effects = Vec::new();
+        let handled = (self.menu.is_some()
+            && self.menu_key(key, modifiers, environment, &mut effects))
+            || self.palette_key(key, modifiers, environment, &mut effects);
+        self.refresh_actions_menu(environment);
+        Handled { handled, effects }
+    }
+
+    /// A click on a row: it runs without moving the highlight, except on the card.
+    pub fn click_row(&mut self, row: usize, environment: Environment<'_>) -> Vec<Effect> {
+        let screen = self.screen(environment);
+        let mut effects = Vec::new();
+        if screen.row(row) == Some(Row::Calc) {
+            self.selection = row;
+        }
+        self.activate(&screen, row, environment, &mut effects);
+        effects
+    }
+
+    /// A right click on a row: the highlight moves there and its actions open.
+    pub fn open_row_actions(&mut self, row: usize, environment: Environment<'_>) {
+        let screen = self.screen(environment);
+        if row >= screen.rows.len() || !screen.has_primary_action(row) {
+            return;
+        }
+        self.selection = row;
+        self.open_actions(&screen, environment);
+    }
+
+    /// The footer's Actions button, or ⌘K.
+    pub fn toggle_actions(&mut self, environment: Environment<'_>) {
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.kind == MenuKind::Actions)
+        {
+            self.menu = None;
+        } else {
+            let screen = self.screen(environment);
+            self.open_actions(&screen, environment);
+        }
+    }
+
+    /// The button at the bottom left.
+    pub fn toggle_app_menu(&mut self) {
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.kind == MenuKind::App)
+        {
+            self.menu = None;
+        } else {
+            self.open(MenuKind::App, false);
+        }
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    /// A click on a menu row, or Return on the highlighted one.
+    pub fn activate_menu_item(&mut self, row: usize, environment: Environment<'_>) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        self.run_menu_item(row, environment, &mut effects);
+        self.refresh_actions_menu(environment);
+        effects
+    }
+
+    /// The footer's primary button.
+    pub fn activate_selection(&mut self, environment: Environment<'_>) -> Vec<Effect> {
+        let screen = self.screen(environment);
+        let mut effects = Vec::new();
+        self.activate(&screen, self.selection(&screen), environment, &mut effects);
+        effects
+    }
+
+    fn scroll_to(&mut self, kind: ScrollKind) {
+        self.scroll = ScrollIntent {
+            kind,
+            token: self.scroll.token.wrapping_add(1),
+        };
+    }
+
+    /// Where an open or a new query puts the highlight.
+    fn land(&mut self) {
+        self.selection = 0;
+        self.scroll_to(ScrollKind::Top);
+    }
+
+    fn select(&mut self, screen: &Screen, row: usize) {
+        self.selection = row + screen.lead();
+        self.scroll_to(ScrollKind::Follow);
+    }
+
+    fn open(&mut self, kind: MenuKind, running: bool) {
+        self.menu = Some(OpenMenu {
+            kind,
+            query: String::new(),
+            selection: 0,
+            running,
+        });
+    }
+
+    fn open_actions(&mut self, screen: &Screen, environment: Environment<'_>) {
+        let selection = self.selection(screen);
+        let running = screen
+            .entry(selection)
+            .is_some_and(|entry| environment.is_running(&self.index.entries()[entry]));
+        self.open(MenuKind::Actions, running);
+    }
+
+    /// An action can remove what the menu was about; never leave an empty menu owning input.
+    fn refresh_actions_menu(&mut self, environment: Environment<'_>) {
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.kind == MenuKind::Actions)
+            && self.filtered_menu(environment).is_none()
+        {
+            self.menu = None;
+        }
+    }
+
+    fn actions(
+        &self,
+        screen: &Screen,
+        selection: usize,
+        running: bool,
+        environment: Environment<'_>,
+    ) -> Option<MenuContent> {
+        match screen.row(selection)? {
+            Row::Calc => {
+                let result = screen.calc.as_ref()?;
+                result.is_actionable().then(|| menu::calc_actions(result))
+            }
+            Row::Entry(entry) => {
+                let app = &self.index.entries()[entry];
+                let position = screen.favorite_index(Row::Entry(entry));
+                let favorites = FavoriteActions {
+                    is_favorite: self.favorites.is_favorite(app.preference_key()),
+                    can_move_up: position.is_some_and(|position| position > 0),
+                    can_move_down: position
+                        .is_some_and(|position| position + 1 < screen.pinned.len()),
+                };
+                let _ = environment;
+                Some(menu::app_actions(
+                    app,
+                    running,
+                    favorites,
+                    self.ranking.has_ranking(app.preference_key()),
+                ))
+            }
+        }
+    }
+
+    fn filtered_menu(&self, environment: Environment<'_>) -> Option<(MenuContent, Option<usize>)> {
+        let menu = self.menu.as_ref()?;
+        let content = match menu.kind {
+            MenuKind::App => menu::app_menu(environment.version),
+            MenuKind::Actions => {
+                let screen = self.screen(environment);
+                self.actions(&screen, self.selection(&screen), menu.running, environment)?
+            }
+        };
+        Some(content.matching(&SearchQuery::new(&menu.query)))
+    }
+
+    /// The keys the menu answers before the list beneath it; false leaves the key to the list.
+    fn menu_key(
+        &mut self,
+        key: Key,
+        modifiers: Modifiers,
+        environment: Environment<'_>,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
+        let Modifiers {
+            command,
+            shift,
+            option,
+            control,
+        } = modifiers;
+        let bare = !(command || shift || option || control);
+        match key {
+            Key::Escape => {
+                self.escape_menu();
+                return true;
+            }
+            Key::Down if bare => {
+                self.move_menu(1, environment);
+                return true;
+            }
+            Key::Up if bare => {
+                self.move_menu(-1, environment);
+                return true;
+            }
+            Key::Return => {
+                let screen = self.screen(environment);
+                let selection = self.selection(&screen);
+                if command && shift && self.copy_calculation(&screen, selection, effects) {
+                    return true;
+                }
+                if command {
+                    return self.secondary(&screen, selection, effects);
+                }
+                if option {
+                    return false;
+                }
+                let row = self.menu.as_ref().map_or(0, |menu| menu.selection);
+                self.run_menu_item(row, environment, effects);
+                return true;
+            }
+            Key::Tab => return true,
+            _ => {}
+        }
+        if !(command || control) {
+            return false;
+        }
+        let Key::Character(character) = key else {
+            return false;
+        };
+        let character = character.to_ascii_lowercase();
+        if control && character == 'n' {
+            self.move_menu(1, environment);
+            return true;
+        }
+        if control && character == 'p' {
+            self.move_menu(-1, environment);
+            return true;
+        }
+        if command && character == 'k' {
+            self.toggle_actions(environment);
+            return true;
+        }
+        if let Some(shortcut) =
+            PaletteShortcut::resolve(modifiers, false, |letter| letter == character)
+        {
+            if !self.perform(shortcut, environment, effects) {
+                return false;
+            }
+            if shortcut.closes_menu() {
+                self.menu = None;
+            }
+            return true;
+        }
+        false
+    }
+
+    fn palette_key(
+        &mut self,
+        key: Key,
+        modifiers: Modifiers,
+        environment: Environment<'_>,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
+        let Modifiers {
+            command,
+            shift,
+            option,
+            ..
+        } = modifiers;
+        let menu_open = self.menu.is_some();
+        match key {
+            Key::Down | Key::Up => {
+                let delta = if key == Key::Down { 1 } else { -1 };
+                if command && option {
+                    if self.move_favorite(delta, environment, effects) && menu_open {
+                        self.menu = None;
+                    }
+                } else if menu_open {
+                    self.move_menu(delta, environment);
+                } else {
+                    self.move_selection(delta, environment);
+                }
+                true
+            }
+            Key::Left | Key::Right => menu_open,
+            Key::Return => {
+                if menu_open && !command && !option {
+                    let row = self.menu.as_ref().map_or(0, |menu| menu.selection);
+                    self.run_menu_item(row, environment, effects);
+                    return true;
+                }
+                let screen = self.screen(environment);
+                let selection = self.selection(&screen);
+                if !command && !option {
+                    self.activate(&screen, selection, environment, effects);
+                    return true;
+                }
+                if command && shift && self.copy_calculation(&screen, selection, effects) {
+                    return true;
+                }
+                command && self.secondary(&screen, selection, effects)
+            }
+            Key::Escape => {
+                match EscapeAction::resolve(self.menu_query(), &self.query) {
+                    EscapeAction::ClearMenuQuery | EscapeAction::CloseMenu => self.escape_menu(),
+                    EscapeAction::ClearQuery => self.set_query(""),
+                    EscapeAction::HidePalette => effects.push(Effect::Hide),
+                }
+                true
+            }
+            Key::Tab => true,
+            Key::Delete => {
+                // A bare backspace edits the field; no Islandcast row answers ⌘⌫.
+                menu_open
+            }
+            Key::Character(character) => {
+                let character = character.to_ascii_lowercase();
+                if command && character == 'k' {
+                    let screen = self.screen(environment);
+                    let selection = self.selection(&screen);
+                    if !screen.rows.is_empty()
+                        && screen.has_primary_action(selection)
+                        && self
+                            .actions(&screen, selection, false, environment)
+                            .is_some()
+                    {
+                        self.toggle_actions(environment);
+                    }
+                    return true;
+                }
+                if command
+                    && !shift
+                    && !option
+                    && !modifiers.control
+                    && let Some(slot) = favorites::slot_for_digit(character)
+                {
+                    self.perform(PaletteShortcut::FavoriteSlot(slot), environment, effects);
+                    return true;
+                }
+                let Some(shortcut) =
+                    PaletteShortcut::resolve(modifiers, false, |letter| letter == character)
+                else {
+                    return false;
+                };
+                if !self.perform(shortcut, environment, effects) {
+                    return false;
+                }
+                if shortcut.closes_menu() && menu_open {
+                    self.menu = None;
+                }
+                true
+            }
+        }
+    }
+
+    fn escape_menu(&mut self) {
+        if let Some(menu) = &mut self.menu {
+            if menu.query.is_empty() {
+                self.menu = None;
+            } else {
+                menu.query.clear();
+                menu.selection = 0;
+            }
+        }
+    }
+
+    fn move_selection(&mut self, delta: isize, environment: Environment<'_>) {
+        let screen = self.screen(environment);
+        let count = screen.rows.len();
+        if count == 0 {
+            return;
+        }
+        self.selection = self
+            .selection(&screen)
+            .saturating_add_signed(delta)
+            .min(count - 1);
+        self.scroll_to(ScrollKind::Follow);
+    }
+
+    /// Steps over rows that only state themselves and stops at the ends.
+    fn move_menu(&mut self, delta: isize, environment: Environment<'_>) {
+        let Some((content, _)) = self.filtered_menu(environment) else {
+            return;
+        };
+        let Some(menu) = &mut self.menu else { return };
+        let mut row = menu.selection.checked_add_signed(delta);
+        while let Some(candidate) = row
+            && let Some(item) = content.items.get(candidate)
+        {
+            if item.is_selectable() {
+                menu.selection = candidate;
+                return;
+            }
+            row = candidate.checked_add_signed(delta);
+        }
+    }
+
+    fn run_menu_item(
+        &mut self,
+        row: usize,
+        environment: Environment<'_>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let Some((content, _)) = self.filtered_menu(environment) else {
+            return;
+        };
+        let Some(item) = content.items.get(row).filter(|item| item.is_selectable()) else {
+            return;
+        };
+        // Close first, so the action finds the launcher in its resting state.
+        self.menu = None;
+        let screen = self.screen(environment);
+        let selection = self.selection(&screen);
+        match item.action {
+            MenuAction::Open | MenuAction::CopyAnswer => {
+                self.activate(&screen, selection, environment, effects);
+            }
+            MenuAction::ShowInFinder | MenuAction::PutAnswerInSearchBar => {
+                self.secondary(&screen, selection, effects);
+            }
+            MenuAction::ToggleFavorite => {
+                self.perform(PaletteShortcut::ToggleFavorite, environment, effects);
+            }
+            MenuAction::MoveFavorite(delta) => {
+                self.move_favorite(delta, environment, effects);
+            }
+            MenuAction::ResetRanking => {
+                self.reset_ranking(&screen, selection, environment, effects)
+            }
+            MenuAction::HideFromSearch => {
+                self.perform(PaletteShortcut::HideFromSearch, environment, effects);
+            }
+            MenuAction::Restart => {
+                self.perform(PaletteShortcut::Restart, environment, effects);
+            }
+            MenuAction::Quit => {
+                self.perform(PaletteShortcut::Quit, environment, effects);
+            }
+            MenuAction::ForceQuit => {
+                self.perform(PaletteShortcut::ForceQuit, environment, effects);
+            }
+            MenuAction::CopyCalculation => {
+                self.copy_calculation(&screen, selection, effects);
+            }
+            MenuAction::QuitIslandcast => effects.push(Effect::QuitIslandcast),
+        }
+    }
+
+    fn activate(
+        &mut self,
+        screen: &Screen,
+        selection: usize,
+        environment: Environment<'_>,
+        effects: &mut Vec<Effect>,
+    ) {
+        match screen.row(selection) {
+            Some(Row::Calc) => {
+                // An error card has nothing to copy.
+                if let Some(Payload::Value { copy_text, .. }) =
+                    screen.calc.as_ref().map(|calc| &calc.payload)
+                {
+                    effects.push(Effect::Hide);
+                    effects.push(Effect::Copy(copy_text.clone()));
+                }
+            }
+            Some(Row::Entry(entry)) => self.launch(entry, environment, effects),
+            None => {}
+        }
+    }
+
+    /// The one funnel a launch runs through: it is what ranking learns from.
+    fn launch(&mut self, entry: usize, environment: Environment<'_>, effects: &mut Vec<Effect>) {
+        let app = &self.index.entries()[entry];
+        // A query that names the entry's category says nothing about the entry itself.
+        let names_category = Kind::matching(&CategoryQuery::new(&self.query)).contains(&app.kind);
+        let term = (!names_category).then_some(self.query.as_str());
+        self.ranking
+            .visit(app.preference_key(), term, environment.now);
+        effects.push(Effect::Save);
+        match app.kind {
+            Kind::SystemAction => {
+                if let Some(action) = SystemAction::for_entry_id(&app.id) {
+                    effects.push(Effect::RunSystemAction(action));
+                }
+            }
+            Kind::Command => effects.push(Effect::RunCommand(app.id.clone())),
+            Kind::Application => {
+                effects.push(Effect::Hide);
+                effects.push(Effect::Launch(app.id.clone()));
+            }
+        }
+    }
+
+    /// ⌘↵: an answer becomes the query, an entry on disk is revealed.
+    fn secondary(&mut self, screen: &Screen, selection: usize, effects: &mut Vec<Effect>) -> bool {
+        match screen.row(selection) {
+            Some(Row::Calc) => {
+                let Some(CalcResult {
+                    payload: Payload::Value { copy_text, .. },
+                    can_chain: true,
+                    ..
+                }) = &screen.calc
+                else {
+                    return false;
+                };
+                self.set_query(copy_text);
+                true
+            }
+            Some(Row::Entry(entry)) => {
+                let app = &self.index.entries()[entry];
+                if !app.kind.descriptor().can_reveal_in_finder {
+                    return false;
+                }
+                effects.push(Effect::Hide);
+                effects.push(Effect::ShowInFinder(app.id.clone()));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// False when the launcher has no answer to the chord, leaving the key unhandled.
+    fn perform(
+        &mut self,
+        shortcut: PaletteShortcut,
+        environment: Environment<'_>,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
+        let screen = self.screen(environment);
+        let selection = self.selection(&screen);
+        match shortcut {
+            PaletteShortcut::ToggleFavorite => {
+                self.toggle_favorite(&screen, selection, environment, effects)
+            }
+            PaletteShortcut::HideFromSearch => {
+                self.hide_from_search(&screen, selection, environment, effects)
+            }
+            PaletteShortcut::Quit | PaletteShortcut::ForceQuit => {
+                let Some((path, bundle_id)) =
+                    self.running_application(&screen, selection, environment)
+                else {
+                    return false;
+                };
+                effects.push(Effect::Quit {
+                    path,
+                    bundle_id,
+                    force: shortcut == PaletteShortcut::ForceQuit,
+                });
+                true
+            }
+            PaletteShortcut::Restart => {
+                let Some((path, bundle_id)) =
+                    self.running_application(&screen, selection, environment)
+                else {
+                    return false;
+                };
+                effects.push(Effect::Hide);
+                effects.push(Effect::Restart { path, bundle_id });
+                true
+            }
+            PaletteShortcut::FavoriteSlot(slot) => {
+                if slot >= screen.pinned.len() {
+                    return false;
+                }
+                self.activate(&screen, slot + screen.lead(), environment, effects);
+                true
+            }
+            PaletteShortcut::CopyCalculation => self.copy_calculation(&screen, selection, effects),
+            _ => false,
+        }
+    }
+
+    fn running_application(
+        &self,
+        screen: &Screen,
+        selection: usize,
+        environment: Environment<'_>,
+    ) -> Option<(String, String)> {
+        let app = &self.index.entries()[screen.entry(selection)?];
+        if !environment.is_running(app) {
+            return None;
+        }
+        Some((app.id.clone(), app.bundle_id.clone()?))
+    }
+
+    fn copy_calculation(
+        &mut self,
+        screen: &Screen,
+        selection: usize,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
+        let (Some(Row::Calc), Some(result)) = (screen.row(selection), &screen.calc) else {
+            return false;
+        };
+        let Payload::Value { copy_text, .. } = &result.payload else {
+            return false;
+        };
+        effects.push(Effect::Hide);
+        effects.push(Effect::Copy(format!("{} = {copy_text}", result.expression)));
+        true
+    }
+
+    /// The highlight stays in Favorites: the top on add, the neighbour above on remove.
+    fn toggle_favorite(
+        &mut self,
+        screen: &Screen,
+        selection: usize,
+        environment: Environment<'_>,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
+        let Some(row @ Row::Entry(entry)) = screen.row(selection) else {
+            return false;
+        };
+        let removed = screen.favorite_index(row);
+        let key = self.index.entries()[entry].preference_key().to_owned();
+        self.favorites.toggle(&key);
+        effects.push(Effect::Save);
+        // A typed query pins no favorites, so nothing moved and the highlight stays.
+        if !screen.pins_favorites {
+            return true;
+        }
+        let reordered = self.screen(environment);
+        let target = removed.map_or(0, |index| index.saturating_sub(1));
+        self.select(
+            &reordered,
+            target.min(reordered.pinned.len().saturating_sub(1)),
+        );
+        true
+    }
+
+    /// ⌥⌘↑/↓: swap with the neighbouring favorite; the ends of the section have nowhere to go.
+    fn move_favorite(
+        &mut self,
+        delta: isize,
+        environment: Environment<'_>,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
+        let screen = self.screen(environment);
+        let Some(row) = screen.row(self.selection(&screen)) else {
+            return false;
+        };
+        let Some(index) = screen.favorite_index(row) else {
+            return false;
+        };
+        let Some(&target) = index
+            .checked_add_signed(delta)
+            .and_then(|target| screen.pinned.get(target))
+        else {
+            return false;
+        };
+        let entries = self.index.entries();
+        let first = entries[screen.pinned[index]].preference_key().to_owned();
+        let second = entries[target].preference_key().to_owned();
+        self.favorites.exchange(&first, &second);
+        effects.push(Effect::Save);
+        self.follow(row, environment);
+        true
+    }
+
+    /// ⇧⌘H: the row leaves the list for good, so the highlight takes the place it vacated.
+    fn hide_from_search(
+        &mut self,
+        screen: &Screen,
+        selection: usize,
+        environment: Environment<'_>,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
+        let Some(entry) = screen.entry(selection) else {
+            return false;
+        };
+        let app = &self.index.entries()[entry];
+        if !app.kind.descriptor().can_hide_from_search {
+            return false;
+        }
+        let key = app.preference_key().to_owned();
+        self.visibility.set_item_visible(false, &key);
+        effects.push(Effect::Save);
+        let reordered = self.screen(environment);
+        let last = reordered.entry_rows().len().saturating_sub(1);
+        self.select(&reordered, (selection - screen.lead()).min(last));
+        true
+    }
+
+    fn reset_ranking(
+        &mut self,
+        screen: &Screen,
+        selection: usize,
+        environment: Environment<'_>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let Some(entry) = screen.entry(selection) else {
+            return;
+        };
+        let key = self.index.entries()[entry].preference_key().to_owned();
+        self.ranking.reset(&key);
+        effects.push(Effect::Save);
+        // Reset can move the item; keep the highlight on the item whose action ran.
+        let reordered = self.screen(environment);
+        if let Some(row) = reordered
+            .rows
+            .iter()
+            .position(|&row| row == Row::Entry(entry))
+        {
+            self.selection = row;
+        }
+    }
+
+    /// The list reordered under an action; keep the highlight and the scroll on the row that moved.
+    fn follow(&mut self, row: Row, environment: Environment<'_>) {
+        let reordered = self.screen(environment);
+        if let Some(index) = reordered
+            .entry_rows()
+            .iter()
+            .position(|&moved| moved == row)
+        {
+            self.select(&reordered, index);
+        }
+    }
+}
+
+/// What one key press came to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Handled {
+    /// False leaves the key to the search field.
+    pub handled: bool,
+    pub effects: Vec<Effect>,
+}
+
+#[cfg(test)]
+#[path = "palette_tests.rs"]
+mod tests;

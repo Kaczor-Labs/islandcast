@@ -38,14 +38,18 @@ pub fn select<Item: Copy>(items: &[Item], now: f64, traits: impl Fn(Item) -> Tra
     fresh.truncate(RECENT_INSTALL_LIMIT);
     let used = by_usage(
         &indices(&|index| {
-            !fresh.contains(&index) && all[index].signals.usage.frecency > 1.0 && !all[index].has_hot_key
+            !fresh.contains(&index)
+                && all[index].signals.usage.frecency > 1.0
+                && !all[index].has_hot_key
         }),
         signals,
     );
     let mut picked = [fresh, used].concat();
     if picked.len() < LIMIT {
         let mut fill: Vec<(usize, i32)> = indices(&|index| {
-            !picked.contains(&index) && all[index].signals.alias.is_none() && !all[index].has_hot_key
+            !picked.contains(&index)
+                && all[index].signals.alias.is_none()
+                && !all[index].has_hot_key
         })
         .into_iter()
         .filter_map(|index| all[index].priority.map(|priority| (index, priority)))

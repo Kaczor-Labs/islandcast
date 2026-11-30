@@ -68,9 +68,7 @@ impl CategoryQuery {
         };
         match hit.tier {
             fuzzy::Tier::Exact => true,
-            fuzzy::Tier::Prefix | fuzzy::Tier::WordStart => {
-                hit.query_length >= Self::PREFIX_LENGTH
-            }
+            fuzzy::Tier::Prefix | fuzzy::Tier::WordStart => hit.query_length >= Self::PREFIX_LENGTH,
             fuzzy::Tier::Substring | fuzzy::Tier::Subsequence => false,
         }
     }
@@ -164,7 +162,11 @@ fn sorted_by<T>(mut items: Vec<T>, before: impl Fn(&T, &T) -> bool + Copy) -> Ve
         match (left.peek(), right.peek()) {
             (Some(a), Some(b)) => {
                 let take_right = before(b, a);
-                merged.extend(if take_right { right.next() } else { left.next() });
+                merged.extend(if take_right {
+                    right.next()
+                } else {
+                    left.next()
+                });
             }
             (Some(_), None) => merged.extend(left.next()),
             (None, Some(_)) => merged.extend(right.next()),

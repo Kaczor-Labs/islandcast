@@ -137,7 +137,10 @@ mod tests {
         assert_eq!(slot_for_digit('9'), Some(8));
         assert_eq!(slot_for_digit('0'), Some(9));
         assert_eq!(slot_for_digit('a'), None);
-        for (index, key_code) in [18, 19, 20, 21, 23, 22, 26, 28, 25, 29].into_iter().enumerate() {
+        for (index, key_code) in [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
+            .into_iter()
+            .enumerate()
+        {
             assert_eq!(slot_for_key_code(key_code), Some(index));
         }
         assert_eq!(slot_for_key_code(0), None);

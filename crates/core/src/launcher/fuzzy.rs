@@ -10,9 +10,7 @@
 //! The fold every search shares, and the tier a query hits one name at.
 
 use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::char::{
-    decompose_canonical, decompose_compatible, is_combining_mark,
-};
+use unicode_normalization::char::{decompose_canonical, decompose_compatible, is_combining_mark};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 /// How a query hits a candidate, strongest first.

@@ -1,0 +1,373 @@
+use std::collections::HashSet;
+
+use super::*;
+use crate::launcher::index::system_action_entries;
+
+const NOW: f64 = 1_800_000_000.0;
+
+fn application(name: &str) -> Entry {
+    let mut entry = Entry::new(format!("/Applications/{name}.app"), name, Kind::Application);
+    entry.bundle_id = Some(format!("com.example.{}", name.to_lowercase()));
+    entry.build_search_profile();
+    entry
+}
+
+fn palette() -> Palette {
+    let applications = ["Calendar", "Mail", "Notes", "Safari"]
+        .map(application)
+        .to_vec();
+    Palette::new(Index::new(applications, Vec::new()))
+}
+
+fn environment(running: &HashSet<String>) -> Environment<'_> {
+    Environment {
+        now: NOW,
+        running,
+        version: "1.0",
+    }
+}
+
+fn press(
+    palette: &mut Palette,
+    key: Key,
+    modifiers: Modifiers,
+    running: &HashSet<String>,
+) -> Handled {
+    palette.key(key, modifiers, environment(running))
+}
+
+const BARE: Modifiers = Modifiers {
+    command: false,
+    shift: false,
+    option: false,
+    control: false,
+};
+const COMMAND: Modifiers = Modifiers {
+    command: true,
+    ..BARE
+};
+const SHIFT_COMMAND: Modifiers = Modifiers {
+    shift: true,
+    ..COMMAND
+};
+const OPTION_COMMAND: Modifiers = Modifiers {
+    option: true,
+    ..COMMAND
+};
+
+fn names(palette: &Palette, running: &HashSet<String>) -> Vec<String> {
+    let screen = palette.screen(environment(running));
+    screen
+        .list(&palette.index)
+        .into_iter()
+        .map(|item| match item {
+            ListItem::Header { title, .. } => format!("# {title}"),
+            ListItem::Card { .. } => "card".to_owned(),
+            ListItem::Entry { entry, slot, .. } => {
+                let name = &palette.index.entries()[entry].name;
+                slot.map_or_else(|| name.clone(), |slot| format!("{name} ⌘{slot}"))
+            }
+        })
+        .collect()
+}
+
+fn selected(palette: &Palette, running: &HashSet<String>) -> String {
+    let screen = palette.screen(environment(running));
+    match screen.rows()[palette.selection(&screen)] {
+        Row::Entry(entry) => palette.index.entries()[entry].name.clone(),
+        Row::Calc => "card".to_owned(),
+    }
+}
+
+#[test]
+fn an_empty_query_lists_one_section_per_kind() {
+    let nothing = HashSet::new();
+    let palette = palette();
+    let listed = names(&palette, &nothing);
+    assert_eq!(
+        listed[..5],
+        ["# Applications", "Calendar", "Mail", "Notes", "Safari"]
+    );
+    assert_eq!(listed[5], "# System Actions");
+    assert_eq!(listed.len(), 6 + system_action_entries().len());
+    let screen = palette.screen(environment(&nothing));
+    assert!(matches!(
+        screen.list(&palette.index)[0],
+        ListItem::Header { is_first: true, .. }
+    ));
+    assert_eq!(
+        screen.primary_action_title(&palette.index, 0),
+        "Open Application"
+    );
+}
+
+#[test]
+fn a_query_lists_its_matches_as_results() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    palette.set_query("saf");
+    assert_eq!(names(&palette, &nothing), ["# Results", "Safari"]);
+    palette.set_query("zzzz");
+    assert!(names(&palette, &nothing).is_empty());
+}
+
+#[test]
+fn arrows_move_the_highlight_and_stop_at_the_ends() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    assert!(press(&mut palette, Key::Up, BARE, &nothing).handled);
+    assert_eq!(selected(&palette, &nothing), "Calendar");
+    press(&mut palette, Key::Down, BARE, &nothing);
+    assert_eq!(selected(&palette, &nothing), "Mail");
+    assert_eq!(palette.scroll().kind, ScrollKind::Follow);
+    palette.set_query("s");
+    assert_eq!(palette.scroll().kind, ScrollKind::Top);
+    for _ in 0..500 {
+        press(&mut palette, Key::Down, BARE, &nothing);
+    }
+    let screen = palette.screen(environment(&nothing));
+    assert_eq!(palette.selection(&screen), screen.rows().len() - 1);
+}
+
+#[test]
+fn return_launches_and_teaches_the_ranking() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    palette.set_query("no");
+    let outcome = press(&mut palette, Key::Return, BARE, &nothing);
+    assert_eq!(
+        outcome.effects,
+        [
+            Effect::Save,
+            Effect::Hide,
+            Effect::Launch("/Applications/Notes.app".to_owned())
+        ]
+    );
+    assert!(palette.ranking.has_ranking("com.example.notes"));
+    let usage = palette.ranking.usage("com.example.notes", NOW);
+    assert_eq!(usage.search_terms, ["no"]);
+
+    // A query that names the category says nothing about the entry it opened.
+    palette.set_query("applications");
+    press(&mut palette, Key::Return, BARE, &nothing);
+    let learned = palette
+        .ranking
+        .usage(&selected_key(&palette, &nothing), NOW);
+    assert!(!learned.search_terms.contains(&"applications".to_owned()));
+}
+
+fn selected_key(palette: &Palette, running: &HashSet<String>) -> String {
+    format!("com.example.{}", selected(palette, running).to_lowercase())
+}
+
+#[test]
+fn a_system_action_is_handed_over_and_never_run_here() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    palette.set_query("empty trash");
+    let outcome = press(&mut palette, Key::Return, BARE, &nothing);
+    assert_eq!(
+        outcome.effects,
+        [
+            Effect::Save,
+            Effect::RunSystemAction(SystemAction::EmptyTrash)
+        ]
+    );
+    for action in crate::launcher::system_action::ALL {
+        palette.set_query(action.name());
+        let outcome = press(&mut palette, Key::Return, BARE, &nothing);
+        assert!(
+            outcome.effects.contains(&Effect::RunSystemAction(action)),
+            "{action:?}"
+        );
+    }
+}
+
+#[test]
+fn favorites_pin_reorder_and_answer_their_digit() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    palette.set_query("");
+    press(&mut palette, Key::Down, BARE, &nothing);
+    press(&mut palette, Key::Down, BARE, &nothing);
+    assert_eq!(selected(&palette, &nothing), "Notes");
+    let outcome = press(&mut palette, Key::Character('f'), SHIFT_COMMAND, &nothing);
+    assert_eq!(outcome.effects, [Effect::Save]);
+    // The highlight stays in Favorites, at the top.
+    assert_eq!(selected(&palette, &nothing), "Notes");
+    assert_eq!(names(&palette, &nothing)[..2], ["# Favorites", "Notes ⌘1"]);
+
+    press(&mut palette, Key::Down, BARE, &nothing);
+    assert_eq!(selected(&palette, &nothing), "Calendar");
+    press(&mut palette, Key::Character('f'), SHIFT_COMMAND, &nothing);
+    assert_eq!(
+        names(&palette, &nothing)[..3],
+        ["# Favorites", "Notes ⌘1", "Calendar ⌘2"]
+    );
+    assert_eq!(selected(&palette, &nothing), "Notes");
+
+    // ⌥⌘↓ swaps with the neighbour and follows the row; the end has nowhere to go.
+    assert!(press(&mut palette, Key::Down, OPTION_COMMAND, &nothing).handled);
+    assert_eq!(
+        names(&palette, &nothing)[..3],
+        ["# Favorites", "Calendar ⌘1", "Notes ⌘2"]
+    );
+    assert_eq!(selected(&palette, &nothing), "Notes");
+    let before = palette.favorites.keys().to_vec();
+    press(&mut palette, Key::Down, OPTION_COMMAND, &nothing);
+    assert_eq!(palette.favorites.keys(), before);
+
+    let outcome = press(&mut palette, Key::Character('1'), COMMAND, &nothing);
+    assert!(
+        outcome
+            .effects
+            .contains(&Effect::Launch("/Applications/Calendar.app".to_owned()))
+    );
+    assert!(
+        press(&mut palette, Key::Character('9'), COMMAND, &nothing)
+            .effects
+            .is_empty()
+    );
+
+    // Removing a favorite moves the highlight to the neighbour above.
+    press(&mut palette, Key::Character('f'), SHIFT_COMMAND, &nothing);
+    assert_eq!(
+        names(&palette, &nothing)[..2],
+        ["# Favorites", "Calendar ⌘1"]
+    );
+    assert_eq!(selected(&palette, &nothing), "Calendar");
+}
+
+#[test]
+fn hiding_a_row_gives_its_place_to_the_next_one() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    press(&mut palette, Key::Down, BARE, &nothing);
+    assert!(press(&mut palette, Key::Character('h'), SHIFT_COMMAND, &nothing).handled);
+    assert!(!palette.visibility.is_item_visible("com.example.mail"));
+    assert_eq!(selected(&palette, &nothing), "Notes");
+    assert!(!names(&palette, &nothing).contains(&"Mail".to_owned()));
+}
+
+#[test]
+fn the_actions_menu_filters_moves_and_runs() {
+    let running: HashSet<String> = ["/Applications/Calendar.app".to_owned()].into();
+    let mut palette = palette();
+    assert!(press(&mut palette, Key::Character('k'), COMMAND, &running).handled);
+    let menu = palette
+        .menu(environment(&running))
+        .expect("⌘K opens the actions");
+    assert_eq!(menu.kind, MenuKind::Actions);
+    assert_eq!(menu.content.header.as_deref(), Some("Calendar"));
+    assert!(
+        menu.content
+            .items
+            .iter()
+            .any(|item| item.action == MenuAction::Quit)
+    );
+
+    press(&mut palette, Key::Down, BARE, &running);
+    assert_eq!(
+        palette
+            .menu(environment(&running))
+            .map(|menu| menu.selection),
+        Some(1)
+    );
+    // The list beneath does not move while the menu is up.
+    assert_eq!(selected(&palette, &running), "Calendar");
+
+    palette.set_menu_query("force", environment(&running));
+    let menu = palette.menu(environment(&running)).expect("still open");
+    assert_eq!(menu.content.items.len(), 1);
+    assert_eq!(menu.selection, 0);
+    // The first Escape clears the menu's query, the second closes it, the third hides.
+    press(&mut palette, Key::Escape, BARE, &running);
+    assert_eq!(palette.menu_query(), Some(""));
+    palette.set_menu_query("force", environment(&running));
+    let outcome = press(&mut palette, Key::Return, BARE, &running);
+    assert_eq!(
+        outcome.effects,
+        [Effect::Quit {
+            path: "/Applications/Calendar.app".to_owned(),
+            bundle_id: "com.example.calendar".to_owned(),
+            force: true,
+        }]
+    );
+    assert!(!palette.is_menu_open());
+    assert_eq!(
+        press(&mut palette, Key::Escape, BARE, &running).effects,
+        [Effect::Hide]
+    );
+}
+
+#[test]
+fn quit_and_restart_need_a_running_application() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    let quit = Modifiers {
+        control: true,
+        shift: true,
+        ..BARE
+    };
+    assert!(!press(&mut palette, Key::Character('q'), quit, &nothing).handled);
+    assert!(!press(&mut palette, Key::Character('r'), COMMAND, &nothing).handled);
+    let running: HashSet<String> = ["/Applications/Calendar.app".to_owned()].into();
+    let outcome = press(&mut palette, Key::Character('r'), COMMAND, &running);
+    assert_eq!(
+        outcome.effects,
+        [
+            Effect::Hide,
+            Effect::Restart {
+                path: "/Applications/Calendar.app".to_owned(),
+                bundle_id: "com.example.calendar".to_owned(),
+            }
+        ]
+    );
+}
+
+#[test]
+fn escape_clears_the_query_before_it_hides() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    palette.set_query("notes");
+    assert!(
+        press(&mut palette, Key::Escape, BARE, &nothing)
+            .effects
+            .is_empty()
+    );
+    assert_eq!(palette.query(), "");
+    assert_eq!(
+        press(&mut palette, Key::Escape, BARE, &nothing).effects,
+        [Effect::Hide]
+    );
+}
+
+#[test]
+fn command_return_reveals_an_application_only() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    let outcome = press(&mut palette, Key::Return, COMMAND, &nothing);
+    assert_eq!(
+        outcome.effects,
+        [
+            Effect::Hide,
+            Effect::ShowInFinder("/Applications/Calendar.app".to_owned())
+        ]
+    );
+    palette.set_query("lock screen");
+    assert!(!press(&mut palette, Key::Return, COMMAND, &nothing).handled);
+}
+
+#[test]
+fn the_app_menu_quits_islandcast() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    palette.toggle_app_menu();
+    let menu = palette.menu(environment(&nothing)).expect("open");
+    assert_eq!(menu.content.header.as_deref(), Some("Islandcast v1.0"));
+    assert_eq!(
+        palette.activate_menu_item(0, environment(&nothing)),
+        [Effect::QuitIslandcast]
+    );
+    assert!(!palette.is_menu_open());
+}

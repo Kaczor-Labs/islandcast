@@ -4,16 +4,21 @@
 //! Islandcast's own: the launcher grows out of the island pill.
 
 pub mod aliases;
+pub mod calc;
 pub mod edge_dissolve;
+pub mod escape;
 pub mod favorites;
 pub mod fuzzy;
 pub mod index;
+pub mod menu;
 pub mod naming;
 pub mod order;
+pub mod palette;
 pub mod ranking;
 pub mod reveal;
 pub mod romanization;
 pub mod search_text;
+pub mod shortcut;
 pub mod suggestions;
 pub mod system_action;
 pub mod visibility;

@@ -94,7 +94,10 @@ fn humps(raw: &str) -> Vec<usize> {
 pub enum Outcome {
     Exact,
     /// `skipped` counts query separators with nothing to land on.
-    Scored { score: i64, skipped: usize },
+    Scored {
+        score: i64,
+        skipped: usize,
+    },
 }
 
 impl Outcome {

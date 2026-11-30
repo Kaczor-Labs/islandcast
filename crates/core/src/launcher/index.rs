@@ -274,7 +274,10 @@ pub fn scan(bundles: Vec<ScannedBundle>, abbreviate: impl Fn(&str) -> String) ->
     }
     result.sort_by(|a, b| {
         caseless_compare(&a.name, &b.name)
-            .then(b.is_primary_installation().cmp(&a.is_primary_installation()))
+            .then(
+                b.is_primary_installation()
+                    .cmp(&a.is_primary_installation()),
+            )
             .then(a.id.cmp(&b.id))
     });
     named(result)
@@ -465,9 +468,9 @@ impl Index {
     /// Orders each run of one kind by use, keeping the runs where they are.
     fn by_usage(&self, entries: &[usize], stores: Stores<'_>) -> Vec<usize> {
         let mut ordered = Vec::with_capacity(entries.len());
-        for run in entries.chunk_by(|&a, &b| {
-            self.search_entries[a].kind == self.search_entries[b].kind
-        }) {
+        for run in
+            entries.chunk_by(|&a, &b| self.search_entries[a].kind == self.search_entries[b].kind)
+        {
             ordered.extend(order::by_usage(run, |index| self.signals(index, stores)));
         }
         ordered

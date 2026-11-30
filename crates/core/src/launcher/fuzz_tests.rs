@@ -53,7 +53,11 @@ fn scorer() {
         ("vs code", "Visual Studio Code", 16),
     ];
     for (query, target, expected) in pinned {
-        assert_eq!(score(query, target), Some(expected), "'{query}' on {target}");
+        assert_eq!(
+            score(query, target),
+            Some(expected),
+            "'{query}' on {target}"
+        );
     }
     assert_eq!(outcome("brew", "Brew"), Some(Outcome::Exact));
     assert_eq!(outcome("xyz", "Safari"), None);
@@ -75,10 +79,26 @@ fn scorer() {
         }),
         "matched separators never push a row past the name"
     );
-    assert_eq!(score("p", "TablePlus"), Some(3), "a camelCase hump starts a word");
-    assert_eq!(score("p", "1Password"), Some(3), "as does a letter after a digit");
-    assert_eq!(score("e", "HTMLEditor"), Some(3), "and an acronym's last capital");
-    assert_eq!(score("l", "HTMLEditor"), Some(2), "never the capital before it");
+    assert_eq!(
+        score("p", "TablePlus"),
+        Some(3),
+        "a camelCase hump starts a word"
+    );
+    assert_eq!(
+        score("p", "1Password"),
+        Some(3),
+        "as does a letter after a digit"
+    );
+    assert_eq!(
+        score("e", "HTMLEditor"),
+        Some(3),
+        "and an acronym's last capital"
+    );
+    assert_eq!(
+        score("l", "HTMLEditor"),
+        Some(2),
+        "never the capital before it"
+    );
     assert_eq!(
         SearchText::transliterated("Search")
             .joined(&SearchText::transliterated("OrbStack"))
@@ -86,7 +106,11 @@ fn scorer() {
         [10],
         "and survives a join"
     );
-    assert_eq!(score("s", "CaféStack"), Some(2), "but not in a name the fold can shift");
+    assert_eq!(
+        score("s", "CaféStack"),
+        Some(2),
+        "but not in a name the fold can shift"
+    );
 }
 
 fn passes(query: &str, target: &str, sensitivity: SearchSensitivity) -> bool {
@@ -98,19 +122,38 @@ fn passes(query: &str, target: &str, sensitivity: SearchSensitivity) -> bool {
 #[test]
 fn sensitivity() {
     use SearchSensitivity::{High, Low, Medium};
-    assert!(!passes("olu", "Set Volume", High), "High turns away letter soup");
+    assert!(
+        !passes("olu", "Set Volume", High),
+        "High turns away letter soup"
+    );
     assert!(passes("olu", "Set Volume", Medium));
-    assert!(!passes("code", "Xcode", High), "High turns away a mid-word hit");
+    assert!(
+        !passes("code", "Xcode", High),
+        "High turns away a mid-word hit"
+    );
     assert!(passes("code", "Xcode", Medium));
-    assert!(passes("pec", "Accessibility Inspector", SearchSensitivity::default()));
-    assert!(passes("vsc", "Visual Studio Code", High), "High still finds initials");
+    assert!(passes(
+        "pec",
+        "Accessibility Inspector",
+        SearchSensitivity::default()
+    ));
+    assert!(
+        passes("vsc", "Visual Studio Code", High),
+        "High still finds initials"
+    );
     assert!(passes("chrome", "Google Chrome", High));
     assert!(passes("stack", "OrbStack", High));
     assert!(passes("password", "1Password", High));
     assert!(passes("edit", "BBEdit", High));
-    assert!(!passes("s", "Clipboard History", Medium), "one letter must start a word");
+    assert!(
+        !passes("s", "Clipboard History", Medium),
+        "one letter must start a word"
+    );
     assert!(passes("s", "Clipboard History", Low));
-    assert!(High.accepts(Outcome::Exact, 99), "an exact hit passes every level");
+    assert!(
+        High.accepts(Outcome::Exact, 99),
+        "an exact hit passes every level"
+    );
     assert!(passes("sfr", "Safari", Low));
 }
 
@@ -121,7 +164,11 @@ fn latin(raw: &str) -> String {
 #[test]
 fn transliteration() {
     assert_eq!(outcome("微信", "微信"), Some(Outcome::Exact));
-    assert_eq!(latin("Телеграм"), "telegram", "Cyrillic reads the way users type it");
+    assert_eq!(
+        latin("Телеграм"),
+        "telegram",
+        "Cyrillic reads the way users type it"
+    );
     assert_eq!(latin("Café Noir"), "cafe noir");
     assert_eq!(latin("ｃａｆｅ"), "cafe");
     assert_eq!(latin("Visual Studio Code"), "visual studio code");
@@ -132,7 +179,12 @@ fn transliteration() {
     );
 }
 
-fn profile(name: &str, alternates: &[&str], subtitle: Option<&str>, keywords: &[&str]) -> SearchProfile {
+fn profile(
+    name: &str,
+    alternates: &[&str],
+    subtitle: Option<&str>,
+    keywords: &[&str],
+) -> SearchProfile {
     let owned = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
     naming::profile(&Sources {
         name: name.to_owned(),
@@ -154,10 +206,16 @@ fn naming_rules() {
     assert_eq!(strings(&settings.alternate_titles), ["系统设置"]);
     assert_eq!(strings(&settings.keywords), ["preferences"]);
     let command = profile("Search", &[], Some("Brew"), &[]);
-    assert_eq!(command.subtitle.as_ref().map(SearchText::string).as_deref(), Some("brew"));
+    assert_eq!(
+        command.subtitle.as_ref().map(SearchText::string).as_deref(),
+        Some("brew")
+    );
     assert_eq!(strings(&command.keywords), ["search brew", "brew search"]);
     assert_eq!(profile("Zed", &[], Some("zed"), &[]).subtitle, None);
-    assert!(SearchProfile::default().title.is_empty(), "an unbuilt entry matches nothing");
+    assert!(
+        SearchProfile::default().title.is_empty(),
+        "an unbuilt entry matches nothing"
+    );
 }
 
 #[derive(Clone, Default)]
@@ -273,7 +331,10 @@ fn comparator() {
         "an exact alias beats an exact title"
     );
     assert_eq!(
-        first("chat", &[item("ChatGPT"), item("AI Chat").boosted(&["ai", "chat"])]),
+        first(
+            "chat",
+            &[item("ChatGPT"), item("AI Chat").boosted(&["ai", "chat"])]
+        ),
         Some("AI Chat"),
         "a boosted term beats a stronger alignment"
     );
@@ -300,12 +361,18 @@ fn comparator() {
         "past three letters an exact title beats any habit"
     );
     assert_eq!(
-        first("not", &[item("Not"), item("Notes").frecency(200.0).terms(&["not"])]),
+        first(
+            "not",
+            &[item("Not"), item("Notes").frecency(200.0).terms(&["not"])]
+        ),
         Some("Notes"),
         "at three letters an exact search term beats an exact title"
     );
     assert_eq!(
-        first("sa", &[item("Safari"), item("Slack").frecency(150.0).terms(&["sa"])]),
+        first(
+            "sa",
+            &[item("Safari"), item("Slack").frecency(150.0).terms(&["sa"])]
+        ),
         Some("Slack"),
         "an exact search term beats a stronger alignment"
     );
@@ -476,7 +543,14 @@ fn categories() {
             .map(fuzzy::Candidate::text)
             .collect()
     };
-    for query in ["win", "window", "WINDOW", "ｗｉｎｄｏｗ", "wíndow", " \twindow\n"] {
+    for query in [
+        "win",
+        "window",
+        "WINDOW",
+        "ｗｉｎｄｏｗ",
+        "wíndow",
+        " \twindow\n",
+    ] {
         assert_eq!(matching(query).len(), names.len(), "'{query}'");
     }
     assert_eq!(matching("window man"), ["window management"]);
@@ -484,8 +558,20 @@ fn categories() {
     assert_eq!(matching("manage"), ["window management"]);
     assert_eq!(matching("window com"), ["window command"]);
     assert_eq!(matching("lay"), ["window layouts", "window layout"]);
-    for query in ["", " \t\n", "w", "wi", "ind", "wnd", "windowx", "window manager"] {
-        assert!(matching(query).is_empty(), "'{query}' expands no categories");
+    for query in [
+        "",
+        " \t\n",
+        "w",
+        "wi",
+        "ind",
+        "wnd",
+        "windowx",
+        "window manager",
+    ] {
+        assert!(
+            matching(query).is_empty(),
+            "'{query}' expands no categories"
+        );
     }
     assert!(CategoryQuery::new("AI").matches(&fuzzy::Candidate::new("AI")));
     assert_eq!(
@@ -565,16 +651,36 @@ fn picking(name: &str, by: &str, days_ago: f64) -> Vec<Item> {
 fn dense_index() {
     let index = index();
     let cases = [
-        ("settings", "System Settings", "Apple's alternate name beats Tinycast Settings"),
+        (
+            "settings",
+            "System Settings",
+            "Apple's alternate name beats Tinycast Settings",
+        ),
         ("sett", "System Settings", "and so does its prefix"),
-        ("preferences", "System Settings", "an old name Apple still declares"),
+        (
+            "preferences",
+            "System Settings",
+            "an old name Apple still declares",
+        ),
         ("ical", "Calendar", "a vendor's old name for itself"),
         ("address book", "Contacts", "two words long"),
-        ("work chat", "Slack", "a renamed bundle, by the name on disk"),
+        (
+            "work chat",
+            "Slack",
+            "a renamed bundle, by the name on disk",
+        ),
         ("vsc", "Visual Studio Code", "initials of a three-word name"),
-        ("code", "Visual Studio Code", "a last word, where Xcode only matches mid-word"),
+        (
+            "code",
+            "Visual Studio Code",
+            "a last word, where Xcode only matches mid-word",
+        ),
         ("gc", "Google Chrome", "initials, over a pane sharing them"),
-        ("calcu", "Calculator", "an app wins the tie with the command named after it"),
+        (
+            "calcu",
+            "Calculator",
+            "an app wins the tie with the command named after it",
+        ),
         ("ai", "AI Chat", "a boosted term over an app it ties"),
         ("notes", "Notes", "past three letters, an exact title wins"),
         ("cafe", "Café Noir", "an accent typed without it"),
@@ -582,14 +688,24 @@ fn dense_index() {
         ("telegram", "Телеграм", "a Cyrillic name typed in Latin"),
         ("sig", "Signature Block", "a snippet's keyword"),
         ("brew", "Search", "an extension's title lists its commands"),
-        ("window", "Switch Windows", "an ordinary command still matches a category prefix"),
+        (
+            "window",
+            "Switch Windows",
+            "an ordinary command still matches a category prefix",
+        ),
     ];
     for (query, expected, why) in cases {
         let ranked = rank(query, &index);
         assert_eq!(ranked.first().copied(), Some(expected), "'{query}': {why}");
     }
-    assert!(!rank("ll", &index).contains(&"Safari"), "an alternate title mints no pinyin");
-    assert!(!rank("olu", &index).contains(&"Set Volume"), "High keeps letter soup out");
+    assert!(
+        !rank("ll", &index).contains(&"Safari"),
+        "an alternate title mints no pinyin"
+    );
+    assert!(
+        !rank("olu", &index).contains(&"Set Volume"),
+        "High keeps letter soup out"
+    );
     assert_eq!(first("sa", &picking("Slack", "sa", 0.0)), Some("Slack"));
     assert_eq!(first("s", &picking("Slack", "sa", 0.0)), Some("Slack"));
     assert_eq!(
@@ -740,7 +856,11 @@ fn shared_fold() {
     assert_eq!(tier("hes", "Chess"), Some(fuzzy::Tier::Substring));
     assert_eq!(tier("css", "Chess"), Some(fuzzy::Tier::Subsequence));
     assert_eq!(fuzzy::normalized("ｃａｆｅ"), "cafe");
-    assert_eq!(fuzzy::normalized("I"), "i", "the fold is locale-independent");
+    assert_eq!(
+        fuzzy::normalized("I"),
+        "i",
+        "the fold is locale-independent"
+    );
     assert_eq!(fuzzy::normalized("Straße İstanbul"), "strasse istanbul");
 }
 

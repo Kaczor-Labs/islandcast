@@ -34,7 +34,8 @@ impl EdgeDissolve {
         let top_alpha =
             1.0 - (1.0 - TOP_MIN_ALPHA) * (self.top_distance.max(0.0) / self.top_fade).min(1.0);
         let bottom_alpha = 1.0
-            - (1.0 - BOTTOM_MIN_ALPHA) * (self.bottom_distance.max(0.0) / self.bottom_fade).min(1.0);
+            - (1.0 - BOTTOM_MIN_ALPHA)
+                * (self.bottom_distance.max(0.0) / self.bottom_fade).min(1.0);
         let stops = [
             (0.0, 0.0),
             (self.top_fade / 2.0, top_alpha),

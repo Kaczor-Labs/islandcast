@@ -243,7 +243,10 @@ mod tests {
     #[test]
     fn the_catalog_names_every_action_once() {
         assert_eq!(ALL.len(), 14);
-        let names: HashSet<String> = ALL.iter().map(|action| action.name().to_lowercase()).collect();
+        let names: HashSet<String> = ALL
+            .iter()
+            .map(|action| action.name().to_lowercase())
+            .collect();
         assert_eq!(names.len(), ALL.len(), "names are unique");
         for action in ALL {
             assert!(!action.name().is_empty() && !action.sf_symbol().is_empty());
@@ -280,13 +283,18 @@ mod tests {
             .filter(|action| matches!(action.confirmation(), Confirmation::FollowsFinder { .. }))
             .collect();
         assert_eq!(follows_finder, [SystemAction::EmptyTrash]);
-        assert_eq!(SystemAction::QuitAllApps.confirmation(), Confirmation::Computed);
+        assert_eq!(
+            SystemAction::QuitAllApps.confirmation(),
+            Confirmation::Computed
+        );
     }
 
     #[test]
     fn a_prompt_follows_finder_and_the_target_count() {
         assert_eq!(SystemAction::LockScreen.prompt(true), None);
-        let restart = SystemAction::Restart.prompt(false).expect("restart always asks");
+        let restart = SystemAction::Restart
+            .prompt(false)
+            .expect("restart always asks");
         assert_eq!(restart.title, "Restart your Mac?");
         assert_eq!(restart.confirm_title, "Restart");
         assert!(SystemAction::EmptyTrash.prompt(true).is_some());
