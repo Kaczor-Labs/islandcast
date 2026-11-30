@@ -3,6 +3,8 @@
 // Tests/WindowLayoutTests.swift @ 876b61dc64397444a8f1c45629530e5657552d3e
 // Tests/HotKeyTests.swift @ fd3c32fc6f64842dc9199a0879fe71f6cacc0475
 
+#![cfg(feature = "storage")]
+
 use std::time::Duration;
 
 use islandcast_core::Rect;
@@ -66,6 +68,8 @@ fn settings_list_and_search_use_stable_ids_without_preloaded_data() {
     assert_eq!(store.search("  CENTER ").unwrap()[0].title, "Center");
     assert!(store.search("restore").unwrap().is_empty());
     assert_eq!(store.settings().unwrap(), Settings::default());
+    store.set_settings(Settings::default().with_gap(7)).unwrap();
+    assert_eq!(store.settings().unwrap().gap, 7);
 }
 
 #[test]
@@ -537,12 +541,12 @@ fn constrained_windows_reseat_the_landed_size_and_rollback_failed_positions() {
         runner
             .run(&store, &mut system, None, action, || at(0))
             .unwrap(),
-        RunOutcome::Ignored
+        RunOutcome::Applied(rect(725.0, 10.0, 705.0, 880.0))
     );
     assert_eq!(
         system.calls.len(),
         4,
-        "failed readback never claims a requested frame landed"
+        "the source returns the requested frame when the first readback fails"
     );
 }
 
@@ -588,7 +592,7 @@ fn fullscreen_settles_against_fresh_displays_and_a_new_command_cancels_the_old_o
     };
     assert_eq!(old.at, at(750));
     assert_eq!(
-        runner.resume(&store, &mut system, old, || at(700)).unwrap(),
+        runner.resume(&mut system, old, || at(700)),
         RunOutcome::Pending(old)
     );
     let RunOutcome::Pending(next) = runner
@@ -598,15 +602,13 @@ fn fullscreen_settles_against_fresh_displays_and_a_new_command_cancels_the_old_o
         panic!("expected replacement fullscreen continuation");
     };
     assert_eq!(
-        runner.resume(&store, &mut system, old, || at(750)).unwrap(),
+        runner.resume(&mut system, old, || at(750)),
         RunOutcome::Ignored
     );
     system.state.fullscreen = Some(false);
     system.screen = display(rect(0.0, 0.0, 900.0, 1440.0));
     assert_eq!(
-        runner
-            .resume(&store, &mut system, next, || at(1460))
-            .unwrap(),
+        runner.resume(&mut system, next, || at(1460)),
         RunOutcome::Applied(rect(0.0, 0.0, 900.0, 480.0))
     );
 }
@@ -628,15 +630,12 @@ fn fullscreen_failure_requires_confirmation_before_any_placement() {
         panic!("expected confirmation");
     };
     system.state.fullscreen = None;
-    let RunOutcome::Pending(check) = runner.resume(&store, &mut system, check, || at(0)).unwrap()
-    else {
+    let RunOutcome::Pending(check) = runner.resume(&mut system, check, || at(0)) else {
         panic!("missing fullscreen state cannot confirm exit");
     };
     assert_eq!(check.at, at(100));
     assert_eq!(
-        runner
-            .resume(&store, &mut system, check, || at(2000))
-            .unwrap(),
+        runner.resume(&mut system, check, || at(2000)),
         RunOutcome::Ignored
     );
     assert_eq!(
@@ -652,17 +651,12 @@ fn fullscreen_failure_requires_confirmation_before_any_placement() {
         panic!("expected confirmation");
     };
     system.state.fullscreen = Some(false);
-    let RunOutcome::Pending(settle) = runner
-        .resume(&store, &mut system, check, || at(3000))
-        .unwrap()
-    else {
+    let RunOutcome::Pending(settle) = runner.resume(&mut system, check, || at(3000)) else {
         panic!("confirmed exit must settle");
     };
     assert_eq!(settle.at, at(3750));
     assert_eq!(
-        runner
-            .resume(&store, &mut system, settle, || at(3750))
-            .unwrap(),
+        runner.resume(&mut system, settle, || at(3750)),
         RunOutcome::Applied(rect(0.0, 0.0, 720.0, 900.0))
     );
 }

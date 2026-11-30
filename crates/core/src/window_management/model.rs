@@ -199,6 +199,7 @@ impl Dimension {
             .then_some(Self { value, unit })
     }
 
+    #[cfg(feature = "storage")]
     pub(super) fn length(self, available: f64) -> f64 {
         let value = f64::from(self.value.clamp(1, self.unit.max()));
         let length = match self.unit {
@@ -242,6 +243,7 @@ impl Anchor {
         }
     }
 
+    #[cfg(feature = "storage")]
     pub(super) const fn fractions(self) -> (f64, f64) {
         use Anchor::*;
         match self {
@@ -300,6 +302,7 @@ impl Offset {
             .then_some(value)
     }
 
+    #[cfg(feature = "storage")]
     fn clamped(self) -> Self {
         Self {
             x: self.x.clamp(-Self::LIMIT, Self::LIMIT),
@@ -338,6 +341,7 @@ impl Default for SizeSpec {
 }
 
 impl SizeSpec {
+    #[cfg(feature = "storage")]
     pub(super) fn clamped(self) -> Self {
         Self {
             width: Dimension::clamped(self.width.value, self.width.unit),
@@ -356,6 +360,7 @@ pub struct SizeDraft {
     pub spec: SizeSpec,
 }
 
+#[cfg(feature = "storage")]
 impl SizeDraft {
     pub(super) fn cleaned(self) -> Result<Self, super::StoreError> {
         let name = self.name.trim();
@@ -403,10 +408,10 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Clamps the gap to 0–64 points in two-point steps.
+    /// Clamps the stored gap to 0–64 points.
     pub fn with_gap(self, points: i32) -> Self {
         Self {
-            gap: ((points.clamp(0, 64) + 1) / 2 * 2) as u8,
+            gap: points.clamp(0, 64) as u8,
             ..self
         }
     }

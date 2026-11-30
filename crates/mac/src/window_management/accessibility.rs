@@ -65,6 +65,7 @@ impl ExternalWindow {
                     .filter_map(|window| window.downcast::<AXUIElement>().ok())
                     .find(|window| eligible(window))
             })?;
+        set_timeout(&element, NORMAL_TIMEOUT);
         Some(Self { app, element })
     }
 
@@ -81,7 +82,11 @@ impl ExternalWindow {
     }
 
     pub(super) fn fullscreen(&self) -> Option<bool> {
-        bool_attribute(&self.element, FULLSCREEN)
+        attribute(&self.element, FULLSCREEN).map(|value| {
+            value
+                .downcast_ref::<CFBoolean>()
+                .is_some_and(CFBoolean::value)
+        })
     }
 
     pub(super) fn fullscreen_during_transition(&self) -> Option<bool> {
@@ -205,7 +210,6 @@ fn write(element: &AXUIElement, name: &str, value: &CFType) -> bool {
 }
 
 fn eligible(element: &AXUIElement) -> bool {
-    set_timeout(element, NORMAL_TIMEOUT);
     let role = attribute(element, "AXRole");
     role.as_deref()
         .and_then(CFType::downcast_ref::<CFString>)
