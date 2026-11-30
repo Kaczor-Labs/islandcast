@@ -39,6 +39,8 @@ Load the skill in `.agents/skills` that matches the work.
 | Writing or changing Rust      | `rust-best-practices`                                                |
 | Before opening a pull request | `rust-review` on your own diff; fix what it finds                    |
 
+A hook, `.agents/hooks/require-skills.py`, refuses a Rust edit or `gh pr create` until the session has loaded the skill for it. Codex runs the hook only after it is trusted in that checkout: run `/hooks` once.
+
 ## Public repository
 
 - Write nothing that names a private machine, person, path, address or other project, in code, commits, pull requests or comments.
