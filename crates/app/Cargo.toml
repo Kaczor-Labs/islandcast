@@ -10,6 +10,6 @@ workspace = true
 
 [dependencies]
 gpui-kit.workspace = true
-islandcast-core.workspace = true
+islandcast-core = { workspace = true, features = ["storage"] }
 islandcast-mac.workspace = true
 islandcast-ui.workspace = true
