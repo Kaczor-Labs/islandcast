@@ -24,6 +24,7 @@ To quit, right-click the pill and choose Quit Islandcast, or run `pkill -x islan
 - `crates/app`: the `islandcast` binary, which wires the three together.
 - `docs/features`: one document per feature, with the rules that must not break.
 - `docs/not-planned.md`: what this project has decided not to build.
+- `.agents/skills`: guidance that coding agents load, with its sources and licences.
 - `.github/workflows/ci.yml`: the checks.
 
 ## Develop
