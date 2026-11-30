@@ -163,8 +163,9 @@ impl Color {
                 let max = red.max(green).max(blue);
                 let min = red.min(green).min(blue);
                 let delta = max - min;
-                let light = (max + min) / 2.0;
-                let (hue, saturation) = if delta == 0.0 {
+                let light = f64::midpoint(max, min);
+                let span = 1.0 - (2.0 * light - 1.0).abs();
+                let (hue, saturation) = if delta == 0.0 || span <= 0.0 {
                     (0.0, 0.0)
                 } else {
                     let sector = if max == red {
@@ -174,10 +175,7 @@ impl Color {
                     } else {
                         (red - green) / delta + 4.0
                     };
-                    (
-                        sector.rem_euclid(6.0) * 60.0,
-                        delta / (1.0 - (2.0 * light - 1.0).abs()),
-                    )
+                    (sector.rem_euclid(6.0) * 60.0, (delta / span).min(1.0))
                 };
                 let decimal = |value: f64| {
                     let rounded = (value * 10.0).round() / 10.0;

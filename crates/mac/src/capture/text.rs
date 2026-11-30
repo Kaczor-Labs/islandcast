@@ -182,7 +182,8 @@ impl Text for SystemText {
 fn metrics(line: &CTLine) -> (f64, f64, f64) {
     let (mut ascent, mut descent) = (0.0, 0.0);
     // SAFETY: The outputs are writable and the optional leading output is null.
-    let width = unsafe { line.typographic_bounds(&mut ascent, &mut descent, std::ptr::null_mut()) };
+    let width =
+        unsafe { line.typographic_bounds(&raw mut ascent, &raw mut descent, std::ptr::null_mut()) };
     (width, ascent, descent)
 }
 

@@ -204,8 +204,8 @@ fn arrow(tail: Point, tip: Point, width: f64) -> Option<tiny_skia::Path> {
     let left = wing(angle - spread);
     let right = wing(angle + spread);
     let base = Point {
-        x: (left.x + right.x) / 2.0,
-        y: (left.y + right.y) / 2.0,
+        x: f64::midpoint(left.x, right.x),
+        y: f64::midpoint(left.y, right.y),
     };
     let half = width / 2.0;
     let side = Point {

@@ -95,7 +95,7 @@ fn capture_inner(
                     window.windowID(),
                     window
                         .owningApplication()
-                        .map(|owner| owner.processID() as u32),
+                        .and_then(|owner| u32::try_from(owner.processID()).ok()),
                 )
             };
             let listed = index.get(&id);
@@ -516,6 +516,6 @@ fn read_rect(bounds: &CFDictionary) -> Option<CGRect> {
     use objc2_core_graphics::CGRectMakeWithDictionaryRepresentation;
     let mut frame = CGRect::ZERO;
     // SAFETY: The dictionary is live and the output points to a writable CGRect.
-    let success = unsafe { CGRectMakeWithDictionaryRepresentation(Some(bounds), &mut frame) };
+    let success = unsafe { CGRectMakeWithDictionaryRepresentation(Some(bounds), &raw mut frame) };
     success.then_some(frame)
 }

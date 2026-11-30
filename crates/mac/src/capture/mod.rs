@@ -150,9 +150,8 @@ pub fn apply_window_sharing(sharing: WindowSharing, private_windows: &[u32]) {
         return;
     };
     for window in NSApplication::sharedApplication(main).windows().iter() {
-        let private = u32::try_from(window.windowNumber())
-            .ok()
-            .is_some_and(|id| private_windows.contains(&id));
+        let private =
+            u32::try_from(window.windowNumber()).is_ok_and(|id| private_windows.contains(&id));
         let setting = if private || sharing == WindowSharing::Hide {
             NSWindowSharingType::None
         } else {

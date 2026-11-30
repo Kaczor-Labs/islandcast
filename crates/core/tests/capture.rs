@@ -609,6 +609,9 @@ fn sampler_ignores_stale_results_and_records_only_successful_picks() {
         "Color(red: 0.071, green: 0.643, blue: 0.937)"
     );
 
+    let near_white = Color::from_srgb([1.0, 1.0, f64::from_bits(1.0_f64.to_bits() - 1)]).unwrap();
+    assert_eq!(near_white.format(ColorFormat::Hsl), "hsl(0deg, 0%, 100%)");
+
     let repeat = colors[3];
     let Start::Sample(job) = capture.run(Command::PickColor, &fake).unwrap() else {
         panic!("expected sampler")
