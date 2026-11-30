@@ -6,6 +6,7 @@ A Dynamic Island for macOS in Rust with GPUI Kit. Keep it lean: the smallest cod
 
 - The README's Map says what each crate holds. A feature is a module folder with the same name in `core` (its rules) and in `ui` (its view), and uses its own folder and the crate roots, never another feature's folder.
 - Put a rule in `core` when it can be tested without a screen. `core` builds on Linux.
+- Code in `core` that uses SQLite sits behind `#[cfg(feature = "storage")]`. `mac` builds `core` without that feature.
 - Only `mac` calls macOS. Its public functions take and return plain Rust types, so no other crate imports objc2.
 
 ## Interface
