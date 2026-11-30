@@ -1,0 +1,18 @@
+# Downloads and launcher extras
+
+The backend lives in `crates/core/src/downloads_extras` and `crates/mac/src/downloads_extras`. The app supplies its storage and worker directories. The desktop entry points run only on a user command, while scheduled work is active, or during backup recovery.
+
+## Invariants
+
+- Downloads, Fast Downloads, Timestamps, Torrents, Wi-Fi plus iPhone, Small Tools, and Script Commands start off. Distill starts on. A hidden command retains its binding. A disabled feature blocks its command dispatch.
+- The storage-enabled core owns a single SQLite file for Settings, script rows, calculator history and rates, separate regular and Distill queue records, and the backup journal. The platform crate also compiles with core storage disabled.
+- A queue has one runtime owner. Regular downloads reserve at most three workers and one transcript slot. Distill releases held links into one worker. Exact source and kind are unique while unfinished. Waiting work survives quit, held work stays held, and interrupted workers cannot update newer attempts. Terminal rows expire after seven days.
+- Distill lists unfinished work in queue order followed by failed and saved rows, newest first within each terminal group. Bulk removal checks that each displayed ID is still failed. Removing a row never removes its output.
+- Video and audio use one source, no yt-dlp configuration or browser cookies, and must report an existing file inside Downloads. Fast Downloads is captured at job start. A YouTube 403 on aria2 can switch once to the native downloader. Caption passes prefer original manual tracks and preserve genuinely repeated manual cues.
+- Distill media uses local speech on mono 16 kHz WAV chunks. Missing speech preparation holds the affected work. Each worker releases the speech engine and removes its scratch directory when done. App-written results are staged and published under an unused name.
+- WebKit uses an offscreen view, a fresh nonpersistent store, and authenticated loopback SOCKS with fallback disabled. The proxy rejects unresolved or non-public DNS answers and connects to the checked addresses. The renderer blocks raw IPs, local names and WebSockets. The optional social and PDF tools have execution and output limits.
+- Torrent state and retry inputs live in memory. Active duplicates use the info hash, and metadata handoffs keep one row. The aria2 session stops when idle. Cancellation keeps partial files. Finder actions refer to existing files inside Downloads. Each default association saves its previous holder before claim, and turning off preserves external changes.
+- Password copies are marked concealed and the feature stores no password. TinyURL validates the outgoing link and the returned short link. Finder selection and the system AirDrop sheet run on explicit dispatch.
+- Script edits retain their row identity. Distinct rows may run together, with one run per row. Turning off or deleting a row cancels its group. Output stays in memory and keeps only the last 262,144 bytes of combined output before terminal formatting is removed.
+- Calculator precedes color for an unpinned root query. Calculator history records accepted results only and keeps at most 200 rows. Clock, locale and rate data are supplied by the caller. Color parsing has no screen dependency.
+- Enabling the iPhone backup toggle stages confirmation. Apply verifies a durable typed journal before writing Boolean true in the current user's any-host preference layer. Undo restores the previous type or absence only while the exact applied value remains. Failed restoration retains the journal, and a corrupt journal is preserved and reported once.

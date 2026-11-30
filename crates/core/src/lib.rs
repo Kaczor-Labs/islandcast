@@ -4,6 +4,7 @@
 //! bottom-left corner is the origin.
 
 pub mod capture;
+pub mod downloads_extras;
 pub mod emoji;
 pub mod island;
 pub mod window_management;

@@ -1,6 +1,7 @@
 //! Everything that touches macOS. Public AppKit API only, called on the main thread.
 
 pub mod capture;
+pub mod downloads_extras;
 use std::ptr::NonNull;
 
 use block2::RcBlock;
