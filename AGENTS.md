@@ -21,6 +21,7 @@ A Dynamic Island for macOS in Rust with gpui. Keep it lean: the smallest code th
 - Check the build with only Apple's Command Line Tools selected: `DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo build`. gpui's `runtime_shaders` feature is what makes that work; keep it.
 - gpui is pinned to an exact version in `Cargo.toml` because not every gpui version idles. Repeat the idle measurement in `docs/features/island.md` before moving the pin.
 - The minimum is macOS 14 (`.cargo/config.toml`): on older systems gpui wakes the app on every display refresh.
+- The Linux job runs on GitHub's runners and the macOS job on our own Macs. A pull request from a fork gets a GitHub-hosted Mac, so outside code never runs on our machines; keep that condition.
 - CI uses plain workflow steps. Linux tests `core` and type-checks `mac` and `ui` for the macOS target, each with only its own dependency features. gpui's macOS backend builds only on a Mac, so `app` is linted and built in the macOS job.
 - Run what the README's Develop section lists before pushing.
 
