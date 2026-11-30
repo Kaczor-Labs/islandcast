@@ -2,8 +2,8 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|Bash",
-        "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/require-skills.py\"" }]
+        "matcher": "Edit|Write|MultiEdit|Bash|Read|Skill",
+        "hooks": [{ "type": "command", "command": "python3 \"$(git rev-parse --show-toplevel)/.agents/hooks/require-skills.py\"" }]
       }
     ]
   }
