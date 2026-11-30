@@ -38,6 +38,7 @@ pub fn displays() -> Vec<Display> {
                 .ok()?
                 .unsignedIntValue();
             let frame = screen.frame();
+            let visible = screen.visibleFrame();
             Some(Display {
                 frame: Rect {
                     x: frame.origin.x,
@@ -45,6 +46,8 @@ pub fn displays() -> Vec<Display> {
                     width: frame.size.width,
                     height: frame.size.height,
                 },
+                menu_bar_height: (frame.origin.y + frame.size.height)
+                    - (visible.origin.y + visible.size.height),
                 built_in: CGDisplayIsBuiltin(id),
             })
         })
