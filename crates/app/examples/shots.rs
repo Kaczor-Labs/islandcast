@@ -4,7 +4,7 @@
 //!
 //! `cargo run -p islandcast --example shots -- <folder>`
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -30,6 +30,7 @@ use islandcast_ui::island::{Morph, Outline, Pill};
 use islandcast_ui::launcher::Launcher;
 use islandcast_ui::launcher::settings::Items;
 use islandcast_ui::settings::about::About;
+use islandcast_ui::settings::backup::Backup;
 use islandcast_ui::settings::general::{General, Values};
 use islandcast_ui::settings::{Settings, WINDOW};
 
@@ -251,9 +252,10 @@ fn launcher(cx: &mut HeadlessAppContext) -> Scene {
 /// Settings over the launcher's settings, every page in turn.
 fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launcher>) {
     let slot = Rc::new(Cell::new(None));
+    let backup = Rc::new(OnceCell::new());
     let (window, _) = cx
         .update(|cx| {
-            let (slot, launcher) = (slot.clone(), launcher.clone());
+            let (slot, launcher, backup) = (slot.clone(), launcher.clone(), backup.clone());
             gpui_kit::open_window(options(SETTINGS_STAGE), cx, move |window, cx| {
                 let outline = Rc::new(Cell::new(Outline {
                     x: (WINDOW.0 - PILL.0) / 2.0,
@@ -274,6 +276,8 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     ranking_is_empty: false,
                 };
                 let general = cx.new(|cx| General::new(values, images(), window, cx));
+                let backup_view = cx.new(|_| Backup::default());
+                let _ = backup.set(backup_view.clone());
                 let about = cx.new(|_| About::new("0.1.0", images()));
                 let applications = cx.new(|cx| {
                     Items::new(launcher.clone(), Kind::Application, images(), window, cx)
@@ -283,6 +287,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 });
                 let panes = vec![
                     (Tab::General, general.into()),
+                    (Tab::Backup, backup_view.into()),
                     (Tab::Applications, applications.into()),
                     (Tab::SystemActions, system_actions.into()),
                     (Tab::About, about.into()),
@@ -345,6 +350,22 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
     act(cx, "16-settings-about.png", &|window, cx| {
         window.click("settings-tab-about", cx);
     });
+    act(cx, "17-settings-backup.png", &|window, cx| {
+        window.click("settings-tab-backup", cx);
+    });
+    act(cx, "18-settings-backup-ready.png", &|_, cx| {
+        backup
+            .get()
+            .expect("the Backup page was built")
+            .update(cx, |view, cx| {
+                view.prepared("Islandcast-Example.islandcast".into(), 12);
+                view.finish(None, cx);
+            });
+    });
+    cx.update_window(window, |_, window, cx| window.click("backup-restore", cx))
+        .expect("the window is open");
+    cx.advance_clock(Duration::from_millis(300));
+    capture(cx, window, folder, "19-settings-backup-confirm.png");
 }
 
 fn main() {

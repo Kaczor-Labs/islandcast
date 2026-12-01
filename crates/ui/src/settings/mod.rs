@@ -24,6 +24,7 @@ use crate::images::{Images, Weight};
 use crate::theme::{self, spacing};
 
 pub mod about;
+pub mod backup;
 pub mod general;
 
 #[cfg(test)]

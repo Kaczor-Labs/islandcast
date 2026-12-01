@@ -12,14 +12,16 @@ use crate::IconTint;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     General,
+    Backup,
     Applications,
     SystemActions,
     About,
 }
 
 impl Tab {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::General,
+        Self::Backup,
         Self::Applications,
         Self::SystemActions,
         Self::About,
@@ -33,6 +35,7 @@ impl Tab {
     pub fn slug(self) -> &'static str {
         match self {
             Self::General => "general",
+            Self::Backup => "backup",
             Self::Applications => "applications",
             Self::SystemActions => "system-actions",
             Self::About => "about",
@@ -42,6 +45,7 @@ impl Tab {
     pub fn title(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Backup => "Backup",
             Self::Applications => "Applications",
             Self::SystemActions => "System Actions",
             Self::About => "About",
@@ -51,6 +55,7 @@ impl Tab {
     pub fn system_image(self) -> &'static str {
         match self {
             Self::General => "switch.2",
+            Self::Backup => "arrow.up.arrow.down",
             Self::Applications => "square.grid.2x2.fill",
             Self::SystemActions => "bolt.fill",
             Self::About => "info.circle.fill",
@@ -60,7 +65,7 @@ impl Tab {
     pub fn tint(self) -> IconTint {
         match self {
             Self::General | Self::About => IconTint::Gray,
-            Self::Applications => IconTint::Cyan,
+            Self::Applications | Self::Backup => IconTint::Cyan,
             Self::SystemActions => IconTint::Orange,
         }
     }
@@ -87,7 +92,7 @@ impl Section {
 
     pub fn tabs(self) -> &'static [Tab] {
         match self {
-            Self::General => &[Tab::General],
+            Self::General => &[Tab::General, Tab::Backup],
             Self::Launcher => &[Tab::Applications, Tab::SystemActions],
             Self::Advanced => &[Tab::About],
         }
@@ -109,6 +114,5 @@ mod tests {
             assert_eq!(Tab::from_slug(tab.slug()), Some(tab));
             assert!(!tab.title().is_empty() && !tab.system_image().is_empty());
         }
-        assert_eq!(Tab::from_slug("backup"), None);
     }
 }
