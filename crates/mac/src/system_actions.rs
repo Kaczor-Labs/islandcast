@@ -1,27 +1,32 @@
 // Ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
 // ea30b309809b1337a7716c4239a28a119d831fc5,
-// Tinycast/Features/SystemActions/SystemActionRunner.swift. AGPL-3.0-or-later.
+// Tinycast/Features/SystemActions/Service/SystemActionRunner.swift and
+// SystemActionRunner+Microphone.swift. AGPL-3.0-or-later.
 //
-// Changed in the port: only the fourteen actions Islandcast lists are here. Accessibility is
-// asked about without the system prompt, so Islandcast never changes a privacy setting by
-// itself; the failure message names the setting instead. The volume overlay the source shows
-// after a preset is not ported.
+// Changed in the port: Accessibility is checked without the system prompt, and the app
+// handles the volume overlay.
 
 //! Runs a system action. Every function here acts on the real Mac; the launcher's rules decide
 //! what to run and are tested in `core` without calling any of this.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
-use std::sync::Mutex;
+use std::process::{Command, Output};
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-use islandcast_core::launcher::system_action::{Feedback, SystemAction};
-use objc2::AnyThread;
+use block2::RcBlock;
+use islandcast_core::launcher::system_action::{Feedback, SystemAction, arguments};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSRunningApplication, NSWorkspace};
+use objc2::{AnyThread, msg_send};
+use objc2_app_kit::{
+    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication,
+    NSWorkspace, NSWorkspaceOpenConfiguration,
+};
+use objc2_core_foundation::{CFPreferencesGetAppBooleanValue, CFString};
 use objc2_foundation::{
-    NSAppleScript, NSArray, NSDictionary, NSFileManager, NSNumber, NSString, NSURL,
-    NSURLVolumeIsEjectableKey, NSURLVolumeIsInternalKey, NSURLVolumeIsLocalKey,
+    NSAppleEventDescriptor, NSAppleScript, NSArray, NSDictionary, NSError, NSFileManager, NSNumber,
+    NSString, NSURL, NSURLVolumeIsEjectableKey, NSURLVolumeIsInternalKey, NSURLVolumeIsLocalKey,
     NSURLVolumeIsRootFileSystemKey, NSUserDefaults, NSVolumeEnumerationOptions,
 };
 
@@ -39,6 +44,8 @@ const ACCESSIBILITY_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 const AUTOMATION_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation";
+const BLUETOOTH_SETTINGS: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth";
 
 fn failure(message: impl Into<String>) -> Failure {
     Failure {
@@ -54,15 +61,24 @@ fn feedback(title: &str, is_no_op: bool) -> Option<Feedback> {
     })
 }
 
+fn toggle_feedback(on: bool, enabled: &str, disabled: &str) -> Option<Feedback> {
+    feedback(if on { enabled } else { disabled }, false)
+}
+
 /// Runs `action` now, without asking. It blocks until the action is done, so call it off the
 /// main thread; dismissing notifications alone can take seconds.
-pub fn run_system_action(action: SystemAction) -> Result<Option<Feedback>, Failure> {
+pub fn run_system_action(
+    action: SystemAction,
+    previous_app_pid: Option<i32>,
+) -> Result<Option<Feedback>, Failure> {
     if let Some(volume) = action.volume() {
         set_volume(volume)?;
         return Ok(None);
     }
     match action {
         SystemAction::LockScreen => lock_screen()?,
+        SystemAction::Sleep => run_process(arguments::PMSET, arguments::SLEEP)?,
+        SystemAction::SleepDisplays => run_process(arguments::PMSET, arguments::SLEEP_DISPLAYS)?,
         SystemAction::Restart => {
             run_apple_script(
                 "tell application \"System Events\" to restart with state saving preference",
@@ -73,7 +89,47 @@ pub fn run_system_action(action: SystemAction) -> Result<Option<Feedback>, Failu
                 "tell application \"System Events\" to shut down with state saving preference",
             )?;
         }
+        SystemAction::LogOut => {
+            run_apple_script(arguments::LOG_OUT)?;
+        }
+        SystemAction::ShowScreenSaver => {
+            if !std::path::Path::new(arguments::SCREEN_SAVER_ENGINE).exists() {
+                return Err(failure("The macOS screen saver could not be found."));
+            }
+            launch_workspace_application(arguments::SCREEN_SAVER_ENGINE, &[])?;
+        }
+        SystemAction::ShowDesktop => {
+            // LaunchServices passes the argument to Mission Control. The binary cannot be spawned.
+            launch_workspace_application(arguments::MISSION_CONTROL, arguments::SHOW_DESKTOP)?;
+        }
+        SystemAction::ToggleAppearance => {
+            let dark = run_apple_script(arguments::TOGGLE_APPEARANCE)?.booleanValue() != 0;
+            return Ok(toggle_feedback(dark, "Dark Appearance", "Light Appearance"));
+        }
+        SystemAction::ToggleStageManager => {
+            let on = toggle_preference(arguments::Preference::StageManager)?;
+            return Ok(toggle_feedback(on, "Stage Manager On", "Stage Manager Off"));
+        }
+        SystemAction::ToggleHiddenFiles => {
+            let shown = toggle_preference(arguments::Preference::HiddenFiles)?;
+            let output = process(arguments::KILLALL, arguments::RELAUNCH_FINDER)?;
+            if !matches!(output.status.code(), Some(0 | 1)) {
+                return Err(process_failure(output, arguments::KILLALL));
+            }
+            return Ok(toggle_feedback(
+                shown,
+                "Hidden Files Shown",
+                "Hidden Files Hidden",
+            ));
+        }
+        SystemAction::HideOtherApps => hide_other_apps(previous_app_pid),
+        SystemAction::UnhideAllApps => return Ok(unhide_all_apps()),
+        SystemAction::ToggleBluetooth => {
+            let on = toggle_bluetooth()?;
+            return Ok(toggle_feedback(on, "Bluetooth On", "Bluetooth Off"));
+        }
         SystemAction::ToggleMute => toggle_mute()?,
+        SystemAction::ToggleMicrophoneMute => return toggle_microphone_mute(),
         SystemAction::OpenTrash => {
             let trash = std::env::var("HOME").unwrap_or_default() + "/.Trash";
             let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&trash), true);
@@ -82,7 +138,9 @@ pub fn run_system_action(action: SystemAction) -> Result<Option<Feedback>, Failu
             }
         }
         SystemAction::EmptyTrash => {
-            if run_apple_script("tell application \"Finder\" to count items of trash")? == 0 {
+            if run_apple_script("tell application \"Finder\" to count items of trash")?.int32Value()
+                == 0
+            {
                 return Ok(feedback("Trash Is Already Empty", true));
             }
             run_apple_script("tell application \"Finder\" to empty trash")?;
@@ -107,20 +165,6 @@ pub fn run_system_action(action: SystemAction) -> Result<Option<Feedback>, Failu
         | SystemAction::Volume50
         | SystemAction::Volume75
         | SystemAction::Volume100 => {}
-        SystemAction::SleepDisplays => {
-            let output = std::process::Command::new("/usr/bin/pmset")
-                .arg("displaysleepnow")
-                .output()
-                .map_err(|error| failure(error.to_string()))?;
-            if !output.status.success() {
-                let message = String::from_utf8_lossy(&output.stderr);
-                return Err(failure(if message.trim().is_empty() {
-                    format!("pmset exited with {}.", output.status)
-                } else {
-                    message.trim().to_owned()
-                }));
-            }
-        }
         SystemAction::PlayPause | SystemAction::NextTrack | SystemAction::PreviousTrack => {
             return Err(failure("Run transport commands on the main thread."));
         }
@@ -129,6 +173,129 @@ pub fn run_system_action(action: SystemAction) -> Result<Option<Feedback>, Failu
         }
     }
     Ok(None)
+}
+
+/// The application to preserve when hiding the other running applications.
+pub fn frontmost_application_pid() -> Option<i32> {
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| app.processIdentifier())
+}
+
+fn hide_other_apps(previous_app_pid: Option<i32>) {
+    let own_bundle = NSRunningApplication::currentApplication().bundleIdentifier();
+    let workspace = NSWorkspace::sharedWorkspace();
+    for app in workspace.runningApplications().iter() {
+        let pid = app.processIdentifier();
+        if app.activationPolicy() == NSApplicationActivationPolicy::Regular
+            && app.bundleIdentifier().as_deref() != own_bundle.as_deref()
+            && Some(pid) != previous_app_pid
+        {
+            app.hide();
+        }
+    }
+    if let Some(app) =
+        previous_app_pid.and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
+    {
+        app.unhide();
+        app.activateWithOptions(NSApplicationActivationOptions::empty());
+    }
+}
+
+fn unhide_all_apps() -> Option<Feedback> {
+    let mut found = false;
+    for app in NSWorkspace::sharedWorkspace().runningApplications().iter() {
+        if app.isHidden() {
+            found = true;
+            app.unhide();
+        }
+    }
+    if found {
+        feedback("All Apps Unhidden", false)
+    } else {
+        feedback("Nothing Was Hidden", true)
+    }
+}
+
+fn launch_workspace_application(path: &str, args: &[&str]) -> Result<(), Failure> {
+    let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(path), true);
+    let configuration = NSWorkspaceOpenConfiguration::new();
+    if !args.is_empty() {
+        let arguments: Vec<_> = args.iter().map(|arg| NSString::from_str(arg)).collect();
+        configuration.setArguments(&NSArray::from_retained_slice(&arguments));
+    }
+    let (sender, receiver) = mpsc::channel();
+    let completion = RcBlock::new(move |_: *mut NSRunningApplication, error: *mut NSError| {
+        // SAFETY: AppKit passes a live NSError or null for the duration of this callback.
+        let result = unsafe { error.as_ref() }.map_or(Ok(()), |error| {
+            Err(failure(error.localizedDescription().to_string()))
+        });
+        let _ = sender.send(result);
+    });
+    NSWorkspace::sharedWorkspace().openApplicationAtURL_configuration_completionHandler(
+        &url,
+        &configuration,
+        Some(&completion),
+    );
+    // AppKit runs the completion on a concurrent queue. The worker owns the receiver.
+    drop(completion);
+    receiver
+        .recv()
+        .map_err(|error| failure(format!("macOS did not report the launch result: {error}")))?
+}
+
+fn process(executable: &str, args: &[&str]) -> Result<Output, Failure> {
+    Command::new(executable)
+        .args(args)
+        .output()
+        .map_err(|error| {
+            failure(format!(
+                "{} could not start: {error}",
+                executable_name(executable)
+            ))
+        })
+}
+
+fn run_process(executable: &str, args: &[&str]) -> Result<(), Failure> {
+    let output = process(executable, args)?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(process_failure(output, executable))
+    }
+}
+
+fn process_failure(output: Output, executable: &str) -> Failure {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let detail = stderr.trim();
+    if detail.is_empty() {
+        let name = executable_name(executable);
+        let status = output.status;
+        failure(status.code().map_or_else(
+            || format!("{name} exited with {status}."),
+            |code| format!("{name} exited with status {code}."),
+        ))
+    } else {
+        failure(detail)
+    }
+}
+
+fn executable_name(executable: &str) -> &str {
+    executable.rsplit('/').next().unwrap_or(executable)
+}
+
+fn toggle_preference(preference: arguments::Preference) -> Result<bool, Failure> {
+    let (domain, key) = preference.domain_and_key();
+    let domain = CFString::from_str(domain);
+    let key = CFString::from_str(key);
+    // SAFETY: both strings outlive the call and we do not need the optional validity output.
+    let is_on = || unsafe { CFPreferencesGetAppBooleanValue(&key, &domain, std::ptr::null_mut()) };
+    let current = is_on();
+    run_process(arguments::DEFAULTS, &preference.toggle_arguments(current))?;
+    if is_on() == current {
+        return Err(failure("macOS did not save the requested setting."));
+    }
+    Ok(!current)
 }
 
 /// Finder's own "Show warning before emptying the Trash"; absent means it warns.
@@ -150,17 +317,19 @@ pub fn open_url(url: &str) {
     }
 }
 
-fn run_apple_script(source: &str) -> Result<i32, Failure> {
+fn run_apple_script(source: &str) -> Result<Retained<NSAppleEventDescriptor>, Failure> {
     let Some(script) =
         NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(source))
     else {
         return Err(failure("The system automation could not be prepared."));
     };
     let mut error: Option<Retained<NSDictionary<NSString, AnyObject>>> = None;
-    // SAFETY: the error dictionary is only read through checked downcasts.
-    let result = unsafe { script.executeAndReturnError(Some(&mut error)) };
+    // SAFETY: the selector takes a dictionary out-parameter. On failure it can return nil
+    // despite the generated binding's nonnull return type.
+    let result: Option<Retained<NSAppleEventDescriptor>> =
+        unsafe { msg_send![&*script, executeAndReturnError: &mut error] };
     let Some(error) = error else {
-        return Ok(result.int32Value());
+        return result.ok_or_else(|| failure("Unknown automation error."));
     };
     let number = error
         .objectForKey(&NSString::from_str("NSAppleScriptErrorNumber"))
@@ -210,6 +379,65 @@ fn lock_screen() -> Result<(), Failure> {
         Ok(())
     };
     // SAFETY: the handle came from `dlopen` above and is not used again.
+    unsafe { dlclose(handle) };
+    result
+}
+
+fn toggle_bluetooth() -> Result<bool, Failure> {
+    // SAFETY: the framework path is a NUL-terminated static string.
+    let handle = unsafe {
+        dlopen(
+            c"/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth".as_ptr(),
+            libc::RTLD_NOW,
+        )
+    };
+    if handle.is_null() {
+        return Err(failure("Bluetooth control is unavailable on this Mac."));
+    }
+    let result = (|| {
+        // SAFETY: the names are NUL-terminated and the handle remains open until the polling ends.
+        let (available, get_power, set_power) = unsafe {
+            (
+                dlsym(handle, c"IOBluetoothPreferencesAvailable".as_ptr()),
+                dlsym(
+                    handle,
+                    c"IOBluetoothPreferenceGetControllerPowerState".as_ptr(),
+                ),
+                dlsym(
+                    handle,
+                    c"IOBluetoothPreferenceSetControllerPowerState".as_ptr(),
+                ),
+            )
+        };
+        if available.is_null() || get_power.is_null() || set_power.is_null() {
+            return Err(failure(
+                "This macOS version does not expose Bluetooth power control.",
+            ));
+        }
+        // SAFETY: these are the IOBluetooth entry points with the signatures used by Tinycast.
+        let available: extern "C" fn() -> i32 = unsafe { std::mem::transmute(available) };
+        let get_power: extern "C" fn() -> i32 = unsafe { std::mem::transmute(get_power) };
+        let set_power: extern "C" fn(i32) = unsafe { std::mem::transmute(set_power) };
+        let bluetooth_failure = |message: &str| Failure {
+            message: message.to_owned(),
+            settings_url: Some(BLUETOOTH_SETTINGS),
+        };
+        if available() == 0 {
+            return Err(bluetooth_failure("No Bluetooth controller is available."));
+        }
+        let requested = i32::from(get_power() == 0);
+        set_power(requested);
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(100));
+            if get_power() == requested {
+                return Ok(requested == 1);
+            }
+        }
+        Err(bluetooth_failure(
+            "Bluetooth did not change state. Check Islandcast’s Bluetooth permission.",
+        ))
+    })();
+    // SAFETY: the handle came from dlopen and none of its symbols escape the call above.
     unsafe { dlclose(handle) };
     result
 }
@@ -410,6 +638,90 @@ fn toggle_mute() -> Result<(), Failure> {
     }
     let restored = *last_non_zero_volume();
     set_volume(restored)
+}
+
+// The coordinator ignores a second press while the microphone is acknowledging the first.
+static MICROPHONE_TOGGLE: Mutex<()> = Mutex::new(());
+
+fn toggle_microphone_mute() -> Result<Option<Feedback>, Failure> {
+    let _active = match MICROPHONE_TOGGLE.try_lock() {
+        Ok(active) => active,
+        Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+        Err(std::sync::TryLockError::Poisoned(_)) => {
+            return Err(failure("Microphone control is unavailable."));
+        }
+    };
+    let default_input = AudioAddress {
+        selector: four(b"dIn "),
+        scope: SCOPE_GLOBAL,
+        element: ELEMENT_MAIN,
+    };
+    let device = read(SYSTEM_OBJECT, &default_input, 0_u32)
+        .filter(|&device| device != 0)
+        .ok_or_else(|| failure("No audio input device is available."))?;
+    let address = AudioAddress {
+        selector: MUTE,
+        scope: four(b"inpt"),
+        element: ELEMENT_MAIN,
+    };
+    if !has(device, &address) {
+        return Err(failure(
+            "The current microphone does not support software mute.",
+        ));
+    }
+    let mut settable = 0_u8;
+    // SAFETY: the property address and the out-parameter are valid for this call.
+    let status =
+        unsafe { AudioObjectIsPropertySettable(device, &raw const address, &raw mut settable) };
+    if status != 0 || settable == 0 {
+        return Err(failure(
+            "The current microphone mute is controlled externally.",
+        ));
+    }
+    let muted = || -> Result<bool, Failure> {
+        let mut value = 0_u32;
+        let mut size = u32::BITS / 8;
+        // SAFETY: the address, byte count and UInt32 output buffer live through the call.
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                device,
+                &raw const address,
+                0,
+                std::ptr::null(),
+                &raw mut size,
+                (&raw mut value).cast(),
+            )
+        };
+        if status != 0 {
+            return Err(failure(format!(
+                "macOS could not read microphone mute (error {status})."
+            )));
+        }
+        Ok(value != 0)
+    };
+    let requested = !muted()?;
+    let status = write(device, &address, u32::from(requested));
+    if status != 0 {
+        return Err(failure(format!(
+            "macOS could not change microphone mute (error {status})."
+        )));
+    }
+    // The device applies writes asynchronously, so report success only after readback.
+    for attempt in 0..=10 {
+        if muted()? == requested {
+            return Ok(toggle_feedback(
+                requested,
+                "Microphone Muted",
+                "Microphone Unmuted",
+            ));
+        }
+        if attempt < 10 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    Err(failure(
+        "The microphone did not confirm the mute change. Try again.",
+    ))
 }
 
 fn set_muted(muted: bool, device: u32) -> Result<(), Failure> {

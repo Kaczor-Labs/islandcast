@@ -197,8 +197,11 @@ fn reconnect_retries_pending_cleanup_only_with_ownership() {
     let current = std::fs::read_to_string(&fake.journal).unwrap();
     fake.connected.borrow_mut().clear();
     assert!(!fake.apply(None, None).0);
+    // A concurrent spawn can inherit the descriptor before close-on-exec takes effect.
+    let inherited = first.file.as_ref().unwrap().try_clone().unwrap();
     first.release();
     assert!(second.acquire());
+    drop(inherited);
     fake.connected.borrow_mut().insert(1);
     assert!(!first.acquire());
     assert_eq!(std::fs::read_to_string(&fake.journal).unwrap(), current);
