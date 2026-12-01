@@ -426,8 +426,16 @@ impl Runtime {
                         }
                         runtime.rates = Some(rates);
                         runtime.calculator(cx);
+                        // A partial feed answers fiat only, so it is not reported as a refresh.
                         if manual {
-                            runtime.notice("Exchange Rates Refreshed", cx);
+                            runtime.notice(
+                                if complete {
+                                    "Exchange Rates Refreshed"
+                                } else {
+                                    "Only Fiat Rates Refreshed"
+                                },
+                                cx,
+                            );
                         }
                     }
                     Err(error) => {
