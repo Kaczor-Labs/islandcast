@@ -26,7 +26,6 @@ use gpui_kit::{
     ImageFormat, PathPromptOptions, Window,
 };
 use islandcast::{images, now};
-use islandcast_core::Rect;
 use islandcast_core::clipboard::{
     Action, Board, CaptureEnvironment, Command, Content, CopyPath, CopyPathError, CopyText,
     CopyTextResult, Details, Entry, EntryId, FinderKeys, FinderRoute, Frame, History,
@@ -35,8 +34,8 @@ use islandcast_core::clipboard::{
     PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS,
     RenameFront, Settings, Switch, TypeFilter, notice,
 };
+use islandcast_core::island::notice::{self as island_notice, Notice as IslandNotice, Stack};
 use islandcast_core::launcher::command::{self, Command as LauncherCommand};
-use islandcast_core::launcher::panel_frame;
 use islandcast_core::settings::tab::Tab;
 use islandcast_mac::clipboard::{
     self as mac, CaptureEvent, ClipboardMutation, ClipboardPermission, CommandHotkeys,
@@ -53,8 +52,6 @@ use super::{Island, data_folder, later_hide, panel_options};
 
 /// How long a notice stays under the island.
 const NOTICE_TIME: Duration = Duration::from_secs(2);
-/// The gap between the island and a notice under it.
-const NOTICE_GAP: f64 = 8.0;
 /// How long the launcher's focus takes to return to the application under it.
 const FOCUS_RETURN: Duration = Duration::from_millis(80);
 /// How long a file's preview may take to arrive.
@@ -84,8 +81,6 @@ struct NoticePanel {
     panel: Panel,
     window: AnyWindowHandle,
     view: Entity<Notice>,
-    /// Counts the notices shown, so an older one's timer does not hide a newer one.
-    shown: Cell<u64>,
 }
 
 /// Which plain-text paste step to take.
@@ -111,6 +106,8 @@ struct Clipboard {
     pages: [Entity<Page>; 2],
     notice: Option<NoticePanel>,
     taildrop: RefCell<taildrop::Taildrop>,
+    /// Which of the Clipboard and Taildrop notices are up, and so which one shows.
+    notices: RefCell<Stack>,
     monitor: RefCell<Option<HistoryMonitor>>,
     hotkeys: RefCell<Option<CommandHotkeys>>,
     /// The commands whose shortcut macOS did not take.
@@ -182,6 +179,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         pages,
         notice: open_notice(cx),
         taildrop: RefCell::default(),
+        notices: RefCell::default(),
         monitor: RefCell::new(None),
         hotkeys: RefCell::new(None),
         refused: RefCell::new(BTreeSet::new()),
@@ -378,7 +376,6 @@ fn open_notice(cx: &mut App) -> Option<NoticePanel> {
         panel,
         window: window.into(),
         view: view?,
-        shown: Cell::new(0),
     })
 }
 
@@ -428,22 +425,11 @@ impl Clipboard {
         self.history.borrow().settings().switches.contains(&switch)
     }
 
-    /// Shows a line under the island, or under the launcher while that is open.
+    /// Shows a line under the island, or under the launcher while that is open, for two
+    /// seconds.
     fn notify(&self, message: impl Into<String>, tone: Tone, cx: &mut App) {
-        let (Some(notice), Some(pill)) = (&self.notice, Island::resting_frame()) else {
+        let Some(notice) = &self.notice else {
             return;
-        };
-        let anchor = if self.island.launcher.is_visible() {
-            panel_frame(pill)
-        } else {
-            pill
-        };
-        let (width, height) = (f64::from(NOTICE_SIZE.0), f64::from(NOTICE_SIZE.1));
-        let frame = Rect {
-            x: (anchor.x + (anchor.width - width) / 2.0).floor(),
-            y: anchor.y - NOTICE_GAP - height,
-            width,
-            height,
         };
         let message = message.into();
         let shown = notice.window.update(cx, |_, _, cx| {
@@ -454,21 +440,54 @@ impl Clipboard {
         if shown.is_err() {
             return;
         }
-        notice.panel.place(Some(frame));
-        let turn = notice.shown.get() + 1;
-        notice.shown.set(turn);
+        let now = self.notice_clock(cx);
+        self.notices
+            .borrow_mut()
+            .post(IslandNotice::Clipboard, Some(NOTICE_TIME), now);
+        self.place_notices(cx);
         let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) else {
             return;
         };
         cx.spawn(async move |cx| {
             cx.background_executor().timer(NOTICE_TIME).await;
-            if let Some(notice) = &clipboard.notice
-                && notice.shown.get() == turn
-            {
-                notice.panel.place(None);
-            }
+            cx.update(|cx| {
+                let now = clipboard.notice_clock(cx);
+                clipboard.notices.borrow_mut().expire(now);
+                clipboard.place_notices(cx);
+            });
         })
         .detach();
+    }
+
+    /// The notices' clock: virtual in tests, as gpui's executor keeps it.
+    fn notice_clock(&self, cx: &App) -> Duration {
+        cx.background_executor()
+            .now()
+            .saturating_duration_since(self.started)
+    }
+
+    /// Puts the Clipboard and Taildrop notices where they belong now: under the launcher at its
+    /// current height while it is open, and only the newest one up.
+    fn place_notices(&self, cx: &impl AppContext) {
+        let pill = Island::resting_frame();
+        let launcher = pill
+            .filter(|_| self.island.launcher.is_visible())
+            .map(|pill| self.island.launcher_frame(pill, cx));
+        let shown = self.notices.borrow().shown();
+        if let Some(notice) = &self.notice {
+            let (width, height) = (f64::from(NOTICE_SIZE.0), f64::from(NOTICE_SIZE.1));
+            let settings = self.island.settings.native.visible_frame();
+            let frame = island_notice::anchor(pill, launcher, settings)
+                .filter(|_| shown == Some(IslandNotice::Clipboard))
+                .map(|anchor| island_notice::under(anchor, width, height));
+            notice.panel.place(frame);
+        }
+        self.taildrop.borrow().place(
+            &self.island,
+            pill,
+            launcher,
+            shown == Some(IslandNotice::Taildrop),
+        );
     }
 
     fn report(&self, error: &HistoryError, cx: &mut App) {

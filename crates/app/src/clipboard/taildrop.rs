@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui_kit::{App, AppContext, Entity};
 use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
-use islandcast_core::launcher::panel_frame;
+use islandcast_core::island::notice::{self as island_notice, Notice as IslandNotice};
 use islandcast_core::taildrop::{self, Device, Failure, Message, Preferences, Progress};
 use islandcast_mac::taildrop::Live;
 use islandcast_mac::{ActionShortcut, Panel};
 use islandcast_ui::taildrop::{Cancel, Notice, SIZE, notice_height};
 
-use super::{CLIPBOARD, Clipboard, NOTICE_GAP, Origin};
+use super::{CLIPBOARD, Clipboard, Origin};
 use crate::{Island, images, later_hide, panel_options};
 
 type Listing = Result<Vec<Device>, Failure>;
@@ -71,25 +71,24 @@ impl Taildrop {
         }
     }
 
-    fn place(&self, island: &Island) {
+    /// Puts the notice under the open launcher, else the Settings window, else the pill, while
+    /// it `shows`; hides it otherwise.
+    pub(super) fn place(
+        &self,
+        island: &Island,
+        pill: Option<Rect>,
+        launcher: Option<Rect>,
+        shows: bool,
+    ) {
         let Some(notice) = &self.notice else { return };
-        let frame = self.message.as_ref().and_then(|message| {
-            let anchor = island.settings.native.visible_frame().or_else(|| {
-                let pill = Island::resting_frame()?;
-                Some(if island.launcher.is_visible() {
-                    panel_frame(pill)
-                } else {
-                    pill
-                })
-            })?;
-            let width = f64::from(SIZE.0);
-            let height = f64::from(notice_height(message));
-            Some(Rect {
-                x: (anchor.x + (anchor.width - width) / 2.0).floor(),
-                y: anchor.y - NOTICE_GAP - height,
-                width,
-                height,
-            })
+        let frame = self.message.as_ref().filter(|_| shows).and_then(|message| {
+            let settings = island.settings.native.visible_frame();
+            let anchor = island_notice::anchor(pill, launcher, settings)?;
+            Some(island_notice::under(
+                anchor,
+                f64::from(SIZE.0),
+                f64::from(notice_height(message)),
+            ))
         });
         notice.panel.place(frame);
     }
@@ -330,10 +329,19 @@ impl Clipboard {
                 .view
                 .update(cx, |view, cx| view.set(feature.message.clone(), cx));
         }
-        feature.place(&self.island);
+        let up = feature.message.is_some();
         feature.notice_turn = feature.notice_turn.wrapping_add(1);
         let turn = feature.notice_turn;
         drop(feature);
+        let mut notices = self.notices.borrow_mut();
+        if up {
+            let now = self.notice_clock(cx);
+            notices.post(IslandNotice::Taildrop, None, now);
+        } else {
+            notices.end(IslandNotice::Taildrop);
+        }
+        drop(notices);
+        self.place_notices(cx);
         if let Some(dwell) = dwell {
             let weak = Rc::downgrade(self);
             cx.spawn(async move |cx| {
@@ -381,8 +389,8 @@ pub(crate) fn launcher_opened(cx: &mut App) {
     }
 }
 
-pub(crate) fn place_notice() {
+pub(crate) fn place_notice(cx: &impl AppContext) {
     if let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) {
-        clipboard.taildrop.borrow().place(&clipboard.island);
+        clipboard.place_notices(cx);
     }
 }
