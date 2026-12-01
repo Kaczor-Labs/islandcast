@@ -197,3 +197,172 @@ fn restore_keeps_snippet_links_that_were_excluded_from_the_archive() {
         "local snippet"
     );
 }
+
+fn copy_text(history: &mut clipboard::History, text: &str) {
+    let copy = clipboard::Copy {
+        content: clipboard::Captured::Text(text.into()),
+        source: None,
+    };
+    history.create(copy, 1).unwrap();
+}
+
+fn clip_texts(history: &clipboard::History) -> Vec<String> {
+    let mut texts: Vec<String> = history
+        .list()
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|entry| match entry.content {
+            clipboard::Content::Text(text) => text,
+            other => format!("{other:?}"),
+        })
+        .collect();
+    texts.sort();
+    texts
+}
+
+/// Reads a restored folder the way the app does when it starts.
+fn launcher_settings(data: &std::path::Path) -> crate::launcher::palette::Palette {
+    use crate::launcher::{index::Index, palette::Palette, stored::Stored};
+    let mut palette = Palette::new(Index::default());
+    Stored::from_json(&fs::read_to_string(data.join("settings.json")).unwrap()).apply(&mut palette);
+    palette
+}
+
+#[test]
+fn a_backup_restored_into_an_empty_folder_reads_back_at_start() {
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    let parent = tempdir().unwrap();
+    let install = tempdir().unwrap();
+    let data = source.path();
+    fs::write(
+        data.join("settings.json"),
+        r#"{"favoriteApps":["example.test"],"launcherAliases":{"n":"example.test"},"launcherShowsSuggestions":false}"#,
+    )
+    .unwrap();
+    copy_text(
+        &mut clipboard::History::open(&data.join("Clipboard"), 1).unwrap(),
+        "kept clip",
+    );
+    emoji::Store::open(data)
+        .unwrap()
+        .replace_pins(&["🐈".into()])
+        .unwrap();
+
+    compose(data, bundle.path(), "0.1.0").unwrap();
+    validate(bundle.path()).unwrap();
+    // A Mac that never ran Islandcast has no data folder yet.
+    let empty = parent.path().join("Islandcast");
+    prepare_install(bundle.path(), &empty, install.path()).unwrap();
+
+    let restored = install.path();
+    let palette = launcher_settings(restored);
+    assert_eq!(palette.favorites.keys(), ["example.test"]);
+    assert_eq!(
+        palette.aliases.all().get("n").map(String::as_str),
+        Some("example.test")
+    );
+    assert!(!palette.shows_suggestions);
+    let history = clipboard::History::open(&restored.join("Clipboard"), 1).unwrap();
+    assert_eq!(history.storage(), clipboard::Storage::Persistent);
+    assert_eq!(clip_texts(&history), ["kept clip"]);
+    assert_eq!(
+        emoji::Store::open(restored)
+            .unwrap()
+            .library()
+            .unwrap()
+            .pins,
+        ["🐈"]
+    );
+}
+
+#[test]
+fn an_older_backup_with_top_level_clipboard_history_restores_where_the_app_opens_it() {
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    let old_data = tempdir().unwrap();
+    let install = tempdir().unwrap();
+    let data = source.path();
+    // The older layout kept history and its images at the top of the data folder.
+    copy_text(
+        &mut clipboard::History::open(data, 1).unwrap(),
+        "older clip",
+    );
+    fs::write(data.join("images/clip-demo.png"), [0, 1, 2, 255]).unwrap();
+    Connection::open(data.join("clipboard.sqlite3"))
+        .unwrap()
+        .execute(
+            "INSERT INTO items (kind, value, copied_at) VALUES (2, 'clip-demo.png', 1)",
+            [],
+        )
+        .unwrap();
+    copy_text(
+        &mut clipboard::History::open(&old_data.path().join("Clipboard"), 1).unwrap(),
+        "clip on this Mac",
+    );
+
+    compose(data, bundle.path(), "0.1.0").unwrap();
+    validate(bundle.path()).unwrap();
+    prepare_install(bundle.path(), old_data.path(), install.path()).unwrap();
+
+    let history = clipboard::History::open(&install.path().join("Clipboard"), 1).unwrap();
+    let texts = clip_texts(&history);
+    assert!(
+        texts.contains(&"older clip".to_owned()),
+        "restored {texts:?}"
+    );
+    assert!(
+        !texts.contains(&"clip on this Mac".to_owned()),
+        "restored {texts:?}"
+    );
+    assert_eq!(
+        fs::read(install.path().join("Clipboard/images/clip-demo.png")).unwrap(),
+        [0, 1, 2, 255]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_restore_that_fails_half_way_leaves_the_live_folder_as_it_was() {
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    let live = tempdir().unwrap();
+    let install = tempdir().unwrap();
+    fs::write(
+        source.path().join("settings.json"),
+        r#"{"favoriteApps":["from.backup"]}"#,
+    )
+    .unwrap();
+    emoji::Store::open(source.path())
+        .unwrap()
+        .replace_pins(&["🐈".into()])
+        .unwrap();
+    compose(source.path(), bundle.path(), "0.1.0").unwrap();
+    validate(bundle.path()).unwrap();
+
+    let live = live.path();
+    fs::write(
+        live.join("settings.json"),
+        r#"{"favoriteApps":["on.this.mac"]}"#,
+    )
+    .unwrap();
+    emoji::Store::open(live)
+        .unwrap()
+        .replace_pins(&["🐕".into()])
+        .unwrap();
+    // A socket cannot be carried into the replacement, so the install stops after the archive's
+    // own files are already in place.
+    let _socket = std::os::unix::net::UnixListener::bind(live.join("helper.sock")).unwrap();
+
+    assert!(matches!(
+        prepare_install(bundle.path(), live, install.path()),
+        Err(Error::Write(..))
+    ));
+    assert!(install.path().join("settings.json").is_file());
+    assert_eq!(launcher_settings(live).favorites.keys(), ["on.this.mac"]);
+    assert_eq!(
+        emoji::Store::open(live).unwrap().library().unwrap().pins,
+        ["🐕"]
+    );
+}

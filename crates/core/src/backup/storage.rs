@@ -251,7 +251,7 @@ pub(super) fn prepare_install(bundle: &Path, data: &Path, install: &Path) -> Res
     for &name in DIRECTORIES {
         let source = bundle.join(name);
         if source.is_dir() {
-            install_tree(&source, &install.join(name))?;
+            install_tree(&source, &install.join(installed_path(bundle, name)))?;
         }
     }
     for name in DATABASES
@@ -261,10 +261,26 @@ pub(super) fn prepare_install(bundle: &Path, data: &Path, install: &Path) -> Res
     {
         let source = bundle.join(name);
         if source.is_file() {
-            install_tree(&source, &install.join(name))?;
+            install_tree(&source, &install.join(installed_path(bundle, name)))?;
         }
     }
     preserve(data, install, Path::new(""))
+}
+
+/// Where an archived path is installed. The app opens clipboard history only in `Clipboard`, so
+/// an older archive's history at the top level moves there; an archive that has both keeps the
+/// `Clipboard` copy.
+fn installed_path<'a>(bundle: &Path, name: &'a str) -> &'a str {
+    let moved = match name {
+        "clipboard.sqlite3" => "Clipboard/clipboard.sqlite3",
+        "images" => "Clipboard/images",
+        _ => return name,
+    };
+    if bundle.join("Clipboard/clipboard.sqlite3").is_file() {
+        name
+    } else {
+        moved
+    }
 }
 
 fn preserve(data: &Path, install: &Path, relative: &Path) -> Result<(), Error> {
