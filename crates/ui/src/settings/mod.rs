@@ -25,6 +25,7 @@ use crate::theme::{self, spacing};
 
 pub mod about;
 pub mod general;
+pub mod hyper_key;
 
 #[cfg(test)]
 mod tests;

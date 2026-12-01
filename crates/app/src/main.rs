@@ -1,3 +1,5 @@
+mod hyper_key;
+
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -24,8 +26,9 @@ use islandcast_core::launcher::system_action::{self, Confirmation, SystemAction}
 use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH, panel_frame};
 use islandcast_core::settings::tab::Tab;
 use islandcast_core::settings::{WINDOW_HEIGHT, WINDOW_WIDTH, window_frame};
+use islandcast_mac::hyper_key::KeyCapture;
 use islandcast_mac::{
-    KeyCapture, Panel, displays, on_displays_changed, on_launcher_shortcut, set_launcher_shortcut,
+    Panel, displays, on_displays_changed, on_launcher_shortcut, set_launcher_shortcut,
 };
 use islandcast_ui::island::{Morph, Outline, Pill};
 use islandcast_ui::launcher::settings::Items;
@@ -189,6 +192,7 @@ fn start(cx: &mut App) {
         settings.about.clone(),
         settings.view.clone(),
     );
+    let hyper_key = hyper_key::HyperKey::start(&island, cx);
     let bound = Rc::new(Island {
         pill,
         launcher,
@@ -197,10 +201,19 @@ fn start(cx: &mut App) {
         view: view.clone(),
         settings,
         shortcut: Cell::new(shortcut),
+        hyper_key,
         shortcut_note: RefCell::new(None),
         capture: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
+    cx.on_app_quit({
+        let island = bound.clone();
+        move |_| {
+            island.hyper_key.shutdown();
+            std::future::ready(())
+        }
+    })
+    .detach();
 
     let place = later(Island::place);
     place(cx);
@@ -512,6 +525,7 @@ struct Island {
     shortcut_note: RefCell<Option<SharedString>>,
     /// Hears the keys while the recorder is recording.
     capture: RefCell<Option<KeyCapture>>,
+    hyper_key: hyper_key::HyperKey,
 }
 
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
@@ -644,6 +658,8 @@ impl Island {
         self.launcher.place(None);
         let values = self.general_values(cx);
         let settings = &self.settings;
+        self.hyper_key
+            .refresh(settings.window, &settings.general, cx);
         let presented = settings.window.update(cx, |_, window, cx| {
             let is_open = settings.morph.read(cx).is_opening_or_open();
             settings
@@ -700,6 +716,7 @@ impl Island {
                 eprintln!("Islandcast could not register the launcher shortcut: {error}");
                 "macOS did not take this shortcut. Record another one.".into()
             });
+        self.hyper_key.register_shortcut(self.shortcut.get(), false);
         self.shortcut_note.replace(note);
     }
 
@@ -709,10 +726,11 @@ impl Island {
             Change::Recording(true) => {
                 // The chord in force must reach the recorder instead of summoning the launcher.
                 let _ = set_launcher_shortcut(None);
+                self.hyper_key.register_shortcut(None, true);
                 let general = self.settings.general.clone();
                 let executor = cx.foreground_executor().clone();
                 let app = cx.clone();
-                let capture = KeyCapture::start(move |chord| {
+                let capture = self.hyper_key.capture(move |chord| {
                     let (general, mut app) = (general.clone(), app.clone());
                     // In a task of its own: the monitor runs inside AppKit's event dispatch.
                     executor
@@ -746,6 +764,18 @@ impl Island {
                 }
             }
             Change::ResetRanking => self.edit_palette(cx, |palette| palette.ranking.reset_all()),
+            Change::HyperKey(change) => {
+                if self.hyper_key.apply(change) {
+                    self.shortcut
+                        .set(self.hyper_key.retarget(self.shortcut.get()));
+                    if self.capture.borrow().is_none() {
+                        self.register_shortcut();
+                    }
+                    self.edit_palette(cx, |_| {});
+                }
+                self.hyper_key
+                    .refresh(self.settings.window, &self.settings.general, cx);
+            }
         }
         let values = self.general_values(cx);
         let settings = &self.settings;
