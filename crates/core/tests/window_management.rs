@@ -267,7 +267,11 @@ fn modifier_taps_advance_without_a_real_clock() {
             key,
             taps: TapCount::Double,
         });
-        let mut capture = ModifierTaps::new(TapMode::Capture, HeldModifiers::default());
+        let mut capture = ModifierTaps::new(
+            TapMode::Capture,
+            HeldModifiers::default(),
+            HeldModifiers::default(),
+        );
         assert_eq!(capture.event(keys([key]), at(0)), None);
         assert_eq!(capture.event(keys([]), at(50)), None);
         assert_eq!(capture.deadline(), Some(at(620)));
@@ -284,7 +288,11 @@ fn modifier_taps_advance_without_a_real_clock() {
         assert_eq!(capture.advance(at(2319)), None);
         assert_eq!(capture.advance(at(2320)), single);
 
-        let mut dispatch = ModifierTaps::new(TapMode::Dispatch, HeldModifiers::default());
+        let mut dispatch = ModifierTaps::new(
+            TapMode::Dispatch,
+            HeldModifiers::default(),
+            HeldModifiers::default(),
+        );
         assert_eq!(dispatch.event(keys([key]), at(0)), None);
         assert_eq!(dispatch.event(keys([]), at(50)), single);
         assert_eq!(dispatch.event(keys([key]), at(1000)), None);
@@ -998,3 +1006,26 @@ fn toggle_fullscreen_does_not_need_the_window_geometry() {
     );
     assert_eq!(system.state.fullscreen, Some(true));
 }
+
+#[test]
+fn a_double_tap_only_binding_arms_no_single_tap_timer() {
+    let key = ModifierKey::ALL[0];
+    let bound: HeldModifiers = [key].into_iter().collect();
+    let double = Some(Shortcut::Modifier {
+        key,
+        taps: TapCount::Double,
+    });
+    let mut dispatch = ModifierTaps::new(TapMode::Dispatch, HeldModifiers::default(), bound);
+    assert_eq!(dispatch.event(keys([key]), at(0)), None);
+    assert_eq!(dispatch.event(keys([]), at(50)), None);
+    assert_eq!(dispatch.deadline(), None);
+    assert_eq!(dispatch.event(keys([key]), at(200)), None);
+    assert_eq!(dispatch.event(keys([]), at(250)), double);
+
+    // With the single tap bound too, the first tap waits to see whether a second follows.
+    let mut both = ModifierTaps::new(TapMode::Dispatch, bound, bound);
+    assert_eq!(both.event(keys([key]), at(0)), None);
+    assert_eq!(both.event(keys([]), at(50)), None);
+    assert_eq!(both.deadline(), Some(at(620)));
+}
+

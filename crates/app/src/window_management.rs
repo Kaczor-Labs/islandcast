@@ -433,18 +433,17 @@ fn register(island: &Rc<Island>, cx: &mut AsyncApp) {
             .detach();
     }) {
         Ok(monitor) => {
-            let double = keys
-                .modifier_bindings
-                .iter()
-                .filter_map(|(_, shortcut)| match shortcut {
-                    Shortcut::Modifier {
-                        key,
-                        taps: TapCount::Double,
-                    } => Some(*key),
-                    _ => None,
-                })
-                .collect();
-            keys.taps = Some(ModifierTaps::new(TapMode::Dispatch, double));
+            let bound = |count| {
+                keys.modifier_bindings
+                    .iter()
+                    .filter_map(|(_, shortcut)| match shortcut {
+                        Shortcut::Modifier { key, taps } if *taps == count => Some(*key),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let (single, double) = (bound(TapCount::Single), bound(TapCount::Double));
+            keys.taps = Some(ModifierTaps::new(TapMode::Dispatch, single, double));
             keys.modifier_monitor = Some(monitor);
         }
         Err(error) => {
@@ -514,7 +513,11 @@ fn start_recording(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
     });
     if let Some(recorder) = recorder {
         keys.recorder = Some((action, recorder));
-        keys.taps = Some(ModifierTaps::new(TapMode::Capture, Default::default()));
+        keys.taps = Some(ModifierTaps::new(
+            TapMode::Capture,
+            Default::default(),
+            Default::default(),
+        ));
     } else {
         drop(keys);
         finish_recording(island, cx);
