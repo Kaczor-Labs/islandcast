@@ -19,7 +19,6 @@
 use std::collections::HashSet;
 
 use super::aliases::Aliases;
-use super::calc::{self, CalcResult, Payload};
 use super::command::Command;
 use super::escape::EscapeAction;
 use super::favorites::{self, Favorites};
@@ -31,6 +30,9 @@ use super::search_text::SearchSensitivity;
 use super::shortcut::{Modifiers, PaletteShortcut};
 use super::system_action::SystemAction;
 use super::visibility::Visibility;
+use crate::downloads_extras::inline::{
+    self, Action, Answer, Calculation, NumberFormat, Rates, Value,
+};
 
 /// What the app must do after the launcher handled an input.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +58,7 @@ pub enum Effect {
     },
     /// Put plain text on the clipboard.
     Copy(String),
+    AcceptCalculation(Calculation, Action, NumberFormat),
     /// Favorites, visibility or ranking changed and must be stored.
     Save,
     QuitIslandcast,
@@ -162,7 +165,7 @@ pub enum ListItem {
 /// The list for one query: favorites, suggestions, then one section per kind, led by any card.
 #[derive(Clone, Debug)]
 pub struct Screen {
-    calc: Option<CalcResult>,
+    answer: Option<Answer>,
     /// Only the empty query pins favorites.
     pins_favorites: bool,
     pinned: Vec<usize>,
@@ -178,12 +181,12 @@ impl Screen {
         &self.rows
     }
 
-    pub fn calc(&self) -> Option<&CalcResult> {
-        self.calc.as_ref()
+    pub fn answer(&self) -> Option<&Answer> {
+        self.answer.as_ref()
     }
 
     fn lead(&self) -> usize {
-        usize::from(self.calc.is_some())
+        usize::from(self.answer.is_some())
     }
 
     fn row(&self, selection: usize) -> Option<Row> {
@@ -209,14 +212,21 @@ impl Screen {
 
     /// False when the selection can't be acted on, which hides the footer pill and swallows ⌘K.
     pub fn has_primary_action(&self, selection: usize) -> bool {
-        match (self.row(selection), &self.calc) {
-            (Some(Row::Calc), Some(result)) => result.is_actionable(),
-            _ => true,
-        }
+        !matches!(
+            (self.row(selection), &self.answer),
+            (
+                Some(Row::Calc),
+                Some(Answer::Calculator(Calculation {
+                    value: Value::Error(_),
+                    ..
+                }))
+            )
+        )
     }
 
     pub fn primary_action_title(&self, index: &Index, selection: usize) -> &'static str {
         match self.row(selection) {
+            Some(Row::Calc) if matches!(self.answer, Some(Answer::Swatch(_))) => "Copy Color",
             Some(Row::Calc) => "Copy Answer",
             Some(Row::Entry(entry)) => index.entries()[entry].kind.descriptor().open_verb,
             None => "Open Application",
@@ -231,8 +241,14 @@ impl Screen {
             items.push(ListItem::Header { title, is_first });
         };
         let mut row = 0;
-        if self.calc.is_some() {
-            header(&mut items, "Calculator");
+        if let Some(answer) = &self.answer {
+            header(
+                &mut items,
+                match answer {
+                    Answer::Calculator(_) => "Calculator",
+                    Answer::Swatch(_) => "Color",
+                },
+            );
             items.push(ListItem::Card { row });
             row += 1;
         }
@@ -292,6 +308,8 @@ pub struct Palette {
     selection: usize,
     scroll: ScrollIntent,
     menu: Option<OpenMenu>,
+    calculator: inline::Environment,
+    rates: Option<Rates>,
 }
 
 impl Palette {
@@ -311,6 +329,17 @@ impl Palette {
                 token: 0,
             },
             menu: None,
+            calculator: inline::Environment {
+                unix_seconds: 0,
+                time_zone: "UTC".into(),
+                region: None,
+                twelve_hour_clock: false,
+                meridiem: None,
+                calendar_names: None,
+                week_rules: inline::WeekRules::default(),
+                numbers: NumberFormat::ENGLISH,
+            },
+            rates: None,
         }
     }
 
@@ -356,11 +385,25 @@ impl Palette {
         self.index.settings_items(kind, query, self.stores(now))
     }
 
+    /// Updates the platform's regional settings and the quote table used by root search.
+    pub fn set_calculator(&mut self, environment: inline::Environment, rates: Option<Rates>) {
+        self.calculator = environment;
+        self.rates = rates;
+    }
+
+    pub fn number_format(&self) -> NumberFormat {
+        self.calculator.numbers
+    }
+
     pub fn screen(&self, environment: Environment<'_>) -> Screen {
         let stores = self.stores(environment.now);
         let ordered = self.index.ordered_results(&self.query, stores);
         let mut results = ordered.entries;
-        let calc = calc::evaluate(&self.query);
+        let calculator = inline::Environment {
+            unix_seconds: environment.now as i64,
+            ..self.calculator.clone()
+        };
+        let answer = inline::answer(&self.query, &calculator, self.rates.as_ref());
         let pins_favorites = self.query.trim().is_empty();
         let favorite_count = ordered.favorite_count.min(results.len());
         let entries = self.index.entries();
@@ -368,7 +411,7 @@ impl Palette {
             entries[entry].preference_key()
         });
         results.drain(..favorite_count);
-        let mut rows: Vec<Row> = calc.iter().map(|_| Row::Calc).collect();
+        let mut rows: Vec<Row> = answer.iter().map(|_| Row::Calc).collect();
         rows.extend(
             pinned
                 .iter()
@@ -376,7 +419,7 @@ impl Palette {
                 .map(|&entry| Row::Entry(entry)),
         );
         Screen {
-            calc,
+            answer,
             pins_favorites,
             pinned,
             results,
@@ -577,10 +620,13 @@ impl Palette {
         environment: Environment<'_>,
     ) -> Option<MenuContent> {
         match screen.row(selection)? {
-            Row::Calc => {
-                let result = screen.calc.as_ref()?;
-                result.is_actionable().then(|| menu::calc_actions(result))
-            }
+            Row::Calc => match screen.answer()? {
+                Answer::Calculator(result) if screen.has_primary_action(selection) => Some(
+                    menu::calc_actions(&result.localized(self.calculator.numbers)),
+                ),
+                Answer::Swatch(swatch) => Some(menu::color_actions(swatch)),
+                Answer::Calculator(_) => None,
+            },
             Row::Entry(entry) => {
                 let app = &self.index.entries()[entry];
                 let position = screen.favorite_index(Row::Entry(entry));
@@ -879,6 +925,12 @@ impl Palette {
             MenuAction::ForceQuit => {
                 self.perform(PaletteShortcut::ForceQuit, environment, effects);
             }
+            MenuAction::CopyColor(format) => {
+                if let Some(Answer::Swatch(swatch)) = screen.answer() {
+                    effects.push(Effect::Hide);
+                    effects.push(Effect::Copy(swatch.format(format)));
+                }
+            }
             MenuAction::CopyCalculation => {
                 self.copy_calculation(&screen, selection, effects);
             }
@@ -897,15 +949,21 @@ impl Palette {
         effects: &mut Vec<Effect>,
     ) {
         match screen.row(selection) {
-            Some(Row::Calc) => {
-                // An error card has nothing to copy.
-                if let Some(Payload::Value { copy_text, .. }) =
-                    screen.calc.as_ref().map(|calc| &calc.payload)
-                {
+            Some(Row::Calc) => match screen.answer() {
+                Some(Answer::Calculator(result)) if screen.has_primary_action(selection) => {
                     effects.push(Effect::Hide);
-                    effects.push(Effect::Copy(copy_text.clone()));
+                    effects.push(Effect::AcceptCalculation(
+                        result.clone(),
+                        Action::Copy,
+                        self.calculator.numbers,
+                    ));
                 }
-            }
+                Some(Answer::Swatch(swatch)) => {
+                    effects.push(Effect::Hide);
+                    effects.push(Effect::Copy(swatch.primary()));
+                }
+                _ => {}
+            },
             Some(Row::Entry(entry)) => self.launch(entry, environment, effects),
             None => {}
         }
@@ -938,15 +996,23 @@ impl Palette {
     fn secondary(&mut self, screen: &Screen, selection: usize, effects: &mut Vec<Effect>) -> bool {
         match screen.row(selection) {
             Some(Row::Calc) => {
-                let Some(CalcResult {
-                    payload: Payload::Value { copy_text, .. },
-                    can_chain: true,
+                let Some(Answer::Calculator(result)) = screen.answer() else {
+                    return false;
+                };
+                let Value::Answer {
+                    copy,
+                    chainable: true,
                     ..
-                }) = &screen.calc
+                } = &result.value
                 else {
                     return false;
                 };
-                self.set_query(copy_text);
+                self.set_query(&self.calculator.numbers.localized(copy));
+                effects.push(Effect::AcceptCalculation(
+                    result.clone(),
+                    Action::Chain,
+                    self.calculator.numbers,
+                ));
                 true
             }
             Some(Row::Entry(entry)) => {
@@ -1032,14 +1098,20 @@ impl Palette {
         selection: usize,
         effects: &mut Vec<Effect>,
     ) -> bool {
-        let (Some(Row::Calc), Some(result)) = (screen.row(selection), &screen.calc) else {
+        let (Some(Row::Calc), Some(Answer::Calculator(result))) =
+            (screen.row(selection), screen.answer())
+        else {
             return false;
         };
-        let Payload::Value { copy_text, .. } = &result.payload else {
+        if !matches!(result.value, Value::Answer { .. }) {
             return false;
-        };
+        }
         effects.push(Effect::Hide);
-        effects.push(Effect::Copy(format!("{} = {copy_text}", result.expression)));
+        effects.push(Effect::AcceptCalculation(
+            result.clone(),
+            Action::CopyExpression,
+            self.calculator.numbers,
+        ));
         true
     }
 

@@ -15,9 +15,9 @@
 
 //! What the launcher's menus hold, how typing filters them and how tall they open.
 
-use super::calc::CalcResult;
 use super::command::Command;
 use super::index::{Entry, Kind};
+use crate::downloads_extras::inline::{Calculation, ColorFormat, Swatch, Value};
 use crate::fuzzy;
 
 /// What choosing a menu row does.
@@ -35,6 +35,7 @@ pub enum MenuAction {
     CopyAnswer,
     PutAnswerInSearchBar,
     CopyCalculation,
+    CopyColor(ColorFormat),
     /// One of the launcher's own commands: Settings or About.
     RunCommand(Command),
     QuitIslandcast,
@@ -296,10 +297,16 @@ pub fn app_actions(
 }
 
 /// The ⌘K rows of the calculator card.
-pub fn calc_actions(result: &CalcResult) -> MenuContent {
+pub fn calc_actions(result: &Calculation) -> MenuContent {
     let mut items =
         vec![MenuItem::new("Copy Answer", "doc.on.doc", MenuAction::CopyAnswer).shortcut("↵")];
-    if result.can_chain {
+    if matches!(
+        result.value,
+        Value::Answer {
+            chainable: true,
+            ..
+        }
+    ) {
         items.push(
             MenuItem::new(
                 "Put Answer in Search Bar",
@@ -319,6 +326,28 @@ pub fn calc_actions(result: &CalcResult) -> MenuContent {
     );
     MenuContent {
         header: Some(result.expression.clone()),
+        items,
+    }
+}
+
+/// The color card's copy formats, in presentation order.
+pub fn color_actions(swatch: &Swatch) -> MenuContent {
+    let items = swatch
+        .formats()
+        .map(|format| {
+            let title = match format {
+                ColorFormat::Hex => "Copy Hex",
+                ColorFormat::HexWithAlpha => "Copy Hex with Alpha",
+                ColorFormat::Rgba => "Copy RGBA",
+                ColorFormat::Hsl => "Copy HSL",
+                ColorFormat::HslWithAlpha => "Copy HSL with Alpha",
+                ColorFormat::Oklch => "Copy OKLCH",
+            };
+            MenuItem::new(title, "doc.on.doc", MenuAction::CopyColor(format))
+        })
+        .collect();
+    MenuContent {
+        header: Some(swatch.primary()),
         items,
     }
 }

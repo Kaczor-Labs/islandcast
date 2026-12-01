@@ -5,7 +5,6 @@
 
 pub mod aliases;
 pub mod bundle_names;
-pub mod calc;
 pub mod command;
 pub mod edge_dissolve;
 pub mod escape;

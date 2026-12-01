@@ -157,10 +157,11 @@ fn an_answer_is_copied_and_never_opened(cx: &mut TestAppContext) {
     let scene = open(cx);
     scene.input(cx, "128*4+16");
     scene.press(cx, "enter");
-    assert_eq!(
+    assert!(matches!(
         scene.effects.borrow().as_slice(),
-        [Effect::Hide, Effect::Copy("528".to_owned())]
-    );
+        [Effect::Hide, Effect::AcceptCalculation(calculation, _, _)]
+            if matches!(&calculation.value, islandcast_core::downloads_extras::inline::Value::Answer { copy, .. } if copy == "528")
+    ));
 }
 
 #[gpui_kit::test]

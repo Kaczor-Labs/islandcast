@@ -24,7 +24,10 @@ use gpui_kit::{
     Subscription, Window, div, point, prelude::*, px,
 };
 use islandcast_core::IconTint;
-use islandcast_core::launcher::calc::{CalcResult, Payload, syntax};
+use islandcast_core::downloads_extras::{
+    card_syntax as syntax,
+    inline::{Answer as InlineAnswer, Calculation, Swatch, Value},
+};
 use islandcast_core::launcher::command::Command;
 use islandcast_core::launcher::edge_dissolve::EdgeDissolve;
 use islandcast_core::launcher::index::{Entry, Kind};
@@ -496,7 +499,7 @@ impl Launcher {
     fn calc_card(
         &mut self,
         row: usize,
-        result: &CalcResult,
+        result: &InlineAnswer,
         selected: bool,
         opacity: f32,
         cx: &mut Context<Self>,
@@ -536,8 +539,15 @@ impl Launcher {
                         .bg(theme::control_surface())
                 }))
         };
-        let content = match &result.payload {
-            Payload::Value { display, .. } => {
+        let content = match result {
+            InlineAnswer::Swatch(swatch) => color_card(swatch),
+            InlineAnswer::Calculator(Calculation {
+                value: Value::Answer { display, .. },
+                expression,
+                source_badge,
+                target_badge,
+                ..
+            }) => {
                 let arrow = self.images.symbol(
                     "arrow.right",
                     font::CALC_ARROW,
@@ -549,18 +559,21 @@ impl Launcher {
                     .flex()
                     .items_center()
                     .child(column(
-                        result.expression.clone(),
+                        expression.clone(),
                         FontWeight::MEDIUM,
-                        result.source_badge.clone(),
+                        source_badge.clone(),
                     ))
                     .child(arrow)
                     .child(column(
                         display.clone(),
                         FontWeight::SEMIBOLD,
-                        result.target_badge.clone(),
+                        target_badge.clone(),
                     ))
             }
-            Payload::Error(message) => {
+            InlineAnswer::Calculator(Calculation {
+                value: Value::Error(message),
+                ..
+            }) => {
                 let warning = self.images.symbol(
                     "exclamationmark.triangle",
                     font::ROW_TITLE,
@@ -751,8 +764,20 @@ impl Launcher {
                 ListItem::Header { title, is_first } => {
                     Self::section_header(title, *is_first, opacity)
                 }
-                ListItem::Card { row } => match screen.calc() {
-                    Some(result) => self.calc_card(*row, result, *row == selection, opacity, cx),
+                ListItem::Card { row } => match screen.answer() {
+                    Some(result) => {
+                        let localized;
+                        let result = match result {
+                            InlineAnswer::Calculator(calculation) => {
+                                localized = InlineAnswer::Calculator(
+                                    calculation.localized(self.palette.number_format()),
+                                );
+                                &localized
+                            }
+                            InlineAnswer::Swatch(_) => result,
+                        };
+                        self.calc_card(*row, result, *row == selection, opacity, cx)
+                    }
                     None => div().into_any_element(),
                 },
                 ListItem::Entry { row, entry, slot } => self.entry_row(
@@ -1195,4 +1220,23 @@ impl Render for Launcher {
             .children(menu)
             .children(dialog)
     }
+}
+
+fn color_card(swatch: &Swatch) -> gpui_kit::Div {
+    let color = gpui_kit::rgba(u32::from_be_bytes(swatch.rgba()));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(spacing::XL))
+        .child(
+            div()
+                .size(px(size::RESULT_ROW_ICON))
+                .rounded(px(radius::CARD))
+                .bg(color),
+        )
+        .child(text(
+            swatch.primary(),
+            font::CALC_RESULT,
+            theme::text_primary(),
+        ))
 }

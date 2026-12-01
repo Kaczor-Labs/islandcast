@@ -2,6 +2,7 @@
 
 pub mod backup;
 pub mod captions;
+pub mod card_syntax;
 pub mod commands;
 pub mod inline;
 pub mod media;

@@ -446,6 +446,27 @@ pub struct HistoryEntry {
     pub result: String,
 }
 
+impl Calculation {
+    /// Returns localized copy text or a new query for the requested action.
+    pub fn action_text(&self, action: Action, format: NumberFormat) -> Option<String> {
+        let Value::Answer {
+            copy, chainable, ..
+        } = &self.value
+        else {
+            return None;
+        };
+        if action == Action::Chain && !chainable {
+            return None;
+        }
+        let copy = format.localized(copy);
+        Some(if action == Action::CopyExpression {
+            format!("{} = {copy}", format.localized_expression(&self.expression))
+        } else {
+            copy
+        })
+    }
+}
+
 #[cfg(feature = "storage")]
 impl Calculation {
     /// Records a copy or chain with English clipboard wording.
@@ -460,17 +481,11 @@ impl Calculation {
         action: Action,
         format: NumberFormat,
     ) -> Result<Option<String>, StoreError> {
-        let Value::Answer {
-            display,
-            copy,
-            chainable,
-        } = &self.value
+        let (Some(text), Value::Answer { display, .. }) =
+            (self.action_text(action, format), &self.value)
         else {
             return Ok(None);
         };
-        if action == Action::Chain && !chainable {
-            return Ok(None);
-        }
         let row = HistoryEntry {
             expression: self.expression.clone(),
             result: display.clone(),
@@ -480,12 +495,7 @@ impl Calculation {
             entries.truncate(HISTORY_LIMIT);
             Ok(())
         })?;
-        let copy = format.localized(copy);
-        Ok(Some(if action == Action::CopyExpression {
-            format!("{} = {copy}", format.localized_expression(&self.expression))
-        } else {
-            copy
-        }))
+        Ok(Some(text))
     }
 }
 

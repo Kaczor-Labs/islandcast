@@ -34,6 +34,8 @@ use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
 use islandcast_ui::settings::{Close, Settings};
 
+mod downloads_extras;
+
 fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -281,6 +283,7 @@ fn start(cx: &mut App) {
         eprintln!("Islandcast cannot hear the launcher shortcut: {error}");
     }
     bound.register_shortcut();
+    downloads_extras::setup(&bound, cx);
 }
 
 /// Opens the hidden Settings window: its pages, and the surface that grows it out of the pill.
@@ -440,6 +443,9 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             None => {}
         },
         Effect::QuitIslandcast => cx.quit(),
+        Effect::AcceptCalculation(calculation, action, format) => {
+            downloads_extras::accept(&calculation, action, format, cx);
+        }
     }
 }
 
