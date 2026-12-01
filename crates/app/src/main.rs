@@ -1,3 +1,5 @@
+mod text_items;
+
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -108,6 +110,7 @@ fn start(cx: &mut App) {
 
     // Bound once every window exists; the views' callbacks reach the island through it.
     let island: Rc<OnceCell<Rc<Island>>> = Rc::new(OnceCell::new());
+    text_items::setup(&island, cx);
     let later = |act: fn(&Rc<Island>, &mut AsyncApp)| {
         let island = island.clone();
         move |cx: &mut App| {
@@ -301,7 +304,7 @@ fn open_settings(
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
                 cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
             };
-            let panes = vec![
+            let mut panes = vec![
                 (Tab::General, general.clone().into()),
                 (
                     Tab::Applications,
@@ -313,6 +316,7 @@ fn open_settings(
                 ),
                 (Tab::About, about.clone().into()),
             ];
+            panes.extend(text_items::panes(window, cx));
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
             let _ = views.set((view.clone(), general, about));
             cx.new(|_| {
@@ -437,7 +441,10 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             Some(Command::Settings) => later_settings(island, None, cx),
             Some(Command::About) => later_settings(island, Some(Tab::About), cx),
             Some(Command::Quit) => cx.quit(),
-            None => {}
+            _ => {
+                let query = view.read(cx).palette().query().to_owned();
+                text_items::command(&id, &query, cx);
+            }
         },
         Effect::QuitIslandcast => cx.quit(),
     }
@@ -573,6 +580,9 @@ impl Island {
             });
             settings.panel.place(None);
         }
+        if !self.launcher.is_visible() {
+            cx.update(text_items::launcher_opening);
+        }
         let running = islandcast_mac::running_applications();
         let presented = self.window.update(cx, |_, window, cx| {
             self.view.update(cx, |view, cx| {
@@ -613,6 +623,7 @@ impl Island {
 
     fn finish_hide(island: &Rc<Self>, cx: &mut AsyncApp) {
         island.launcher.place(None);
+        cx.update(text_items::launcher_closed);
         if !island.settings.panel.is_visible() {
             island.pill.place(Self::resting_frame());
         }
@@ -621,7 +632,7 @@ impl Island {
         cx.spawn(async move |cx| {
             let index = cx.background_spawn(async { scan() }).await;
             view.update(cx, |view, cx| {
-                view.palette_mut().index = index;
+                view.palette_mut().index.replace_applications(index);
                 cx.notify();
             });
         })
@@ -637,6 +648,9 @@ impl Island {
         let Some(frame) = Self::resting_frame() else {
             return;
         };
+        if !self.launcher.is_visible() && !self.settings.panel.is_visible() {
+            cx.update(text_items::launcher_opening);
+        }
         // The launcher makes way at once; its own shrink would end with the pill back.
         let _ = self.window.update(cx, |_, _, cx| {
             self.morph.update(cx, |morph, cx| morph.close_now(cx));

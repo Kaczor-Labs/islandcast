@@ -6,3 +6,5 @@
 - Share argument fields by exact name in first occurrence order. Quicklink blank fields use their occurrence defaults. An explicit empty snippet argument is a value.
 - Resolve enabled snippet references by folded name first, then keyword, breaking ties by path. Keep cyclic, missing and over-depth references literal. Limit nesting to five beyond the root.
 - Remove valid cursor tokens and use the first position in expanded graphemes. Apply modifiers left to right. Quicklinks also percent-encode substituted values unless the template is an absolute or tilde path, or the token already requested raw or explicit URL encoding.
+
+- The quicklink and snippet editors insert tokens at the current edit position. Their activation surfaces ask for argument values before completing a transfer.

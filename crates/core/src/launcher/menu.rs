@@ -247,6 +247,8 @@ pub fn app_actions(
     let primary_symbol = match app.kind {
         Kind::Application | Kind::Command => "list.dash.header.rectangle",
         Kind::SystemAction => "list.bullet.rectangle",
+        Kind::Quicklink => "link",
+        Kind::Snippet => "curlybraces",
     };
     let mut items =
         vec![MenuItem::new(descriptor.open_verb, primary_symbol, MenuAction::Open).shortcut("↵")];

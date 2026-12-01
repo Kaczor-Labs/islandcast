@@ -185,6 +185,11 @@ impl<D: DynamicValues> Prepared<'_, D> {
         self.template.missing_arguments(values, BlankArgument::Keep)
     }
 
+    /// Whether this expansion needs the captured editor's selection.
+    pub fn reads_selection(&self) -> bool {
+        self.template.reads_selection()
+    }
+
     /// Expand with the saved context, keeping submitted empty arguments as actual values.
     pub fn run(&self, values: &Arguments) -> Result<Expansion, Vec<super::placeholders::Argument>> {
         self.template
@@ -193,12 +198,28 @@ impl<D: DynamicValues> Prepared<'_, D> {
 }
 
 /// Snippet enablement and the optional override for the Markdown folder.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Preferences {
     /// Persisted user consent to listen for keywords.
     pub enabled: bool,
     /// Override for this installation, outside library content.
     pub folder: Option<PathBuf>,
+    /// Include snippet rows alongside apps and commands.
+    pub show_in_launcher: bool,
+    /// Use Copy instead of Paste as the primary launcher action.
+    pub copy_by_default: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            folder: None,
+            show_in_launcher: true,
+            copy_by_default: false,
+        }
+    }
 }
 
 impl Preferences {

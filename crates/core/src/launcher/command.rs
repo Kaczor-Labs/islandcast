@@ -15,10 +15,26 @@ pub enum Command {
     Settings,
     About,
     Quit,
+    CreateQuicklink,
+    SearchQuicklinks,
+    ImportQuicklinks,
+    ExportQuicklinks,
+    SearchSnippets,
+    CreateSnippet,
 }
 
 impl Command {
-    pub const ALL: [Self; 3] = [Self::Settings, Self::About, Self::Quit];
+    pub const ALL: [Self; 9] = [
+        Self::Settings,
+        Self::About,
+        Self::Quit,
+        Self::CreateQuicklink,
+        Self::SearchQuicklinks,
+        Self::ImportQuicklinks,
+        Self::ExportQuicklinks,
+        Self::SearchSnippets,
+        Self::CreateSnippet,
+    ];
 
     /// The entry's id, and the value stored for it.
     pub fn id(self) -> &'static str {
@@ -26,6 +42,12 @@ impl Command {
             Self::Settings => "command:settings",
             Self::About => "command:about",
             Self::Quit => "command:quit",
+            Self::CreateQuicklink => "command:create-quicklink",
+            Self::SearchQuicklinks => "command:search-quicklinks",
+            Self::ImportQuicklinks => "command:import-quicklinks",
+            Self::ExportQuicklinks => "command:export-quicklinks",
+            Self::SearchSnippets => "command:search-snippets",
+            Self::CreateSnippet => "command:create-snippet",
         }
     }
 
@@ -40,6 +62,12 @@ impl Command {
             Self::Settings => "Islandcast Settings",
             Self::About => "About Islandcast",
             Self::Quit => "Quit Islandcast",
+            Self::CreateQuicklink => "Create Quicklink",
+            Self::SearchQuicklinks => "Search Quicklinks",
+            Self::ImportQuicklinks => "Import Quicklinks",
+            Self::ExportQuicklinks => "Export Quicklinks",
+            Self::SearchSnippets => "Search Snippets",
+            Self::CreateSnippet => "Create Snippet",
         }
     }
 
@@ -48,6 +76,12 @@ impl Command {
             Self::Settings => "gearshape.fill",
             Self::About => "info.circle.fill",
             Self::Quit => "power",
+            Self::CreateQuicklink => "link.badge.plus",
+            Self::SearchQuicklinks => "link",
+            Self::ImportQuicklinks => "square.and.arrow.down.fill",
+            Self::ExportQuicklinks => "square.and.arrow.up.fill",
+            Self::SearchSnippets => "curlybraces",
+            Self::CreateSnippet => "plus.rectangle.on.rectangle.fill",
         }
     }
 
@@ -55,6 +89,12 @@ impl Command {
         match self {
             Self::Settings | Self::About => IconTint::Gray,
             Self::Quit => IconTint::Red,
+            Self::CreateQuicklink => IconTint::Blue,
+            Self::SearchQuicklinks => IconTint::Blue,
+            Self::ImportQuicklinks => IconTint::Blue,
+            Self::ExportQuicklinks => IconTint::Blue,
+            Self::SearchSnippets => IconTint::Orange,
+            Self::CreateSnippet => IconTint::Orange,
         }
     }
 }
@@ -83,7 +123,17 @@ mod tests {
         let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(
             names,
-            ["About Islandcast", "Islandcast Settings", "Quit Islandcast"]
+            [
+                "About Islandcast",
+                "Create Quicklink",
+                "Create Snippet",
+                "Export Quicklinks",
+                "Import Quicklinks",
+                "Islandcast Settings",
+                "Quit Islandcast",
+                "Search Quicklinks",
+                "Search Snippets"
+            ]
         );
         for entry in &entries {
             let command = Command::for_entry_id(&entry.id).expect("a command's entry names it");

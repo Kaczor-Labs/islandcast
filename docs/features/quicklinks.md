@@ -23,3 +23,8 @@ Quicklinks are saved destinations with an optional app, icon, shortcut and templ
 
 - macOS provides the opener, clipboard, Finder reveal, shortcut registration and Accessibility selection. The caller provides a captured editor and handles navigation, prompts, app selection and shared launcher ordering.
 - Selection first uses Accessibility text or a readable value and selected range. If empty, activate the target, snapshot the pasteboard and post one targeted copy. Check the change count every 25 ms for up to one second and restore the snapshot after reading the changed pasteboard. An unchanged board supplies no selection.
+
+## App surfaces
+
+- Settings manages the library, behavior, shortcuts and JSON transfer. The launcher exposes Create Quicklink, Search Quicklinks, Import Quicklinks and Export Quicklinks when the feature is listed.
+- The same activation path serves a root row, the quicklink browser and a global shortcut. A shortcut can still open a row hidden from root search.

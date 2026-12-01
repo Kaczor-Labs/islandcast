@@ -32,6 +32,8 @@ pub enum Kind {
     Application,
     SystemAction,
     Command,
+    Quicklink,
+    Snippet,
 }
 
 /// Fixed per kind.
@@ -49,7 +51,13 @@ pub struct KindDescriptor {
 }
 
 impl Kind {
-    pub const ALL: [Self; 3] = [Self::Application, Self::SystemAction, Self::Command];
+    pub const ALL: [Self; 5] = [
+        Self::Application,
+        Self::SystemAction,
+        Self::Command,
+        Self::Quicklink,
+        Self::Snippet,
+    ];
 
     /// The value stored in settings.
     pub fn id(self) -> &'static str {
@@ -57,6 +65,8 @@ impl Kind {
             Self::Application => "application",
             Self::SystemAction => "systemAction",
             Self::Command => "command",
+            Self::Quicklink => "quicklink",
+            Self::Snippet => "snippet",
         }
     }
 
@@ -89,6 +99,24 @@ impl Kind {
                 can_reveal_in_finder: false,
                 is_symbol_icon: true,
                 rank_priority: 3,
+            },
+            Self::Quicklink => KindDescriptor {
+                label: "Quicklink",
+                section_title: "Quicklinks",
+                open_verb: "Open Quicklink",
+                can_hide_from_search: false,
+                can_reveal_in_finder: false,
+                is_symbol_icon: true,
+                rank_priority: 2,
+            },
+            Self::Snippet => KindDescriptor {
+                label: "Snippet",
+                section_title: "Snippets",
+                open_verb: "Paste Snippet",
+                can_hide_from_search: false,
+                can_reveal_in_finder: false,
+                is_symbol_icon: true,
+                rank_priority: 2,
             },
         }
     }
@@ -135,6 +163,8 @@ pub struct Entry {
     pub primary_installation_id: Option<String>,
     /// Secondary label beside the name, for an entry whose name alone can't say what it is.
     pub subtitle: Option<String>,
+    /// A per-item SF Symbol where the kind supports authored icons.
+    pub symbol: Option<String>,
     /// Ranked like the name: a translation, a rename, `CFBundleAlternateNames`.
     pub alternate_titles: Vec<String>,
     /// Found by, never ranked by: a declared name.
@@ -360,6 +390,25 @@ impl Index {
         search_entries.extend(named(system_action_entries()));
         search_entries.extend(named(commands));
         Self { search_entries }
+    }
+
+    /// Replaces one feature's slice without disturbing the other kinds.
+    pub fn replace_kind(&mut self, kind: Kind, entries: Vec<Entry>) {
+        self.search_entries.retain(|entry| entry.kind != kind);
+        self.search_entries.extend(named(entries));
+    }
+
+    /// Replaces the scanned application slice after the launcher closes.
+    pub fn replace_applications(&mut self, scanned: Self) {
+        self.search_entries
+            .retain(|entry| entry.kind != Kind::Application);
+        self.search_entries.splice(
+            0..0,
+            scanned
+                .search_entries
+                .into_iter()
+                .filter(|entry| entry.kind == Kind::Application),
+        );
     }
 
     pub fn entries(&self) -> &[Entry] {

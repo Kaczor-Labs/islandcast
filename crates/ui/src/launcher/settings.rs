@@ -56,7 +56,7 @@ fn wording(kind: Kind) -> Wording {
             header: "System Actions",
             prompt: "Search system actions…",
         },
-        Kind::Application | Kind::Command => Wording {
+        Kind::Application | Kind::Command | Kind::Quicklink | Kind::Snippet => Wording {
             page: "settings-applications",
             switch_id: "enable-applications",
             switch: "Enable Applications",

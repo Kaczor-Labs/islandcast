@@ -24,6 +24,7 @@ use crate::theme::{self, spacing};
 
 pub mod about;
 pub mod general;
+pub mod text_items;
 
 #[cfg(test)]
 mod tests;
