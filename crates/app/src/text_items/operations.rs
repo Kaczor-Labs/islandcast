@@ -558,15 +558,21 @@ impl Runtime {
                 let written = cx
                     .background_spawn(async move { write_export(&path, &bytes) })
                     .await;
-                // Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:460-461 confirms it.
-                cx.update(|cx| match written {
-                    Ok(()) => runtime.notice(
-                        "Export Quicklinks",
-                        format!("Exported {count} Quicklinks"),
-                        cx,
-                    ),
-                    Err(error) => runtime.error(error, cx),
-                });
+                // Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:461 confirms it in the HUD.
+                match written {
+                    Ok(()) => {
+                        if let Some(island) = runtime.island() {
+                            island.display_sound.show_message(
+                                islandcast_core::launcher::system_action::Feedback {
+                                    title: format!("Exported {count} Quicklinks").into(),
+                                    is_no_op: false,
+                                },
+                                cx,
+                            );
+                        }
+                    }
+                    Err(error) => cx.update(|cx| runtime.error(error, cx)),
+                }
             }
         })
         .detach();
