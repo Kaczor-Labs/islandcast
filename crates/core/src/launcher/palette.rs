@@ -1119,7 +1119,8 @@ impl Palette {
     ) -> Option<bool> {
         let bare = modifiers == Modifiers::default();
         match key {
-            Key::Left | Key::Right if bare => {
+            // Typed spaces keep the bar compact, but the arrows then move the caret.
+            Key::Left | Key::Right if bare && self.query.is_empty() => {
                 let commands: Vec<_> = self.compact_commands().collect();
                 let position = self
                     .compact_selection()

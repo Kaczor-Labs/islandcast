@@ -166,6 +166,26 @@ fn compact_root_expands_selects_shortcuts_and_collapses_in_stock_order() {
     );
 }
 
+// Tinycast v0.17.0, Palette/RootPaletteView.swift:764-770: `vm.query.isEmpty`.
+#[test]
+fn typed_spaces_leave_the_arrows_to_the_field() {
+    let nothing = HashSet::new();
+    let mut palette = Palette::new(Index::new(
+        vec![application("Calendar")],
+        vec![Entry::new(
+            Command::SearchEmoji.id(),
+            Command::SearchEmoji.name(),
+            Kind::Command,
+        )],
+    ));
+    palette.set_query("  ");
+    assert!(palette.is_compact());
+    for key in [Key::Right, Key::Left] {
+        assert!(!press(&mut palette, key, BARE, &nothing).handled);
+    }
+    assert_eq!(palette.compact_selection(), None);
+}
+
 #[test]
 fn a_query_lists_its_matches_as_results() {
     let nothing = HashSet::new();
