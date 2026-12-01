@@ -19,9 +19,9 @@ use std::time::Duration;
 
 use gpui_kit::component::Selectable;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Paste};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, FontWeight,
+    AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, Focusable, FontWeight,
     HighlightStyle, Hsla, KeystrokeEvent, MouseButton, ScrollHandle, SharedString, StyledText,
     Subscription, Task, TextRun, Window, div, point, prelude::*, px,
 };
@@ -532,6 +532,28 @@ impl Launcher {
             cx.stop_propagation();
             self.finish(outcome.effects, window, cx);
         }
+    }
+
+    /// The search field is one line, so pasted line breaks become spaces rather than vanish
+    /// (Tinycast/Palette/PaletteState.swift:124-128).
+    fn paste_one_line(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.clone();
+        if !input.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        if !text.contains(['\n', '\r']) {
+            return;
+        }
+        let line = text
+            .split(['\n', '\r'])
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        cx.stop_propagation();
+        input.update(cx, |input, cx| input.replace(line, window, cx));
     }
 
     /// The pointer left `row`, so its shade goes with it.
@@ -1376,6 +1398,7 @@ impl Launcher {
                     .min_w_0()
                     .items_center()
                     .gap(px(spacing::XL))
+                    .capture_action(cx.listener(Self::paste_one_line))
                     .child(glass)
                     .child(
                         page_search(

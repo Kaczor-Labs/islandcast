@@ -257,6 +257,21 @@ fn a_row_loses_its_hover_shade_when_the_pointer_or_keyboard_leaves_it(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn pasted_lines_join_with_spaces(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+        "Visual\r\nStudio\n\nCode".to_owned(),
+    ));
+    // Paste is what ⌘V is bound to; dispatched here so the test reads the same on any host.
+    cx.update_window(scene.window, |_, window, cx| {
+        window.dispatch_action(Box::new(gpui_kit::component::input::Paste), cx);
+        window.render_frame(cx);
+    })
+    .expect("the window is open");
+    assert_eq!(scene.query(cx), "Visual Studio Code");
+}
+
+#[gpui_kit::test]
 fn a_command_chord_never_flashes_the_favorite_digits(cx: &mut TestAppContext) {
     let scene = open(cx);
     let revealed = |cx: &mut TestAppContext| cx.update(|cx| scene.view.read(cx).command_held);
