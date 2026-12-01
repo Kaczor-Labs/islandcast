@@ -6,9 +6,9 @@ The window is a port of [Tinycast](https://github.com/abue-ammar/tinycast)'s Set
 
 Pages:
 
-- **General**: the launcher shortcut, launch at login, menu bar visibility, pop-to-root delay, Escape behavior, keyboard input source while the launcher is open, animation, calculator number format, suggestions, search sensitivity and learned ranking.
+- **General**: the launcher shortcut, launch at login, pop-to-root delay, Escape behavior, animation, calculator number format, search sensitivity and learned ranking.
 - **Applications** and **System Actions**: a switch for the whole category, then every item with an alias field and a checkbox that hides it from the launcher. The field at the top narrows the list.
-- **System Settings**: enable macOS panes in launcher search, filter the list, and give individual panes aliases or hide them.
+- **Island**: choose whether Islandcast makes its windows available to capture tools. The island has a fixed appearance and position.
 - **About**: the name, the version, and links to the source and to Tinycast.
 
 Code: `crates/core/src/settings` (pages, groups, back and forward, the window's frame), `crates/core/src/chord.rs` (what a recorder takes), `crates/ui/src/settings` (the window, General and About), `crates/ui/src/launcher/settings.rs` (the two item pages, which belong to the launcher), `crates/ui/src/form.rs` (the grouped form every page is built from), `crates/mac/src/shortcut.rs` (the hot key and the recorder's key monitor), `crates/app` (the panel, the wiring and what is stored).
@@ -28,6 +28,7 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - The application list builds only the rows in view. Keep it that way: every row draws an icon.
 - An alias is stored on Return, on Tab (which goes on to the item below) and on a click anywhere else. Escape puts the stored one back. A blank alias removes it.
 - Nothing runs on a timer. Frames are drawn for the grow and the shrink and then stop. A hidden Settings window draws nothing.
+- The capture setting applies the same AppKit sharing type to the pill, launcher and Settings panels. macOS and capture tools may ignore the legacy exclusion flag.
 - After a visible change, render the pages offscreen and look at them: `cargo run -p islandcast --example shots -- <folder>`.
 
 ## Differences from Tinycast
@@ -37,4 +38,5 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - The Globe key is not recorded as a modifier, and a key is named by the ANSI layout, not the current one.
 - A category switched off shows no list.
 - Switches, checkboxes, the picker and buttons are GPUI Kit's, in its dark theme, where Tinycast's are the system's.
-- Not ported, because Islandcast has nothing behind them yet: the sidebar's search; the General page's language, theme, icon style, interface size, window mode, cursor-following position, dragging, compact shortcuts, update checks, welcome guide and allowed deep links; search scopes; a shortcut per item; iCloud, Permissions, Backup and the feature pages; the About page's icon, updates and support.
+- The General page leaves out the source's hidden rows, update delivery, welcome guide and allowed deep links. Permissions and System Settings are hidden in the source.
+- The sidebar's search, iCloud, search scopes, individual shortcuts, Backup and feature pages are outside this port.

@@ -138,21 +138,10 @@ fn palette() -> (Palette, HashSet<String>) {
     let applications = scanned
         .entries()
         .iter()
-        .filter(|entry| {
-            entry.kind == Kind::Application
-                && entry.id.starts_with("/System/")
-                && entry.bundle_id.is_some()
-        })
+        .filter(|entry| entry.id.starts_with("/System/") && entry.bundle_id.is_some())
         .cloned()
         .collect();
-    let panes = scanned
-        .entries()
-        .iter()
-        .filter(|entry| entry.kind == Kind::SystemSettings)
-        .cloned()
-        .collect();
-    let mut palette =
-        Palette::new(Index::new(applications, command::entries()).with_system_settings(panes));
+    let mut palette = Palette::new(Index::new(applications, command::entries()));
     for key in [
         "com.apple.Safari",
         "com.apple.Notes",
@@ -276,7 +265,6 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 let values = Values {
                     shortcut: Some(DEFAULT_SHORTCUT),
                     shortcut_note: None,
-                    shows_suggestions: true,
                     sensitivities: SearchSensitivity::ALL
                         .iter()
                         .map(|sensitivity| sensitivity.title().into())
@@ -287,7 +275,6 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     launch_at_login: false,
                     login_note: None,
                     system_number_format: Default::default(),
-                    input_sources: vec![("com.example.input".into(), "ABC".into())],
                 };
                 let general = cx.new(|cx| General::new(values, images(), window, cx));
                 let about = cx.new(|_| About::new("0.1.0", images()));
@@ -297,20 +284,13 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 let system_actions = cx.new(|cx| {
                     Items::new(launcher.clone(), Kind::SystemAction, images(), window, cx)
                 });
-                let system_settings = cx.new(|cx| {
-                    islandcast_ui::settings::system_settings::page(
-                        launcher.clone(),
-                        images(),
-                        window,
-                        cx,
-                    )
-                });
+                let island = cx.new(|_| islandcast_ui::settings::island::Island::new(true));
                 let panes = vec![
                     (Tab::General, general.into()),
                     (Tab::Applications, applications.into()),
                     (Tab::SystemActions, system_actions.into()),
                     (Tab::About, about.into()),
-                    (Tab::SystemSettings, system_settings.into()),
+                    (Tab::Island, island.into()),
                 ];
                 let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
                 let report = outline.clone();
@@ -370,8 +350,8 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
     act(cx, "16-settings-about.png", &|window, cx| {
         window.click("settings-tab-about", cx);
     });
-    act(cx, "17-settings-system-settings.png", &|window, cx| {
-        window.click("settings-tab-system-settings", cx);
+    act(cx, "17-settings-island.png", &|window, cx| {
+        window.click("settings-tab-island", cx);
     });
 }
 

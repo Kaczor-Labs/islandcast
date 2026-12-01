@@ -33,7 +33,6 @@ pub struct Values {
     pub shortcut: Option<Chord>,
     /// Why the last recorded shortcut was not taken.
     pub shortcut_note: Option<SharedString>,
-    pub shows_suggestions: bool,
     /// The search sensitivities by title, and the one in force.
     pub sensitivities: Vec<SharedString>,
     pub sensitivity: usize,
@@ -42,26 +41,21 @@ pub struct Values {
     pub launch_at_login: bool,
     pub login_note: Option<SharedString>,
     pub system_number_format: NumberFormat,
-    /// ID and title for each enabled keyboard input source.
-    pub input_sources: Vec<(String, String)>,
 }
 
 /// A change the user asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     /// A recorded shortcut, or `None` to remove the one there is.
     Shortcut(Option<Chord>),
     /// The recorder started or stopped listening for keys.
     Recording(bool),
-    ShowsSuggestions(bool),
     /// An index into `Values::sensitivities`.
     Sensitivity(usize),
     ResetRanking,
     LaunchAtLogin(bool),
-    ShowInMenuBar(bool),
     PopToRoot(PopToRootTimeout),
     EscapeBehavior(EscapeKeyBehavior),
-    InputSource(Option<String>),
     ShowAnimations(bool),
     CalcNumberStyle(CalcNumberStyle),
 }
@@ -72,7 +66,6 @@ pub struct General {
     sensitivity: Entity<SelectState<Vec<SharedString>>>,
     pop_to_root: Picker<PopToRootTimeout>,
     escape_behavior: Picker<EscapeKeyBehavior>,
-    input_source: Picker<Option<String>>,
     number_style: Picker<CalcNumberStyle>,
     scroll: ScrollHandle,
     images: Images,
@@ -131,13 +124,6 @@ impl General {
             window,
             cx,
         );
-        let input_source = picker(
-            input_choices(&values),
-            &values.preferences.input_source,
-            Change::InputSource,
-            window,
-            cx,
-        );
         let number_style = picker(
             calculator_choices(values.system_number_format),
             &values.preferences.calc_number_style,
@@ -151,7 +137,6 @@ impl General {
             sensitivity,
             pop_to_root,
             escape_behavior,
-            input_source,
             number_style,
             scroll: ScrollHandle::new(),
             images,
@@ -185,14 +170,6 @@ impl General {
         if previous.escape_key_behavior != next.escape_key_behavior {
             self.escape_behavior.update(cx, |state, cx| {
                 state.set_selected_value(&next.escape_key_behavior, window, cx);
-            });
-        }
-        if self.values.input_sources != values.input_sources
-            || previous.input_source != next.input_source
-        {
-            self.input_source.update(cx, |state, cx| {
-                state.set_items(input_choices(&values), window, cx);
-                state.set_selected_value(&next.input_source, window, cx);
             });
         }
         if self.values.system_number_format != values.system_number_format
@@ -323,15 +300,6 @@ impl General {
         if let Some(note) = &self.values.login_note {
             login = login.subtitle(note.clone());
         }
-        let menu = self
-            .toggle(
-                "show-in-menu-bar",
-                "Show in menu bar",
-                self.values.preferences.show_in_menu_bar,
-                Change::ShowInMenuBar,
-                cx,
-            )
-            .subtitle("Shortcuts still work when the menu bar icon is hidden.");
         let pop = Row::new("Pop to Root Search")
             .subtitle("After the launcher closes.")
             .trailing(
@@ -339,7 +307,7 @@ impl General {
                     .id("pop-to-root")
                     .accessibility_label("Pop to Root Search")
                     .small()
-                    .w(px(150.0)),
+                    .w(px(metrics::FIELD_WIDTH * 2.0)),
             );
         let escape = Row::new("Escape Key Behavior")
             .subtitle("When the search field is empty.")
@@ -348,24 +316,12 @@ impl General {
                     .id("escape-behavior")
                     .accessibility_label("Escape Key Behavior")
                     .small()
-                    .w(px(220.0)),
+                    .w(px(metrics::FIELD_WIDTH * 2.0 + metrics::ROW_PADDING)),
             );
-        let mut rows = vec![login.build(), menu.build(), pop.build(), escape.build()];
-        if !self.values.input_sources.is_empty() || self.values.preferences.input_source.is_some() {
-            rows.push(
-                Row::new("Auto-switch input source")
-                    .subtitle("While the launcher is open.")
-                    .trailing(
-                        Select::new(&self.input_source)
-                            .id("auto-switch-input-source")
-                            .accessibility_label("Auto-switch input source")
-                            .small()
-                            .w(px(220.0)),
-                    )
-                    .build(),
-            );
-        }
-        form::section(Some("General"), rows)
+        form::section(
+            Some("General"),
+            vec![login.build(), pop.build(), escape.build()],
+        )
     }
 
     fn toggle(
@@ -414,22 +370,10 @@ impl General {
 
 impl Render for General {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.weak_entity();
         let mut show_launcher = Row::new("Show Launcher").trailing(self.recorder(cx));
         if let Some(note) = self.values.shortcut_note.clone() {
             show_launcher = show_launcher.subtitle(note);
         }
-        let suggestions = Row::new("Show suggestions")
-            .subtitle("Shows your most-used items when the search field is empty.")
-            .trailing(form::switch(
-                "show-suggestions",
-                "Show suggestions",
-                self.values.shows_suggestions,
-                move |shown, _, cx| {
-                    this.update(cx, |_, cx| cx.emit(Change::ShowsSuggestions(shown)))
-                        .ok();
-                },
-            ));
         let sensitivity = Row::new("Search sensitivity")
             .subtitle("A lower value allows less exact matches.")
             .trailing(
@@ -453,7 +397,7 @@ impl Render for General {
                     .id("calculator-number-style")
                     .accessibility_label("Number format")
                     .small()
-                    .w(px(190.0)),
+                    .w(px(metrics::FIELD_WIDTH * 2.0)),
             );
         let ranking = Row::new("Learned ranking")
             .subtitle("Learned privately from the results you pick.")
@@ -474,10 +418,7 @@ impl Render for General {
                     form::section(Some("Appearance"), vec![animations.build()]),
                     // Hyper Key is inserted here, before Calculator.
                     form::section(Some("Calculator"), vec![format.build()]),
-                    form::section(
-                        Some("Search"),
-                        vec![suggestions.build(), sensitivity.build(), ranking.build()],
-                    ),
+                    form::section(Some("Search"), vec![sensitivity.build(), ranking.build()]),
                 ],
             ))
     }
@@ -531,24 +472,6 @@ fn picker<T: Clone + PartialEq + 'static>(
     )
     .detach();
     picker
-}
-
-fn input_choices(values: &Values) -> Vec<Choice<Option<String>>> {
-    let mut choices = vec![Choice::new(None, "None")];
-    choices.extend(
-        values
-            .input_sources
-            .iter()
-            .map(|(id, title)| Choice::new(Some(id.clone()), title.clone())),
-    );
-    if let Some(id) = &values.preferences.input_source
-        && !choices
-            .iter()
-            .any(|choice| choice.value.as_ref() == Some(id))
-    {
-        choices.push(Choice::new(Some(id.clone()), id.clone()));
-    }
-    choices
 }
 
 fn calculator_choices(system_format: NumberFormat) -> Vec<Choice<CalcNumberStyle>> {

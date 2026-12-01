@@ -25,7 +25,7 @@ use crate::theme::{self, spacing};
 
 pub mod about;
 pub mod general;
-pub mod system_settings;
+pub mod island;
 
 #[cfg(test)]
 mod tests;

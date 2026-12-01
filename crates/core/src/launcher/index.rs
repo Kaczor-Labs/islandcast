@@ -32,7 +32,6 @@ pub enum Kind {
     Application,
     SystemAction,
     Command,
-    SystemSettings,
 }
 
 /// Fixed per kind.
@@ -50,12 +49,7 @@ pub struct KindDescriptor {
 }
 
 impl Kind {
-    pub const ALL: [Self; 4] = [
-        Self::Application,
-        Self::SystemAction,
-        Self::Command,
-        Self::SystemSettings,
-    ];
+    pub const ALL: [Self; 3] = [Self::Application, Self::SystemAction, Self::Command];
 
     /// The value stored in settings.
     pub fn id(self) -> &'static str {
@@ -63,7 +57,6 @@ impl Kind {
             Self::Application => "application",
             Self::SystemAction => "systemAction",
             Self::Command => "command",
-            Self::SystemSettings => "systemSettings",
         }
     }
 
@@ -95,15 +88,6 @@ impl Kind {
                 can_hide_from_search: false,
                 can_reveal_in_finder: false,
                 is_symbol_icon: true,
-                rank_priority: 3,
-            },
-            Self::SystemSettings => KindDescriptor {
-                label: "System Settings",
-                section_title: "System Settings",
-                open_verb: "Open System Settings",
-                can_hide_from_search: true,
-                can_reveal_in_finder: false,
-                is_symbol_icon: false,
                 rank_priority: 3,
             },
         }
@@ -376,18 +360,6 @@ impl Index {
         search_entries.extend(named(system_action_entries()));
         search_entries.extend(named(commands));
         Self { search_entries }
-    }
-
-    /// Adds the installed System Settings panes, in display order.
-    pub fn with_system_settings(mut self, mut panes: Vec<Entry>) -> Self {
-        panes.sort_by(|a, b| caseless_compare(&a.name, &b.name).then(a.id.cmp(&b.id)));
-        let position = self
-            .search_entries
-            .iter()
-            .position(|entry| entry.kind != Kind::Application)
-            .unwrap_or(self.search_entries.len());
-        self.search_entries.splice(position..position, named(panes));
-        self
     }
 
     pub fn entries(&self) -> &[Entry] {

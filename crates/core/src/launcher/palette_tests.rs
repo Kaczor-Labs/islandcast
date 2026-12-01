@@ -440,46 +440,6 @@ fn settings_lists_a_kind_whole_and_a_query_only_narrows_it() {
 }
 
 #[test]
-fn system_settings_panes_can_be_aliased_hidden_and_opened_by_bundle_id() {
-    let bundle_id = "com.apple.Wi-Fi-Settings.extension";
-    let mut pane = Entry::new("/System/WiFi.appex", "Wi-Fi", Kind::SystemSettings);
-    pane.bundle_id = Some(bundle_id.to_owned());
-    let mut palette = Palette::new(Index::default().with_system_settings(vec![pane]));
-    palette.aliases.set_alias("wireless", bundle_id);
-    palette.set_query("wireless");
-    let running = HashSet::new();
-    assert_eq!(
-        press(&mut palette, Key::Return, BARE, &running).effects,
-        [
-            Effect::Save,
-            Effect::Hide,
-            Effect::OpenSystemSettings(bundle_id.to_owned())
-        ]
-    );
-    palette.visibility.set_item_visible(false, bundle_id);
-    assert_eq!(
-        palette
-            .settings_items(Kind::SystemSettings, "wireless", NOW)
-            .len(),
-        1
-    );
-    assert!(
-        press(&mut palette, Key::Return, BARE, &running)
-            .effects
-            .is_empty()
-    );
-    palette.visibility.set_item_visible(true, bundle_id);
-    palette
-        .visibility
-        .set_kind_enabled(false, Kind::SystemSettings);
-    assert!(
-        press(&mut palette, Key::Return, BARE, &running)
-            .effects
-            .is_empty()
-    );
-}
-
-#[test]
 fn escape_still_clears_text_before_close_and_pop_to_root() {
     let running = HashSet::new();
     let mut palette = palette();

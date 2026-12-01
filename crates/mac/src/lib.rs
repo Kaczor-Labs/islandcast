@@ -11,7 +11,7 @@ mod system_actions;
 pub use applications::{
     abbreviate_path, file_icon_png, is_application_running, on_running_applications_changed,
     open_application, quit_all_target_count, quit_application, running_applications,
-    scan_applications, scan_system_settings, show_in_finder,
+    scan_applications, show_in_finder,
 };
 pub use shortcut::{KeyCapture, ShortcutError, on_launcher_shortcut, set_launcher_shortcut};
 pub use symbols::{SymbolImage, SymbolWeight, symbol_image};
@@ -297,7 +297,6 @@ pub fn show_menu() {
 }
 
 pub mod app_settings;
-pub mod settings_input_source;
 
 impl Panel {
     /// Applies AppKit's capture-sharing policy to this panel.

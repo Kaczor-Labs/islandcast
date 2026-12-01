@@ -145,8 +145,6 @@ mod tests {
             calc_number_style: CalcNumberStyle::English,
             animations_enabled: false,
             island_shows_in_captures: false,
-            show_in_menu_bar: true,
-            input_source: Some("com.apple.keylayout.US".to_owned()),
         };
         palette.preferences = preferences.clone();
         let json = Stored::of(&palette, Some(DEFAULT_SHORTCUT)).to_json();

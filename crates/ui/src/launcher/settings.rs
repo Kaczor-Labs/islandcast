@@ -69,15 +69,6 @@ fn wording(kind: Kind) -> Wording {
             header: "Applications",
             prompt: "Search applications…",
         },
-        Kind::SystemSettings => Wording {
-            page: "settings-system-settings",
-            switch_id: "enable-system-settings",
-            switch: "Enable System Settings",
-            symbol: "gearshape.fill",
-            tint: IconTint::Gray,
-            header: "System Settings",
-            prompt: "Search System Settings…",
-        },
     }
 }
 

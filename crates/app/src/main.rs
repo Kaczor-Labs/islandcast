@@ -36,8 +36,8 @@ use islandcast_ui::settings::{Close, Settings};
 
 use std::time::Instant;
 
-use islandcast_mac::app_settings::{self, MenuBarItem};
-use islandcast_mac::settings_input_source;
+use islandcast_mac::app_settings;
+use islandcast_ui::settings::island::{Island as IslandSettings, ShowInCaptures};
 
 fn main() {
     gpui_kit::application()
@@ -92,7 +92,6 @@ fn general_values(
     Values {
         shortcut,
         shortcut_note,
-        shows_suggestions: palette.shows_suggestions,
         sensitivities: SearchSensitivity::ALL
             .iter()
             .map(|sensitivity| sensitivity.title().into())
@@ -106,7 +105,6 @@ fn general_values(
         launch_at_login: app_settings::launch_at_login(),
         login_note: None,
         system_number_format: palette.system_number_format,
-        input_sources: settings_input_source::options(),
     }
 }
 
@@ -211,16 +209,13 @@ fn start(cx: &mut App) {
         shortcut: Cell::new(shortcut),
         shortcut_note: RefCell::new(None),
         capture: RefCell::new(None),
-        launcher_closed_at: Cell::new(None),
-        menu_bar: RefCell::new(None),
-        input_source: RefCell::new(None),
+        launcher_search_expires: Cell::new(None),
         login_note: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
     bound.set_animations(preferences.animations_enabled, cx);
-    bound.set_menu_bar(preferences.show_in_menu_bar, cx);
     bound.set_shows_in_captures(preferences.island_shows_in_captures);
-    bound.watch_general_preferences(cx);
+    bound.watch_number_format(cx);
 
     let place = later(Island::place);
     place(cx);
@@ -275,13 +270,32 @@ fn start(cx: &mut App) {
     cx.subscribe(&general, {
         let island = bound.clone();
         move |_, change: &Change, cx| {
-            let (island, change) = (island.clone(), change.clone());
+            let (island, change) = (island.clone(), *change);
             cx.spawn(async move |cx| island.apply(change, cx)).detach();
         }
     })
     .detach();
     cx.subscribe(&about, |_, link: &OpenLink, _| {
         islandcast_mac::open_url(link.0);
+    })
+    .detach();
+    cx.subscribe(&bound.settings.island, {
+        let island = bound.clone();
+        move |_, change: &ShowInCaptures, cx| {
+            let island = island.clone();
+            let shows = change.0;
+            cx.spawn(async move |cx| {
+                island.edit_palette(cx, |palette| {
+                    palette.preferences.island_shows_in_captures = shows
+                });
+                island.set_shows_in_captures(shows);
+                island
+                    .settings
+                    .island
+                    .update(cx, |page, cx| page.set_shows(shows, cx));
+            })
+            .detach();
+        }
     })
     .detach();
 
@@ -316,6 +330,8 @@ fn open_settings(
     let (window, morph) = gpui_kit::open_window(panel_options(WINDOW_WIDTH, WINDOW_HEIGHT), cx, {
         let (views, launcher, island) = (views.clone(), launcher.clone(), island.clone());
         move |window, cx| {
+            let island_settings =
+                cx.new(|_| IslandSettings::new(values.preferences.island_shows_in_captures));
             let general = cx.new(|cx| General::new(values, images(), window, cx));
             let about = cx.new(|_| About::new(env!("CARGO_PKG_VERSION"), images()));
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
@@ -332,21 +348,10 @@ fn open_settings(
                     items(Kind::SystemAction, window, cx).into(),
                 ),
                 (Tab::About, about.clone().into()),
-                (
-                    Tab::SystemSettings,
-                    cx.new(|cx| {
-                        islandcast_ui::settings::system_settings::page(
-                            launcher.clone(),
-                            images(),
-                            window,
-                            cx,
-                        )
-                    })
-                    .into(),
-                ),
+                (Tab::Island, island_settings.clone().into()),
             ];
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
-            let _ = views.set((view.clone(), general, about));
+            let _ = views.set((view.clone(), general, about, island_settings));
             cx.new(|_| {
                 Morph::new(
                     view.into(),
@@ -370,7 +375,8 @@ fn open_settings(
         .update(cx, |_, window, _| Panel::adopt_settings(window))
         .expect("the Settings window remains open")
         .expect("the Settings window is an AppKit panel");
-    let (view, general, about) = views.get().expect("the Settings views were built").clone();
+    let (view, general, about, island) =
+        views.get().expect("the Settings views were built").clone();
     SettingsWindow {
         panel,
         window,
@@ -378,6 +384,7 @@ fn open_settings(
         view,
         general,
         about,
+        island,
     }
 }
 
@@ -476,12 +483,9 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             let island = island.clone();
             cx.spawn(async move |cx| {
                 island.hide(cx);
-                island.launcher_closed_at.set(None);
+                island.launcher_search_expires.set(None);
             })
             .detach();
-        }
-        Effect::OpenSystemSettings(bundle_id) => {
-            islandcast_mac::open_url(&format!("x-apple.systempreferences:{bundle_id}"));
         }
     }
 }
@@ -539,6 +543,7 @@ struct SettingsWindow {
     view: Entity<Settings>,
     general: Entity<General>,
     about: Entity<About>,
+    island: Entity<IslandSettings>,
 }
 
 /// The three panels, the views in them and what the app itself remembers.
@@ -555,9 +560,7 @@ struct Island {
     shortcut_note: RefCell<Option<SharedString>>,
     /// Hears the keys while the recorder is recording.
     capture: RefCell<Option<KeyCapture>>,
-    launcher_closed_at: Cell<Option<Instant>>,
-    menu_bar: RefCell<Option<MenuBarItem>>,
-    input_source: RefCell<Option<settings_input_source::Session>>,
+    launcher_search_expires: Cell<Option<Instant>>,
     login_note: RefCell<Option<SharedString>>,
 }
 
@@ -609,15 +612,6 @@ impl Island {
         let Some(frame) = Self::resting_frame() else {
             return;
         };
-        if self.launcher.is_visible()
-            && self
-                .window
-                .update(cx, |_, _, cx| self.morph.read(cx).is_opening_or_open())
-                .unwrap_or(false)
-        {
-            self.launcher.make_key();
-            return;
-        }
         if self.settings.panel.is_visible() {
             // One surface grows out of the pill at a time: Settings makes way at once.
             let settings = &self.settings;
@@ -630,16 +624,14 @@ impl Island {
             settings.panel.place(None);
         }
         let running = islandcast_mac::running_applications();
-        let closed_at = self.launcher_closed_at.take();
-        let age =
-            closed_at.map(|closed_at| cx.background_executor().now().duration_since(closed_at));
-        let mut input_source = None;
+        let preserve_search = self
+            .launcher_search_expires
+            .take()
+            .is_some_and(|expires| cx.background_executor().now() < expires);
         let presented = self.window.update(cx, |_, window, cx| {
             self.view.update(cx, |view, cx| {
                 view.set_running(running, cx);
-                let preferences = &view.palette().preferences;
-                input_source.clone_from(&preferences.input_source);
-                if age.is_some_and(|age| age < preferences.pop_to_root_timeout.duration()) {
+                if preserve_search {
                     view.present_preserving_search(window, cx);
                 } else {
                     view.present(window, cx);
@@ -647,23 +639,14 @@ impl Island {
             });
             self.morph.update(cx, |morph, cx| morph.open(cx));
         });
-        if presented.is_err() {
+        if presented.is_err() || self.launcher.is_visible() {
             return;
         }
-        let mut session = input_source
-            .as_deref()
-            .and_then(settings_input_source::Session::begin);
-        if !self.launcher.is_visible() {
-            self.launcher
-                .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
-            self.launcher.place(Some(panel_frame(frame)));
-            self.pill.place(None);
-        }
+        self.launcher
+            .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
+        self.launcher.place(Some(panel_frame(frame)));
+        self.pill.place(None);
         self.launcher.make_key();
-        if let Some(session) = &mut session {
-            session.apply(&self.launcher);
-        }
-        self.input_source.replace(session);
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
         let app = cx.clone();
@@ -689,10 +672,18 @@ impl Island {
             })
         });
         if matches!(closed, Ok(true)) {
-            self.launcher_closed_at
-                .set(Some(cx.background_executor().now()));
-            self.input_source.take();
+            self.remember_launcher_search(cx);
         }
+    }
+
+    /// The timeout in force when the launcher closes determines whether the next summon
+    /// keeps its search. Checking the deadline on open keeps a hidden launcher timer-free.
+    fn remember_launcher_search(&self, cx: &mut AsyncApp) {
+        let delay = self.view.update(cx, |view, _| {
+            view.palette().preferences.pop_to_root_timeout.duration()
+        });
+        let expires = (!delay.is_zero()).then(|| cx.background_executor().now() + delay);
+        self.launcher_search_expires.set(expires);
     }
 
     fn finish_hide(island: &Rc<Self>, cx: &mut AsyncApp) {
@@ -730,11 +721,9 @@ impl Island {
             })
         });
         if matches!(closed, Ok(true)) {
-            self.launcher_closed_at
-                .set(Some(cx.background_executor().now()));
+            self.remember_launcher_search(cx);
         }
         self.launcher.place(None);
-        self.input_source.take();
         let values = self.general_values(cx);
         let settings = &self.settings;
         let presented = settings.window.update(cx, |_, window, cx| {
@@ -832,9 +821,6 @@ impl Island {
                 }
                 self.edit_palette(cx, |_| {});
             }
-            Change::ShowsSuggestions(shown) => {
-                self.edit_palette(cx, |palette| palette.shows_suggestions = shown);
-            }
             Change::Sensitivity(index) => {
                 if let Some(&sensitivity) = SearchSensitivity::ALL.get(index) {
                     self.edit_palette(cx, |palette| palette.sensitivity = sensitivity);
@@ -847,10 +833,6 @@ impl Island {
                     .map(SharedString::from);
                 self.login_note.replace(note);
             }
-            Change::ShowInMenuBar(shows) => {
-                self.edit_palette(cx, |palette| palette.preferences.show_in_menu_bar = shows);
-                cx.update(|cx| self.set_menu_bar(shows, cx));
-            }
             Change::PopToRoot(timeout) => {
                 self.edit_palette(cx, |palette| {
                     palette.preferences.pop_to_root_timeout = timeout
@@ -860,9 +842,6 @@ impl Island {
                 self.edit_palette(cx, |palette| {
                     palette.preferences.escape_key_behavior = behavior
                 });
-            }
-            Change::InputSource(source) => {
-                self.edit_palette(cx, |palette| palette.preferences.input_source = source);
             }
             Change::ShowAnimations(shows) => {
                 self.edit_palette(cx, |palette| palette.preferences.animations_enabled = shows);
@@ -916,43 +895,11 @@ impl Island {
         self.settings.panel.set_shows_in_captures(shows);
     }
 
-    fn set_menu_bar(self: &Rc<Self>, shows: bool, cx: &App) {
-        let mut item = self.menu_bar.borrow_mut();
-        if !shows {
-            item.take();
-        } else if item.is_none() {
-            let executor = cx.foreground_executor().clone();
-            let app = cx.to_async();
-            let callback = |action: fn(&Rc<Island>, &mut AsyncApp)| {
-                let island = Rc::downgrade(self);
-                let executor = executor.clone();
-                let app = app.clone();
-                move || {
-                    let island = island.clone();
-                    let mut app = app.clone();
-                    executor
-                        .spawn(async move {
-                            if let Some(island) = island.upgrade() {
-                                action(&island, &mut app);
-                            }
-                        })
-                        .detach();
-                }
-            };
-            *item = Some(MenuBarItem::new(
-                callback(Island::show),
-                callback(|island, cx| {
-                    island.show_settings(None, cx);
-                }),
-            ));
-        }
-    }
-
-    fn watch_general_preferences(self: &Rc<Self>, cx: &App) {
+    fn watch_number_format(self: &Rc<Self>, cx: &App) {
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
         let app = cx.to_async();
-        let refresh = move |locale_changed: bool| {
+        app_settings::on_number_format_changed(move || {
             let island = island.clone();
             let mut app = app.clone();
             executor
@@ -960,20 +907,13 @@ impl Island {
                     let Some(island) = island.upgrade() else {
                         return;
                     };
-                    if locale_changed {
-                        island.view.update(&mut app, |view, cx| {
-                            view.palette_mut().system_number_format = app_settings::number_format();
-                            cx.notify();
-                        });
-                    }
+                    island.view.update(&mut app, |view, cx| {
+                        view.palette_mut().system_number_format = app_settings::number_format();
+                        cx.notify();
+                    });
                     island.refresh_general(&mut app);
                 })
                 .detach();
-        };
-        app_settings::on_number_format_changed({
-            let refresh = refresh.clone();
-            move || refresh(true)
         });
-        settings_input_source::on_options_changed(move || refresh(false));
     }
 }

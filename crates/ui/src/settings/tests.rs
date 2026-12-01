@@ -42,7 +42,6 @@ fn values() -> Values {
     Values {
         shortcut: Some(COMMAND_K),
         shortcut_note: None,
-        shows_suggestions: true,
         sensitivities: vec!["Low".into(), "Medium".into(), "High".into()],
         sensitivity: 1,
         ranking_is_empty: false,
@@ -50,7 +49,6 @@ fn values() -> Values {
         launch_at_login: false,
         login_note: None,
         system_number_format: Default::default(),
-        input_sources: vec![("com.example.input".into(), "ABC".into())],
     }
 }
 
@@ -76,7 +74,7 @@ fn open(cx: &mut TestAppContext) -> Scene {
     cx.update(|cx| {
         let seen = changes.clone();
         cx.subscribe(&general, move |_, change: &Change, _| {
-            seen.borrow_mut().push(change.clone());
+            seen.borrow_mut().push(*change);
         })
         .detach();
         let seen = closes.clone();
@@ -246,11 +244,11 @@ fn a_second_click_or_a_click_elsewhere_ends_a_recording(cx: &mut TestAppContext)
     );
 
     scene.click(cx, "record-show-launcher");
-    scene.click(cx, "show-suggestions");
+    scene.click(cx, "show-animations");
     let changes = scene.take_changes();
     assert!(changes.contains(&Change::Recording(false)), "{changes:?}");
     assert!(
-        changes.contains(&Change::ShowsSuggestions(false)),
+        changes.contains(&Change::ShowAnimations(false)),
         "{changes:?}"
     );
 }
@@ -258,22 +256,22 @@ fn a_second_click_or_a_click_elsewhere_ends_a_recording(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn the_page_shows_what_it_is_given_and_reports_a_switch(cx: &mut TestAppContext) {
     let scene = open(cx);
-    scene.click(cx, "show-suggestions");
-    assert_eq!(scene.take_changes(), [Change::ShowsSuggestions(false)]);
+    scene.click(cx, "show-animations");
+    assert_eq!(scene.take_changes(), [Change::ShowAnimations(false)]);
 
     // The page holds no setting itself: until the app answers, the switch still reads on.
-    scene.click(cx, "show-suggestions");
-    assert_eq!(scene.take_changes(), [Change::ShowsSuggestions(false)]);
+    scene.click(cx, "show-animations");
+    assert_eq!(scene.take_changes(), [Change::ShowAnimations(false)]);
 
     scene.act(cx, |window, cx| {
         scene.general.update(cx, |general, cx| {
             let mut values = values();
-            values.shows_suggestions = false;
+            values.preferences.animations_enabled = false;
             general.set_values(values, window, cx);
         });
     });
-    scene.click(cx, "show-suggestions");
-    assert_eq!(scene.take_changes(), [Change::ShowsSuggestions(true)]);
+    scene.click(cx, "show-animations");
+    assert_eq!(scene.take_changes(), [Change::ShowAnimations(true)]);
 }
 
 #[gpui_kit::test]

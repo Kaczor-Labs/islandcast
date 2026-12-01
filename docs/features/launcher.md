@@ -1,6 +1,6 @@
 # Launcher
 
-Click the pill or press Control–Option–Command–Shift–Space and the pill grows into the launcher. Type to search installed applications, System Settings panes, system actions and Islandcast's own commands, or to calculate. Up and Down select, Return opens, Command–K lists the actions for the selected row, Command–1 to Command–0 open the favourites. Escape closes the menu, then clears the field, then shrinks the launcher back into the pill, as does a click outside or the shortcut. The General page sets how long an ordinary close preserves the search. Escape can also close and reset immediately.
+Click the pill or press Control–Option–Command–Shift–Space and the pill grows into the launcher. Type to search installed applications, system actions and Islandcast's own commands, or to calculate. Up and Down select, Return opens, Command–K lists the actions for the selected row, Command–1 to Command–0 open the favourites. Escape closes the menu, then clears the field, then shrinks the launcher back into the pill, as does a click outside or the shortcut. The General page sets how long an ordinary close preserves the search. Escape can also close and reset immediately.
 
 The launcher is a port of [Tinycast](https://github.com/abue-ammar/tinycast)'s. Its look and its rules are Tinycast's, with one difference: Tinycast's panel fades in at the centre of the screen, and this one grows out of the island pill and shrinks back into it.
 

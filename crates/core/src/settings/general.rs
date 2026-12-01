@@ -115,9 +115,6 @@ pub struct Preferences {
     pub calc_number_style: CalcNumberStyle,
     pub animations_enabled: bool,
     pub island_shows_in_captures: bool,
-    pub show_in_menu_bar: bool,
-    #[serde(rename = "autoSwitchInputSource")]
-    pub input_source: Option<String>,
 }
 
 impl Default for Preferences {
@@ -128,8 +125,6 @@ impl Default for Preferences {
             calc_number_style: CalcNumberStyle::default(),
             animations_enabled: true,
             island_shows_in_captures: true,
-            show_in_menu_bar: false,
-            input_source: None,
         }
     }
 }

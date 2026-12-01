@@ -15,15 +15,15 @@ pub enum Tab {
     Applications,
     SystemActions,
     About,
-    SystemSettings,
+    Island,
 }
 
 impl Tab {
     pub const ALL: [Self; 5] = [
         Self::General,
         Self::Applications,
-        Self::SystemSettings,
         Self::SystemActions,
+        Self::Island,
         Self::About,
     ];
 
@@ -38,7 +38,7 @@ impl Tab {
             Self::Applications => "applications",
             Self::SystemActions => "system-actions",
             Self::About => "about",
-            Self::SystemSettings => "system-settings",
+            Self::Island => "island",
         }
     }
 
@@ -48,7 +48,7 @@ impl Tab {
             Self::Applications => "Applications",
             Self::SystemActions => "System Actions",
             Self::About => "About",
-            Self::SystemSettings => "System Settings",
+            Self::Island => "Island",
         }
     }
 
@@ -58,7 +58,7 @@ impl Tab {
             Self::Applications => "square.grid.2x2.fill",
             Self::SystemActions => "bolt.fill",
             Self::About => "info.circle.fill",
-            Self::SystemSettings => "gearshape.fill",
+            Self::Island => "capsule.fill",
         }
     }
 
@@ -67,7 +67,7 @@ impl Tab {
             Self::General | Self::About => IconTint::Gray,
             Self::Applications => IconTint::Cyan,
             Self::SystemActions => IconTint::Orange,
-            Self::SystemSettings => IconTint::Gray,
+            Self::Island => IconTint::Gray,
         }
     }
 }
@@ -94,8 +94,8 @@ impl Section {
     pub fn tabs(self) -> &'static [Tab] {
         match self {
             Self::General => &[Tab::General],
-            Self::Launcher => &[Tab::Applications, Tab::SystemSettings, Tab::SystemActions],
-            Self::Advanced => &[Tab::About],
+            Self::Launcher => &[Tab::Applications, Tab::SystemActions],
+            Self::Advanced => &[Tab::Island, Tab::About],
         }
     }
 }
