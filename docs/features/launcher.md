@@ -38,4 +38,4 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 - The caret in the search field does not blink, so an open launcher does no periodic work.
 - The compact shortcuts include only commands Islandcast supplies and the user has enabled.
 - Calculator History shows recorded expressions and answers. It uses the existing history records, which have no timestamps.
-- The calculator's units, currency, dates and worded phrases and the app uninstaller remain outside the launcher.
+- Root search answers with the calculator, including units, currency, dates and worded phrases; its invariants are in [Downloads and extras](downloads-extras.md). The app uninstaller remains outside the launcher.
