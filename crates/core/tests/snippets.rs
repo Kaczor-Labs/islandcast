@@ -70,6 +70,10 @@ fn distinguishes_plain_markdown_and_unreadable_neighbors() {
         snapshot.issues[1].error,
         Error::Frontmatter { line: 2, .. }
     ));
+    assert_eq!(
+        snapshot.issues[1].to_string(),
+        "bad.md: invalid frontmatter on line 2: invalid double-quoted string"
+    );
     let repaired = &snapshot.issues[1].id;
     fs::write(
         repaired.path(),

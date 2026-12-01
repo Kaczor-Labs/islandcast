@@ -104,6 +104,14 @@ pub struct Issue {
     pub error: Error,
 }
 
+/// Names the file, as Tinycast/Features/Snippets/Settings/SnippetsSettingsView.swift:153-160 does.
+impl std::fmt::Display for Issue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let file = self.id.path().file_name().unwrap_or_default();
+        write!(f, "{}: {}", file.to_string_lossy(), self.error)
+    }
+}
+
 /// An independently reloadable view of readable records and unreadable files.
 #[derive(Debug, Default)]
 pub struct Snapshot {

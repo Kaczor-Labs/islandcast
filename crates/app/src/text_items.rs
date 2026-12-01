@@ -530,7 +530,7 @@ impl Runtime {
                 let issues = snapshot
                     .issues
                     .iter()
-                    .map(|issue| issue.error.to_string())
+                    .map(ToString::to_string)
                     .collect::<Vec<_>>();
                 self.snippet_error
                     .replace((!issues.is_empty()).then(|| issues.join("\n")));
