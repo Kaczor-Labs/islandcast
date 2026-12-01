@@ -15,6 +15,7 @@
 //! The launcher's view: the search field, the list, the floating bar and its menus.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use gpui_kit::component::Selectable;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -22,7 +23,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, FontWeight,
     HighlightStyle, Hsla, KeystrokeEvent, MouseButton, ScrollHandle, SharedString, StyledText,
-    Subscription, TextRun, Window, div, point, prelude::*, px,
+    Subscription, Task, TextRun, Window, div, point, prelude::*, px,
 };
 use islandcast_core::IconTint;
 use islandcast_core::downloads_extras::{
@@ -74,8 +75,11 @@ pub struct Launcher {
     hyper_key: hyper_key::Preferences,
     version: SharedString,
     clock: Box<dyn Fn() -> f64>,
-    /// ⌘ is down, so favorites show their digit.
+    /// ⌘ has been held alone long enough, so favorites show their digit.
     command_held: bool,
+    /// ⌘ was part of a chord since it went down, so this hold reveals nothing.
+    command_chorded: bool,
+    command_hold: Option<Task<()>>,
     sharing_file: bool,
     hovered_row: Option<usize>,
     dialog: Option<Dialog>,
@@ -124,6 +128,8 @@ const SECTION_TITLE_HEIGHT: f32 = 14.0;
 const ROW_HEIGHT: f32 = size::RESULT_ROW_ICON + spacing::SM * 2.0;
 const CARD_HEIGHT: f32 = 28.0 * 2.0 + 46.0;
 const PANEL: (f32, f32) = (PANEL_WIDTH as f32, PANEL_HEIGHT as f32);
+/// Long enough that ⌘↵ or ⌘K never flashes the favorites' digits.
+const COMMAND_HOLD_DELAY: Duration = Duration::from_millis(400);
 
 impl Launcher {
     /// `clock` gives the seconds since the Unix epoch; `version` is shown in the app menu.
@@ -201,6 +207,8 @@ impl Launcher {
             version: version.into(),
             clock: Box::new(clock),
             command_held: false,
+            command_chorded: false,
+            command_hold: None,
             sharing_file: false,
             hovered_row: None,
             dialog: None,
@@ -343,7 +351,7 @@ impl Launcher {
         self.page = None;
         self.dialog = None;
         self.volume_picker = None;
-        self.command_held = false;
+        self.note_command_held(false, cx);
         self.hovered_row = None;
         if !preserve {
             self.root_arguments = Default::default();
@@ -447,6 +455,9 @@ impl Launcher {
             return;
         }
         let stroke = &event.keystroke;
+        if stroke.modifiers.platform {
+            self.note_command_chord(cx);
+        }
         if self.dialog.is_some() {
             if let Some(picker) = &self.volume_picker
                 && picker.update(cx, |picker, cx| picker.step(&stroke.key, window, cx))
@@ -518,6 +529,38 @@ impl Launcher {
         if outcome.handled {
             cx.stop_propagation();
             self.finish(outcome.effects, window, cx);
+        }
+    }
+
+    /// ⌘ reveals the favorites' digits only once held alone for a moment, so a chord such as
+    /// ⌘K never flashes them (Tinycast/Palette/PaletteState.swift:157-158,192-214).
+    fn note_command_held(&mut self, held: bool, cx: &mut Context<Self>) {
+        self.command_hold = None;
+        if !held {
+            self.command_chorded = false;
+            if std::mem::take(&mut self.command_held) {
+                cx.notify();
+            }
+            return;
+        }
+        if self.command_held || self.command_chorded {
+            return;
+        }
+        self.command_hold = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COMMAND_HOLD_DELAY).await;
+            this.update(cx, |view, cx| {
+                view.command_held = true;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn note_command_chord(&mut self, cx: &mut Context<Self>) {
+        self.command_hold = None;
+        self.command_chorded = true;
+        if std::mem::take(&mut self.command_held) {
+            cx.notify();
         }
     }
 
@@ -1740,10 +1783,7 @@ impl Render for Launcher {
             .text_color(theme::text_primary())
             .on_modifiers_changed(cx.listener(
                 |view, event: &gpui_kit::ModifiersChangedEvent, _, cx| {
-                    if view.command_held != event.modifiers.platform {
-                        view.command_held = event.modifiers.platform;
-                        cx.notify();
-                    }
+                    view.note_command_held(event.modifiers.platform, cx);
                 },
             ))
             .child(list)

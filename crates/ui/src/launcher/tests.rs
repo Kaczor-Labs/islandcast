@@ -229,6 +229,33 @@ fn a_click_outside_the_actions_menu_only_closes_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_command_chord_never_flashes_the_favorite_digits(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    let revealed = |cx: &mut TestAppContext| cx.update(|cx| scene.view.read(cx).command_held);
+    let hold = |cx: &mut TestAppContext, command: bool| {
+        let mut cx = VisualTestContext::from_window(scene.window, cx);
+        let modifiers = if command {
+            Modifiers::command()
+        } else {
+            Modifiers::default()
+        };
+        cx.simulate_modifiers_change(modifiers);
+    };
+
+    hold(cx, true);
+    assert!(!revealed(cx), "the digits showed as soon as ⌘ went down");
+    cx.executor().advance_clock(super::COMMAND_HOLD_DELAY);
+    assert!(revealed(cx), "a held ⌘ never showed the digits");
+    hold(cx, false);
+    assert!(!revealed(cx));
+
+    hold(cx, true);
+    scene.press(cx, "cmd-k");
+    cx.executor().advance_clock(super::COMMAND_HOLD_DELAY * 2);
+    assert!(!revealed(cx), "⌘K showed the digits");
+}
+
+#[gpui_kit::test]
 fn an_answer_is_copied_and_never_opened(cx: &mut TestAppContext) {
     let scene = open(cx);
     scene.input(cx, "128*4+16");
