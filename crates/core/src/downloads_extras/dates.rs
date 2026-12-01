@@ -160,7 +160,9 @@ impl Unit {
             "d" | "day" | "days" => Self::Day,
             "weekday" | "weekdays" | "business day" | "business days" | "businessday"
             | "businessdays" | "work day" | "work days" | "workday" | "workdays" | "week day"
-            | "week days" => Self::Weekday,
+            | "week days" | "working day" | "working days" | "workingday" | "workingdays" => {
+                Self::Weekday
+            }
             "w" | "wk" | "wks" | "week" | "weeks" => Self::Week,
             "mo" | "mos" | "month" | "months" => Self::Month,
             "yr" | "yrs" | "year" | "years" => Self::Year,

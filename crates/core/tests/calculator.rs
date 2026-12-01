@@ -353,6 +353,9 @@ fn follows_source_rules_the_port_once_missed() {
         // CalcDateTime.swift:960 reads a slash pair as month/day first.
         (FRIDAY, "days until 3/4", Some("223 days")),
         (FRIDAY, "days until 29/10", Some("97 days")),
+        // CalcDateTime.swift:1317 lists working days.
+        (FRIDAY, "2 working days from today", Some("28 July")),
+        (FRIDAY, "today + 2 workingdays", Some("28 July")),
         // CalcDateTime.swift:430 shifts the first moment before the difference.
         (FRIDAY, "tomorrow - today + 2 hours", Some("1 day 2 hr")),
         (FRIDAY, "today - 1.1.2026 + 1 week - 1", Some("210 days")),
