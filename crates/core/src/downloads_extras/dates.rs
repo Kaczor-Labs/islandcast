@@ -864,6 +864,15 @@ fn arithmetic(
     zone: Zone,
     env: &Environment,
 ) -> Option<Calculation> {
+    // Tinycast/Features/Calculator/Model/CalcDateTime.swift:385 takes a trailing time unit after
+    // `to` or `in` before splitting the terms.
+    let (query, target) = [" to ", " in "]
+        .into_iter()
+        .find_map(|connector| {
+            let (head, unit) = query.rsplit_once(connector)?;
+            Some((head, Some(Unit::parse(unit)?)))
+        })
+        .unwrap_or((query, None));
     let mut sections = query.split_whitespace();
     let mut left = Vec::new();
     let mut tail = Vec::new();
@@ -880,9 +889,9 @@ fn arithmetic(
         return None;
     }
     let left = left.join(" ");
-    let mut stop = tail
+    let stop = tail
         .iter()
-        .position(|word| matches!(*word, "+" | "-" | "to"))
+        .position(|word| matches!(*word, "+" | "-"))
         .unwrap_or(tail.len());
     if stop == 0 {
         return None;
@@ -911,31 +920,18 @@ fn arithmetic(
     if op == "-"
         && let Some(other) = moment(&first, now, zone, other_bias, false)
     {
-        let target = tail
-            .get(stop..)
-            .and_then(|words| words.strip_prefix(&["to"]))
-            .and_then(|words| Unit::parse(&words.join(" ")));
-        let unit = target.unwrap_or(if base.time || other.time {
+        // Trailing terms shift the first moment before the difference, as
+        // Tinycast/Features/Calculator/Model/CalcDateTime.swift:430 does.
+        let end = match tail[stop..].split_first() {
+            Some((next, rest)) => chain(base, next, rest, zone)?,
+            None => base,
+        };
+        let unit = target.unwrap_or(if end.time || other.time {
             Unit::Second
         } else {
             Unit::Day
         });
-        let mut amount = measure(other.instant, base.instant, zone, unit);
-        while let Some(&next @ ("+" | "-")) = tail.get(stop) {
-            let end = tail[stop + 1..]
-                .iter()
-                .position(|word| matches!(*word, "+" | "-"))
-                .map_or(tail.len(), |index| stop + 1 + index);
-            for (count, step) in durations(&tail[stop + 1..end].join(" "), Some(unit))? {
-                let days = match step {
-                    Unit::Day => 1.0,
-                    Unit::Week => 7.0,
-                    _ => return None,
-                };
-                amount += count * days * if next == "+" { 1.0 } else { -1.0 };
-            }
-            stop = end;
-        }
+        let amount = measure(other.instant, end.instant, zone, unit);
         let value = if target.is_some() {
             format!("{} {}", display(amount), unit.short())
         } else if unit == Unit::Second {
@@ -956,27 +952,34 @@ fn arithmetic(
             text(value, false),
         ));
     }
-    let mut result = base;
-    let mut start = 0;
-    let mut next = op;
+    if target.is_some() {
+        return None;
+    }
+    let result = chain(base, op, &tail, zone)?;
+    Some(moment_card(raw, result, base, now, zone, env))
+}
+
+/// Applies `+ 3 days - 2h …` left to right; a bare number counts days on a date, hours on a clock.
+fn chain<'a>(
+    mut moment: Moment,
+    mut op: &'a str,
+    mut words: &[&'a str],
+    zone: Zone,
+) -> Option<Moment> {
     loop {
-        let unit = if result.time { Unit::Hour } else { Unit::Day };
-        let steps = durations(&tail[start..stop].join(" "), Some(unit))?;
-        result = shift(result, &steps, if next == "+" { 1.0 } else { -1.0 }, zone)?;
-        let Some(&following) = tail.get(stop) else {
-            break;
-        };
-        if !matches!(following, "+" | "-") {
-            return None;
-        }
-        next = following;
-        start = stop + 1;
-        stop = tail[start..]
+        let end = words
             .iter()
             .position(|word| matches!(*word, "+" | "-"))
-            .map_or(tail.len(), |index| start + index);
+            .unwrap_or(words.len());
+        let unit = if moment.time { Unit::Hour } else { Unit::Day };
+        let steps = durations(&words[..end].join(" "), Some(unit))?;
+        moment = shift(moment, &steps, if op == "+" { 1.0 } else { -1.0 }, zone)?;
+        let Some((next, rest)) = words[end..].split_first() else {
+            return Some(moment);
+        };
+        op = next;
+        words = rest;
     }
-    Some(moment_card(raw, result, base, now, zone, env))
 }
 
 fn interval_words(
