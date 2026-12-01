@@ -718,6 +718,9 @@ fn inspect(island: &Rc<Island>, hit: Option<Hit>, cx: &mut AsyncApp) {
     };
     if hit.directory {
         feature.preview.borrow_mut().clear();
+    } else {
+        // The last file's native view stays hidden until this file's inspection mounts it.
+        feature.preview.borrow().hide();
     }
     let Some(screen) = feature.screen.borrow().as_ref().map(Entity::downgrade) else {
         return;
