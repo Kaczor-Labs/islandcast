@@ -2,9 +2,9 @@
 // commit ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
 // Script form and output follow CustomCommandEditorView.swift and CommandOutputView.swift.
 
-use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, EventEmitter, ScrollHandle, Subscription, Window,
     div, prelude::*, px,
@@ -22,12 +22,18 @@ use crate::theme::{self, font, spacing};
 #[derive(Clone, Debug)]
 pub enum Screen {
     History,
-    Editor(scripts::Row),
+    Editor(Option<scripts::Row>),
+    Arguments(scripts::Row),
     Output(scripts::Id, String),
 }
 
+type DraftOption = (&'static str, bool, fn(&mut Draft) -> &mut bool);
+
 struct Editor {
-    row: scripts::Row,
+    id: Option<scripts::Id>,
+    draft: Draft,
+    error: Option<&'static str>,
+    arguments: Vec<(Entity<InputState>, bool)>,
     name: Entity<InputState>,
     command: Entity<TextareaState>,
     folder: Entity<InputState>,
@@ -40,8 +46,10 @@ pub struct Panel {
     scroll: ScrollHandle,
     search: Option<Entity<InputState>>,
     editor: Option<Editor>,
+    arguments: Vec<Entity<InputState>>,
     _state: Subscription,
     _search: Option<Subscription>,
+    _argument_changes: Vec<Subscription>,
 }
 
 impl EventEmitter<Intent> for Panel {}
@@ -49,34 +57,52 @@ impl EventEmitter<Intent> for Panel {}
 impl Panel {
     /// Creates controls once per presentation.
     pub fn new(screen: Screen, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = |value: &str, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| {
-                let mut input = InputState::new(window, cx);
-                input.set_value(value.to_owned(), window, cx);
-                input
-            })
-        };
         let editor = match &screen {
             Screen::Editor(row) => {
-                let name = input(&row.draft.name, window, cx);
-                let folder = input(&row.draft.folder, window, cx);
-                let timeout = input(&row.draft.timeout_minutes.to_string(), window, cx);
+                let draft = row
+                    .as_ref()
+                    .map(|row| row.draft.clone())
+                    .unwrap_or_default();
+                let id = row.as_ref().map(|row| row.id);
+                let name = input(&draft.name, window, cx);
+                let folder = input(&draft.folder, window, cx);
+                let timeout = input(&draft.timeout_minutes.to_string(), window, cx);
                 let command = cx.new(|cx| {
-                    let mut area = TextareaState::new(window, cx).rows(7);
-                    area.set_value(row.draft.script.clone(), window, cx);
+                    let mut area = TextareaState::new(window, cx).rows(5);
+                    area.set_value(draft.script.clone(), window, cx);
                     area
                 });
+                let arguments = draft
+                    .arguments
+                    .iter()
+                    .map(|arg| (input(&arg.name, window, cx), arg.optional))
+                    .collect();
                 name.update(cx, |field, cx| field.focus(window, cx));
                 Some(Editor {
-                    row: row.clone(),
+                    id,
+                    draft,
+                    error: None,
                     name,
                     command,
                     folder,
                     timeout,
+                    arguments,
                 })
             }
             _ => None,
         };
+        let arguments: Vec<_> = match &screen {
+            Screen::Arguments(row) => row
+                .draft
+                .arguments
+                .iter()
+                .map(|_| input("", window, cx))
+                .collect(),
+            _ => Vec::new(),
+        };
+        if let Some(first) = arguments.first() {
+            first.update(cx, |field, cx| field.focus(window, cx));
+        }
         let search = matches!(screen, Screen::History).then(|| {
             let search =
                 cx.new(|cx| InputState::new(window, cx).placeholder("Search Calculator History…"));
@@ -102,13 +128,25 @@ impl Panel {
                 _ => {}
             })
         });
+        let argument_changes = arguments
+            .iter()
+            .map(|field| {
+                cx.subscribe(field, |_, _, event, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                })
+            })
+            .collect();
         Self {
             screen,
             scroll: ScrollHandle::new(),
             editor,
+            arguments,
             search,
             _state: cx.observe_global::<Snapshot>(|_, cx| cx.notify()),
             _search: changed,
+            _argument_changes: argument_changes,
         }
     }
 
@@ -175,17 +213,14 @@ impl Panel {
     }
 
     fn edit(&self, editor: &Editor, cx: &Context<Self>) -> AnyElement {
-        let rows = vec![
-            Row::new("Name")
-                .trailing(Input::new(&editor.name).w(px(300.0)))
-                .build(),
-            Row::new("Working Directory")
-                .trailing(Input::new(&editor.folder).w(px(300.0)))
-                .build(),
-            Row::new("Timeout (minutes)")
-                .trailing(Input::new(&editor.timeout).w(px(100.0)))
-                .build(),
-        ];
+        let header = form::section(
+            None,
+            vec![
+                Row::new("Name")
+                    .trailing(Input::new(&editor.name).w(px(300.0)))
+                    .build(),
+            ],
+        );
         let command = div()
             .flex()
             .flex_col()
@@ -193,27 +228,252 @@ impl Panel {
             .child(text("Command", font::ROW_TITLE, theme::text_primary()))
             .child(Textarea::new(&editor.command).w_full())
             .into_any_element();
+        let working = form::section(
+            None,
+            vec![
+                Row::new("Run In")
+                    .subtitle("Leave empty for your home folder.")
+                    .trailing(Input::new(&editor.folder).w(px(235.0)))
+                    .build(),
+                Row::new("Timeout (minutes)")
+                    .trailing(Input::new(&editor.timeout).w(px(100.0)))
+                    .build(),
+            ],
+        );
+        let mut arguments: Vec<_> = editor
+            .arguments
+            .iter()
+            .enumerate()
+            .map(|(index, (arg, optional))| {
+                let this = cx.weak_entity();
+                Row::new(format!("${}", index + 1))
+                    .trailing(Input::new(arg).w(px(215.0)))
+                    .trailing(form::checkbox(
+                        ("argument-optional", index),
+                        "Optional argument",
+                        *optional,
+                        move |checked, _, cx| {
+                            this.update(cx, |panel, cx| {
+                                if let Some(editor) = &mut panel.editor
+                                    && let Some((_, optional)) = editor.arguments.get_mut(index)
+                                {
+                                    *optional = checked;
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        },
+                    ))
+                    .trailing(text("Optional", font::ROW_TITLE, theme::text_secondary()))
+                    .trailing(
+                        Button::new(("remove-argument", index))
+                            .label("Remove")
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(move |panel, _, _, cx| {
+                                if let Some(editor) = &mut panel.editor
+                                    && index < editor.arguments.len()
+                                {
+                                    editor.arguments.remove(index);
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .build()
+            })
+            .collect();
+        if editor.arguments.len() < scripts::ARGUMENT_LIMIT {
+            arguments.push(
+                Row::new("Arguments")
+                    .trailing(
+                        Button::new("add-command-argument")
+                            .label("Add Argument")
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(|panel, _, window, cx| {
+                                if let Some(editor) = &mut panel.editor
+                                    && editor.arguments.len() < scripts::ARGUMENT_LIMIT
+                                {
+                                    let name = input("", window, cx);
+                                    name.update(cx, |field, cx| field.focus(window, cx));
+                                    editor.arguments.push((name, false));
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .build(),
+            );
+        }
+        let options: [DraftOption; 5] = [
+            ("Show in root search", editor.draft.command.shown, |draft| {
+                &mut draft.command.shown
+            }),
+            (
+                "Load shell environment",
+                editor.draft.load_environment,
+                |draft| &mut draft.load_environment,
+            ),
+            ("Needs confirmation", editor.draft.confirmation, |draft| {
+                &mut draft.confirmation
+            }),
+            ("Show confirmation", editor.draft.success_notice, |draft| {
+                &mut draft.success_notice
+            }),
+            ("Show output", editor.draft.show_output, |draft| {
+                &mut draft.show_output
+            }),
+        ];
+        let options = form::section(
+            None,
+            options
+                .into_iter()
+                .map(|(label, value, field)| {
+                    let this = cx.weak_entity();
+                    Row::new(label)
+                        .trailing(form::checkbox(
+                            label,
+                            label,
+                            value,
+                            move |checked, _, cx| {
+                                this.update(cx, |panel, cx| {
+                                    if let Some(editor) = &mut panel.editor {
+                                        *field(&mut editor.draft) = checked;
+                                        cx.notify();
+                                    }
+                                })
+                                .ok();
+                            },
+                        ))
+                        .build()
+                })
+                .collect(),
+        );
         let save = Button::new("save-custom-command")
             .label("Save")
             .primary()
             .on_click(cx.listener(|panel, _, _, cx| {
-                if let Some(editor) = &panel.editor {
-                    let timeout = editor.timeout.read(cx).value().trim().parse::<u16>();
-                    let draft = Draft {
-                        name: editor.name.read(cx).value().to_string(),
-                        script: editor.command.read(cx).value().to_string(),
-                        folder: editor.folder.read(cx).value().to_string(),
-                        timeout_minutes: timeout.unwrap_or(editor.row.draft.timeout_minutes),
-                        command: editor.row.draft.command.clone(),
-                    };
-                    cx.emit(Intent::SaveScript(editor.row.id, draft));
+                let Some(editor) = &mut panel.editor else {
+                    return;
+                };
+                let draft = Draft {
+                    name: editor.name.read(cx).value().trim().to_owned(),
+                    script: editor.command.read(cx).value().to_string(),
+                    folder: editor.folder.read(cx).value().to_string(),
+                    timeout_minutes: editor
+                        .timeout
+                        .read(cx)
+                        .value()
+                        .trim()
+                        .parse::<u16>()
+                        .unwrap_or(editor.draft.timeout_minutes),
+                    arguments: editor
+                        .arguments
+                        .iter()
+                        .map(|(name, optional)| scripts::Argument {
+                            name: name.read(cx).value().to_string(),
+                            optional: *optional,
+                        })
+                        .collect(),
+                    ..editor.draft.clone()
+                };
+                editor.error = draft.validation_error().or_else(|| {
+                    let duplicate = cx.try_global::<Snapshot>().is_some_and(|snapshot| {
+                        snapshot.scripts.iter().any(|row| {
+                            Some(row.id) != editor.id
+                                && row.draft.name.trim().to_lowercase() == draft.name.to_lowercase()
+                        })
+                    });
+                    duplicate.then_some("A custom command with this name already exists.")
+                });
+                if editor.error.is_none() {
+                    cx.emit(Intent::SaveScript(editor.id, draft));
                 }
+                cx.notify();
             }))
             .into_any_element();
+        let sections = vec![
+            header,
+            command,
+            working,
+            form::section(None, arguments),
+            options,
+        ];
+        let footer = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .border_t_1()
+            .border_color(theme::separator())
+            .px(px(spacing::XL))
+            .py(px(spacing::SM))
+            .child(
+                div().children(
+                    editor
+                        .error
+                        .map(|error| text(error, font::ROW_TITLE, theme::text_secondary())),
+                ),
+            )
+            .child(save);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().child(form::page(
+                "custom-command-editor",
+                &self.scroll,
+                sections,
+            )))
+            .child(footer)
+            .into_any_element()
+    }
+
+    fn arguments(&self, row: &scripts::Row, cx: &Context<Self>) -> AnyElement {
+        let id = row.id;
+        let mut rows: Vec<_> = row
+            .draft
+            .arguments
+            .iter()
+            .zip(&self.arguments)
+            .map(|(arg, input)| {
+                let mut row = Row::new(arg.name.clone()).trailing(Input::new(input).w(px(300.0)));
+                if arg.optional {
+                    row = row.subtitle("Optional");
+                }
+                row.build()
+            })
+            .collect();
+        if row.draft.confirmation {
+            rows.push(Row::new(format!("Run {}?", row.title().unwrap_or("this command"))).build());
+        }
+        let ready = row
+            .draft
+            .arguments
+            .iter()
+            .zip(&self.arguments)
+            .all(|(arg, field)| arg.optional || !field.read(cx).value().is_empty());
+        rows.push(
+            Row::new("Run Command")
+                .trailing(
+                    Button::new("run-custom-command")
+                        .label("Run")
+                        .primary()
+                        .disabled(!ready)
+                        .on_click(cx.listener(move |panel, _, _, cx| {
+                            let values = panel
+                                .arguments
+                                .iter()
+                                .map(|field| field.read(cx).value().to_string())
+                                .collect();
+                            cx.emit(Intent::SubmitScript(id, values));
+                        })),
+                )
+                .build(),
+        );
         form::page(
-            "custom-command-editor",
+            "custom-command-arguments",
             &self.scroll,
-            vec![form::section(None, rows), command, save],
+            vec![form::section(None, rows)],
         )
     }
 
@@ -251,6 +511,14 @@ impl Panel {
     }
 }
 
+fn input(value: &str, window: &mut Window, cx: &mut Context<Panel>) -> Entity<InputState> {
+    cx.new(|cx| {
+        let mut input = InputState::new(window, cx);
+        input.set_value(value.to_owned(), window, cx);
+        input
+    })
+}
+
 fn history_rows<'a>(state: &'a Snapshot, query: &str) -> impl Iterator<Item = &'a HistoryEntry> {
     let query = query.trim().to_lowercase();
     state.history.iter().filter(move |row| {
@@ -281,6 +549,10 @@ impl Render for Panel {
                         .expect("editor controls exist on its screen"),
                     cx,
                 ),
+            ),
+            Screen::Arguments(row) => (
+                row.title().unwrap_or("Run Command"),
+                self.arguments(row, cx),
             ),
             Screen::Output(id, title) => (title.as_str(), self.output(*id, state, cx)),
         };

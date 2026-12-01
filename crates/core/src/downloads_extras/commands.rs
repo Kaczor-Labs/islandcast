@@ -141,14 +141,14 @@ impl Builtin {
     /// The reference SF Symbol used in the launcher and command settings.
     pub fn symbol(self) -> &'static str {
         match self {
-            Self::Video => "film",
+            Self::Video => "video",
             Self::Audio => "waveform",
             Self::Transcript => "text.bubble",
             Self::Webpage => "doc.text",
             Self::AddToDistill => "text.badge.plus",
-            Self::RunDistill => "play.fill",
-            Self::TorrentClipboard => "arrow.down.circle",
-            Self::TorrentFile => "doc.badge.plus",
+            Self::RunDistill => "play",
+            Self::TorrentClipboard => "arrow.down.doc",
+            Self::TorrentFile => "doc.badge.arrow.up",
             Self::CancelTorrents => "xmark.circle",
             Self::Password => "key.fill",
             Self::ShortLink => "link",

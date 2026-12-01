@@ -278,6 +278,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     ranking_is_empty: false,
                 };
                 let general = cx.new(|cx| General::new(values, images(), window, cx));
+                downloads_extras::general(&general, window, cx);
                 let about = cx.new(|_| About::new("0.1.0", images()));
                 let applications = cx.new(|cx| {
                     Items::new(launcher.clone(), Kind::Application, images(), window, cx)

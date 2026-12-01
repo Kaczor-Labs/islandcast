@@ -826,6 +826,40 @@ mod tests {
     }
 
     #[test]
+    fn a_regular_retry_keeps_a_distinct_kind_at_the_same_url() {
+        let mut store = Store::memory();
+        let mut queue = Queue::open(&mut store, QueueKind::Downloads, 1).unwrap();
+        let settings = Settings {
+            downloads: true,
+            ..Settings::default()
+        };
+        for kind in [JobKind::Video, JobKind::Audio] {
+            queue
+                .enqueue(&mut store, kind, "https://example.com/media", 1)
+                .unwrap();
+        }
+        let runs = queue.start(&mut store, &settings).unwrap();
+        queue
+            .complete(
+                &mut store,
+                &runs[0],
+                Outcome::Failed("Example failure".into()),
+                2,
+            )
+            .unwrap();
+        assert_eq!(queue.retry(&mut store, &[runs[0].job.id], 3).unwrap(), 1);
+        let restarted = queue.start(&mut store, &settings).unwrap();
+        assert_eq!(restarted[0].job.id, runs[0].job.id);
+        assert_eq!(restarted[0].job.kind, JobKind::Video);
+        assert!(
+            queue
+                .complete(&mut store, &runs[0], Outcome::Cancelled, 4)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn owns_three_regular_slots_and_only_one_transcript_slot() {
         let mut store = Store::memory();
         let mut queue = Queue::open(&mut store, QueueKind::Downloads, 1).unwrap();

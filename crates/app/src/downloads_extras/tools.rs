@@ -1,10 +1,11 @@
 //! Native command workers and the Settings shortcut recorder.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use gpui_kit::{App, AppContext, Context, Task};
+use gpui_kit::{AppContext, Context, Task};
 use islandcast_core::chord::{self, Capture, Chord};
 use islandcast_core::downloads_extras::{
     Cancellation, Notice, Store,
@@ -26,6 +27,7 @@ use super::{Runtime, UPDATE_INTERVAL, now};
 
 pub(super) struct Desktop {
     pub scripts: Scripts,
+    pub live_logs: BTreeMap<scripts::Id, String>,
     pub small: small_tools::Operations,
     air_drop: Option<desktop::AirDrop>,
     pub recording: Option<Binding>,
@@ -57,6 +59,7 @@ impl Desktop {
     pub fn new(directories: Directories) -> Self {
         Self {
             scripts: Scripts::default(),
+            live_logs: BTreeMap::new(),
             small: small_tools::Operations::default(),
             air_drop: None,
             recording: None,
@@ -71,7 +74,15 @@ impl Desktop {
         }
     }
 
-    pub fn stop_recording(&mut self, _: &mut App) {
+    pub fn stop_torrents(&mut self) {
+        self.torrent_timer = None;
+        self.torrent_actions.clear();
+        if let Some((torrents, aria)) = &mut self.torrent {
+            torrents.cancel_all(aria);
+        }
+    }
+
+    fn stop_recording(&mut self) {
         self.recording = None;
         self.key_capture = None;
     }
@@ -116,9 +127,17 @@ impl Runtime {
         }
     }
 
+    pub(super) fn stop_recording(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.recording.is_some() {
+            self.desktop.stop_recording();
+            self.island.register_shortcut();
+            self.update_shortcuts(cx);
+        }
+    }
+
     pub(super) fn record(&mut self, target: Binding, cx: &mut Context<Self>) {
         let was_recording = self.desktop.recording;
-        self.desktop.stop_recording(cx);
+        self.stop_recording(cx);
         if was_recording == Some(target) {
             return;
         }
@@ -136,6 +155,8 @@ impl Runtime {
             true
         });
         if self.desktop.key_capture.is_some() {
+            self.desktop.shortcuts.clear();
+            let _ = islandcast_mac::set_launcher_shortcut(None);
             self.desktop.recording = Some(target);
         } else {
             self.desktop.shortcut_error = Some("The shortcut recorder could not start.".into());
@@ -149,14 +170,14 @@ impl Runtime {
         let chord = match chord::capture(chord) {
             Capture::Ignore => return,
             Capture::Cancel => {
-                self.desktop.stop_recording(cx);
+                self.stop_recording(cx);
                 self.publish(cx);
                 return;
             }
             Capture::Clear => None,
             Capture::Bind(chord) => Some(chord),
         };
-        self.desktop.stop_recording(cx);
+        self.stop_recording(cx);
         if let Some(chord) = chord {
             // Keep the existing binding if a different command or another app owns this chord.
             let previous = match target {
@@ -182,33 +203,112 @@ impl Runtime {
     }
 
     pub(super) fn run_script(&mut self, row: &scripts::Row, cx: &mut Context<Self>) {
-        if self.desktop.scripts.is_running(row.id) {
+        if !self.settings.scripts || !row.draft.enabled {
+            self.error(scripts::RunError::Disabled, cx);
+        } else if self.desktop.scripts.is_running(row.id) {
             self.screen(
                 Screen::Output(row.id, row.title().unwrap_or("Command Output").into()),
                 cx,
             );
-            return;
+        } else if row.draft.confirmation || !row.draft.arguments.is_empty() {
+            self.screen(Screen::Arguments(row.clone()), cx);
+        } else {
+            self.execute_script(row, Vec::new(), cx);
         }
+    }
+
+    pub(super) fn execute_script(
+        &mut self,
+        row: &scripts::Row,
+        arguments: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         let environment = match shell::Shell::current() {
             Ok(environment) => environment,
             Err(error) => return self.error(error, cx),
         };
-        let run = match self.desktop.scripts.run(row, &self.settings, &environment) {
+        let run = match self.desktop.scripts.run_with_arguments(
+            row,
+            &self.settings,
+            &arguments,
+            &environment,
+        ) {
             Ok(run) => run,
             Err(error) => return self.error(error, cx),
         };
-        self.screen(
-            Screen::Output(row.id, row.title().unwrap_or("Command Output").into()),
-            cx,
-        );
+        let id = row.id;
+        let show_output = row.draft.show_output;
+        let success_notice = row.draft.success_notice;
+        if show_output {
+            self.screen(
+                Screen::Output(id, row.title().unwrap_or("Command Output").into()),
+                cx,
+            );
+        } else {
+            self.hide_launcher(cx);
+        }
         self.publish(cx);
         let work = run.clone();
+        let log = Arc::new(Mutex::new((Vec::<u8>::new(), false)));
+        let collect = log.clone();
+        let (send, receive) = mpsc::sync_channel(1);
+        cx.background_spawn(async move {
+            let result = shell::execute(&work, |line| {
+                if show_output {
+                    let mut log = collect.lock().expect("script output lock poisoned");
+                    log.0.extend_from_slice(line.as_bytes());
+                    log.0.push(b'\n');
+                    let trim = log.0.len().saturating_sub(scripts::OUTPUT_LIMIT);
+                    log.0.drain(..trim);
+                    log.1 = true;
+                }
+            });
+            let _ = send.send(result);
+        })
+        .detach();
         cx.spawn(async move |runtime, cx| {
-            let (status, data) = cx
-                .background_spawn(async move { shell::execute(&work) })
-                .await;
+            let result = loop {
+                cx.background_executor().timer(UPDATE_INTERVAL).await;
+                match receive.try_recv() {
+                    Ok(result) => break result,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        break (
+                            scripts::Exit::Start("The command worker stopped.".into()),
+                            Vec::new(),
+                        );
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+                let bytes = {
+                    let mut log = log.lock().expect("script output lock poisoned");
+                    std::mem::take(&mut log.1).then(|| log.0.clone())
+                };
+                if let Some(bytes) = bytes
+                    && runtime
+                        .update(cx, |runtime, cx| {
+                            if runtime.desktop.scripts.is_running(id)
+                                && !run.cancellation.is_cancelled()
+                            {
+                                runtime
+                                    .desktop
+                                    .live_logs
+                                    .insert(id, scripts::format_output(&bytes));
+                                runtime.publish(cx);
+                            }
+                        })
+                        .is_err()
+                {
+                    return;
+                }
+            };
             let _ = runtime.update(cx, |runtime, cx| {
-                if let Some(notice) = runtime.desktop.scripts.complete(&run, status, &data) {
+                if !runtime.desktop.scripts.is_current(&run) {
+                    return;
+                }
+                runtime.desktop.live_logs.remove(&id);
+                if let Some(notice) = runtime.desktop.scripts.complete(&run, result.0, &result.1)
+                    && (notice.failure || success_notice)
+                {
                     runtime.result(notice, cx);
                 }
                 runtime.publish(cx);

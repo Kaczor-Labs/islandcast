@@ -37,11 +37,12 @@ use islandcast_ui::settings::{Close, Settings};
 mod downloads_extras;
 
 fn main() {
-    gpui_kit::application()
+    let application = gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         // The macOS accessory policy keeps Islandcast out of the Dock and menu bar.
-        .with_windowing(WindowingRequest::Headless)
-        .run(start);
+        .with_windowing(WindowingRequest::Headless);
+    application.on_open_urls(downloads_extras::open_urls);
+    application.run(start);
 }
 
 /// Where Islandcast keeps what it remembers.
@@ -307,6 +308,8 @@ fn open_settings(
         let (views, launcher, island) = (views.clone(), launcher.clone(), island.clone());
         move |window, cx| {
             let general = cx.new(|cx| General::new(values, images(), window, cx));
+            let calculator = downloads_extras::general(window, cx);
+            general.update(cx, |general, _| general.attach_calculator(calculator));
             let about = cx.new(|_| About::new(env!("CARGO_PKG_VERSION"), images()));
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
                 cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
@@ -592,6 +595,7 @@ impl Island {
         }
         let running = islandcast_mac::running_applications();
         let presented = self.window.update(cx, |_, window, cx| {
+            downloads_extras::update_calculator(cx);
             self.view.update(cx, |view, cx| {
                 view.set_running(running, cx);
                 view.present(window, cx);

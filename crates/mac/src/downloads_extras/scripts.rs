@@ -45,19 +45,51 @@ impl Environment for Shell {
 }
 
 /// Runs a prepared script off the UI thread, collecting combined output in write order.
-pub fn execute(run: &Run) -> (Exit, Vec<u8>) {
+pub fn execute(run: &Run, line: impl FnMut(&str)) -> (Exit, Vec<u8>) {
     let invocation = &run.invocation;
-    let mut command = Command::new(&invocation.shell);
+    let mut script_file = None;
+    let mut command = if invocation.body.starts_with("#!") {
+        use std::{io::Write, os::unix::fs::PermissionsExt};
+
+        let result = (|| {
+            let mut file = tempfile::NamedTempFile::new()?;
+            file.write_all(invocation.body.as_bytes())?;
+            file.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o700))?;
+            file.into_temp_path().keep().map_err(std::io::Error::from)
+        })();
+        let path = match result {
+            Ok(path) => path,
+            Err(error) => return (Exit::Start(error.to_string()), Vec::new()),
+        };
+        let command = Command::new(&path);
+        script_file = Some(path);
+        command
+    } else {
+        let mut command = Command::new(&invocation.shell);
+        let flags = if invocation.load_environment {
+            "-lic"
+        } else {
+            "-c"
+        };
+        command.args([flags, &invocation.body, "Islandcast"]);
+        command
+    };
     command
-        .args(["-lc", &invocation.body])
+        .args(&invocation.arguments)
+        .env("ISLANDCAST", "1")
+        .stdin(std::process::Stdio::null())
         .current_dir(&invocation.folder);
     let result = process::run(
         &mut command,
         invocation.timeout,
         &run.cancellation,
         process::Capture::CombinedTail(OUTPUT_LIMIT),
-        |_| {},
+        line,
     );
+    if let Some(path) = script_file {
+        let _ = std::fs::remove_file(path);
+    }
     let exit = match result.status {
         Ok(status) => Exit::Code(
             status

@@ -8,7 +8,7 @@
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{Disableable, Sizable, WindowExt};
+use gpui_kit::component::{Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, Context, ElementId, Entity, EventEmitter, ScrollHandle, Subscription, Window, div,
     prelude::*, px,
@@ -511,6 +511,7 @@ impl Page {
             }
             for script in &state.scripts {
                 let id = script.id;
+                let this = cx.weak_entity();
                 rows.push(
                     self.command(
                         script.title().unwrap_or("Untitled Command"),
@@ -519,6 +520,15 @@ impl Page {
                         state,
                         cx,
                     )
+                    .trailing(form::switch(
+                        format!("{id:?}-enabled"),
+                        "Enable command",
+                        script.draft.enabled,
+                        move |enabled, _, cx| {
+                            this.update(cx, |_, cx| cx.emit(Intent::EnableScript(id, enabled)))
+                                .ok();
+                        },
+                    ))
                     .trailing(self.button(
                         format!("{id:?}-edit"),
                         "Edit",
@@ -564,10 +574,7 @@ impl Page {
                         .w(px(metrics::FIELD_WIDTH)),
                 );
             }
-            row = row.trailing(
-                self.button("cancel-speech", "Cancel", Intent::CancelModel, cx)
-                    .disabled(!state.model_preparing),
-            );
+            row = row.trailing(self.button("cancel-speech", "Cancel", Intent::CancelModel, cx));
         } else if state.model_installed {
             row = row.trailing(self.confirmation(
                 "remove-speech",
@@ -602,7 +609,7 @@ impl Render for Page {
                     None,
                     vec![self.switch(
                         "Small Tools",
-                        "Generate passwords, shorten links and AirDrop files.",
+                        "Passwords, short links and AirDrop.",
                         Toggle::SmallTools,
                         state.settings.small_tools,
                         cx,
@@ -612,21 +619,6 @@ impl Render for Page {
                 form::section(
                     Some("Calculator"),
                     vec![
-                        self.switch(
-                            "Use English number format",
-                            "",
-                            Toggle::EnglishNumbers,
-                            state.settings.english_numbers,
-                            cx,
-                        ),
-                        Row::new("Exchange rates")
-                            .trailing(self.button(
-                                "refresh-rates",
-                                "Refresh",
-                                Intent::RefreshRates,
-                                cx,
-                            ))
-                            .build(),
                         self.command(
                             "Calculator History",
                             Binding::Builtin(Builtin::CalculatorHistory),
@@ -645,5 +637,112 @@ impl Render for Page {
         div()
             .size_full()
             .child(form::page(self.tab.slug(), &self.scroll, sections))
+    }
+}
+
+/// Number convention selector embedded in the General page.
+pub struct Numbers {
+    select: Entity<gpui_kit::component::select::SelectState<Vec<gpui_kit::SharedString>>>,
+    labels: Vec<gpui_kit::SharedString>,
+    english: bool,
+    _subscriptions: [Subscription; 2],
+}
+
+impl EventEmitter<Intent> for Numbers {}
+
+fn number_labels(state: Option<&Snapshot>) -> Vec<gpui_kit::SharedString> {
+    use islandcast_core::downloads_extras::inline::NumberFormat;
+
+    const SAMPLE: &str = "1,234,567.89";
+    let system = state.map_or(NumberFormat::ENGLISH, |state| state.system_number_format);
+    vec![
+        format!("System ({})", system.localized(SAMPLE)).into(),
+        format!("English ({SAMPLE})").into(),
+    ]
+}
+
+impl Numbers {
+    /// Retains the picker while the system formatting or the saved choice changes.
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        use gpui_kit::component::{
+            IndexPath,
+            select::{SelectEvent, SelectState},
+        };
+
+        let state = cx.try_global::<Snapshot>();
+        let labels = number_labels(state);
+        let english = state.is_some_and(|state| state.settings.english_numbers);
+        let select = cx.new(|cx| {
+            SelectState::new(
+                labels.clone(),
+                Some(IndexPath::new(usize::from(english))),
+                window,
+                cx,
+            )
+        });
+        let picked = cx.subscribe(
+            &select,
+            |view, _, event: &SelectEvent<Vec<gpui_kit::SharedString>>, cx| {
+                if let SelectEvent::Confirm(Some(label)) = event {
+                    cx.emit(Intent::Toggle(
+                        Toggle::EnglishNumbers,
+                        view.labels.get(1) == Some(label),
+                    ));
+                }
+            },
+        );
+        let changed = cx.observe_global_in::<Snapshot>(window, |view, window, cx| {
+            let state = cx.try_global::<Snapshot>();
+            let labels = number_labels(state);
+            let english = state.is_some_and(|state| state.settings.english_numbers);
+            if view.english != english || view.labels != labels {
+                view.select.update(cx, |select, cx| {
+                    if view.labels != labels {
+                        select.set_items(labels.clone(), window, cx);
+                    }
+                    select.set_selected_index(
+                        Some(IndexPath::new(usize::from(english))),
+                        window,
+                        cx,
+                    );
+                });
+                view.english = english;
+                view.labels = labels;
+                cx.notify();
+            }
+        });
+        Self {
+            select,
+            labels,
+            english,
+            _subscriptions: [picked, changed],
+        }
+    }
+}
+
+impl Render for Numbers {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::component::select::Select;
+
+        let numbers = Row::new("Number format")
+            .subtitle("With a decimal comma, use ; to separate arguments.")
+            .trailing(
+                Select::new(&self.select)
+                    .id("calculator-number-format")
+                    .accessibility_label("Number format")
+                    .small()
+                    .w(px(224.0)),
+            )
+            .build();
+        let rates = Row::new("Exchange rates")
+            .trailing(
+                Button::new("refresh-rates")
+                    .label("Refresh")
+                    .small()
+                    .outline()
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Intent::RefreshRates))),
+            )
+            .build();
+        form::section(Some("Calculator"), vec![numbers, rates])
     }
 }

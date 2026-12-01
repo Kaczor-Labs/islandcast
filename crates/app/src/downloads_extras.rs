@@ -2,6 +2,7 @@
 
 mod tools;
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, TryRecvError};
@@ -17,6 +18,7 @@ use islandcast_core::downloads_extras::{
     scripts::Scripts,
     speech::ModelProgress,
     speech_use::SpeechUse,
+    torrent,
 };
 use islandcast_core::{
     launcher::{
@@ -32,7 +34,7 @@ use islandcast_mac::downloads_extras::{
 use islandcast_ui::downloads_extras::{
     Binding, Intent, IslandActivity, Panel, Screen, Snapshot, Toggle,
 };
-use islandcast_ui::settings::downloads_extras::Page;
+use islandcast_ui::settings::downloads_extras::{Numbers, Page};
 
 use super::Island;
 use tools::Desktop;
@@ -45,6 +47,59 @@ const PAGES: [Tab; 4] = [
     Tab::ScriptCommands,
     Tab::Dictation,
 ];
+
+type OpenTorrent = Box<dyn Fn(Vec<torrent::Input>)>;
+
+#[derive(Default)]
+struct IncomingTorrents {
+    pending: Vec<torrent::Input>,
+    dispatch: Option<OpenTorrent>,
+}
+
+thread_local! {
+    static INCOMING_TORRENTS: RefCell<IncomingTorrents> = RefCell::new(IncomingTorrents::default());
+}
+
+/// Queues Finder and browser opens received before the application finishes launching.
+pub(super) fn open_urls(urls: Vec<String>) {
+    let inputs: Vec<_> = urls
+        .iter()
+        .filter_map(|url| torrent::Input::parse(url))
+        .collect();
+    if inputs.is_empty() {
+        return;
+    }
+    INCOMING_TORRENTS.with_borrow_mut(|incoming| {
+        if let Some(dispatch) = &incoming.dispatch {
+            dispatch(inputs);
+        } else {
+            incoming.pending.extend(inputs);
+        }
+    });
+}
+
+fn connect_torrent_opens(runtime: &Entity<Runtime>, cx: &mut App) {
+    let app = cx.to_async();
+    let foreground = cx.foreground_executor().clone();
+    let runtime = runtime.downgrade();
+    let dispatch = Box::new(move |inputs| {
+        let (mut app, runtime) = (app.clone(), runtime.clone());
+        // URL delivery can happen while AppKit is still dispatching the event.
+        foreground
+            .spawn(async move {
+                let _ = runtime.update(&mut app, |runtime, cx| {
+                    runtime.torrent_task(tools::TorrentAction::Submit(inputs), cx);
+                });
+            })
+            .detach();
+    });
+    INCOMING_TORRENTS.with_borrow_mut(|incoming| {
+        if !incoming.pending.is_empty() {
+            dispatch(std::mem::take(&mut incoming.pending));
+        }
+        incoming.dispatch = Some(dispatch);
+    });
+}
 
 struct Active(Entity<Runtime>);
 impl Global for Active {}
@@ -62,6 +117,7 @@ struct Runtime {
     manual_model: Option<Cancellation>,
     manual_progress: Option<ModelProgress>,
     rates: Option<Rates>,
+    system_number_format: NumberFormat,
     schedule: RateSchedule,
     rate_timer: Option<Task<()>>,
     rates_running: bool,
@@ -89,6 +145,7 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
     };
     let runtime = cx.new(|_| runtime);
     cx.set_global(Active(runtime.clone()));
+    connect_torrent_opens(&runtime, cx);
     cx.subscribe(&island.view, {
         let runtime = runtime.clone();
         move |_, effect: &Effect, cx| {
@@ -104,9 +161,26 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         let runtime = runtime.clone();
         move |_, _: &islandcast_ui::settings::Close, cx| {
             runtime.update(cx, |runtime, cx| {
-                runtime.desktop.stop_recording(cx);
+                runtime.stop_recording(cx);
                 runtime.publish(cx);
             });
+        }
+    })
+    .detach();
+    cx.observe(&island.settings.view, {
+        let runtime = runtime.clone();
+        let mut previous = island.settings.view.read(cx).tab();
+        move |view, cx| {
+            let tab = view.read(cx).tab();
+            if tab != previous {
+                previous = tab;
+                runtime.update(cx, |runtime, cx| {
+                    if runtime.desktop.recording.is_some() {
+                        runtime.stop_recording(cx);
+                        runtime.publish(cx);
+                    }
+                });
+            }
         }
     })
     .detach();
@@ -127,6 +201,15 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
     });
 }
 
+pub(super) fn general(window: &mut Window, cx: &mut App) -> AnyView {
+    let numbers = cx.new(|cx| Numbers::new(window, cx));
+    cx.subscribe(&numbers, |_, intent: &Intent, cx| {
+        forward(intent.clone(), cx)
+    })
+    .detach();
+    numbers.into()
+}
+
 pub(super) fn panes(window: &mut Window, cx: &mut App) -> Vec<(Tab, AnyView)> {
     PAGES
         .into_iter()
@@ -144,6 +227,15 @@ pub(super) fn panes(window: &mut Window, cx: &mut App) -> Vec<(Tab, AnyView)> {
 fn forward(intent: Intent, cx: &mut App) {
     if let Some(runtime) = cx.try_global::<Active>().map(|active| active.0.clone()) {
         runtime.update(cx, |runtime, cx| runtime.intent(intent, cx));
+    }
+}
+
+pub(super) fn update_calculator(cx: &mut App) {
+    if let Some(runtime) = cx.try_global::<Active>().map(|active| active.0.clone()) {
+        runtime.update(cx, |runtime, cx| {
+            runtime.calculator(cx);
+            runtime.publish(cx);
+        });
     }
 }
 
@@ -180,7 +272,10 @@ impl Runtime {
         let settings = Settings::load(&store)?;
         let mut regular = Queue::open(&mut store, QueueKind::Downloads, now())?;
         let mut distill = Queue::open(&mut store, QueueKind::Distill, now())?;
-        let rates = Rates::load(&store)?;
+        let rates = Rates::load(&store).unwrap_or_else(|error| {
+            eprintln!("Islandcast could not read saved exchange rates: {error}");
+            None
+        });
         let directories = media::Directories {
             downloads: home.join("Downloads"),
             scratch: folder.join("Download Work"),
@@ -222,6 +317,7 @@ impl Runtime {
             manual_progress: None,
             schedule: RateSchedule::from_cache(rates.as_ref()),
             rates,
+            system_number_format: NumberFormat::ENGLISH,
             rate_timer: None,
             rates_running: false,
             rate_cancellation: Cancellation::default(),
@@ -267,12 +363,12 @@ impl Runtime {
         });
     }
 
-    fn calculator(&self, cx: &mut Context<Self>) {
-        let format = self
-            .settings
-            .english_numbers
-            .then_some(NumberFormat::ENGLISH);
-        let environment = calculator::environment(format);
+    fn calculator(&mut self, cx: &mut Context<Self>) {
+        let mut environment = calculator::environment(None);
+        self.system_number_format = environment.numbers;
+        if self.settings.english_numbers {
+            environment.numbers = NumberFormat::ENGLISH;
+        }
         let rates = self.rates.clone();
         self.island.view.update(cx, |view, cx| {
             view.palette_mut().set_calculator(environment, rates);
@@ -496,7 +592,7 @@ impl Runtime {
             Intent::TorrentRetry(id) => self.torrent_task(tools::TorrentAction::Retry(id), cx),
             Intent::TorrentDismiss(id) => self.torrent_task(tools::TorrentAction::Dismiss(id), cx),
             Intent::Record(binding) => self.record(binding, cx),
-            Intent::StopRecording => self.desktop.stop_recording(cx),
+            Intent::StopRecording => self.stop_recording(cx),
             Intent::ClearShortcut(binding) => {
                 self.update_preferences(binding, |prefs| prefs.set_chord(None))?;
                 self.update_shortcuts(cx);
@@ -510,24 +606,42 @@ impl Runtime {
                 self.update_commands(cx);
             }
             Intent::NewScript => {
-                let row = Scripts::create(&mut self.store)?;
-                self.screen(Screen::Editor(row), cx);
+                self.screen(Screen::Editor(None), cx);
             }
             Intent::EditScript(id) => {
                 if let Some(row) = Scripts::list(&self.store)?
                     .into_iter()
                     .find(|row| row.id == id)
                 {
-                    self.screen(Screen::Editor(row), cx);
+                    self.screen(Screen::Editor(Some(row)), cx);
                 }
             }
             Intent::SaveScript(id, draft) => {
-                Scripts::edit(&mut self.store, id, draft)?;
+                if let Some(id) = id {
+                    Scripts::edit(&mut self.store, id, draft)?;
+                } else {
+                    Scripts::create_with_draft(&mut self.store, draft)?;
+                }
                 self.update_commands(cx);
                 self.close_screen(cx);
             }
+            Intent::EnableScript(id, enabled) => {
+                if let Some(row) = Scripts::list(&self.store)?
+                    .into_iter()
+                    .find(|row| row.id == id)
+                {
+                    let mut draft = row.draft;
+                    draft.enabled = enabled;
+                    Scripts::edit(&mut self.store, id, draft)?;
+                    if !enabled {
+                        self.desktop.scripts.cancel(id);
+                    }
+                    self.update_commands(cx);
+                }
+            }
             Intent::DeleteScript(id) => {
                 self.desktop.scripts.delete(&mut self.store, id)?;
+                self.desktop.live_logs.remove(&id);
                 self.update_commands(cx);
                 self.update_shortcuts(cx);
             }
@@ -539,11 +653,23 @@ impl Runtime {
                     self.run_script(&row, cx);
                 }
             }
+            Intent::SubmitScript(id, arguments) => {
+                if let Some(row) = Scripts::list(&self.store)?
+                    .into_iter()
+                    .find(|row| row.id == id)
+                {
+                    self.execute_script(&row, arguments, cx);
+                }
+            }
             Intent::StopScript(id) => self.desktop.scripts.cancel(id),
             Intent::DownloadModel => self.prepare_model(cx),
             Intent::CancelModel => {
                 if let Some(cancellation) = &self.manual_model {
                     cancellation.cancel();
+                } else {
+                    for (run, _) in &self.model_jobs {
+                        run.cancellation.cancel();
+                    }
                 }
             }
             Intent::RemoveModel => self.remove_model(cx),
@@ -605,7 +731,10 @@ impl Runtime {
                     self.result(notice, cx);
                 }
             }
-            Toggle::Scripts if !enabled => self.desktop.scripts.stop(),
+            Toggle::Scripts if !enabled => {
+                self.desktop.scripts.stop();
+                self.desktop.live_logs.clear();
+            }
             Toggle::SmallTools if !enabled => self.desktop.small.stop(),
             Toggle::EnglishNumbers => self.calculator(cx),
             Toggle::Torrents => self.toggle_torrents(enabled, cx),
@@ -755,7 +884,11 @@ impl Runtime {
                 (
                     row.id,
                     self.desktop.scripts.is_running(row.id),
-                    self.desktop.scripts.output(row.id).map(str::to_owned),
+                    self.desktop
+                        .live_logs
+                        .get(&row.id)
+                        .cloned()
+                        .or_else(|| self.desktop.scripts.output(row.id).map(str::to_owned)),
                 )
             })
             .collect();
@@ -771,6 +904,7 @@ impl Runtime {
             script_output,
             history: inline::history(&self.store).unwrap_or_default(),
             number_format,
+            system_number_format: self.system_number_format,
             model_installed: islandcast_mac::downloads_extras::parakeet::installed(&self.model),
             model_preparing: self.manual_model.is_some(),
             model_progress: self.model_progress(),
@@ -913,6 +1047,7 @@ impl Runtime {
         }
         self.desktop.scripts.stop();
         self.desktop.small.stop();
+        self.desktop.stop_torrents();
     }
 }
 

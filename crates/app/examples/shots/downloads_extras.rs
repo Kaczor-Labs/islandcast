@@ -30,6 +30,15 @@ pub fn panes(window: &mut gpui_kit::Window, cx: &mut App) -> Vec<(Tab, AnyView)>
         .collect()
 }
 
+pub fn general(
+    general: &Entity<islandcast_ui::settings::general::General>,
+    window: &mut gpui_kit::Window,
+    cx: &mut App,
+) {
+    let view = cx.new(|cx| islandcast_ui::settings::downloads_extras::Numbers::new(window, cx));
+    general.update(cx, |general, _| general.attach_calculator(view.into()));
+}
+
 pub fn seed(cx: &mut HeadlessAppContext, folder: &Path) {
     // All database rows are generated in a deliberately separate example directory.
     let mut store =
@@ -107,7 +116,7 @@ pub fn screen(
     let script = cx.update(|cx| cx.global::<Snapshot>().scripts[0].clone());
     for (name, screen) in [
         ("18-calculator-history.png", Screen::History),
-        ("19-script-editor.png", Screen::Editor(script.clone())),
+        ("19-script-editor.png", Screen::Editor(Some(script.clone()))),
         (
             "20-script-output.png",
             Screen::Output(script.id, script.draft.name),
