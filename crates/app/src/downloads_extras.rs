@@ -698,6 +698,7 @@ impl Runtime {
                 cx,
             ),
             Intent::ClosePanel => self.close_screen(cx),
+            Intent::CopiedHistory => self.hide_launcher(cx),
         }
         Ok(())
     }

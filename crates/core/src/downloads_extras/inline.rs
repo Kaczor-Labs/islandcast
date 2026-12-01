@@ -449,6 +449,32 @@ pub struct HistoryEntry {
     pub result: String,
 }
 
+impl HistoryEntry {
+    /// The answer without grouping commas, the form a copy pastes
+    /// (Tinycast/Features/Calculator/Service/CalculatorHistoryStore.swift:10).
+    pub fn copy_text(&self) -> String {
+        self.result.replace(',', "")
+    }
+
+    /// Whether a history search typed in `format` finds this row. History is stored canonical,
+    /// so the query is read in the same spelling and also meets the ungrouped answer
+    /// (Tinycast/Features/Calculator/UI/CalculatorHistoryScreen.swift:25 and
+    /// CalculatorHistoryStore.swift:82).
+    pub fn matches(&self, query: &str, format: NumberFormat) -> bool {
+        let query = query.trim();
+        if query.is_empty() {
+            return true;
+        }
+        let query = format
+            .canonical(query)
+            .unwrap_or_else(|| query.to_owned())
+            .to_lowercase();
+        [&self.expression, &self.result, &self.copy_text()]
+            .iter()
+            .any(|field| field.to_lowercase().contains(&query))
+    }
+}
+
 impl Calculation {
     /// Returns localized copy text or a new query for the requested action.
     pub fn action_text(&self, action: Action, format: NumberFormat) -> Option<String> {
@@ -494,6 +520,11 @@ impl Calculation {
             result: display.clone(),
         };
         store.update::<Vec<HistoryEntry>, _>(HISTORY, |entries| {
+            // Copying the same answer again stacks no duplicate
+            // (Tinycast/Features/Calculator/Service/CalculatorHistoryStore.swift:51).
+            if entries.first() == Some(&row) {
+                return Ok(());
+            }
             entries.insert(0, row);
             entries.truncate(HISTORY_LIMIT);
             Ok(())
@@ -669,6 +700,45 @@ mod tests {
             Some("12×4.5 = 54")
         );
         assert_eq!(history(&store).unwrap()[0].result, "54");
+    }
+
+    #[test]
+    fn history_keeps_one_row_per_repeated_copy_and_copies_without_grouping() {
+        let env = environment();
+        let mut store = Store::memory();
+        for query in ["12345*1", "12345*1", "2+2", "12345*1"] {
+            calculate(query, &env, None)
+                .unwrap()
+                .accept(&mut store, Action::Copy)
+                .unwrap();
+        }
+        let rows = history(&store).unwrap();
+        let results: Vec<_> = rows.iter().map(|row| row.result.as_str()).collect();
+        assert_eq!(results, ["12,345", "4", "12,345"]);
+        assert_eq!(rows[0].copy_text(), "12345");
+    }
+
+    #[test]
+    fn history_search_reads_the_query_in_the_active_format() {
+        let row = HistoryEntry {
+            expression: "12345.5*1".into(),
+            result: "12,345.5".into(),
+        };
+        let other = HistoryEntry {
+            expression: "617.25*20".into(),
+            result: "12,345".into(),
+        };
+        let german = NumberFormat::DECIMAL_COMMA;
+        for (query, format, expected) in [
+            ("", NumberFormat::ENGLISH, true),
+            ("12345", NumberFormat::ENGLISH, true),
+            ("12,345.5", NumberFormat::ENGLISH, true),
+            ("12.345,5", german, true),
+            ("99", NumberFormat::ENGLISH, false),
+        ] {
+            assert_eq!(row.matches(query, format), expected, "{query}");
+        }
+        assert!(other.matches("12345", NumberFormat::ENGLISH));
     }
 
     #[test]

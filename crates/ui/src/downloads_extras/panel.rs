@@ -135,10 +135,9 @@ impl Panel {
                     let query = view.search.as_ref().map(|field| field.read(cx).value());
                     let value = history_rows(state, query.as_deref().unwrap_or_default())
                         .nth(view.history_selection)
-                        .map(|row| state.number_format.localized(&row.result));
+                        .map(|row| state.number_format.localized(&row.copy_text()));
                     if let Some(value) = value {
-                        cx.write_to_clipboard(ClipboardItem::new_string(value));
-                        cx.emit(Intent::ClosePanel);
+                        copy_history_answer(value, cx);
                     }
                 }
                 _ => {}
@@ -250,7 +249,7 @@ impl Panel {
             .map(|(index, row)| {
                 let expression = format.localized_expression(&row.expression);
                 let result = format.localized(&row.result);
-                let copy = result.clone();
+                let copy = format.localized(&row.copy_text());
                 let selected = self.history_selection == index;
                 if selected {
                     selected_answer = Some(copy.clone());
@@ -655,24 +654,17 @@ fn input(value: &str, window: &mut Window, cx: &mut Context<Panel>) -> Entity<In
 }
 
 fn history_rows<'a>(state: &'a Snapshot, query: &str) -> impl Iterator<Item = &'a HistoryEntry> {
-    let query = query.trim().to_lowercase();
-    state.history.iter().filter(move |row| {
-        let format = state.number_format;
-        query.is_empty()
-            || format
-                .localized_expression(&row.expression)
-                .to_lowercase()
-                .contains(&query)
-            || format
-                .localized(&row.result)
-                .to_lowercase()
-                .contains(&query)
-    })
+    state
+        .history
+        .iter()
+        .filter(move |row| row.matches(query, state.number_format))
 }
 
+/// Copying a past answer puts the whole launcher away, as
+/// Tinycast/Features/Calculator/UI/CalculatorCoordinator.swift:60 does.
 fn copy_history_answer(answer: String, cx: &mut Context<Panel>) {
     cx.write_to_clipboard(ClipboardItem::new_string(answer));
-    cx.emit(Intent::ClosePanel);
+    cx.emit(Intent::CopiedHistory);
 }
 
 impl Render for Panel {
@@ -703,5 +695,54 @@ impl Render for Panel {
             .flex_col()
             .child(self.header(&title, cx))
             .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{TestAppContext, WindowOptions};
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn copying_a_history_answer_pastes_it_ungrouped_and_puts_the_launcher_away(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(Snapshot {
+                history: vec![HistoryEntry {
+                    expression: "617.25*20".into(),
+                    result: "12,345".into(),
+                }],
+                ..Snapshot::default()
+            });
+        });
+        let (window, panel) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| Panel::new(Screen::History, Images::none(), window, cx))
+                })
+            })
+            .expect("the panel's window opens");
+        let intents = Rc::new(RefCell::new(Vec::new()));
+        cx.update(|cx| {
+            let seen = intents.clone();
+            cx.subscribe(&panel, move |_, intent: &Intent, _| {
+                seen.borrow_mut().push(format!("{intent:?}"));
+            })
+            .detach();
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("copy-history-answer", cx);
+        })
+        .expect("the window is open");
+        let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(copied.as_deref(), Some("12345"));
+        assert_eq!(*intents.borrow(), ["CopiedHistory"]);
     }
 }
