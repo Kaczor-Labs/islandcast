@@ -168,7 +168,7 @@ pub(super) fn tokenize(input: &str) -> Option<Vec<Token>> {
                         Some(Token::Number(..) | Token::Integer(..) | Token::Op(')'))
                     ) && prior.is_some_and(char::is_whitespace)
                         && next.trim_start().starts_with(|c: char| c.is_ascii_digit())
-                        && !next.trim_end().ends_with('%') =>
+                        && !operand_has_percent(next) =>
                     {
                         (Token::Word("mod".into()), next)
                     }
@@ -945,6 +945,16 @@ impl Parser<'_> {
         self.issue = Some(message.into());
         None
     }
+}
+
+/// Whether the number after a spaced `%` carries its own `%`, which makes the first one a
+/// percent too: `12 % 5%` (Tinycast/Features/Calculator/Model/CalcTokenizer.swift:366).
+fn operand_has_percent(after: &str) -> bool {
+    after
+        .trim_start()
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.')
+        .trim_start()
+        .starts_with('%')
 }
 
 pub(super) fn reciprocal(from: &Unit, to: &Unit) -> bool {
