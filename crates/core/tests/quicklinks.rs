@@ -520,7 +520,8 @@ fn activation_prompts_for_arguments_before_selection_and_keeps_override() {
             bundle_id: None
         })
     );
-    assert_eq!(store.find(&row.id).unwrap().learned_terms(DAY), ["find"]);
+    // The launcher's ranking learns the query, so Reset Ranking forgets it everywhere.
+    assert!(store.find(&row.id).unwrap().learned_terms(DAY).is_empty());
 }
 
 #[derive(Default)]

@@ -264,9 +264,8 @@ fn open_with_selection(
         };
     }
 
-    if let Source::Root { query, now } = attempt.source {
-        library.record_visit(id, query, now)?;
-    }
+    // The launcher's own ranking already learned this open; a second copy here would survive
+    // Reset Ranking (Tinycast/Features/Launcher/Model/LauncherRankingStore.swift:90-109).
     let expansion = template
         .expand(
             attempt.context,

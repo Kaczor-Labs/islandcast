@@ -676,9 +676,6 @@ impl Runtime {
                                     link.bindings.alias.as_deref().unwrap_or_default(),
                                     &entry.id,
                                 );
-                                entry
-                                    .alternate_titles
-                                    .extend(link.learned_terms(epoch()).iter().cloned());
                                 if link.bindings.favorite
                                     && !palette.favorites.is_favorite(&entry.id)
                                 {
