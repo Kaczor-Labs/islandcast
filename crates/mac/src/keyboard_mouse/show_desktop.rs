@@ -59,8 +59,8 @@ unsafe extern "C" {
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 
-/// The Dock's own entry point, looked up at run time; ApplicationServices stays loaded with
-/// AppKit, so the handle is never closed.
+/// The Dock's own entry point, looked up at run time; `ApplicationServices` stays loaded with
+/// `AppKit`, so the handle is never closed.
 fn dock_notification() -> Option<DockNotification> {
     static SYMBOL: OnceLock<Option<DockNotification>> = OnceLock::new();
     *SYMBOL.get_or_init(|| {

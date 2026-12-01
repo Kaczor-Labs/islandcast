@@ -302,7 +302,7 @@ unsafe extern "C" {
 
 /// Calls back whenever a multitouch device arrives or leaves, so a new trackpad is read at once.
 struct DeviceWatcher {
-    /// Boxed so the pointer IOKit holds stays put.
+    /// Boxed so the pointer `IOKit` holds stays put.
     relay: Box<Callback>,
     port: *mut c_void,
     iterators: Vec<IoIterator>,

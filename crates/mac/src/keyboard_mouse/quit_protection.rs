@@ -293,7 +293,7 @@ impl QuitProtection {
             mask,
             skips_synthetic: true,
             handler: Handler::Synchronous(Arc::new(handler)),
-            reset: Some(on(inner, |inner| inner.reset_session())),
+            reset: Some(on(inner, Inner::reset_session)),
         }));
         self.observers = vec![
             (inner.system.observe_front_app)(on(inner, move |inner| {
