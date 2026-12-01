@@ -718,6 +718,46 @@ pub static ENTRIES: &[Entry] = &[
         crate::taildrop::TITLE,
         &["Tailscale", "send files", "devices", "files & downloads"],
     ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVES,
+        "Archives",
+        &["zip", "hatchzip"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVES,
+        "Make Islandcast the default app for archives",
+        &["open with"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVES,
+        "Extract in place",
+        &["unzip", "space"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::Extract.title(),
+        &["unzip"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::CancelAll.title(),
+        &["stop"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::Zip.title(),
+        &["pack"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::SevenZip.title(),
+        &["pack"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::TarZstd.title(),
+        &["pack"],
+    ),
     Entry::pane(Tab::Downloads, &["islandcast", "addons"]),
     Entry::row(
         Anchor::DOWNLOADS,
@@ -999,6 +1039,14 @@ mod tests {
                 "Quick rename in Finder",
                 "Paste images as files in Finder",
                 crate::taildrop::TITLE,
+                "Archives",
+                "Make Islandcast the default app for archives",
+                "Extract in place",
+                "Extract Archive…",
+                "Cancel All Extractions",
+                "Compress to ZIP",
+                "Compress to 7z",
+                "Compress to .tar.zst",
                 "Downloads",
                 "Downloads",
                 "Distill",
@@ -1069,8 +1117,19 @@ mod tests {
                 "{query} opens Dictation"
             );
         }
-        assert!(found("islandcast").iter().all(|entry| {
-            entry.target().is_none() && Section::Islandcast.tabs().contains(&entry.tab())
+        let archive_app = Target::Row(
+            Anchor::CLIPBOARD_FILES_ARCHIVES,
+            "Make Islandcast the default app for archives",
+        );
+        let islandcast = found("islandcast");
+        assert!(
+            islandcast
+                .iter()
+                .any(|entry| entry.target() == Some(archive_app))
+        );
+        assert!(islandcast.iter().all(|entry| {
+            Section::Islandcast.tabs().contains(&entry.tab())
+                && (entry.target().is_none() || entry.target() == Some(archive_app))
         }));
     }
 }

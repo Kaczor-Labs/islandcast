@@ -77,6 +77,9 @@ impl Anchor {
     pub const CAPTURE: Self = Self::new(Tab::Capture, "Capture");
     pub const CLIPBOARD_FILES_CLIPBOARD: Self = Self::new(Tab::ClipboardFiles, "Clipboard");
     pub const CLIPBOARD_FILES_FINDER: Self = Self::new(Tab::ClipboardFiles, "Finder");
+    pub const CLIPBOARD_FILES_ARCHIVES: Self = Self::new(Tab::ClipboardFiles, "Archives");
+    pub const CLIPBOARD_FILES_ARCHIVE_COMMANDS: Self =
+        Self::new(Tab::ClipboardFiles, "Archive Commands");
     pub const DOWNLOADS: Self = Self::new(Tab::Downloads, "Downloads");
     pub const SMALL_TOOLS: Self = Self::new(Tab::SmallTools, "Small Tools");
     pub const SMALL_TOOLS_CALCULATOR: Self = Self::new(Tab::SmallTools, "Calculator");
