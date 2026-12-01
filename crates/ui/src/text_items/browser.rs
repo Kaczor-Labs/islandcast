@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use islandcast_core::fuzzy;
 use islandcast_core::launcher::shortcut::{Modifiers, PaletteShortcut};
-use islandcast_core::text_items::quicklinks;
+use islandcast_core::text_items::{placeholders::Argument, quicklinks};
 
 use super::{
     Dispatch, Item, ItemAction, Library, LibraryKind, Page, Request, TextItems, editor,
@@ -93,6 +93,15 @@ impl Browser {
             {
                 return;
             }
+            // Fields start blank and a blank one takes each occurrence's own default, as on the
+            // root strip (Tinycast/Features/Quicklinks/UI/QuicklinkArgumentsAccessory.swift:52-67).
+            let fields = fields
+                .into_iter()
+                .map(|field| Argument {
+                    default: None,
+                    ..field
+                })
+                .collect();
             self.arguments = Some((
                 key,
                 editor::argument_fields(fields, &Default::default(), window, cx),
