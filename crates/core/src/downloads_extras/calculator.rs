@@ -803,20 +803,29 @@ fn question(tokens: &[Token]) -> Option<Vec<Token>> {
     let lead = tokens.first()?.word().unwrap_or("").to_lowercase();
     let rest = &tokens[1..];
     if lead == "convert" {
-        return Some(
-            rest.iter()
-                .map(|token| {
-                    if token
-                        .word()
-                        .is_some_and(|word| word.eq_ignore_ascii_case("into"))
-                    {
-                        Token::Word("to".into())
-                    } else {
-                        token.clone()
-                    }
-                })
-                .collect(),
-        );
+        let rest: Vec<_> = rest
+            .iter()
+            .map(|token| {
+                if token
+                    .word()
+                    .is_some_and(|word| word.eq_ignore_ascii_case("into"))
+                {
+                    Token::Word("to".into())
+                } else {
+                    token.clone()
+                }
+            })
+            .collect();
+        // Only a conversion or a currency pair follows `convert`; `convert 2+2` stays a search
+        // (Tinycast/Features/Calculator/Model/CalcQuestion.swift:29).
+        let currency = |token: &Token| {
+            token
+                .word()
+                .and_then(expression::unit_named)
+                .is_some_and(|unit| unit.currency.is_some())
+        };
+        let pair = rest.len() >= 3 && rest[rest.len() - 2..].iter().all(currency);
+        return (tokens.len() >= 3 && (rest.iter().any(Token::connector) || pair)).then_some(rest);
     }
     if matches!(lead.as_str(), "exchange" | "rate") {
         let remaining = if lead == "exchange" {

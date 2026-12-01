@@ -401,6 +401,10 @@ fn follows_source_rules_the_port_once_missed() {
         ),
         // CalcTokenizer.swift:366 checks the % right after the next number, not the query's end.
         (FRIDAY, "12 % 5 + 10%", Some("2.2")),
+        // CalcQuestion.swift:29 strips convert only before a conversion or a currency pair.
+        (FRIDAY, "convert 2+2", None),
+        (FRIDAY, "convert 5 km into miles", Some("3.106855961 mi")),
+        (FRIDAY, "convert 10 usd eur", Some("9.20 EUR")),
     ] {
         let env = Environment {
             unix_seconds: now,
