@@ -551,3 +551,12 @@ fn a_new_query_lands_on_its_first_match_and_a_refresh_keeps_the_highlight(cx: &m
     found(cx);
     assert_eq!(scene.selected(cx), Some(id(2)));
 }
+
+#[gpui_kit::test]
+fn a_modified_return_acts_on_the_clip_while_a_menu_is_up(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "cmd-k");
+    scene.press(cx, "down");
+    scene.press(cx, "alt-enter");
+    assert_eq!(scene.take(), [run(2, Action::PasteKeepingOpen)]);
+}

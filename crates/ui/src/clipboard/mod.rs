@@ -677,10 +677,12 @@ impl History {
                     }
                     return;
                 }
-                Chord::Activate(_) | Chord::PasteKeepingOpen => {
+                Chord::Activate(ReturnKey::Default) => {
                     self.activate_menu(window, cx);
                     return;
                 }
+                // A modified Return is the clip's own, as with no menu up.
+                Chord::Activate(_) | Chord::PasteKeepingOpen => self.close_menu(window, cx),
                 Chord::Pinned(_) => return,
                 chord if chord.closes_menu() => self.close_menu(window, cx),
                 _ => {}
