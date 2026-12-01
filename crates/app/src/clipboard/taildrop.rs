@@ -14,7 +14,7 @@ use islandcast_core::settings::window_frame;
 use islandcast_core::taildrop::{self, Device, Failure, Message, Preferences, Progress};
 use islandcast_mac::taildrop::Live;
 use islandcast_mac::{ActionShortcut, Panel};
-use islandcast_ui::taildrop::{Cancel, Notice, SIZE};
+use islandcast_ui::taildrop::{Cancel, Notice, SIZE, notice_height};
 
 use super::{CLIPBOARD, Clipboard, NOTICE_GAP, Origin};
 use crate::{Island, images, later_hide, panel_options};
@@ -74,25 +74,24 @@ impl Taildrop {
 
     fn place(&self, island: &Island) {
         let Some(notice) = &self.notice else { return };
-        let frame = Island::resting_frame()
-            .filter(|_| self.message.is_some())
-            .map(|pill| {
-                let anchor = if island.settings.panel.is_visible() {
-                    window_frame(pill)
-                } else if island.launcher.is_visible() {
-                    panel_frame(pill)
-                } else {
-                    pill
-                };
-                let width = f64::from(SIZE.0);
-                let height = f64::from(SIZE.1);
-                Rect {
-                    x: (anchor.x + (anchor.width - width) / 2.0).floor(),
-                    y: anchor.y - NOTICE_GAP - height,
-                    width,
-                    height,
-                }
-            });
+        let frame = self.message.as_ref().and_then(|message| {
+            let pill = Island::resting_frame()?;
+            let anchor = if island.settings.panel.is_visible() {
+                window_frame(pill)
+            } else if island.launcher.is_visible() {
+                panel_frame(pill)
+            } else {
+                pill
+            };
+            let width = f64::from(SIZE.0);
+            let height = f64::from(notice_height(message));
+            Some(Rect {
+                x: (anchor.x + (anchor.width - width) / 2.0).floor(),
+                y: anchor.y - NOTICE_GAP - height,
+                width,
+                height,
+            })
+        });
         notice.panel.place(frame);
     }
 }

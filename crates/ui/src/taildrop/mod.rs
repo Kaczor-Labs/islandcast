@@ -16,6 +16,13 @@ use crate::theme::{self, font, spacing};
 
 pub const SIZE: (f32, f32) = (360.0, 32.0);
 
+pub fn notice_height(message: &Message) -> f32 {
+    match message {
+        Message::Error(text) if text.chars().count() > 45 => 64.0,
+        _ => SIZE.1,
+    }
+}
+
 pub(crate) fn device_rows(enabled: bool, devices: &[Device]) -> Vec<(SharedString, String)> {
     if !enabled {
         return Vec::new();
@@ -64,6 +71,7 @@ impl Render for Notice {
                 Message::Cancelled => ("Cancelled", SYMBOL, theme::text_secondary(), None),
                 Message::Error(text) => (text.as_str(), SYMBOL, theme::destructive(), None),
             };
+            let multiline = notice_height(message) > SIZE.1;
             let glyph = self
                 .images
                 .symbol(symbol, font::MENU_SYMBOL, Weight::Medium, color, 18.0);
@@ -80,13 +88,15 @@ impl Render for Notice {
                 .items_center()
                 .gap(px(spacing::SM))
                 .min_w_0()
+                .max_w_full()
                 .child(glyph)
                 .child(
                     div()
                         .min_w_0()
                         .overflow_hidden()
                         .text_ellipsis()
-                        .whitespace_nowrap()
+                        .when(multiline, |this| this.whitespace_normal().line_clamp(3))
+                        .when(!multiline, |this| this.whitespace_nowrap())
                         .text_size(px(font::BAR))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::text_primary())
@@ -97,7 +107,7 @@ impl Render for Notice {
         div()
             .id("taildrop-notice")
             .w(px(SIZE.0))
-            .h(px(SIZE.1))
+            .h(px(self.message.as_ref().map_or(SIZE.1, notice_height)))
             .flex()
             .items_center()
             .justify_center()
