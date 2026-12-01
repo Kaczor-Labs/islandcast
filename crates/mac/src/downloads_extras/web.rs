@@ -54,6 +54,7 @@ pub(super) fn http(
         Command::new("/usr/bin/curl")
             .args([
                 "--disable",
+                "--globoff",
                 "--silent",
                 "--show-error",
                 "--noproxy",
@@ -248,5 +249,54 @@ pub(super) fn article(source: &str, cancel: &Cancellation) -> Result<Article, Er
         Err(process::Error::Limit) => Err(web::Error::Size.into()),
         Err(_) => Err(web::Error::Unsupported.into()),
         Ok(status) => web::pdf_reply(&result.stdout, &source, status.success()).map_err(Into::into),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn curl_requests_a_literal_url_with_brackets() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let cancel = Cancellation::default();
+        std::thread::scope(|scope| {
+            let request = scope.spawn(|| {
+                http(
+                    &format!("http://{address}/file[1].torrent"),
+                    Duration::from_secs(5),
+                    1024,
+                    &cancel,
+                    &[],
+                )
+            });
+            listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "curl did not request the file");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("could not read curl request: {error}"),
+                }
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            assert_eq!(line.trim_end(), "GET /file[1].torrent HTTP/1.1");
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata")
+                .unwrap();
+            let reply = request.join().unwrap().unwrap();
+            assert_eq!(reply.status, 200);
+            assert_eq!(reply.body, b"data");
+        });
     }
 }
