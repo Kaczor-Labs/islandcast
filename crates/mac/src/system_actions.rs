@@ -67,9 +67,11 @@ fn toggle_feedback(on: bool, enabled: &str, disabled: &str) -> Option<Feedback> 
 
 /// Runs `action` now, without asking. It blocks until the action is done, so call it off the
 /// main thread; dismissing notifications alone can take seconds.
+/// `quit_targets` are the process IDs Quit All Applications counted when it asked.
 pub fn run_system_action(
     action: SystemAction,
     previous_app_pid: Option<i32>,
+    quit_targets: &[i32],
 ) -> Result<Option<Feedback>, Failure> {
     if let Some(volume) = action.volume() {
         set_volume(volume)?;
@@ -153,7 +155,7 @@ pub fn run_system_action(
                 count => feedback(&format!("{count} Disks Ejected"), false),
             });
         }
-        SystemAction::QuitAllApps => quit_all_applications(),
+        SystemAction::QuitAllApps => quit_all_applications(quit_targets),
         SystemAction::DismissNotifications => {
             return Ok(match dismiss_notifications()? {
                 0 => feedback("No Notifications", true),

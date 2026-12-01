@@ -292,6 +292,7 @@ fn start(cx: &mut App) {
         launcher_search_expires: Cell::new(None),
         application_scan: RefCell::new(None),
         previous_app_pid: Cell::new(None),
+        quit_targets: Cell::default(),
         login_note: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
@@ -726,7 +727,7 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             save(palette, island.shortcut.get());
             text_items::save_favorites(cx, &palette.favorites);
         }
-        Effect::RunSystemAction(action) => match SystemActionRequest::of(action) {
+        Effect::RunSystemAction(action) => match SystemActionRequest::of(island, action) {
             SystemActionRequest::Nothing => later_hide(island, cx),
             SystemActionRequest::Ask(dialog) => view.update(cx, |view, cx| view.ask(dialog, cx)),
             SystemActionRequest::Run => run_system_action(island, action, cx),
@@ -791,14 +792,16 @@ enum SystemActionRequest {
 }
 
 impl SystemActionRequest {
-    fn of(action: SystemAction) -> Self {
+    fn of(island: &Island, action: SystemAction) -> Self {
         let prompt = match action.confirmation() {
             Confirmation::Computed => {
-                let targets = islandcast_mac::quit_all_target_count();
-                if targets == 0 {
+                let targets = islandcast_mac::quit_all_targets();
+                if targets.is_empty() {
                     return Self::Nothing;
                 }
-                system_action::quit_all_prompt(targets)
+                let prompt = system_action::quit_all_prompt(targets.len());
+                island.quit_targets.set(targets);
+                prompt
             }
             _ => action.prompt(islandcast_mac::finder_warns_before_emptying_trash()),
         };
@@ -818,7 +821,7 @@ impl SystemActionRequest {
 /// A system action's shortcut was pressed: the same thing its launcher row does, with the
 /// launcher brought up only for an action that asks first.
 fn request_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App) {
-    match SystemActionRequest::of(action) {
+    match SystemActionRequest::of(island, action) {
         SystemActionRequest::Nothing => {}
         SystemActionRequest::Ask(dialog) => {
             let island = island.clone();
@@ -850,11 +853,12 @@ fn run_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App) {
         } else {
             None
         };
+        let quit_targets = island.quit_targets.take();
         island.hide(cx);
         let outcome = cx
-            .background_spawn(
-                async move { islandcast_mac::run_system_action(action, previous_app_pid) },
-            )
+            .background_spawn(async move {
+                islandcast_mac::run_system_action(action, previous_app_pid, &quit_targets)
+            })
             .await;
         let failure = match outcome {
             Err(failure) => failure,
@@ -969,6 +973,8 @@ struct Island {
     launcher_search_expires: Cell<Option<Instant>>,
     application_scan: RefCell<Option<Task<()>>>,
     previous_app_pid: Cell<Option<i32>>,
+    /// The applications Quit All Applications counted in its confirmation.
+    quit_targets: Cell<Vec<i32>>,
     login_note: RefCell<Option<SharedString>>,
     hyper_key: hyper_key::HyperKey,
 }

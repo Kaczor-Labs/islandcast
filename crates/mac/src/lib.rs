@@ -16,9 +16,8 @@ use clipboard::taildrop_finder_selection;
 
 pub use applications::{
     abbreviate_path, choose_search_scopes, expand_path, file_icon_png, is_application_installed,
-    is_application_running, on_running_applications_changed, open_application,
-    quit_all_target_count, quit_application, running_applications, scan_applications,
-    show_in_finder, toggle_application,
+    is_application_running, on_running_applications_changed, open_application, quit_all_targets,
+    quit_application, running_applications, scan_applications, show_in_finder, toggle_application,
 };
 pub(crate) use downloads_extras::{desktop::finder_selection as finder_paths, locate_executable};
 pub use settings_window::SettingsWindow;
