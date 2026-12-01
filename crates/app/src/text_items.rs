@@ -374,7 +374,7 @@ impl Runtime {
                 self.page.replace(Some(page.clone()));
                 island
                     .view
-                    .update(cx, |view, cx| view.set_text_items(Some(page), window, cx));
+                    .update(cx, |view, cx| view.show_page(page.into(), cx));
             })
             .is_ok()
     }
@@ -453,7 +453,7 @@ impl Runtime {
                 let _ = island.window.update(cx, |_, window, cx| {
                     island
                         .view
-                        .update(cx, |view, cx| view.set_text_items(None, window, cx))
+                        .update(cx, |view, cx| view.close_page(window, cx))
                 });
             }
         }

@@ -38,6 +38,7 @@ use islandcast_ui::settings::general::{Change, General, Values};
 use islandcast_ui::settings::{Close, Settings};
 
 mod capture;
+mod clipboard;
 mod emoji;
 mod keyboard_mouse;
 mod window_management;
@@ -225,6 +226,7 @@ fn start(cx: &mut App) {
         capture_feature: OnceCell::new(),
     });
     let _ = island.set(bound.clone());
+    clipboard::setup(&bound, cx);
 
     display_sound::observe_feedback(&bound, cx);
     let place = later(Island::place);
@@ -392,6 +394,7 @@ fn open_settings(
                 (Tab::Capture, capture_page.clone().into()),
             ];
             panes.extend(text_items::panes(window, cx));
+            panes.extend(clipboard::panes(window, cx));
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
             let _ = views.set((
                 view.clone(),
@@ -535,6 +538,12 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 let island = island.clone();
                 cx.spawn(async move |cx| emoji::show(&island, cx)).detach();
             }
+            Some(
+                command @ (Command::ClipboardHistory
+                | Command::PastePlainText
+                | Command::CopyPath
+                | Command::RenameInFinder),
+            ) => clipboard::run(command),
             Some(_) => text_items::command(&id, cx),
             None => {
                 window_management::launch(island, &id, cx);

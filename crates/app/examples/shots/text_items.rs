@@ -166,9 +166,7 @@ pub(super) fn launcher(
                     cx,
                 )
             });
-            launcher.update(cx, |launcher, cx| {
-                launcher.set_text_items(Some(view), window, cx)
-            });
+            launcher.update(cx, |launcher, cx| launcher.show_page(view.into(), cx));
         })
         .expect("the scene is open");
         capture(cx, window, folder, name);
@@ -179,7 +177,7 @@ pub(super) fn launcher(
         }
     }
     cx.update_window(window, |_, window, cx| {
-        launcher.update(cx, |launcher, cx| launcher.set_text_items(None, window, cx));
+        launcher.update(cx, |launcher, cx| launcher.close_page(window, cx));
     })
     .expect("the scene is open");
     let samples = cx.update(|cx| {

@@ -9,6 +9,7 @@ pub mod settings;
 pub mod text_items;
 pub mod theme;
 
+pub mod clipboard;
 pub mod display_sound;
 pub mod emoji;
 pub mod window_management;

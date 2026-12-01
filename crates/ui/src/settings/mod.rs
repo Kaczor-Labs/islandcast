@@ -32,6 +32,8 @@ pub mod keyboard_mouse;
 pub mod text_items;
 pub mod window_management;
 
+pub mod clipboard;
+
 #[cfg(test)]
 mod tests;
 

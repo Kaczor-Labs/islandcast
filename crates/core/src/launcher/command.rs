@@ -22,10 +22,14 @@ pub enum Command {
     ExportQuicklinks,
     SearchSnippets,
     CreateSnippet,
+    ClipboardHistory,
+    PastePlainText,
+    CopyPath,
+    RenameInFinder,
 }
 
 impl Command {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 14] = [
         Self::Settings,
         Self::About,
         Self::Quit,
@@ -36,6 +40,10 @@ impl Command {
         Self::ExportQuicklinks,
         Self::SearchSnippets,
         Self::CreateSnippet,
+        Self::ClipboardHistory,
+        Self::PastePlainText,
+        Self::CopyPath,
+        Self::RenameInFinder,
     ];
 
     /// The entry's id, and the value stored for it.
@@ -51,6 +59,10 @@ impl Command {
             Self::ExportQuicklinks => "command:export-quicklinks",
             Self::SearchSnippets => "command:search-snippets",
             Self::CreateSnippet => "command:create-snippet",
+            Self::ClipboardHistory => "command:clipboard-history",
+            Self::PastePlainText => "command:paste-plain-text",
+            Self::CopyPath => "command:copy-path",
+            Self::RenameInFinder => "command:finder-rename",
         }
     }
 
@@ -72,6 +84,10 @@ impl Command {
             Self::ExportQuicklinks => "Export Quicklinks",
             Self::SearchSnippets => "Search Snippets",
             Self::CreateSnippet => "Create Snippet",
+            Self::ClipboardHistory => "Clipboard History",
+            Self::PastePlainText => "Paste Plain Text",
+            Self::CopyPath => "Copy Path",
+            Self::RenameInFinder => "Rename in Finder",
         }
     }
 
@@ -87,6 +103,10 @@ impl Command {
             Self::ExportQuicklinks => "square.and.arrow.up.fill",
             Self::SearchSnippets => "curlybraces",
             Self::CreateSnippet => "plus.rectangle.on.rectangle.fill",
+            Self::ClipboardHistory => "list.clipboard.fill",
+            Self::PastePlainText => "doc.plaintext",
+            Self::CopyPath => "doc.on.clipboard",
+            Self::RenameInFinder => "pencil",
         }
     }
 
@@ -101,6 +121,20 @@ impl Command {
             Self::ExportQuicklinks => IconTint::Blue,
             Self::SearchSnippets => IconTint::Orange,
             Self::CreateSnippet => IconTint::Orange,
+            Self::ClipboardHistory
+            | Self::PastePlainText
+            | Self::CopyPath
+            | Self::RenameInFinder => IconTint::Indigo,
+        }
+    }
+
+    /// Words the command is found by and never ranked by.
+    pub fn keywords(self) -> &'static [&'static str] {
+        match self {
+            Self::PastePlainText => &["unformatted", "clipboard", "rich text"],
+            Self::CopyPath => &["finder", "file", "folder", "url", "link", "document"],
+            Self::RenameInFinder => &["rename", "file"],
+            _ => &[],
         }
     }
 }
@@ -112,6 +146,11 @@ pub fn entries() -> Vec<Entry> {
         .map(|command| {
             let mut entry = Entry::new(command.id(), command.name(), Kind::Command);
             entry.alternate_titles = vec![command.name().to_owned()];
+            entry.keywords = command
+                .keywords()
+                .iter()
+                .map(|&word| word.to_owned())
+                .collect();
             entry
         })
         .collect();
@@ -131,12 +170,16 @@ mod tests {
             names,
             [
                 "About Islandcast",
+                "Clipboard History",
+                "Copy Path",
                 "Create Quicklink",
                 "Create Snippet",
                 "Export Quicklinks",
                 "Import Quicklinks",
                 "Islandcast Settings",
+                "Paste Plain Text",
                 "Quit Islandcast",
+                "Rename in Finder",
                 "Search Emoji & Symbols",
                 "Search Quicklinks",
                 "Search Snippets"

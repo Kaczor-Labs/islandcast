@@ -63,11 +63,12 @@ pub struct Launcher {
     command_held: bool,
     hovered_row: Option<usize>,
     dialog: Option<Dialog>,
-    text_items: Option<Entity<crate::text_items::TextItems>>,
     window: AnyWindowHandle,
     _subscriptions: [Subscription; 4],
     volume_picker: Option<Entity<crate::display_sound::VolumePicker>>,
     emoji: crate::emoji::Picker,
+    /// A feature's own screen, shown in place of the launcher's until it is closed.
+    page: Option<gpui_kit::AnyView>,
 }
 
 /// What the app must do; the view itself never launches, quits or copies.
@@ -175,11 +176,30 @@ impl Launcher {
             hovered_row: None,
             dialog: None,
             volume_picker: None,
-            text_items: None,
             window: window.window_handle(),
             _subscriptions: [typed, menu_typed, keys, resigned],
             emoji: crate::emoji::Picker::default(),
+            page: None,
         }
+    }
+
+    /// Shows a feature's own screen in place of the launcher's. The screen owns the keyboard
+    /// until `close_page` or the next `present`; a dialog asked for meanwhile is drawn over it.
+    pub fn show_page(&mut self, page: gpui_kit::AnyView, cx: &mut Context<Self>) {
+        self.page = Some(page);
+        cx.notify();
+    }
+
+    /// Puts a feature's screen away and gives the caret back to the search field.
+    pub fn close_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page.take().is_some() {
+            self.sync(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn has_page(&self) -> bool {
+        self.page.is_some()
     }
 
     pub fn palette(&self) -> &Palette {
@@ -207,25 +227,12 @@ impl Launcher {
         if self.emoji.session.take().is_some() {
             self.restore_launcher_search(window, cx);
         }
-        self.text_items = None;
+        self.page = None;
         self.dialog = None;
         self.volume_picker = None;
         self.command_held = false;
         self.hovered_row = None;
         self.sync(window, cx);
-    }
-
-    pub fn set_text_items(
-        &mut self,
-        view: Option<Entity<crate::text_items::TextItems>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.text_items = view;
-        if self.text_items.is_none() {
-            self.sync(window, cx);
-        }
-        cx.notify();
     }
 
     /// Shows a question or a failure over the list.
@@ -333,7 +340,8 @@ impl Launcher {
             }
             return;
         }
-        if self.text_items.is_some() {
+        // A feature's own screen owns the keyboard; only a dialog over it comes first.
+        if self.page.is_some() {
             return;
         }
         if self.emoji_keystroke(stroke, window, cx) {
@@ -1276,14 +1284,16 @@ impl Launcher {
 
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(view) = &self.text_items {
+        if let Some(page) = self.page.clone() {
             return div()
-                .id("launcher-text-items")
+                .id("launcher")
                 .relative()
                 .w(px(PANEL.0))
                 .h(px(PANEL.1))
-                .child(view.clone())
-                .children(self.dialog.clone().map(|dialog| self.dialog(&dialog, cx)));
+                .text_color(theme::text_primary())
+                .child(page)
+                .children(self.dialog.clone().map(|dialog| self.dialog(&dialog, cx)))
+                .into_any_element();
         }
         let now = (self.clock)();
         let running = self.running.clone();
@@ -1326,5 +1336,6 @@ impl Render for Launcher {
             .child(bar)
             .children(menu)
             .children(dialog)
+            .into_any_element()
     }
 }

@@ -37,6 +37,8 @@ use islandcast_ui::settings::general::{General, Values};
 use islandcast_ui::settings::{Settings, WINDOW};
 
 mod capture_shots;
+#[path = "clipboard/shots.rs"]
+mod clipboard;
 #[path = "shots/keyboard_mouse.rs"]
 mod keyboard_mouse;
 
@@ -501,6 +503,7 @@ fn main() {
     level_shots(&mut cx, &folder);
     window_management_shots(&mut cx, &folder);
     capture_shots::surfaces(&mut cx, &folder);
+    clipboard::shots(&mut cx, &folder);
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| view.present(window, cx));
         morph.update(cx, |morph, cx| morph.open(cx));

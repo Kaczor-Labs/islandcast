@@ -15,27 +15,31 @@ pub enum Tab {
     Applications,
     SystemActions,
     Quicklinks,
+    Clipboard,
     Snippets,
     WindowManagement,
     Emoji,
     KeyboardMouse,
     DisplaySound,
     Capture,
+    ClipboardFiles,
 }
 
 impl Tab {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::General,
         Self::About,
         Self::Applications,
         Self::SystemActions,
         Self::Quicklinks,
+        Self::Clipboard,
         Self::Snippets,
         Self::WindowManagement,
         Self::Emoji,
         Self::KeyboardMouse,
         Self::DisplaySound,
         Self::Capture,
+        Self::ClipboardFiles,
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
@@ -56,6 +60,8 @@ impl Tab {
             Self::Capture => "capture",
             Self::Quicklinks => "quicklinks",
             Self::Snippets => "snippets",
+            Self::Clipboard => "clipboard",
+            Self::ClipboardFiles => "clipboard-files",
         }
     }
 
@@ -72,6 +78,8 @@ impl Tab {
             Self::Capture => "Capture",
             Self::Quicklinks => "Quicklinks",
             Self::Snippets => "Snippets",
+            Self::Clipboard => "Clipboard",
+            Self::ClipboardFiles => "Clipboard & Files",
         }
     }
 
@@ -88,6 +96,8 @@ impl Tab {
             Self::Capture => "camera.viewfinder",
             Self::Quicklinks => "link",
             Self::Snippets => "curlybraces",
+            Self::Clipboard => "list.clipboard.fill",
+            Self::ClipboardFiles => "doc.on.clipboard.fill",
         }
     }
 
@@ -103,6 +113,7 @@ impl Tab {
             Self::Capture => IconTint::Blue,
             Self::Quicklinks => IconTint::Blue,
             Self::Snippets => IconTint::Orange,
+            Self::Clipboard | Self::ClipboardFiles => IconTint::Indigo,
         }
     }
 }
@@ -140,8 +151,18 @@ impl Section {
         match self {
             Self::General => &[Tab::General, Tab::About],
             Self::Launcher => &[Tab::Applications, Tab::SystemActions, Tab::Quicklinks],
-            Self::Features => &[Tab::Snippets, Tab::WindowManagement, Tab::Emoji],
-            Self::Islandcast => &[Tab::KeyboardMouse, Tab::DisplaySound, Tab::Capture],
+            Self::Features => &[
+                Tab::Clipboard,
+                Tab::Snippets,
+                Tab::WindowManagement,
+                Tab::Emoji,
+            ],
+            Self::Islandcast => &[
+                Tab::KeyboardMouse,
+                Tab::DisplaySound,
+                Tab::Capture,
+                Tab::ClipboardFiles,
+            ],
             Self::Advanced => &[],
         }
     }
