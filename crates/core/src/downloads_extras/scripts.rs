@@ -169,6 +169,13 @@ pub trait Environment {
 }
 
 impl Invocation {
+    /// The shell's flags before the body: always a login shell, and interactive too when the
+    /// row loads the shell environment, so aliases from `.zshrc` resolve
+    /// (Tinycast/Features/CustomCommands/Service/ShellCommandRunner.swift:352).
+    pub fn shell_flags(&self) -> &'static str {
+        if self.load_environment { "-ilc" } else { "-lc" }
+    }
+
     /// Resolves the working folder and quotes a single executable file path.
     pub fn prepare(row: &Row, env: &impl Environment) -> Result<Self, RunError> {
         Self::with_arguments(row, &[], env)
@@ -554,6 +561,10 @@ mod tests {
         assert_eq!(invocation.shell, Path::new("/bin/zsh"));
         assert_eq!(invocation.body, "exec '/home/test/A B/it'\\''s.sh'");
         assert_eq!(invocation.timeout, Duration::from_secs(60));
+        assert_eq!(invocation.shell_flags(), "-lc");
+        row.draft.load_environment = true;
+        let invocation = Invocation::prepare(&row, &Env).unwrap();
+        assert_eq!(invocation.shell_flags(), "-ilc");
         row.draft.folder = "~/Missing".into();
         assert_eq!(
             Invocation::prepare(&row, &Env),
