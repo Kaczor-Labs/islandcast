@@ -1036,16 +1036,21 @@ impl Runtime {
                 .await;
             let _ = this.update(cx, |runtime, cx| {
                 runtime.association = None;
-                runtime.settings.claimed = desired;
-                runtime.save_settings();
-                if !success {
+                if success {
+                    runtime.settings.claimed = desired;
+                    runtime.save_settings();
+                } else {
+                    // Left unrecorded, so the next launch or settings change tries again.
                     runtime.failure(
                         "macOS could not change the default app for all archive types.",
                         None,
                         cx,
                     );
                 }
-                runtime.update_associations(cx);
+                let wanted = runtime.settings.enabled && runtime.settings.default_app;
+                if success || wanted != desired {
+                    runtime.update_associations(cx);
+                }
             });
         })
         .detach();
