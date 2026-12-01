@@ -9,6 +9,8 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::launcher::menu::SearchQuery;
+
 use super::{
     Calendar, Command, Content, Entry, EntryId, FileKind, Group, OcrSource, PasteAction, Retention,
     ReturnKey, Switch, TypeFilter,
@@ -534,17 +536,22 @@ pub fn filter_rows() -> Vec<MenuRow<TypeFilter>> {
         .collect()
 }
 
-/// The rows a menu query keeps, by their index in `rows`: every word of the query must be found.
-pub fn matching<A>(rows: &[MenuRow<A>], query: &str) -> Vec<usize> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    rows.iter()
-        .enumerate()
-        .filter(|(_, row)| {
-            let title = row.title.to_lowercase();
-            words.iter().all(|word| title.contains(word))
-        })
-        .map(|(index, _)| index)
-        .collect()
+/// The rows a menu query keeps, by their index in `rows` and in menu order, scored the way the
+/// launcher's menus are; with the place among them of the best match, where the highlight goes.
+pub fn matching<A>(rows: &[MenuRow<A>], query: &str) -> (Vec<usize>, usize) {
+    let query = SearchQuery::new(query);
+    let mut kept = Vec::new();
+    let mut best: Option<(usize, i64)> = None;
+    for (index, row) in rows.iter().enumerate() {
+        let Some(score) = query.score(&row.title) else {
+            continue;
+        };
+        if score > best.map_or(i64::MIN, |(_, best)| best) {
+            best = Some((kept.len(), score));
+        }
+        kept.push(index);
+    }
+    (kept, best.map_or(0, |(place, _)| place))
 }
 
 /// The modifier keys held with a key.
@@ -959,12 +966,21 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_query_keeps_the_rows_holding_every_word() {
+    fn a_menu_query_keeps_fuzzy_matches_in_order_and_points_at_the_best() {
         let rows = actions(&text(1, "a"), PasteAction::Paste, None, false);
-        assert_eq!(matching(&rows, "  "), (0..rows.len()).collect::<Vec<_>>());
-        assert_eq!(matching(&rows, "plain paste"), [2]);
-        assert_eq!(matching(&rows, "delete"), [6, 7]);
-        assert!(matching(&rows, "zzz").is_empty());
+        assert_eq!(
+            matching(&rows, "  "),
+            ((0..rows.len()).collect::<Vec<_>>(), 0)
+        );
+        let title = |place: usize, (kept, _): &(Vec<usize>, usize)| rows[kept[place]].title.clone();
+        // An abbreviation finds its row.
+        let found = matching(&rows, "pnen");
+        assert_eq!(title(found.1, &found), "Pin Entry");
+        // The best match is highlighted even below an earlier, weaker one.
+        let found = matching(&rows, "entry");
+        assert_eq!(title(0, &found), "Edit Entry");
+        assert_eq!(title(found.1, &found), "Pin Entry");
+        assert!(matching(&rows, "zzz").0.is_empty());
         let filters = filter_rows();
         assert_eq!(filters.len(), 7);
         assert!(filters[1].starts_section && !filters[0].starts_section);

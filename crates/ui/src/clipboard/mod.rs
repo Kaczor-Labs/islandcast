@@ -183,7 +183,9 @@ impl History {
             if matches!(event, InputEvent::Change)
                 && let Some((kind, _)) = view.menu
             {
-                view.menu = Some((kind, 0));
+                // The highlight goes to the best match, wherever it sits in the menu.
+                let (_, best) = view.menu_matches(kind, cx);
+                view.menu = Some((kind, best));
                 cx.notify();
             }
         });
@@ -478,8 +480,9 @@ impl History {
         })
     }
 
-    /// The open menu's rows that its query keeps, as indices into the menu's rows.
-    fn menu_matches(&self, kind: MenuKind, cx: &gpui_kit::App) -> Vec<usize> {
+    /// The open menu's rows that its query keeps, as indices into the menu's rows, and the
+    /// place among them of the best match.
+    fn menu_matches(&self, kind: MenuKind, cx: &gpui_kit::App) -> (Vec<usize>, usize) {
         let query = self.menu_input.read(cx).value();
         match kind {
             MenuKind::Actions => matching(&self.action_rows(), &query),
@@ -527,7 +530,7 @@ impl History {
         let Some((kind, selection)) = self.menu else {
             return;
         };
-        let Some(&row) = self.menu_matches(kind, cx).get(selection) else {
+        let Some(&row) = self.menu_matches(kind, cx).0.get(selection) else {
             return;
         };
         self.close_menu(window, cx);
@@ -668,7 +671,7 @@ impl History {
         if let Some((kind, selection)) = self.menu {
             match chord {
                 Chord::Move(step) => {
-                    let count = self.menu_matches(kind, cx).len();
+                    let count = self.menu_matches(kind, cx).0.len();
                     if let Some(last) = count.checked_sub(1) {
                         let moved = selection.saturating_add_signed(step).min(last);
                         self.menu = Some((kind, moved));
@@ -1398,7 +1401,7 @@ impl History {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hairline = 1.0 / window.scale_factor();
-        let kept = self.menu_matches(kind, cx);
+        let (kept, _) = self.menu_matches(kind, cx);
         let (rows, header) = match kind {
             MenuKind::Actions => {
                 let rows = self.action_rows();

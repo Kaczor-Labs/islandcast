@@ -602,3 +602,13 @@ fn deleting_every_entry_is_offered_when_the_search_shows_none(cx: &mut TestAppCo
     scene.press(cx, "enter");
     assert_eq!(scene.take(), [Request::DeleteAll]);
 }
+
+#[gpui_kit::test]
+fn a_menu_query_highlights_its_best_match(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "cmd-k");
+    // "Edit Entry" comes first, "Pin Entry" matches better.
+    scene.act(cx, |window, cx| window.input("entry", cx));
+    scene.press(cx, "enter");
+    assert_eq!(scene.take(), [run(2, Action::TogglePin)]);
+}
