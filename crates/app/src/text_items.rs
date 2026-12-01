@@ -534,6 +534,13 @@ impl Runtime {
                     .collect::<Vec<_>>();
                 self.snippet_error
                     .replace((!issues.is_empty()).then(|| issues.join("\n")));
+                if self.snippets_enabled() == Enabled::On
+                    && let Ok(saved) = self.saved_shortcuts.borrow_mut().as_mut()
+                    && saved.prune_snippets(&snapshot)
+                    && let Err(error) = saved.save(&self.data)
+                {
+                    eprintln!("Islandcast could not save snippet shortcuts: {error}");
+                }
                 snapshot
             }
             Some(Err(error)) => {

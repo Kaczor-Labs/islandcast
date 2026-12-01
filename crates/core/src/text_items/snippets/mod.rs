@@ -292,6 +292,22 @@ impl Shortcuts {
     pub fn iter(&self) -> impl Iterator<Item = (&str, super::quicklinks::Shortcut)> {
         self.0.iter().map(|(id, shortcut)| (id.as_str(), *shortcut))
     }
+
+    /// Drops the chords of snippet files a complete snapshot no longer lists, so a new file at a
+    /// deleted one's path starts without its shortcut (Tinycast/App/AppCore.swift:435). Says
+    /// whether any went.
+    pub fn prune_snippets(&mut self, snapshot: &Snapshot) -> bool {
+        let before = self.0.len();
+        self.0.retain(|id, _| {
+            id.strip_prefix("snippet:").is_none_or(|path| {
+                let path = Path::new(path);
+                let records = snapshot.records.iter().map(|record| &record.id);
+                let issues = snapshot.issues.iter().map(|issue| &issue.id);
+                records.chain(issues).any(|known| known.path() == path)
+            })
+        });
+        self.0.len() != before
+    }
 }
 
 /// Validation or storage failure with enough detail to retry or display a notice.

@@ -715,3 +715,34 @@ fn plain_markdown_names_capitalize_every_word() {
 fn a_snippet_counts_combined_glyphs_as_one_character() {
     assert_eq!(draft("Dev", "👩🏽‍💻 e\u{301}\r\n", None).characters(), 4);
 }
+
+// Tinycast/App/AppCore.swift:435 removes the bindings of files a snapshot no longer has.
+#[test]
+fn a_deleted_snippet_file_loses_its_shortcut() {
+    use islandcast_core::text_items::quicklinks::Shortcut;
+    use islandcast_core::text_items::snippets::Shortcuts;
+
+    let dir = tempfile::tempdir().unwrap();
+    let library = Snippets::open(dir.path()).unwrap();
+    let kept = library.create(&draft("Kept", "a", None)).unwrap();
+    let gone = library.create(&draft("Gone", "b", None)).unwrap();
+    let chord = Shortcut {
+        key_code: 0,
+        control: false,
+        option: true,
+        shift: false,
+        command: true,
+    };
+    let key =
+        |id: &islandcast_core::text_items::snippets::Id| format!("snippet:{}", id.path().display());
+    let mut shortcuts = Shortcuts::default();
+    shortcuts.set(key(&kept.id), Some(chord));
+    shortcuts.set(key(&gone.id), Some(chord));
+    shortcuts.set("search-snippets".into(), Some(chord));
+    assert!(!shortcuts.prune_snippets(&library.list().unwrap()));
+    library.delete(&gone).unwrap();
+    assert!(shortcuts.prune_snippets(&library.list().unwrap()));
+    assert!(shortcuts.get(&key(&gone.id)).is_none());
+    assert!(shortcuts.get(&key(&kept.id)).is_some());
+    assert!(shortcuts.get("search-snippets").is_some());
+}
