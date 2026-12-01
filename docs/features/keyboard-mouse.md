@@ -2,6 +2,10 @@
 
 The settings order is Hide with ⌘M, Show Desktop with F3, Quit Protection and Trackpad middle click. Each defaults to on. Quit Protection defaults to holding ⌘Q and retains its mode when switched off. The legacy quit gate defaults to on and is separate from the visible switch.
 
+Open **Settings → Keyboard & Mouse** to change the four switches. The **Confirm by** picker appears in its own Quit Protection section while that switch is on. A switch that is on without Accessibility shows a **Grant Access…** button beneath it. The button opens macOS Accessibility settings without requesting a grant, and Islandcast refreshes access when the settings window becomes active again.
+
+Islandcast loads the saved preferences and starts the enabled modules during app startup. Each edit is saved before it is applied to the running modules. If preferences cannot be loaded, the modules stay off and the page shows the load error.
+
 The backend is a port: the four features and the shared event tap follow Tinycast's add-on code module by module, and trackpad middle click follows Vorssaint Utils. Each ported file names its source in its first lines.
 
 ## Invariants
@@ -23,6 +27,8 @@ The backend is a port: the four features and the shared event tap follow Tinycas
 
 The rules in `core` and the modules in `mac` are tested against fakes: no event tap is installed, no key or click is posted and no app is hidden or quit. The Dock call, the multitouch callbacks on built-in and external trackpads, device arrival and removal, the Three Finger Drag observation across processes and the tap on real keyboards need live verification.
 
+Run `cargo run -p islandcast --example shots -- <folder> --keyboard-mouse` to render the two permission states with fixture preferences.
+
 ## Boundaries
 
-The backend exposes the runtime, its status for Settings and the stored preferences. The Settings page, its Accessibility warning row and the app wiring are outside this implementation. Media-key decoding for observing taps belongs to the features that observe media keys.
+The behaviors use fixed system inputs and have no launcher rows or island surfaces. Media-key decoding for observing taps belongs to the features that observe media keys.

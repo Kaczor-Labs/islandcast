@@ -25,6 +25,7 @@ use crate::theme::{self, spacing};
 
 pub mod about;
 pub mod general;
+pub mod keyboard_mouse;
 
 #[cfg(test)]
 mod tests;

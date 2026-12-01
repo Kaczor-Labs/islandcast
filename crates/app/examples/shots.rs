@@ -33,6 +33,9 @@ use islandcast_ui::settings::about::About;
 use islandcast_ui::settings::general::{General, Values};
 use islandcast_ui::settings::{Settings, WINDOW};
 
+#[path = "shots/keyboard_mouse.rs"]
+mod keyboard_mouse;
+
 const STAGE: (f32, f32) = (1000.0, 640.0);
 const SETTINGS_STAGE: (f32, f32) = (1100.0, 840.0);
 const TOP: f32 = 70.0;
@@ -353,6 +356,10 @@ fn main() {
         .map_or_else(|| PathBuf::from("target/shots"), PathBuf::from);
     std::fs::create_dir_all(folder.join("motion")).expect("the folder can be made");
     let mut cx = context();
+    if std::env::args().nth(2).as_deref() == Some("--keyboard-mouse") {
+        keyboard_mouse::take(&mut cx, &folder);
+        return;
+    }
     pill(&mut cx, &folder);
 
     let scene = launcher(&mut cx);
@@ -408,4 +415,5 @@ fn main() {
     record(&mut cx, 12);
 
     settings(&mut cx, &folder, &view);
+    keyboard_mouse::take(&mut cx, &folder);
 }
