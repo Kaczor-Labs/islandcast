@@ -227,11 +227,12 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         })
         .detach();
     }
-    // The launcher shows its own list again on every summon and when the screen is closed.
+    // The launcher shows its own list again on every summon and when the screen is closed or
+    // another feature's screen takes its place.
     cx.observe(&island.view, {
         let screen = screen.clone();
         move |launcher, cx| {
-            if !launcher.read(cx).has_page() && screen.read(cx).is_shown() {
+            if !launcher.read(cx).shows_page(screen.entity_id()) && screen.read(cx).is_shown() {
                 screen.update(cx, |screen, cx| screen.dismiss(cx));
             }
         }
@@ -509,7 +510,12 @@ impl Clipboard {
     }
 
     fn screen_is_open(&self, cx: &mut App) -> bool {
-        self.launcher_is_open(cx) && self.island.view.read(cx).has_page()
+        self.launcher_is_open(cx)
+            && self
+                .island
+                .view
+                .read(cx)
+                .shows_page(self.screen.entity_id())
     }
 }
 
