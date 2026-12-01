@@ -1,3 +1,4 @@
+mod backup;
 mod display_sound;
 mod text_items;
 
@@ -45,6 +46,13 @@ mod keyboard_mouse;
 mod window_management;
 
 fn main() {
+    let _backup_lock = match backup::lock() {
+        Ok(lock) => lock,
+        Err(error) => {
+            eprintln!("Islandcast cannot open its data: {error}");
+            return;
+        }
+    };
     let application = gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         // The macOS accessory policy keeps Islandcast out of the Dock and menu bar.
@@ -112,6 +120,7 @@ fn general_values(
 }
 
 fn start(cx: &mut App) {
+    let backup_status = backup::restore_on_start();
     gpui_kit::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| theme.cursor_blink = CursorBlink::steady());
@@ -207,6 +216,7 @@ fn start(cx: &mut App) {
         &island,
         later(Island::finish_hide_settings),
         &display_sound.controls,
+        backup_status,
         cx,
     );
     let (general, about, settings_view) = (
@@ -333,6 +343,7 @@ fn open_settings(
     island: &Rc<OnceCell<Rc<Island>>>,
     closed: impl Fn(&mut App) + 'static,
     display_sound: &Entity<islandcast_ui::settings::display_sound::Controls>,
+    backup_status: Option<islandcast_ui::settings::backup::Status>,
     cx: &mut App,
 ) -> SettingsWindow {
     let values = general_values(launcher.read(cx).palette(), shortcut, None);
@@ -376,6 +387,7 @@ fn open_settings(
             });
             let mut panes = vec![
                 (Tab::General, general.clone().into()),
+                (Tab::Backup, backup::page(backup_status, cx).into()),
                 (
                     Tab::Applications,
                     items(Kind::Application, window, cx).into(),

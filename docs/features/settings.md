@@ -8,6 +8,7 @@ Pages:
 
 - **General**: the shortcut that summons the launcher, with a recorder; whether the launcher shows suggestions; how exact a match must be; and a button that forgets what ranking learned.
 - **Applications** and **System Actions**: a switch for the whole category, then every item with an alias field and a checkbox that hides it from the launcher. The field at the top narrows the list.
+- **Backup**: export settings and local feature data, or validate and restore an Islandcast backup. See [Backup](backup.md).
 - **About**: the name, the version, and links to the source and to Tinycast.
 
 Code: `crates/core/src/settings` (pages, groups, back and forward, the window's frame), `crates/core/src/chord.rs` (what a recorder takes), `crates/ui/src/settings` (the window, General and About), `crates/ui/src/launcher/settings.rs` (the two item pages, which belong to the launcher), `crates/ui/src/form.rs` (the grouped form every page is built from), `crates/mac/src/shortcut.rs` (the hot key and the recorder's key monitor), `crates/app` (the panel, the wiring and what is stored).
@@ -35,4 +36,4 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - The Globe key is not recorded as a modifier, and a key is named by the ANSI layout, not the current one.
 - A category switched off shows no list.
 - Switches, checkboxes, the picker and buttons are GPUI Kit's, in its dark theme, where Tinycast's are the system's.
-- Not ported, because Islandcast has nothing behind them yet: the sidebar's search; the General page's launch at login, appearance, language and calculator rows; search scopes; a shortcut per item; iCloud, Permissions, System Settings, Backup and the feature pages; the About page's icon, updates and support.
+- Not ported, because Islandcast has nothing behind them yet: the sidebar's search; the General page's launch at login, appearance, language and calculator rows; search scopes; a shortcut per item; iCloud, Permissions, System Settings and the feature pages; the About page's icon, updates and support.

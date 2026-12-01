@@ -1,6 +1,7 @@
 //! Everything that touches macOS. AppKit is called on the main thread.
 
 mod applications;
+pub mod backup;
 pub mod capture;
 pub mod clipboard;
 pub mod downloads_extras;

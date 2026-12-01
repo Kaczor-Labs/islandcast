@@ -1,0 +1,17 @@
+# Backup
+
+Open **Settings → Backup** to export settings and local feature data as one `.islandcast` file. Choose that file to validate it and see what will be restored. **Restore and Restart** replaces the current settings and covered feature data.
+
+## Invariants
+
+- The file is an AppleArchive with LZFSE compression. `manifest.json` names the Islandcast payload, format version, app version, creation date and file counts. The reader accepts exactly format 2 and checks the manifest against the staged files. App version is informational.
+- The backup owns `settings.json`, `launcher-ranking.json` and the SQLite stores for Capture, Clipboard, Display & Sound, Downloads & Extras, Emoji, Keyboard & Mouse, Quicklinks and Window Management. It also carries local snippet Markdown and clipboard image blobs. When adding a store, update the backup inventory and round-trip test.
+- Each database is copied through SQLite's online backup API. Committed WAL data is included in the standalone snapshot. WAL, shared memory and rollback journals stay out of the archive and are cleared from the paths being replaced. The stores are snapshotted independently.
+- Clipboard image paths are relative to the store. A backup with a missing referenced image fails validation. Files linked from clipboard history, downloads, snippets in a custom folder outside the app's data folder, thumbnail and download caches and macOS permissions stay on the original Mac.
+- Extraction writes only recognized relative paths in a private staging directory. Links and special entries are refused before extraction. Ownership, modes and extended attributes from the archive are never applied. Files keep their modification times.
+- Verify the manifest, settings, launcher ranking, database integrity and clipboard image references before offering restore. Opening, cancelling and failed validation leave the live stores alone. The pending restore owns the staged contents after confirmation, so changing the chosen file cannot change what gets restored.
+- Apply at startup under the data lock, before any store opens. Lay out image and snippet files, then database snapshots, then settings and launcher learning. Install the complete directory in one swap. A failed install leaves the current directory in place. A restart interrupted after the swap cleans up without applying the same backup again.
+- This is a full snapshot of Islandcast's covered data. An absent covered item restores to the empty or default state. Unrelated entries already in the app data folder are preserved.
+- Backups are manual. There is no scheduled export, cloud sync, third-party import or migration from another app's payload.
+
+The backup rules live in `crates/core/src/backup` under the `storage` feature, the archive and directory swap in `crates/mac/src/backup`, and the Settings pane in `crates/ui/src/settings/backup.rs`. The app coordinates the file panels, staging and restart in `crates/app/src/backup.rs`.
