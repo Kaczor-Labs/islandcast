@@ -5,6 +5,7 @@
 
 pub mod capture;
 pub mod clipboard;
+pub mod downloads_extras;
 pub mod emoji;
 pub mod island;
 pub mod keyboard_mouse;
