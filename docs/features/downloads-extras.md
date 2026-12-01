@@ -18,3 +18,23 @@ The backend lives in `crates/core/src/downloads_extras` and `crates/mac/src/down
 - Calculator precedes color for an unpinned root query. The calculator handles expressions, compound units, phrases, dates, holidays, time zones, and cached currency rates. Callers supply the clock, time zone, calendar names, regional week rules and number convention. English uses decimal points and comma-separated arguments, while decimal-comma input uses semicolons. Cards retain both copy text and canonical history wording. History records accepted results only and keeps at most 200 rows. Color parsing has no screen dependency.
 - The rate refresh schedule is exposed as data for the caller. A complete quote table is refreshed after 24 hours, and an unsuccessful attempt is retried after 30 minutes. A partial response can answer fiat queries for the current refresh and does not replace the complete cache.
 - Enabling the iPhone backup toggle stages confirmation. Apply verifies a durable typed journal before writing Boolean true in the current user's any-host preference layer. Undo restores the previous type or absence only while the exact applied value remains. Failed restoration retains the journal, and a corrupt journal is preserved and reported once.
+
+## Application wiring
+
+- The launcher indexes enabled, visible commands with their search terms and aliases. Carbon bindings stay registered while the corresponding row is hidden. Dispatch checks the current feature and script switches before it reads the clipboard, runs a shell or starts a worker.
+- Settings lists the queues and previous results, controls app-owned retries and removal, and exposes the speech cache. The island displays active transfer progress and queued results. Clicking a result with an existing Finder target reveals it.
+- Startup opens one runtime per SQLite queue, resumes runnable work, reconciles the Finder backup journal and schedules the next exchange-rate fetch from the stored stamp. User model preparation requests the speech handoff before it proceeds.
+- Positional script values go to the process as individual arguments. The script output panel can copy the bounded local log and stop the process group. Script output and operation results remain in memory.
+
+## Torrent app bundle
+
+The debug executable supports the launcher torrent commands on its own. For Finder and browser associations, build the executable and put it in a macOS app bundle with the supplied `Info.plist`:
+
+```sh
+DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo build
+mkdir -p Islandcast.app/Contents/MacOS
+cp crates/app/Info.plist Islandcast.app/Contents/Info.plist
+cp target/debug/islandcast Islandcast.app/Contents/MacOS/islandcast
+```
+
+Open the bundle on the Mac that should own the association. Turning off Torrents restores the previous handler when Launch Services still points to Islandcast.

@@ -15,6 +15,8 @@ pub struct Pill {
     on_click: Box<dyn Fn(&mut App)>,
     on_secondary_click: Box<dyn Fn(&mut App)>,
     level_indicator: Option<gpui_kit::Entity<crate::display_sound::Indicator>>,
+    download_activity: Option<crate::downloads_extras::IslandActivity>,
+    reveal_download: Option<fn(&std::path::Path)>,
 }
 
 impl Pill {
@@ -26,6 +28,8 @@ impl Pill {
             on_click: Box::new(on_click),
             on_secondary_click: Box::new(on_secondary_click),
             level_indicator: None,
+            download_activity: None,
+            reveal_download: None,
         }
     }
 
@@ -36,6 +40,23 @@ impl Pill {
         self.level_indicator = Some(indicator);
         self
     }
+
+    /// Updates the resting pill's download slot without altering the launcher.
+    pub fn set_download_activity(
+        &mut self,
+        activity: Option<crate::downloads_extras::IslandActivity>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.download_activity != activity {
+            self.download_activity = activity;
+            cx.notify();
+        }
+    }
+
+    /// Installs the Finder action for completed downloads.
+    pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
+        self.reveal_download = Some(action);
+    }
 }
 
 const PILL_TINT: f32 = 0.6;
@@ -45,6 +66,15 @@ const PANEL_EDGE: f32 = 0.12;
 
 impl Render for Pill {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let level = self
+            .level_indicator
+            .clone()
+            .filter(|indicator| indicator.read(cx).is_showing(cx));
+        let download = self
+            .download_activity
+            .as_ref()
+            .filter(|_| level.is_none())
+            .map(crate::downloads_extras::island_activity);
         div()
             .size_full()
             .rounded_full()
@@ -53,13 +83,26 @@ impl Render for Pill {
             .border_color(theme::white(PILL_EDGE))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|pill, _, _, cx| (pill.on_click)(cx)),
+                cx.listener(|pill, _, _, cx| {
+                    if let Some(path) = pill
+                        .download_activity
+                        .as_ref()
+                        .and_then(|item| item.reveal.as_deref())
+                        && let Some(reveal) = &pill.reveal_download
+                    {
+                        reveal(path);
+                    } else {
+                        (pill.on_click)(cx);
+                    }
+                }),
             )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|pill, _, _, cx| (pill.on_secondary_click)(cx)),
             )
-            .children(self.level_indicator.clone())
+            // A level being shown takes the pill for as long as it shows.
+            .children(level)
+            .children(download)
     }
 }
 

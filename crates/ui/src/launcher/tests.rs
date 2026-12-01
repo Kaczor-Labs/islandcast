@@ -157,9 +157,40 @@ fn an_answer_is_copied_and_never_opened(cx: &mut TestAppContext) {
     let scene = open(cx);
     scene.input(cx, "128*4+16");
     scene.press(cx, "enter");
+    assert!(matches!(
+        scene.effects.borrow().as_slice(),
+        [Effect::Hide, Effect::AcceptCalculation(calculation, _, _)]
+            if matches!(&calculation.value, islandcast_core::downloads_extras::inline::Value::Answer { copy, .. } if copy == "528")
+    ));
+}
+
+#[gpui_kit::test]
+fn the_full_calculator_handles_compound_units(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.input(cx, "1 km to m");
+    scene.press(cx, "enter");
+    assert!(matches!(
+        scene.effects.borrow().as_slice(),
+        [Effect::Hide, Effect::AcceptCalculation(calculation, _, _)]
+            if matches!(&calculation.value, islandcast_core::downloads_extras::inline::Value::Answer { copy, .. } if copy == "1000 m")
+    ));
+}
+
+#[gpui_kit::test]
+fn the_swatch_copies_alpha_and_lists_other_copy_formats(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.input(cx, "#12a8");
+    scene.press(cx, "enter");
     assert_eq!(
         scene.effects.borrow().as_slice(),
-        [Effect::Hide, Effect::Copy("528".to_owned())]
+        [Effect::Hide, Effect::Copy("#1122AA88".into())]
+    );
+    scene.effects.borrow_mut().clear();
+    scene.press(cx, "cmd-k");
+    scene.press(cx, "enter");
+    assert_eq!(
+        scene.effects.borrow().as_slice(),
+        [Effect::Hide, Effect::Copy("#1122AA".into())]
     );
 }
 

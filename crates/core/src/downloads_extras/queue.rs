@@ -699,13 +699,11 @@ impl Queue {
 
     /// Retries eligible rows in arrival order at the tail and discards duplicate pending links.
     pub fn retry(&self, store: &mut Store, ids: &[JobId], now: i64) -> Result<usize, StoreError> {
-        if self.kind != QueueKind::Distill {
-            return Ok(0);
-        }
         store.update::<Data, _>(self.kind.key(), |data| {
             let mut retry = Vec::new();
             data.jobs.retain(|job| {
-                let selected = ids.contains(&job.id) && job.state.failed();
+                let selected = ids.contains(&job.id)
+                    && (job.state.failed() || matches!(job.state, State::Held(Some(_))));
                 if selected {
                     retry.push(job.clone());
                 }
@@ -713,11 +711,9 @@ impl Queue {
             });
             let mut count = 0;
             for mut job in retry {
-                if data
-                    .jobs
-                    .iter()
-                    .any(|row| row.source == job.source && row.state.unfinished())
-                {
+                if data.jobs.iter().any(|row| {
+                    row.source == job.source && row.kind == job.kind && row.state.unfinished()
+                }) {
                     continue;
                 }
                 job.state = State::Waiting;
@@ -827,6 +823,40 @@ mod tests {
             ["https://example.com/a", "HTTPS://Example.com/e"]
         );
         assert!(links("custom:https://example.com/a").is_empty());
+    }
+
+    #[test]
+    fn a_regular_retry_keeps_a_distinct_kind_at_the_same_url() {
+        let mut store = Store::memory();
+        let mut queue = Queue::open(&mut store, QueueKind::Downloads, 1).unwrap();
+        let settings = Settings {
+            downloads: true,
+            ..Settings::default()
+        };
+        for kind in [JobKind::Video, JobKind::Audio] {
+            queue
+                .enqueue(&mut store, kind, "https://example.com/media", 1)
+                .unwrap();
+        }
+        let runs = queue.start(&mut store, &settings).unwrap();
+        queue
+            .complete(
+                &mut store,
+                &runs[0],
+                Outcome::Failed("Example failure".into()),
+                2,
+            )
+            .unwrap();
+        assert_eq!(queue.retry(&mut store, &[runs[0].job.id], 3).unwrap(), 1);
+        let restarted = queue.start(&mut store, &settings).unwrap();
+        assert_eq!(restarted[0].job.id, runs[0].job.id);
+        assert_eq!(restarted[0].job.kind, JobKind::Video);
+        assert!(
+            queue
+                .complete(&mut store, &runs[0], Outcome::Cancelled, 4)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

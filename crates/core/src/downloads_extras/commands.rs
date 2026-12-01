@@ -65,6 +65,18 @@ impl Default for CommandPreferences {
     }
 }
 
+impl CommandPreferences {
+    /// Returns the recorded physical chord, if one is stored.
+    pub fn chord(&self) -> Option<crate::chord::Chord> {
+        serde_json::from_str(self.shortcut.as_deref()?).ok()
+    }
+
+    /// Retains the chord even while the command is hidden.
+    pub fn set_chord(&mut self, chord: Option<crate::chord::Chord>) {
+        self.shortcut = chord.and_then(|chord| serde_json::to_string(&chord).ok());
+    }
+}
+
 /// A feature command with a stable identity across alias and visibility edits.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum Builtin {
@@ -99,6 +111,51 @@ impl Builtin {
         Self::AirDrop,
         Self::CalculatorHistory,
     ];
+
+    /// Stable launcher row identifier.
+    pub fn entry_id(self) -> &'static str {
+        match self {
+            Self::Video => "downloads-extras:download-video",
+            Self::Audio => "downloads-extras:download-audio",
+            Self::Transcript => "downloads-extras:download-transcript",
+            Self::Webpage => "downloads-extras:save-webpage",
+            Self::AddToDistill => "downloads-extras:add-to-distill",
+            Self::RunDistill => "downloads-extras:run-distill",
+            Self::TorrentClipboard => "downloads-extras:torrent-clipboard",
+            Self::TorrentFile => "downloads-extras:torrent-file",
+            Self::CancelTorrents => "downloads-extras:cancel-torrents",
+            Self::Password => "downloads-extras:password",
+            Self::ShortLink => "downloads-extras:short-link",
+            Self::AirDrop => "downloads-extras:air-drop",
+            Self::CalculatorHistory => "downloads-extras:calculator-history",
+        }
+    }
+
+    /// Finds the feature command associated with a launcher entry.
+    pub fn for_entry(id: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|command| command.entry_id() == id)
+    }
+
+    /// The reference SF Symbol used in the launcher and command settings.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Video => "video",
+            Self::Audio => "waveform",
+            Self::Transcript => "text.bubble",
+            Self::Webpage => "doc.text",
+            Self::AddToDistill => "text.badge.plus",
+            Self::RunDistill => "play",
+            Self::TorrentClipboard => "arrow.down.doc",
+            Self::TorrentFile => "doc.badge.arrow.up",
+            Self::CancelTorrents => "xmark.circle",
+            Self::Password => "key.fill",
+            Self::ShortLink => "link",
+            Self::AirDrop => "airplayaudio",
+            Self::CalculatorHistory => "clock.arrow.circlepath",
+        }
+    }
 
     /// Returns the launcher title and additional search terms.
     pub fn metadata(self) -> (&'static str, &'static [&'static str]) {

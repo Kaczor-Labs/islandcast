@@ -58,6 +58,11 @@ impl Indicator {
     pub fn new(feedback: Entity<Feedback>, images: Images) -> Self {
         Self { feedback, images }
     }
+
+    /// Whether there is a level or a notice to draw, which is when the pill is the indicator's.
+    pub fn is_showing(&self, cx: &App) -> bool {
+        self.feedback.read(cx).width().is_some()
+    }
 }
 
 impl Render for Indicator {

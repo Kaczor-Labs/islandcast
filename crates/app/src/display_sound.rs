@@ -780,7 +780,9 @@ pub(crate) fn place_feedback(island: &crate::Island) {
     } else {
         None
     };
-    island.display_sound.place(&island.pill, resting, open);
+    // The resting pill is as wide as the download it shows; a level being shown narrows it again.
+    let pill = resting.map(|frame| island.download_pill_frame(frame));
+    island.display_sound.place(&island.pill, pill, open);
 }
 
 pub(crate) fn dispatch(

@@ -39,16 +39,18 @@ use islandcast_ui::settings::{Close, Settings};
 
 mod capture;
 mod clipboard;
+mod downloads_extras;
 mod emoji;
 mod keyboard_mouse;
 mod window_management;
 
 fn main() {
-    gpui_kit::application()
+    let application = gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         // The macOS accessory policy keeps Islandcast out of the Dock and menu bar.
-        .with_windowing(WindowingRequest::Headless)
-        .run(start);
+        .with_windowing(WindowingRequest::Headless);
+    application.on_open_urls(downloads_extras::open_urls);
+    application.run(start);
 }
 
 /// Where Islandcast keeps what it remembers.
@@ -135,7 +137,7 @@ fn start(cx: &mut App) {
     };
 
     // The Kit root paints an opaque theme background. The resting window needs its system blur.
-    let pill = cx
+    let pill_window = cx
         .open_window(panel_options(PILL_WIDTH, PILL_HEIGHT), |_, cx| {
             let indicator = cx.new(|_| {
                 islandcast_ui::display_sound::Indicator::new(
@@ -145,9 +147,11 @@ fn start(cx: &mut App) {
             });
             cx.new(|_| Pill::new(later(Island::toggle), show_menu).with_level_indicator(indicator))
         })
-        .and_then(|window| window.update(cx, |_, window, _| Panel::adopt_pill(window)))
-        .expect("the island window opens")
-        .expect("the island window is an AppKit panel");
+        .expect("the island window opens");
+    let (pill, pill_view) = pill_window
+        .update(cx, |_, window, cx| (Panel::adopt_pill(window), cx.entity()))
+        .expect("the island window stays open");
+    let pill = pill.expect("the island window is an AppKit panel");
 
     let mut palette = Palette::new(scan());
     let shortcut = load(&mut palette);
@@ -224,9 +228,14 @@ fn start(cx: &mut App) {
         emoji: emoji::Emoji::default(),
         window_management,
         capture_feature: OnceCell::new(),
+        pill_view,
+        download_pill_width: Cell::new(PILL_WIDTH),
     });
     let _ = island.set(bound.clone());
     clipboard::setup(&bound, cx);
+    bound.pill_view.update(cx, |pill, _| {
+        pill.on_reveal_download(islandcast_mac::downloads_extras::desktop::reveal);
+    });
 
     display_sound::observe_feedback(&bound, cx);
     let place = later(Island::place);
@@ -313,6 +322,7 @@ fn start(cx: &mut App) {
     emoji::start(&bound, cx);
     window_management::wire(&bound, cx);
     capture::setup(&bound, cx);
+    downloads_extras::setup(&bound, cx);
 }
 
 /// Opens the hidden Settings window: its pages, and the surface that grows it out of the pill.
@@ -333,6 +343,8 @@ fn open_settings(
         let display_sound = display_sound.clone();
         move |window, cx| {
             let general = cx.new(|cx| General::new(values, images(), window, cx));
+            let calculator = downloads_extras::general(window, cx);
+            general.update(cx, |general, _| general.attach_calculator(calculator));
             let about = cx.new(|_| About::new(env!("CARGO_PKG_VERSION"), images()));
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
                 cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
@@ -395,6 +407,7 @@ fn open_settings(
             ];
             panes.extend(text_items::panes(window, cx));
             panes.extend(clipboard::panes(window, cx));
+            panes.extend(downloads_extras::panes(window, cx));
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
             let _ = views.set((
                 view.clone(),
@@ -555,6 +568,9 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             text_items::root_item(&id, action, query, cx);
         }
         Effect::QuitIslandcast => cx.quit(),
+        Effect::AcceptCalculation(calculation, action, format) => {
+            downloads_extras::accept(&calculation, action, format, cx);
+        }
     }
 }
 
@@ -637,6 +653,8 @@ struct Island {
     emoji: emoji::Emoji,
     window_management: window_management::WindowManagement,
     capture_feature: OnceCell<Rc<capture::Runtime>>,
+    pill_view: Entity<Pill>,
+    download_pill_width: Cell<f64>,
 }
 
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
@@ -708,6 +726,7 @@ impl Island {
         }
         let running = islandcast_mac::running_applications();
         let presented = self.window.update(cx, |_, window, cx| {
+            downloads_extras::update_calculator(cx);
             self.view.update(cx, |view, cx| {
                 view.set_running(running, cx);
                 view.present(window, cx);
@@ -749,9 +768,6 @@ impl Island {
         island.launcher.place(None);
         display_sound::place_feedback(island);
         cx.update(text_items::launcher_closed);
-        if !island.settings.panel.is_visible() {
-            island.pill.place(Self::resting_frame());
-        }
         // The next summon lists what is installed now.
         let view = island.view.clone();
         cx.spawn(async move |cx| {

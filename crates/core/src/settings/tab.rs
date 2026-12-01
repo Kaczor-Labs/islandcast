@@ -20,13 +20,17 @@ pub enum Tab {
     WindowManagement,
     Emoji,
     KeyboardMouse,
+    Dictation,
     DisplaySound,
     Capture,
     ClipboardFiles,
+    Downloads,
+    SmallTools,
+    ScriptCommands,
 }
 
 impl Tab {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 17] = [
         Self::General,
         Self::About,
         Self::Applications,
@@ -37,9 +41,13 @@ impl Tab {
         Self::WindowManagement,
         Self::Emoji,
         Self::KeyboardMouse,
+        Self::Dictation,
         Self::DisplaySound,
         Self::Capture,
         Self::ClipboardFiles,
+        Self::Downloads,
+        Self::SmallTools,
+        Self::ScriptCommands,
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
@@ -62,6 +70,10 @@ impl Tab {
             Self::Snippets => "snippets",
             Self::Clipboard => "clipboard",
             Self::ClipboardFiles => "clipboard-files",
+            Self::Downloads => "downloads",
+            Self::SmallTools => "small-tools",
+            Self::ScriptCommands => "script-commands",
+            Self::Dictation => "dictation",
         }
     }
 
@@ -80,6 +92,10 @@ impl Tab {
             Self::Snippets => "Snippets",
             Self::Clipboard => "Clipboard",
             Self::ClipboardFiles => "Clipboard & Files",
+            Self::Downloads => "Downloads",
+            Self::SmallTools => "Small Tools",
+            Self::ScriptCommands => "Script Commands",
+            Self::Dictation => "Dictation",
         }
     }
 
@@ -98,6 +114,10 @@ impl Tab {
             Self::Snippets => "curlybraces",
             Self::Clipboard => "list.clipboard.fill",
             Self::ClipboardFiles => "doc.on.clipboard.fill",
+            Self::Downloads => "arrow.down.circle.fill",
+            Self::SmallTools => "wrench.and.screwdriver.fill",
+            Self::ScriptCommands => "terminal.fill",
+            Self::Dictation => "waveform",
         }
     }
 
@@ -114,6 +134,10 @@ impl Tab {
             Self::Quicklinks => IconTint::Blue,
             Self::Snippets => IconTint::Orange,
             Self::Clipboard | Self::ClipboardFiles => IconTint::Indigo,
+            Self::Downloads => IconTint::Cyan,
+            Self::SmallTools => IconTint::Gray,
+            Self::ScriptCommands => IconTint::Gray,
+            Self::Dictation => IconTint::Cyan,
         }
     }
 }
@@ -159,9 +183,13 @@ impl Section {
             ],
             Self::Islandcast => &[
                 Tab::KeyboardMouse,
+                Tab::Dictation,
                 Tab::DisplaySound,
                 Tab::Capture,
                 Tab::ClipboardFiles,
+                Tab::Downloads,
+                Tab::SmallTools,
+                Tab::ScriptCommands,
             ],
             Self::Advanced => &[],
         }

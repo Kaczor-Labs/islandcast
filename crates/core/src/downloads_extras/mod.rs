@@ -2,6 +2,7 @@
 
 pub mod backup;
 pub mod captions;
+pub mod card_syntax;
 pub mod commands;
 pub mod inline;
 pub mod media;
@@ -46,6 +47,11 @@ impl Cancellation {
         self.0.store(true, Ordering::Release);
     }
 
+    /// Identifies notifications from the same reservation, even across cloned handles.
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Reports whether the operation was cancelled.
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Acquire)
@@ -73,25 +79,45 @@ impl Notice {
 
 /// Transient notices ordered by appearance, with only the visible notice spending time.
 #[derive(Debug, Default)]
-pub struct NoticeStack(Vec<(Notice, Duration)>);
+pub struct NoticeStack(Vec<VisibleNotice>);
+
+#[derive(Debug)]
+struct VisibleNotice {
+    notice: Notice,
+    remaining: Duration,
+    reveal: Option<std::path::PathBuf>,
+}
 
 impl NoticeStack {
     /// Puts a new result in front of the current notice.
     pub fn push(&mut self, notice: Notice) {
-        let dwell = notice.dwell();
-        self.0.push((notice, dwell));
+        self.push_with_reveal(notice, None);
+    }
+
+    /// Retains a result's Finder target for the entire time it can be shown.
+    pub fn push_with_reveal(&mut self, notice: Notice, reveal: Option<std::path::PathBuf>) {
+        self.0.push(VisibleNotice {
+            remaining: notice.dwell(),
+            notice,
+            reveal,
+        });
+    }
+
+    /// Returns the Finder target belonging to the currently visible notice.
+    pub fn visible_reveal(&self) -> Option<&std::path::Path> {
+        self.0.last()?.reveal.as_deref()
     }
 
     /// Returns the notice that currently has the island's result slot.
     pub fn visible(&self) -> Option<&Notice> {
-        self.0.last().map(|(notice, _)| notice)
+        self.0.last().map(|item| &item.notice)
     }
 
     /// Spends time only on the notice the island displayed during this interval.
     pub fn advance(&mut self, elapsed: Duration) {
-        if let Some((_, remaining)) = self.0.last_mut() {
-            *remaining = remaining.saturating_sub(elapsed);
-            if remaining.is_zero() {
+        if let Some(item) = self.0.last_mut() {
+            item.remaining = item.remaining.saturating_sub(elapsed);
+            if item.remaining.is_zero() {
                 self.0.pop();
             }
         }

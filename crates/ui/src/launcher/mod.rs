@@ -24,7 +24,10 @@ use gpui_kit::{
     Subscription, Window, div, point, prelude::*, px,
 };
 use islandcast_core::IconTint;
-use islandcast_core::launcher::calc::{CalcResult, Payload, syntax};
+use islandcast_core::downloads_extras::{
+    card_syntax as syntax,
+    inline::{Answer as InlineAnswer, Calculation, Swatch, Value},
+};
 use islandcast_core::launcher::command::Command;
 use islandcast_core::launcher::edge_dissolve::EdgeDissolve;
 use islandcast_core::launcher::index::{Entry, Kind};
@@ -69,6 +72,8 @@ pub struct Launcher {
     emoji: crate::emoji::Picker,
     /// A feature's own screen, shown in place of the launcher's until it is closed.
     page: Option<gpui_kit::AnyView>,
+    /// Whether Escape puts the page away here, for a page that does not handle the key itself.
+    page_closes_on_escape: bool,
 }
 
 /// What the app must do; the view itself never launches, quits or copies.
@@ -180,6 +185,7 @@ impl Launcher {
             _subscriptions: [typed, menu_typed, keys, resigned],
             emoji: crate::emoji::Picker::default(),
             page: None,
+            page_closes_on_escape: false,
         }
     }
 
@@ -187,6 +193,14 @@ impl Launcher {
     /// until `close_page` or the next `present`; a dialog asked for meanwhile is drawn over it.
     pub fn show_page(&mut self, page: gpui_kit::AnyView, cx: &mut Context<Self>) {
         self.page = Some(page);
+        self.page_closes_on_escape = false;
+        cx.notify();
+    }
+
+    /// `show_page` for a screen that leaves Escape to the launcher: the key puts it away.
+    pub fn show_page_closed_by_escape(&mut self, page: gpui_kit::AnyView, cx: &mut Context<Self>) {
+        self.page = Some(page);
+        self.page_closes_on_escape = true;
         cx.notify();
     }
 
@@ -342,6 +356,10 @@ impl Launcher {
         }
         // A feature's own screen owns the keyboard; only a dialog over it comes first.
         if self.page.is_some() {
+            if self.page_closes_on_escape && stroke.key == "escape" {
+                cx.stop_propagation();
+                self.close_page(window, cx);
+            }
             return;
         }
         if self.emoji_keystroke(stroke, window, cx) {
@@ -463,6 +481,10 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
             .map(|command| (command.sf_symbol(), command.tint()))
             .or_else(|| {
                 islandcast_core::capture::Command::from_id(&entry.id).map(|command| command.icon())
+            })
+            .or_else(|| {
+                islandcast_core::downloads_extras::commands::Builtin::for_entry(&entry.id)
+                    .map(|command| (command.symbol(), IconTint::Cyan))
             })
             .unwrap_or(("command", IconTint::Graphite)),
         Kind::WindowCommand => crate::window_management::launcher_icon(&entry.id),
@@ -612,7 +634,7 @@ impl Launcher {
     fn calc_card(
         &mut self,
         row: usize,
-        result: &CalcResult,
+        result: &InlineAnswer,
         selected: bool,
         opacity: f32,
         cx: &mut Context<Self>,
@@ -652,8 +674,15 @@ impl Launcher {
                         .bg(theme::control_surface())
                 }))
         };
-        let content = match &result.payload {
-            Payload::Value { display, .. } => {
+        let content = match result {
+            InlineAnswer::Swatch(swatch) => color_card(swatch),
+            InlineAnswer::Calculator(Calculation {
+                value: Value::Answer { display, .. },
+                expression,
+                source_badge,
+                target_badge,
+                ..
+            }) => {
                 let arrow = self.images.symbol(
                     "arrow.right",
                     font::CALC_ARROW,
@@ -665,18 +694,21 @@ impl Launcher {
                     .flex()
                     .items_center()
                     .child(column(
-                        result.expression.clone(),
+                        expression.clone(),
                         FontWeight::MEDIUM,
-                        result.source_badge.clone(),
+                        source_badge.clone(),
                     ))
                     .child(arrow)
                     .child(column(
                         display.clone(),
                         FontWeight::SEMIBOLD,
-                        result.target_badge.clone(),
+                        target_badge.clone(),
                     ))
             }
-            Payload::Error(message) => {
+            InlineAnswer::Calculator(Calculation {
+                value: Value::Error(message),
+                ..
+            }) => {
                 let warning = self.images.symbol(
                     "exclamationmark.triangle",
                     font::ROW_TITLE,
@@ -867,8 +899,20 @@ impl Launcher {
                 ListItem::Header { title, is_first } => {
                     Self::section_header(title, *is_first, opacity)
                 }
-                ListItem::Card { row } => match screen.calc() {
-                    Some(result) => self.calc_card(*row, result, *row == selection, opacity, cx),
+                ListItem::Card { row } => match screen.answer() {
+                    Some(result) => {
+                        let localized;
+                        let result = match result {
+                            InlineAnswer::Calculator(calculation) => {
+                                localized = InlineAnswer::Calculator(
+                                    calculation.localized(self.palette.number_format()),
+                                );
+                                &localized
+                            }
+                            InlineAnswer::Swatch(_) => result,
+                        };
+                        self.calc_card(*row, result, *row == selection, opacity, cx)
+                    }
                     None => div().into_any_element(),
                 },
                 ListItem::Entry { row, entry, slot } => self.entry_row(
@@ -1338,4 +1382,23 @@ impl Render for Launcher {
             .children(dialog)
             .into_any_element()
     }
+}
+
+fn color_card(swatch: &Swatch) -> gpui_kit::Div {
+    let color = gpui_kit::rgba(u32::from_be_bytes(swatch.rgba()));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(spacing::XL))
+        .child(
+            div()
+                .size(px(size::RESULT_ROW_ICON))
+                .rounded(px(radius::CARD))
+                .bg(color),
+        )
+        .child(text(
+            swatch.primary(),
+            font::CALC_RESULT,
+            theme::text_primary(),
+        ))
 }

@@ -57,6 +57,7 @@ pub struct General {
     scroll: ScrollHandle,
     images: Images,
     _subscriptions: [Subscription; 2],
+    calculator: Option<gpui_kit::AnyView>,
 }
 
 impl EventEmitter<Change> for General {}
@@ -100,7 +101,13 @@ impl General {
             scroll: ScrollHandle::new(),
             images,
             _subscriptions: [picked, resigned],
+            calculator: None,
         }
+    }
+
+    /// Includes the calculator's Settings controls when the feature is present.
+    pub fn attach_calculator(&mut self, calculator: gpui_kit::AnyView) {
+        self.calculator = Some(calculator);
     }
 
     pub fn values(&self) -> &Values {
@@ -288,6 +295,15 @@ impl Render for General {
         let ranking = Row::new("Learned ranking")
             .subtitle("Learned privately from the results you pick.")
             .trailing(self.reset_button(cx));
+        let mut sections = vec![form::section(
+            Some("Global Shortcuts"),
+            vec![show_launcher.build()],
+        )];
+        sections.extend(self.calculator.clone().map(IntoElement::into_any_element));
+        sections.push(form::section(
+            Some("Search"),
+            vec![suggestions.build(), sensitivity.build(), ranking.build()],
+        ));
         div()
             .size_full()
             // A click anywhere else ends a recording, then goes on to what it landed on.
@@ -295,16 +311,6 @@ impl Render for General {
                 MouseButton::Left,
                 cx.listener(|view, _, _, cx| view.set_recording(false, cx)),
             )
-            .child(form::page(
-                "settings-general",
-                &self.scroll,
-                vec![
-                    form::section(Some("Global Shortcuts"), vec![show_launcher.build()]),
-                    form::section(
-                        Some("Search"),
-                        vec![suggestions.build(), sensitivity.build(), ranking.build()],
-                    ),
-                ],
-            ))
+            .child(form::page("settings-general", &self.scroll, sections))
     }
 }

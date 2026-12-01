@@ -26,6 +26,7 @@ use crate::theme::{self, spacing};
 pub mod about;
 pub mod capture;
 pub mod display_sound;
+pub mod downloads_extras;
 pub mod emoji;
 pub mod general;
 pub mod keyboard_mouse;

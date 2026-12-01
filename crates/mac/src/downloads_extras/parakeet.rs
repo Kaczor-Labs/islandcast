@@ -69,6 +69,40 @@ impl ManagedParakeet {
     }
 }
 
+/// Reports whether the pinned model is present in the supplied cache.
+pub fn installed(root: &Path) -> bool {
+    model_download::installed(&root.join(DIRECTORY))
+}
+
+/// Installs the pinned model for a user request without loading the engine.
+///
+/// # Errors
+/// Returns an error when the transfer was cancelled or the model could not be verified.
+pub fn prepare(
+    root: &Path,
+    cancellation: &Cancellation,
+    progress: impl FnMut(Option<ModelProgress>),
+) -> Result<(), Error> {
+    model_download::install(root, cancellation, progress).map_err(|error| {
+        if matches!(error, model_download::Error::Cancelled) {
+            Error::Cancelled
+        } else {
+            Error::Model
+        }
+    })
+}
+
+/// Removes only the pinned model directory from the supplied cache.
+///
+/// # Errors
+/// Returns a filesystem error if deleting the installed directory fails.
+pub fn remove(root: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(root.join(DIRECTORY)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 impl Speech for ManagedParakeet {
     fn acquire(&mut self, cancellation: &Cancellation) -> Result<(), Error> {
         let generation = self.access.before_preparing()?;

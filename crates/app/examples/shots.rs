@@ -39,6 +39,8 @@ use islandcast_ui::settings::{Settings, WINDOW};
 mod capture_shots;
 #[path = "clipboard/shots.rs"]
 mod clipboard;
+#[path = "shots/downloads_extras.rs"]
+mod downloads_extras;
 #[path = "shots/keyboard_mouse.rs"]
 mod keyboard_mouse;
 
@@ -228,6 +230,8 @@ struct Scene {
 
 fn launcher(cx: &mut HeadlessAppContext, (palette, running): (Palette, HashSet<String>)) -> Scene {
     let slot = Rc::new(Cell::new(None));
+    let mut palette = palette;
+    downloads_extras::calculator(&mut palette);
     let (window, _) = cx
         .update(|cx| {
             let slot = slot.clone();
@@ -299,6 +303,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     ranking_is_empty: false,
                 };
                 let general = cx.new(|cx| General::new(values, images(), window, cx));
+                downloads_extras::general(&general, window, cx);
                 let about = cx.new(|_| About::new("0.1.0", images()));
                 let applications = cx.new(|cx| {
                     Items::new(launcher.clone(), Kind::Application, images(), window, cx)
@@ -335,6 +340,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     (Tab::Capture, capture.into()),
                 ];
                 panes.extend(text_items::panes(window, cx));
+                panes.extend(downloads_extras::panes(window, cx));
                 let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
                 let report = outline.clone();
                 let morph = cx.new(|_| {
@@ -413,6 +419,12 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
     act(cx, "18-settings-snippets.png", &|window, cx| {
         window.click("settings-tab-snippets", cx);
     });
+    for (index, tab) in downloads_extras::PAGES.into_iter().enumerate() {
+        let name = format!("{}-settings-{}.png", 21 + index, tab.slug());
+        act(cx, &name, &|window, cx| {
+            window.click(format!("settings-tab-{}", tab.slug()), cx);
+        });
+    }
 }
 
 fn main() {
@@ -441,6 +453,7 @@ fn main() {
         });
     });
     pill(&mut cx, &folder);
+    downloads_extras::seed(&mut cx, &folder);
 
     let scene = launcher(&mut cx, palette());
     let (window, morph, view) = (scene.window, scene.morph, scene.view);
@@ -490,6 +503,11 @@ fn main() {
     type_query(&mut cx, "record", "22-recording-commands.png");
 
     text_items::launcher(&mut cx, window, &view, &folder);
+
+    type_query(&mut cx, "#4682B4", "17-color.png");
+    type_query(&mut cx, "15 mi to km", "26-calculator-units.png");
+    downloads_extras::screen(&mut cx, window, &view, &folder);
+    downloads_extras::pill(&mut cx, &folder);
 
     // The shrink.
     cx.update_window(window, |_, _, cx| {
