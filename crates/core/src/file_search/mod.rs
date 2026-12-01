@@ -257,14 +257,12 @@ mod tests {
         fs::write(&file, "hello world").unwrap();
         assert_eq!(read_head(&file, 5).as_deref(), Some(&b"hello"[..]));
         let pipe = dir.path().join("pipe");
-        rustix::fs::mknodat(
-            rustix::fs::CWD,
-            &pipe,
-            rustix::fs::FileType::Fifo,
-            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-            0,
-        )
-        .unwrap();
+        // mkfifo(1) exists on macOS and Linux; rustix has no mknod on Apple targets.
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap();
+        assert!(made.success());
         assert_eq!(read_head(&pipe, 5), None);
     }
 
