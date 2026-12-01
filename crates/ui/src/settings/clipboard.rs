@@ -130,6 +130,7 @@ const RULE_FIELD_WIDTH: f32 = 220.0;
 type Choices = Entity<SelectState<Vec<SharedString>>>;
 
 pub struct Page {
+    archives: Option<gpui_kit::AnyView>,
     kind: Kind,
     values: Values,
     retention: Choices,
@@ -148,6 +149,10 @@ pub struct Page {
 impl EventEmitter<Change> for Page {}
 
 impl Page {
+    pub fn attach_archives(&mut self, view: gpui_kit::AnyView) {
+        self.archives = Some(view);
+    }
+
     pub fn new(
         kind: Kind,
         values: Values,
@@ -233,6 +238,7 @@ impl Page {
             }));
         }
         let mut page = Self {
+            archives: None,
             kind,
             values: Values::default(),
             retention,
@@ -801,6 +807,7 @@ impl Render for Page {
             Kind::Files => {
                 let mut sections = self.switch_sections("Clipboard", &Switch::CLIPBOARD, cx);
                 sections.extend(self.switch_sections("Finder", &Switch::FINDER, cx));
+                sections.extend(self.archives.clone().map(IntoElement::into_any_element));
                 ("settings-clipboard-files", sections)
             }
         };

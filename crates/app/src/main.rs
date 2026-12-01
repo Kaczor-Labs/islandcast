@@ -1,4 +1,5 @@
 mod app_hotkeys;
+mod archives;
 mod backup;
 mod display_sound;
 mod hyper_key;
@@ -64,7 +65,10 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         // The macOS accessory policy keeps Islandcast out of the Dock and menu bar.
         .with_windowing(WindowingRequest::Headless);
-    application.on_open_urls(downloads_extras::open_urls);
+    application.on_open_urls(|urls| {
+        archives::open_urls(&urls);
+        downloads_extras::open_urls(urls);
+    });
     application.run(start);
 }
 
@@ -261,6 +265,7 @@ fn start(cx: &mut App) {
         capture_feature: OnceCell::new(),
         pill_view,
         download_pill_width: Cell::new(PILL_WIDTH),
+        archive_pill_width: Cell::new(PILL_WIDTH),
         launcher_search_expires: Cell::new(None),
         login_note: RefCell::new(None),
     });
@@ -387,6 +392,7 @@ fn start(cx: &mut App) {
     window_management::wire(&bound, cx);
     capture::setup(&bound, cx);
     downloads_extras::setup(&bound, cx);
+    archives::setup(&bound, cx);
 }
 
 /// What the feature pages that are started before the Settings window are built from.
@@ -779,6 +785,7 @@ struct Island {
     capture_feature: OnceCell<Rc<capture::Runtime>>,
     pill_view: Entity<Pill>,
     download_pill_width: Cell<f64>,
+    archive_pill_width: Cell<f64>,
     launcher_search_expires: Cell<Option<Instant>>,
     login_note: RefCell<Option<SharedString>>,
     hyper_key: hyper_key::HyperKey,
@@ -828,6 +835,9 @@ impl Island {
 
     /// Swaps the pill for the launcher's panel, drawn as the pill, and lets it grow.
     fn show(self: &Rc<Self>, cx: &mut AsyncApp) {
+        if cx.update(|cx| archives::needs_launcher_priority(cx)) {
+            return;
+        }
         let Some(frame) = Self::resting_frame() else {
             return;
         };

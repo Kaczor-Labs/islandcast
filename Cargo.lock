@@ -4014,6 +4014,7 @@ dependencies = [
  "png",
  "regex",
  "rusqlite",
+ "rustix",
  "scraper",
  "serde",
  "serde_json",

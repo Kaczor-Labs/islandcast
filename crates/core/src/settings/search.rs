@@ -654,6 +654,46 @@ pub static ENTRIES: &[Entry] = &[
         "Paste images as files in Finder",
         &["copied image", "png", "save"],
     ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVES,
+        "Archives",
+        &["zip", "hatchzip"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVES,
+        "Make Islandcast the default app for archives",
+        &["open with"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVES,
+        "Extract in place",
+        &["unzip", "space"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::Extract.title(),
+        &["unzip"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::CancelAll.title(),
+        &["stop"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::Zip.title(),
+        &["pack"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::SevenZip.title(),
+        &["pack"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::TarZstd.title(),
+        &["pack"],
+    ),
     Entry::pane(Tab::Downloads, &["islandcast", "addons"]),
     Entry::row(
         Anchor::DOWNLOADS,

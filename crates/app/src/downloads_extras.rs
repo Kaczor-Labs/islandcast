@@ -1070,7 +1070,12 @@ impl Island {
         &self,
         mut frame: islandcast_core::Rect,
     ) -> islandcast_core::Rect {
-        let width = self.download_pill_width.get();
+        let archive = self.archive_pill_width.get();
+        let width = if archive > islandcast_core::island::PILL_WIDTH {
+            archive
+        } else {
+            self.download_pill_width.get()
+        };
         frame.x -= (width - frame.width) / 2.0;
         frame.width = width;
         frame

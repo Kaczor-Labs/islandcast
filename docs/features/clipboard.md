@@ -37,4 +37,4 @@
 ## Scope
 
 - The backend exposes timers, commands, preview data and result states; the app wires them to the launcher, Settings, the shortcuts and the notice. Dragging a row out, playing audio or video in the preview and Quick Look thumbnails in file rows are not wired.
-- Sequential paste, cloud sync, sending files, archive features and removed Finder launcher commands are excluded. Retained rows and owned paths are available for the app's backup integration.
+- Sequential paste, cloud sync, sending files and removed Finder launcher commands are excluded. [Archives](archives.md) has its own section in Clipboard & Files. Retained rows and owned paths are available for the app's backup integration.
