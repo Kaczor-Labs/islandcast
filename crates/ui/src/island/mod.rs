@@ -7,6 +7,9 @@ use gpui_kit::{AnyView, App, Context, MouseButton, Window, div, prelude::*, px};
 
 use crate::theme;
 
+#[cfg(test)]
+mod tests;
+
 /// The resting island: a dark tint and a thin light edge over the window's blur.
 pub struct Pill {
     on_click: Box<dyn Fn(&mut App)>,

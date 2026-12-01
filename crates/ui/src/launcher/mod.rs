@@ -40,6 +40,9 @@ use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
 use crate::images::{Images, Weight};
 use crate::theme::{self, font, radius, size, spacing};
 
+#[cfg(test)]
+mod tests;
+
 /// The launcher's retained state: the rules' own state plus what only a view has.
 pub struct Launcher {
     palette: Palette,
