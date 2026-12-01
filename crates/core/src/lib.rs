@@ -7,6 +7,7 @@ pub mod capture;
 pub mod clipboard;
 pub mod emoji;
 pub mod island;
+pub mod keyboard_mouse;
 pub mod text_items;
 pub mod window_management;
 

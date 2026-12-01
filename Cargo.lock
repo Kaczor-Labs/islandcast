@@ -3906,6 +3906,7 @@ dependencies = [
  "getrandom 0.4.3",
  "islandcast-core",
  "libc",
+ "log",
  "notify-debouncer-mini",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -3924,6 +3925,7 @@ dependencies = [
  "objc2-vision",
  "raw-window-handle",
  "tempfile",
+ "thiserror 2.0.21",
  "unicode-segmentation",
  "uuid",
 ]

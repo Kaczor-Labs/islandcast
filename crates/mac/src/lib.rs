@@ -1,4 +1,4 @@
-//! Everything that touches macOS. Public AppKit API only, called on the main thread.
+//! Everything that touches macOS. AppKit is called on the main thread.
 
 pub mod capture;
 pub mod clipboard;
@@ -21,6 +21,7 @@ use objc2_foundation::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 pub mod display_sound;
+pub mod keyboard_mouse;
 pub mod text_items;
 pub mod window_management;
 
