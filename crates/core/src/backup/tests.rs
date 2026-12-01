@@ -4,7 +4,10 @@ use rusqlite::Connection;
 use serde_json::Value;
 use tempfile::tempdir;
 
-use super::{Error, MANIFEST, STAGE_PREFIX, compose, prepare_install, sweep_stages, validate};
+use super::{
+    BEFORE_RESTORE_PREFIX, Error, INCOMPLETE, MANIFEST, STAGE_PREFIX, compose, prepare_install,
+    sweep_stages, validate,
+};
 use crate::{capture, clipboard, display_sound, downloads_extras, emoji, keyboard_mouse};
 use crate::{text_items, window_management};
 
@@ -402,11 +405,19 @@ fn a_killed_runs_restore_stages_are_swept_and_nothing_else() {
     fs::create_dir(&other).unwrap();
     let file = parent.path().join(format!("{STAGE_PREFIX}note"));
     fs::write(&file, "kept").unwrap();
+    let half_built = parent.path().join(format!("{BEFORE_RESTORE_PREFIX}a"));
+    fs::create_dir_all(half_built.join("Snippets")).unwrap();
+    fs::write(half_built.join(INCOMPLETE), "").unwrap();
+    let empty = parent.path().join(format!("{BEFORE_RESTORE_PREFIX}b"));
+    fs::create_dir(&empty).unwrap();
+    let recovery = parent.path().join(format!("{BEFORE_RESTORE_PREFIX}c"));
+    fs::create_dir(&recovery).unwrap();
+    fs::write(recovery.join("settings.json"), "{}").unwrap();
 
     sweep_stages(parent.path()).unwrap();
 
-    assert!(!stage.exists());
-    assert!(data.exists() && other.exists() && file.exists());
+    assert!(!stage.exists() && !half_built.exists() && !empty.exists());
+    assert!(data.exists() && other.exists() && file.exists() && recovery.exists());
 }
 
 #[test]
