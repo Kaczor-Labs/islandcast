@@ -346,6 +346,7 @@ fn values() -> Values {
         excluded,
         refused: [Command::CopyPath].into(),
         is_trusted: false,
+        ..Values::default()
     }
 }
 
