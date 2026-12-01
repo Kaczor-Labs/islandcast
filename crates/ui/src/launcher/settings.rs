@@ -21,6 +21,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
+use gpui_kit::base::Disableable;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -679,6 +680,7 @@ impl Items {
                         .id("alias-editor")
                         .aria_label(format!("Alias for {}", entry.name))
                         .appearance(false)
+                        .disabled(!self.is_enabled(cx))
                         .flex_1()
                         .h(px(metrics::FIELD_HEIGHT - 2.0))
                         .px(px(0.0))
@@ -707,6 +709,7 @@ impl Items {
     }
 
     fn row(&mut self, entry: &Entry, is_visible: bool, cx: &mut Context<Self>) -> Row {
+        let on = self.is_enabled(cx);
         let key = entry.preference_key().to_owned();
         let launcher = self.launcher.downgrade();
         let checkbox = form::checkbox(
@@ -723,7 +726,8 @@ impl Items {
                     })
                     .ok();
             },
-        );
+        )
+        .disabled(!on);
         let row = Row::new(entry.name.clone())
             .label_opacity(if is_visible {
                 1.0
@@ -791,9 +795,19 @@ impl Items {
             "clear-filter",
             wording(self.kind).prompt,
             &self.filter,
+            self.is_enabled(cx),
             &mut self.images,
             cx,
         )
+    }
+
+    /// Whether the page's feature switch is on.
+    fn is_enabled(&self, cx: &gpui_kit::App) -> bool {
+        self.launcher
+            .read(cx)
+            .palette()
+            .visibility
+            .is_kind_enabled(self.kind)
     }
 
     fn list(&mut self, cx: &mut Context<Self>) -> AnyElement {

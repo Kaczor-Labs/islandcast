@@ -1,21 +1,22 @@
-//! Every feature switch, turned off: what it governs stays on its page and takes no click, while
-//! the switch itself stays live.
+//! Every feature switch, turned off: what it governs stays on its page and takes no click or key,
+//! while the switch itself stays live.
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, ElementId, Entity, EventEmitter, Point, SharedString,
     TestAppContext, Window, WindowBounds, WindowOptions, prelude::*, px, size,
 };
-use islandcast_core::launcher::index::{Index, Kind, system_action_entries};
+use islandcast_core::launcher::index::{Entry, Index, Kind, system_action_entries};
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::settings::tab::Tab;
 
 use super::{capture, clipboard, display_sound, downloads_extras, general, keyboard_mouse};
 use super::{text_items::TextItemsSettings, window_management};
+use crate::form;
 use crate::images::Images;
 use crate::launcher::Launcher;
 use crate::text_items::{Dispatch, Library, LibraryKind};
@@ -107,13 +108,21 @@ fn text_items(cx: &mut TestAppContext, kind: LibraryKind) -> Off {
     }
 }
 
+fn application() -> Entry {
+    let mut entry = Entry::new("/Applications/Mail.app", "Mail", Kind::Application);
+    entry.bundle_id = Some("com.example.mail".into());
+    entry.build_search_profile();
+    entry
+}
+
 fn launcher(cx: &mut TestAppContext, asked: &Rc<Cell<usize>>) -> Entity<Launcher> {
     let (_, launcher) = open(cx, |window, cx| {
         cx.new(|cx| {
-            let mut palette = Palette::new(Index::new(Vec::new(), system_action_entries()));
-            palette
-                .visibility
-                .set_kind_enabled(false, Kind::SystemAction);
+            let index = Index::new(vec![application()], system_action_entries());
+            let mut palette = Palette::new(index);
+            for kind in [Kind::SystemAction, Kind::Application] {
+                palette.visibility.set_kind_enabled(false, kind);
+            }
             Launcher::new(palette, Images::none(), "1.0", || 0.0, window, cx)
         })
     });
@@ -124,29 +133,36 @@ fn launcher(cx: &mut TestAppContext, asked: &Rc<Cell<usize>>) -> Entity<Launcher
 fn launcher_pages(cx: &mut TestAppContext) -> Vec<Off> {
     let mut pages = Vec::new();
 
-    let asked = Rc::new(Cell::new(0));
-    let model = launcher(cx, &asked);
-    let shared = model.clone();
-    let (window, page) = open(cx, move |window, cx| {
-        cx.new(|cx| {
-            crate::launcher::settings::Items::new(
-                shared,
-                Kind::SystemAction,
-                Images::none(),
-                window,
-                cx,
-            )
-        })
-    });
-    count::<_, crate::launcher::settings::HotkeyChange>(cx, &page, &asked);
-    let first = system_action_entries()[0].preference_key().to_owned();
-    pages.push(Off {
-        page: "System Actions",
-        window,
-        asked,
-        switch: "enable-system-actions".into(),
-        governed: vec![SharedString::from(format!("show-{first}")).into()],
-    });
+    for kind in [Kind::SystemAction, Kind::Application] {
+        let asked = Rc::new(Cell::new(0));
+        let model = launcher(cx, &asked);
+        let (window, page) = open(cx, move |window, cx| {
+            cx.new(|cx| {
+                crate::launcher::settings::Items::new(model, kind, Images::none(), window, cx)
+            })
+        });
+        count::<_, crate::launcher::settings::HotkeyChange>(cx, &page, &asked);
+        count::<_, crate::launcher::settings::ScopesChange>(cx, &page, &asked);
+        let (page, switch, first) = match kind {
+            Kind::SystemAction => (
+                "System Actions",
+                "enable-system-actions",
+                system_action_entries()[0].preference_key().to_owned(),
+            ),
+            _ => (
+                "Applications",
+                "enable-applications",
+                application().preference_key().to_owned(),
+            ),
+        };
+        pages.push(Off {
+            page,
+            window,
+            asked,
+            switch: switch.into(),
+            governed: vec![SharedString::from(format!("show-{first}")).into()],
+        });
+    }
 
     let asked = Rc::new(Cell::new(0));
     let model = launcher(cx, &asked);
@@ -222,36 +238,77 @@ fn clipboard_pages(cx: &mut TestAppContext) -> Vec<Off> {
         storage: Storage::Persistent,
     };
     let mut pages = Vec::new();
-    for kind in [clipboard::Kind::History, clipboard::Kind::Files] {
+    let command = |command: Command| ElementId::from(("show-command", command as usize));
+    let position = |switches: &[Switch], switch: Switch| {
+        switches
+            .iter()
+            .position(|each| *each == switch)
+            .expect("the switch is on the page")
+    };
+    let files: [(&'static str, &[Switch], Switch, ElementId); 4] = [
+        (
+            "Clipboard",
+            &Switch::CLIPBOARD,
+            Switch::PastePlainText,
+            command(Command::PastePlainText),
+        ),
+        (
+            "Clipboard",
+            &Switch::CLIPBOARD,
+            Switch::CopyPath,
+            command(Command::CopyPath),
+        ),
+        (
+            "Clipboard",
+            &Switch::CLIPBOARD,
+            Switch::CleanCopiedLinks,
+            ("link-rule", 0_usize).into(),
+        ),
+        (
+            "Finder",
+            &Switch::FINDER,
+            Switch::FinderRename,
+            command(Command::RenameInFinder),
+        ),
+    ];
+    let asked = Rc::new(Cell::new(0));
+    let (window, page) = open(cx, move |window, cx| {
+        cx.new(|cx| {
+            clipboard::Page::new(
+                clipboard::Kind::History,
+                values(),
+                Images::none(),
+                window,
+                cx,
+            )
+        })
+    });
+    count::<_, clipboard::Change>(cx, &page, &asked);
+    pages.push(Off {
+        page: "Clipboard",
+        window,
+        asked,
+        switch: "enable-clipboard-history".into(),
+        governed: vec![
+            "clipboard-index-text".into(),
+            "exclude-application".into(),
+            command(Command::History),
+        ],
+    });
+    for (header, switches, switch, governed) in files {
         let asked = Rc::new(Cell::new(0));
         let (window, page) = open(cx, move |window, cx| {
-            cx.new(|cx| clipboard::Page::new(kind, values(), Images::none(), window, cx))
+            cx.new(|cx| {
+                clipboard::Page::new(clipboard::Kind::Files, values(), Images::none(), window, cx)
+            })
         });
         count::<_, clipboard::Change>(cx, &page, &asked);
-        let command = |command: Command| ElementId::from(("show-command", command as usize));
-        let link_rules = Switch::CLIPBOARD
-            .iter()
-            .position(|switch| *switch == Switch::CleanCopiedLinks)
-            .expect("Clean Copied Links is a clipboard switch");
-        pages.push(match kind {
-            clipboard::Kind::History => Off {
-                page: "Clipboard",
-                window,
-                asked,
-                switch: "enable-clipboard-history".into(),
-                governed: vec![
-                    "clipboard-index-text".into(),
-                    "exclude-application".into(),
-                    command(Command::History),
-                ],
-            },
-            clipboard::Kind::Files => Off {
-                page: "Clipboard & Files",
-                window,
-                asked,
-                switch: ("Clipboard", link_rules).into(),
-                governed: vec![("link-rule", 0_usize).into()],
-            },
+        pages.push(Off {
+            page: "Clipboard & Files",
+            window,
+            asked,
+            switch: (header, position(switches, switch)).into(),
+            governed: vec![governed],
         });
     }
     let asked = Rc::new(Cell::new(0));
@@ -263,7 +320,7 @@ fn clipboard_pages(cx: &mut TestAppContext) -> Vec<Off> {
     });
     count::<_, crate::archives::Change>(cx, &page, &asked);
     pages.push(Off {
-        page: "Archives",
+        page: "Clipboard & Files",
         window,
         asked,
         switch: "Archives".into(),
@@ -409,6 +466,67 @@ fn general_page(cx: &mut TestAppContext) -> Off {
     }
 }
 
+/// Tabs through the page once and gives every stop in a dimmed part Space, Return and typing;
+/// returns the stops that are not disabled or that asked the app for something.
+fn keys_reach_nothing(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    asked: &Rc<Cell<usize>>,
+) -> Vec<String> {
+    let mut seen = Vec::new();
+    let mut live_stops = Vec::new();
+    while seen.len() < 500 {
+        let stop = cx
+            .update_window(window, |_, window, cx| {
+                window.focus_next(cx);
+                window.render_frame(cx);
+                let focused = window.focused(cx)?;
+                if seen.contains(&focused) {
+                    return None;
+                }
+                seen.push(focused);
+                let gates: Vec<_> = window
+                    .find_all(form::GATED_OFF)
+                    .iter()
+                    .map(|gate| gate.bounds())
+                    .collect();
+                let at = window
+                    .elements()
+                    .into_iter()
+                    .find(|element| element.focused() == Some(true));
+                let live = at.as_ref().is_some_and(|element| {
+                    let center = element.bounds().center();
+                    !gates.iter().any(|gate| gate.contains(&center))
+                });
+                let disabled = at.as_ref().and_then(|element| element.disabled());
+                let name = at.and_then(|element| element.path().last().cloned());
+                Some((live, disabled, name))
+            })
+            .expect("the page is open");
+        let Some((live, disabled, at)) = stop else {
+            break;
+        };
+        if live {
+            continue;
+        }
+        if disabled != Some(true) {
+            live_stops.push(format!("{at:?} is not disabled"));
+        }
+        cx.update_window(window, |_, window, cx| {
+            window.press("space", cx);
+            window.press("enter", cx);
+            window.input("x", cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+        })
+        .expect("the page is open");
+        if asked.replace(0) > 0 {
+            live_stops.push(format!("{at:?} took a key"));
+        }
+    }
+    live_stops
+}
+
 #[gpui_kit::test]
 fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
     cx: &mut TestAppContext,
@@ -422,6 +540,8 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
     pages.extend(launcher_pages(cx));
     pages.extend(clipboard_pages(cx));
     pages.extend(islandcast_pages(cx));
+    assert_eq!(pages.len(), 24, "every feature switch is walked");
+    let mut took_keys = Vec::new();
 
     for off in pages {
         let Off {
@@ -447,6 +567,9 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
                 "{page}: {control:?} takes no click while {switch:?} is off"
             );
         }
+        for stop in keys_reach_nothing(cx, window, &asked) {
+            took_keys.push(format!("{page} ({switch:?} off): {stop}"));
+        }
         // A picker takes its choice from the keyboard; a switch ignores the keys.
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -457,4 +580,9 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
         .expect("the page is open");
         assert!(asked.get() > 0, "{page}: {switch:?} stays live");
     }
+    assert!(
+        took_keys.is_empty(),
+        "dimmed controls took keys:\n{}",
+        took_keys.join("\n")
+    );
 }

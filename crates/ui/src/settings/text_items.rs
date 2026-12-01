@@ -135,15 +135,18 @@ impl TextItemsSettings {
         id: &'static str,
         title: &'static str,
         description: &'static str,
-        enabled: bool,
+        (checked, on): (bool, bool),
         request: fn(bool) -> Request,
     ) -> AnyElement {
         let dispatch = self.dispatch.clone();
         Row::new(title)
             .subtitle(description)
-            .trailing(form::switch(id, title, enabled, move |value, _, cx| {
-                dispatch(request(value), cx);
-            }))
+            .trailing(
+                form::switch(id, title, checked, move |value, _, cx| {
+                    dispatch(request(value), cx);
+                })
+                .disabled(!on),
+            )
             .build()
     }
 
@@ -169,12 +172,12 @@ impl TextItemsSettings {
             }));
         let (id, shown, request) = in_launcher;
         let dispatch = self.dispatch.clone();
-        let listed = Row::new("Show in launcher").trailing(form::switch(
-            id,
-            "Show in launcher",
-            shown,
-            move |value, _, cx| dispatch(request(value), cx),
-        ));
+        let listed = Row::new("Show in launcher").trailing(
+            form::switch(id, "Show in launcher", shown, move |value, _, cx| {
+                dispatch(request(value), cx)
+            })
+            .disabled(!enabled),
+        );
         form::section(
             None,
             vec![feature.build(), form::gated(enabled, listed.build())],
@@ -279,6 +282,7 @@ impl TextItemsSettings {
         &mut self,
         commands: &[Command],
         library: &Library,
+        on: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         form::section(
@@ -304,21 +308,30 @@ impl TextItemsSettings {
                         .trailing(self.shortcut(command.id(), library, true, move || {
                             Request::RecordCommand(command)
                         }))
-                        .trailing(form::checkbox(
-                            format!("show-{}", command.id()),
-                            format!("Show {} in launcher", command.name()),
-                            visible,
-                            move |visible, _, cx| {
-                                dispatch(Request::CommandVisibility(command, visible), cx)
-                            },
-                        ))
+                        .trailing(
+                            form::checkbox(
+                                format!("show-{}", command.id()),
+                                format!("Show {} in launcher", command.name()),
+                                visible,
+                                move |visible, _, cx| {
+                                    dispatch(Request::CommandVisibility(command, visible), cx)
+                                },
+                            )
+                            .disabled(!on),
+                        )
                         .build()
                 })
                 .collect(),
         )
     }
 
-    fn rows(&mut self, library: &Library, needle: &str, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn rows(
+        &mut self,
+        library: &Library,
+        needle: &str,
+        on: bool,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
         let items = library.settings_items(self.kind);
         let (edit_help, delete_help) = match self.kind {
             LibraryKind::Quicklinks => ("Edit Quicklink", "Delete Quicklink"),
@@ -404,14 +417,17 @@ impl TextItemsSettings {
                 if matches!(item, Item::Link(_)) {
                     let item = item.clone();
                     let dispatch = self.dispatch.clone();
-                    row = row.trailing(form::checkbox(
-                        format!("{key}-enabled"),
-                        "Enabled",
-                        item.enabled(),
-                        move |_, _, cx| {
-                            dispatch(Request::Item(item.clone(), ItemAction::Toggle), cx)
-                        },
-                    ));
+                    row = row.trailing(
+                        form::checkbox(
+                            format!("{key}-enabled"),
+                            "Enabled",
+                            item.enabled(),
+                            move |_, _, cx| {
+                                dispatch(Request::Item(item.clone(), ItemAction::Toggle), cx)
+                            },
+                        )
+                        .disabled(!on),
+                    );
                 }
                 row.build()
             })
@@ -455,6 +471,7 @@ impl Render for TextItemsSettings {
                         Command::ExportQuicklinks,
                     ],
                     library,
+                    preferences.enabled,
                     cx,
                 ));
                 let query = self.filter.read(cx).value();
@@ -465,11 +482,17 @@ impl Render for TextItemsSettings {
                         "clear-quicklinks-filter",
                         "Search quicklinks",
                         &self.filter,
+                        preferences.enabled,
                         &mut self.images,
                         cx,
                     ));
                 }
-                let matched = self.rows(library, &fuzzy::normalized(query.trim()), cx);
+                let matched = self.rows(
+                    library,
+                    &fuzzy::normalized(query.trim()),
+                    preferences.enabled,
+                    cx,
+                );
                 if matched.is_empty() {
                     let message = if library.links.is_empty() {
                         "No quicklinks yet.".to_owned()
@@ -483,6 +506,7 @@ impl Render for TextItemsSettings {
                 rows.push(form::button_row(
                     "add-quicklink",
                     "Add Quicklink",
+                    preferences.enabled,
                     move |_, cx| dispatch(Request::Create(LibraryKind::Quicklinks), cx),
                 ));
                 governed.push(form::section(None, rows));
@@ -493,21 +517,21 @@ impl Render for TextItemsSettings {
                             "new-window",
                             "Open in a new window",
                             "Where the app supports it.",
-                            library.new_window,
+                            (library.new_window, preferences.enabled),
                             Request::NewWindow,
                         ),
                         self.switch(
                             "pass-selection",
                             "Pass selected text as argument",
                             "Fills the first argument when a shortcut opens the quicklink.",
-                            preferences.pass_selected_text,
+                            (preferences.pass_selected_text, preferences.enabled),
                             Request::PassSelection,
                         ),
                         self.switch(
                             "confirm-delete",
                             "Confirm before deleting",
                             "From the launcher's Actions menu.",
-                            preferences.confirm_browser_delete,
+                            (preferences.confirm_browser_delete, preferences.enabled),
                             Request::ConfirmDelete,
                         ),
                     ],
@@ -517,12 +541,12 @@ impl Render for TextItemsSettings {
                     vec![
                         Row::new("Import quicklinks")
                             .subtitle("From a JSON file; duplicates are skipped.")
-                            .trailing(button(
-                                "import-quicklinks",
-                                "Import…",
-                                &self.dispatch,
-                                || Request::Import,
-                            ))
+                            .trailing(
+                                button("import-quicklinks", "Import…", &self.dispatch, || {
+                                    Request::Import
+                                })
+                                .disabled(!preferences.enabled),
+                            )
                             .build(),
                         Row::new("Export quicklinks")
                             .subtitle("To a JSON file.")
@@ -530,7 +554,7 @@ impl Render for TextItemsSettings {
                                 button("export-quicklinks", "Export…", &self.dispatch, || {
                                     Request::Export
                                 })
-                                .disabled(library.links.is_empty()),
+                                .disabled(library.links.is_empty() || !preferences.enabled),
                             )
                             .build(),
                     ],
@@ -573,6 +597,7 @@ impl Render for TextItemsSettings {
                     "snippet-default-action",
                     "Default action",
                     form::metrics::FIELD_WIDTH * 1.5,
+                    library.snippets_enabled,
                 );
                 governed.push(form::section(
                     None,
@@ -586,43 +611,54 @@ impl Render for TextItemsSettings {
                 governed.push(self.commands(
                     &[Command::SearchSnippets, Command::CreateSnippet],
                     library,
+                    library.snippets_enabled,
                     cx,
                 ));
-                let mut rows = self.rows(library, "", cx);
+                let on = library.snippets_enabled;
+                let mut rows = self.rows(library, "", on, cx);
                 if rows.is_empty() {
                     rows.push(Row::new("No snippets yet.").build());
                 }
                 rows.push(
                     Row::new("New Snippet")
-                        .trailing(button("add-snippet", "Add…", &self.dispatch, || {
-                            Request::Create(LibraryKind::Snippets)
-                        }))
+                        .trailing(
+                            button("add-snippet", "Add…", &self.dispatch, || {
+                                Request::Create(LibraryKind::Snippets)
+                            })
+                            .disabled(!on),
+                        )
                         .build(),
                 );
                 let mut folder = Row::new("Snippets Folder")
                     .subtitle(library.snippet_folder.display().to_string());
                 if library.custom_folder {
-                    folder = folder.trailing(button(
-                        "default-snippet-folder",
-                        "Use Default",
-                        &self.dispatch,
-                        || Request::DefaultFolder,
-                    ));
+                    folder = folder.trailing(
+                        button(
+                            "default-snippet-folder",
+                            "Use Default",
+                            &self.dispatch,
+                            || Request::DefaultFolder,
+                        )
+                        .disabled(!on),
+                    );
                 }
                 rows.push(
                     folder
-                        .trailing(button(
-                            "choose-snippet-folder",
-                            "Choose…",
-                            &self.dispatch,
-                            || Request::ChooseFolder,
-                        ))
-                        .trailing(button(
-                            "reveal-snippet-folder",
-                            "Open Folder",
-                            &self.dispatch,
-                            || Request::RevealFolder,
-                        ))
+                        .trailing(
+                            button("choose-snippet-folder", "Choose…", &self.dispatch, || {
+                                Request::ChooseFolder
+                            })
+                            .disabled(!on),
+                        )
+                        .trailing(
+                            button(
+                                "reveal-snippet-folder",
+                                "Open Folder",
+                                &self.dispatch,
+                                || Request::RevealFolder,
+                            )
+                            .disabled(!on),
+                        )
                         .build(),
                 );
                 governed.push(form::section(Some("Library"), rows));

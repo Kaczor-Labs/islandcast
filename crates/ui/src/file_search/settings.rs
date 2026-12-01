@@ -235,7 +235,8 @@ impl Settings {
                     cx.notify();
                 });
             },
-        );
+        )
+        .disabled(!enabled);
         let mut row = Row::new(COMMAND.name())
             .icon(
                 self.images
@@ -360,22 +361,25 @@ impl Settings {
         rows.push(
             Row::new("Include hidden files")
                 .subtitle("Files and folders whose names start with a dot, like ~/.config.")
-                .trailing(form::switch(
-                    "file-search-hidden",
-                    "Include hidden files",
-                    prefs.include_hidden,
-                    {
-                        let view = cx.weak_entity();
-                        move |value, _, cx| {
-                            if enabled {
-                                view.update(cx, |view, cx| {
-                                    view.edit(|prefs| prefs.include_hidden = value, cx)
-                                })
-                                .ok();
+                .trailing(
+                    form::switch(
+                        "file-search-hidden",
+                        "Include hidden files",
+                        prefs.include_hidden,
+                        {
+                            let view = cx.weak_entity();
+                            move |value, _, cx| {
+                                if enabled {
+                                    view.update(cx, |view, cx| {
+                                        view.edit(|prefs| prefs.include_hidden = value, cx)
+                                    })
+                                    .ok();
+                                }
                             }
-                        }
-                    },
-                ))
+                        },
+                    )
+                    .disabled(!enabled),
+                )
                 .build(),
         );
         form::section(Some(Anchor::FILE_SEARCH_SCOPES.title()), rows)
@@ -484,19 +488,22 @@ impl Render for Settings {
             ))
             .build();
         let show = Row::new("Show in launcher")
-            .trailing(form::switch(
-                "file-search-in-launcher",
-                "Show in launcher",
-                prefs.show_in_launcher,
-                move |value, _, cx| {
-                    if enabled {
-                        weak.update(cx, |view, cx| {
-                            view.edit(|prefs| prefs.show_in_launcher = value, cx)
-                        })
-                        .ok();
-                    }
-                },
-            ))
+            .trailing(
+                form::switch(
+                    "file-search-in-launcher",
+                    "Show in launcher",
+                    prefs.show_in_launcher,
+                    move |value, _, cx| {
+                        if enabled {
+                            weak.update(cx, |view, cx| {
+                                view.edit(|prefs| prefs.show_in_launcher = value, cx)
+                            })
+                            .ok();
+                        }
+                    },
+                )
+                .disabled(!enabled),
+            )
             .build();
         let granted = self.values.granted;
         let access = Row::new("Full Disk Access")
@@ -543,7 +550,7 @@ impl Render for Settings {
                     .ghost()
                     .compact()
                     .label("Rebuild Index")
-                    .disabled(!self.values.status.can_rebuild())
+                    .disabled(!enabled || !self.values.status.can_rebuild())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsRequest::Rebuild)))
                     .into_any_element(),
             )

@@ -10,6 +10,7 @@
 
 use std::collections::BTreeSet;
 
+use gpui_kit::base::Disableable;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -547,6 +548,7 @@ impl Page {
         command: RowCommand,
         title: &str,
         with_icon: bool,
+        on: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (shown, refused) = match &command {
@@ -583,7 +585,8 @@ impl Page {
                 })
                 .ok();
             },
-        );
+        )
+        .disabled(!on);
         let mut row = Row::new(title.to_owned()).label_opacity(if shown {
             1.0
         } else {
@@ -623,7 +626,7 @@ impl Page {
             &self.taildrop_devices,
         )
         .into_iter()
-        .map(|(id, title)| self.command_row(RowCommand::Taildrop(id), &title, false, cx))
+        .map(|(id, title)| self.command_row(RowCommand::Taildrop(id), &title, false, true, cx))
         .collect()
     }
 
@@ -663,7 +666,7 @@ impl Page {
             .into_any_element()
     }
 
-    fn excluded_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn excluded_rows(&mut self, on: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let apps = self.values.excluded.clone();
         let mut rows: Vec<AnyElement> = apps
             .into_iter()
@@ -710,6 +713,7 @@ impl Page {
                         .label("Add Application…")
                         .small()
                         .outline()
+                        .disabled(!on)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(Change::Exclude))),
                 )
                 .into_any_element(),
@@ -738,15 +742,19 @@ impl Page {
             "clipboard-retention",
             "Keep history for",
             metrics::FIELD_WIDTH,
+            settings.history_enabled,
         ));
         let index_text = Row::new("Search text in images and PDFs")
             .subtitle("Recognized on this Mac while idle.")
-            .trailing(form::switch(
-                "clipboard-index-text",
-                "Search text in images and PDFs",
-                settings.index_text,
-                Self::emitting(cx, Change::IndexText),
-            ));
+            .trailing(
+                form::switch(
+                    "clipboard-index-text",
+                    "Search text in images and PDFs",
+                    settings.index_text,
+                    Self::emitting(cx, Change::IndexText),
+                )
+                .disabled(!settings.history_enabled),
+            );
         let default_action = Row::new("Default action")
             .subtitle("↵ does this, and Paste takes its shortcut.")
             .trailing(form::popup(
@@ -754,6 +762,7 @@ impl Page {
                 "clipboard-default-action",
                 "Default action",
                 metrics::FIELD_WIDTH + 30.0,
+                settings.history_enabled,
             ));
         let clear = Row::new("Clear history")
             .subtitle("Removes unpinned items from the history.")
@@ -764,7 +773,7 @@ impl Page {
             .gap(px(spacing::SM))
             .child(form::section(
                 Some("Excluded Applications"),
-                self.excluded_rows(cx),
+                self.excluded_rows(settings.history_enabled, cx),
             ))
             .child(
                 text(
@@ -780,7 +789,13 @@ impl Page {
             [Command::History, Command::PasteSequentially]
                 .into_iter()
                 .map(|command| {
-                    self.command_row(RowCommand::Clipboard(command), command.name(), true, cx)
+                    self.command_row(
+                        RowCommand::Clipboard(command),
+                        command.name(),
+                        true,
+                        settings.history_enabled,
+                        cx,
+                    )
                 })
                 .collect(),
         );
@@ -825,7 +840,7 @@ impl Page {
         sections
     }
 
-    fn rule_rows(&self) -> Vec<AnyElement> {
+    fn rule_rows(&self, on: bool) -> Vec<AnyElement> {
         RULES
             .iter()
             .zip(&self.rules)
@@ -843,6 +858,7 @@ impl Page {
                                     .id(("link-rule", index))
                                     .aria_label(*title)
                                     .appearance(false)
+                                    .disabled(!on)
                                     .flex_1()
                                     .h(px(metrics::FIELD_HEIGHT - 2.0))
                                     .px(px(0.0))
@@ -885,12 +901,17 @@ impl Page {
             if switch == Switch::CleanCopiedLinks {
                 sections.push(form::gated(
                     on,
-                    form::section(Some(switch.settings_title()), self.rule_rows()),
+                    form::section(Some(switch.settings_title()), self.rule_rows(on)),
                 ));
             }
             if let Some(command) = switch.command() {
-                let row =
-                    self.command_row(RowCommand::Clipboard(command), command.name(), false, cx);
+                let row = self.command_row(
+                    RowCommand::Clipboard(command),
+                    command.name(),
+                    false,
+                    on,
+                    cx,
+                );
                 sections.push(form::gated(
                     on,
                     form::section(Some(switch.settings_title()), vec![row]),

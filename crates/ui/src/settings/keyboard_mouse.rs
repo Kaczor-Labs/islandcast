@@ -156,16 +156,18 @@ impl Render for KeyboardMouse {
             ));
         }
         sections.push(form::section(None, rows));
+        let quits = self.values.settings.switch(Feature::QuitProtection) == Switch::On;
         let mode = Row::new("Confirm by")
             .trailing(form::popup(
                 &self.quit_mode,
                 "quit-confirmation-mode",
                 "Confirm by",
                 QUIT_PICKER_WIDTH,
+                quits,
             ))
             .build();
         sections.push(form::gated(
-            self.values.settings.switch(Feature::QuitProtection) == Switch::On,
+            quits,
             form::section(Some("Quit Protection"), vec![mode]),
         ));
         if let Some(note) = self.values.note {

@@ -338,6 +338,7 @@ impl General {
                 "pop-to-root",
                 "Pop to Root Search",
                 metrics::FIELD_WIDTH * 2.0,
+                true,
             ));
         let escape = Row::new("Escape Key Behavior")
             .subtitle("When the search field is empty.")
@@ -346,6 +347,7 @@ impl General {
                 "escape-behavior",
                 "Escape Key Behavior",
                 metrics::FIELD_WIDTH * 2.0 + metrics::ROW_PADDING,
+                true,
             ));
         form::section(
             Some("General"),
@@ -410,6 +412,7 @@ impl Render for General {
                 "search-sensitivity",
                 "Search sensitivity",
                 metrics::FIELD_WIDTH,
+                true,
             ));
         let suggestions = self
             .toggle(
@@ -434,6 +437,7 @@ impl Render for General {
                 "calculator-number-style",
                 "Number format",
                 metrics::FIELD_WIDTH * 2.0,
+                true,
             ));
         let ranking = Row::new("Learned ranking")
             .subtitle("Learned privately from the results you pick.")

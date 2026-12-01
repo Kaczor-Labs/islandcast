@@ -568,8 +568,11 @@ impl WindowManagement {
             row = row.subtitle(size.summary());
         }
         if let Some(size) = size {
+            let on = self.values.settings.enabled;
             let (edit, delete) = self.size_buttons(size, cx);
-            row = row.trailing(edit).trailing(delete);
+            row = row
+                .trailing(edit.disabled(!on))
+                .trailing(delete.disabled(!on));
         }
         let launcher = self.launcher.downgrade();
         let checkbox = form::checkbox("show-entry", format!("Show {name} in launcher"), shown, {
@@ -586,7 +589,8 @@ impl WindowManagement {
                     })
                     .ok();
             }
-        });
+        })
+        .disabled(!self.values.settings.enabled);
         div()
             .id(SharedString::from(key))
             .child(row.trailing(checkbox).build())
@@ -595,13 +599,14 @@ impl WindowManagement {
 
     fn options(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let gap = i32::from(self.values.settings.gap);
-        let button = |label, id, step, disabled| {
+        let on = self.values.settings.enabled;
+        let button = |label, id, step, disabled: bool| {
             let page = cx.weak_entity();
             Button::new(id)
                 .label(label)
                 .xsmall()
                 .outline()
-                .disabled(disabled)
+                .disabled(disabled || !on)
                 .on_click(move |_, _, cx| {
                     page.update(cx, |_, cx| cx.emit(Change::Gap(gap + step)))
                         .ok();
@@ -627,33 +632,43 @@ impl WindowManagement {
                     .build(),
                 Row::new("Wrap around displays")
                     .subtitle("Moving past the last display returns to the first.")
-                    .trailing(form::switch(
-                        "wrap-window-displays",
-                        "Wrap around displays",
-                        self.values.settings.wraps_displays,
-                        {
-                            let page = cx.weak_entity();
-                            move |enabled, _, cx| {
-                                page.update(cx, |_, cx| cx.emit(Change::WrapsDisplays(enabled)))
+                    .trailing(
+                        form::switch(
+                            "wrap-window-displays",
+                            "Wrap around displays",
+                            self.values.settings.wraps_displays,
+                            {
+                                let page = cx.weak_entity();
+                                move |enabled, _, cx| {
+                                    page.update(cx, |_, cx| {
+                                        cx.emit(Change::WrapsDisplays(enabled))
+                                    })
                                     .ok();
-                            }
-                        },
-                    ))
+                                }
+                            },
+                        )
+                        .disabled(!on),
+                    )
                     .build(),
                 Row::new("Keep aspect ratio")
                     .subtitle("Off keeps a window's size when it moves to another display.")
-                    .trailing(form::switch(
-                        "keep-window-proportions",
-                        "Keep aspect ratio",
-                        self.values.settings.keeps_proportions,
-                        {
-                            let page = cx.weak_entity();
-                            move |enabled, _, cx| {
-                                page.update(cx, |_, cx| cx.emit(Change::KeepsProportions(enabled)))
+                    .trailing(
+                        form::switch(
+                            "keep-window-proportions",
+                            "Keep aspect ratio",
+                            self.values.settings.keeps_proportions,
+                            {
+                                let page = cx.weak_entity();
+                                move |enabled, _, cx| {
+                                    page.update(cx, |_, cx| {
+                                        cx.emit(Change::KeepsProportions(enabled))
+                                    })
                                     .ok();
-                            }
-                        },
-                    ))
+                                }
+                            },
+                        )
+                        .disabled(!on),
+                    )
                     .build(),
             ],
         )
@@ -688,23 +703,26 @@ impl Render for WindowManagement {
                 },
             ));
         let launcher = self.launcher.downgrade();
-        let show = Row::new("Show in launcher").trailing(form::switch(
-            "show-window-management",
-            "Show in launcher",
-            shown,
-            move |shown, _, cx| {
-                launcher
-                    .update(cx, |launcher, cx| {
-                        launcher
-                            .palette_mut()
-                            .visibility
-                            .set_kind_enabled(shown, Kind::WindowCommand);
-                        cx.emit(Effect::Save);
-                        cx.notify();
-                    })
-                    .ok();
-            },
-        ));
+        let show = Row::new("Show in launcher").trailing(
+            form::switch(
+                "show-window-management",
+                "Show in launcher",
+                shown,
+                move |shown, _, cx| {
+                    launcher
+                        .update(cx, |launcher, cx| {
+                            launcher
+                                .palette_mut()
+                                .visibility
+                                .set_kind_enabled(shown, Kind::WindowCommand);
+                            cx.emit(Effect::Save);
+                            cx.notify();
+                        })
+                        .ok();
+                },
+            )
+            .disabled(!enabled),
+        );
         let mut rows = vec![enable.build(), form::gated(enabled, show.build())];
         if let Some(error) = self.error.clone() {
             rows.push(Row::new(error).build());
@@ -720,6 +738,7 @@ impl Render for WindowManagement {
         rows.push(form::button_row(
             "new-custom-size",
             "New Custom Size",
+            enabled,
             move |window, cx| {
                 page.update(cx, |page, cx| page.edit_size(None, window, cx))
                     .ok();
