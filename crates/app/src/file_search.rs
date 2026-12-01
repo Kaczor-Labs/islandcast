@@ -466,18 +466,14 @@ fn finish_build(island: &Rc<Island>, generation: u64, index: Option<Index>, cx: 
                             build(&island, &prefs, true, Duration::ZERO, cx);
                         }
                     }
-                    Change::Updated {
-                        items,
-                        recent_changed,
-                    } => {
+                    Change::Updated { items, .. } => {
                         let mut state = island.file_search.status.borrow_mut();
                         if let Status::Ready { items: count, .. } = &mut state.status {
                             *count = items;
                         }
                         drop(state);
-                        if recent_changed {
-                            island.file_search.search.borrow_mut().recent.clear();
-                        }
+                        // Recent rows stay as the seed for the next open, which searches
+                        // again and replaces them, so the list does not open empty.
                         publish(&island, cx);
                     }
                 }
