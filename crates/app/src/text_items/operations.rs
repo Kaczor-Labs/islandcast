@@ -6,7 +6,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui_kit::{App, AppContext, PathPromptOptions};
-use islandcast_core::text_items::{quicklinks, snippets};
+use islandcast_core::text_items::{Enabled, quicklinks, snippets};
 use islandcast_mac::text_items::{MacLinks, TextTarget};
 use islandcast_ui::text_items::{Item, ItemAction, LibraryKind, Request, Screen};
 
@@ -567,9 +567,13 @@ impl Runtime {
     }
 
     pub(super) fn internal(self: &Rc<Self>, route: &str, cx: &mut App) {
+        let route = route.strip_prefix("islandcast://").unwrap_or(route);
+        // The route and its inputs are separate parts of the link
+        // (Tinycast/Features/DeepLinks/Model/DeepLink.swift:21); inputs are not used yet.
         let route = route
-            .strip_prefix("islandcast://")
-            .unwrap_or(route)
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
             .trim_matches('/');
         let Some(island) = self.island() else { return };
         if route == "settings" {
@@ -585,14 +589,26 @@ impl Runtime {
                 Some(islandcast_core::settings::tab::Tab::About),
                 cx,
             );
-        } else if let Some(command) = route
+        } else if let Some((command, request)) = route
             .strip_prefix("command/")
             .and_then(|id| {
                 islandcast_core::launcher::command::Command::for_entry_id(&format!("command:{id}"))
             })
-            .and_then(super::command_request)
+            .and_then(|command| Some((command, super::command_request(command)?)))
         {
-            self.handle(command, cx);
+            // The gate a shortcut has, reported, since a link has no other way to say no
+            // (Tinycast/Features/DeepLinks/UI/DeepLinkCoordinator.swift:131-138).
+            let enabled = match request {
+                Request::Browse(LibraryKind::Snippets)
+                | Request::Create(LibraryKind::Snippets)
+                | Request::CreateSnippetFromSelection => self.snippets_enabled() == Enabled::On,
+                _ => self.library.read(cx).quicklinks.enabled,
+            };
+            if enabled {
+                self.handle(request, cx);
+            } else {
+                self.error(format!("“{}” is turned off", command.name()), cx);
+            }
         } else if route == "launcher" {
             self.leave(cx);
         } else {
