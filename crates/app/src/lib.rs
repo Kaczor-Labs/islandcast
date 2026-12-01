@@ -21,6 +21,7 @@ pub fn scan() -> Index {
         islandcast_mac::abbreviate_path,
     );
     Index::new(applications, command::entries())
+        .with_system_settings(islandcast_mac::scan_system_settings())
 }
 
 /// Draws the pictures the views ask for, at two pixels per point.

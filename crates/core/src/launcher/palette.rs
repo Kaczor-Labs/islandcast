@@ -43,6 +43,7 @@ pub enum Effect {
     RunSystemAction(SystemAction),
     /// Run the built-in command with this entry id.
     RunCommand(String),
+    OpenSystemSettings(String),
     ShowInFinder(String),
     /// Quit the application; the launcher hides only when something was running.
     Quit {
@@ -930,6 +931,12 @@ impl Palette {
             Kind::Application => {
                 effects.push(Effect::Hide);
                 effects.push(Effect::Launch(app.id.clone()));
+            }
+            Kind::SystemSettings => {
+                if let Some(bundle_id) = &app.bundle_id {
+                    effects.push(Effect::Hide);
+                    effects.push(Effect::OpenSystemSettings(bundle_id.clone()));
+                }
             }
         }
     }

@@ -138,10 +138,21 @@ fn palette() -> (Palette, HashSet<String>) {
     let applications = scanned
         .entries()
         .iter()
-        .filter(|entry| entry.id.starts_with("/System/") && entry.bundle_id.is_some())
+        .filter(|entry| {
+            entry.kind == Kind::Application
+                && entry.id.starts_with("/System/")
+                && entry.bundle_id.is_some()
+        })
         .cloned()
         .collect();
-    let mut palette = Palette::new(Index::new(applications, command::entries()));
+    let panes = scanned
+        .entries()
+        .iter()
+        .filter(|entry| entry.kind == Kind::SystemSettings)
+        .cloned()
+        .collect();
+    let mut palette =
+        Palette::new(Index::new(applications, command::entries()).with_system_settings(panes));
     for key in [
         "com.apple.Safari",
         "com.apple.Notes",
@@ -281,11 +292,20 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 let system_actions = cx.new(|cx| {
                     Items::new(launcher.clone(), Kind::SystemAction, images(), window, cx)
                 });
+                let system_settings = cx.new(|cx| {
+                    islandcast_ui::settings::system_settings::page(
+                        launcher.clone(),
+                        images(),
+                        window,
+                        cx,
+                    )
+                });
                 let panes = vec![
                     (Tab::General, general.into()),
                     (Tab::Applications, applications.into()),
                     (Tab::SystemActions, system_actions.into()),
                     (Tab::About, about.into()),
+                    (Tab::SystemSettings, system_settings.into()),
                 ];
                 let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
                 let report = outline.clone();
@@ -344,6 +364,9 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
     });
     act(cx, "16-settings-about.png", &|window, cx| {
         window.click("settings-tab-about", cx);
+    });
+    act(cx, "17-settings-system-settings.png", &|window, cx| {
+        window.click("settings-tab-system-settings", cx);
     });
 }
 

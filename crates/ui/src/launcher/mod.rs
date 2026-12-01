@@ -350,7 +350,7 @@ fn frosted(element: gpui_kit::Div) -> gpui_kit::Div {
 /// An entry's icon, `side` points wide: an application's own, or a symbol on a tinted tile.
 fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
     let (symbol, tint) = match entry.kind {
-        Kind::Application => return images.file_icon(&entry.id, side),
+        Kind::Application | Kind::SystemSettings => return images.file_icon(&entry.id, side),
         Kind::SystemAction => SystemAction::for_entry_id(&entry.id)
             .map_or(("questionmark", IconTint::Gray), |action| {
                 (action.sf_symbol(), action.tint())

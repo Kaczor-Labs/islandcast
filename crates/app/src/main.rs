@@ -312,6 +312,18 @@ fn open_settings(
                     items(Kind::SystemAction, window, cx).into(),
                 ),
                 (Tab::About, about.clone().into()),
+                (
+                    Tab::SystemSettings,
+                    cx.new(|cx| {
+                        islandcast_ui::settings::system_settings::page(
+                            launcher.clone(),
+                            images(),
+                            window,
+                            cx,
+                        )
+                    })
+                    .into(),
+                ),
             ];
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
             let _ = views.set((view.clone(), general, about));
@@ -440,6 +452,9 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             None => {}
         },
         Effect::QuitIslandcast => cx.quit(),
+        Effect::OpenSystemSettings(bundle_id) => {
+            islandcast_mac::open_url(&format!("x-apple.systempreferences:{bundle_id}"));
+        }
     }
 }
 
