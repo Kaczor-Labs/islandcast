@@ -577,7 +577,13 @@ pub static ENTRIES: &[Entry] = &[
     Entry::row(
         Anchor::DISPLAY_SOUND_SOUND,
         "Stop Apple Music opening on media keys",
-        &["music block", "play key", "Needs Accessibility access"],
+        &[
+            "music block",
+            crate::display_sound::Toggle::ResumeLastPlayer.label(),
+            crate::display_sound::Toggle::RESUME_DESCRIPTION,
+            "musicBlockResumeLastPlayer",
+            "Needs Accessibility access",
+        ],
     ),
     Entry::row(
         Anchor::DISPLAY_SOUND_SOUND,
@@ -986,6 +992,15 @@ mod tests {
             "Stop Apple Music opening on media keys"
         ));
         assert!(finds("accessibility", "Trackpad middle click"));
+        let media_keys = Target::Row(
+            Anchor::DISPLAY_SOUND_SOUND,
+            "Stop Apple Music opening on media keys",
+        );
+        assert_eq!(
+            found("Play key resumes the last player")[0].target(),
+            Some(media_keys)
+        );
+        assert_eq!(found("Spotify")[0].target(), Some(media_keys));
 
         let distill = Target::Row(Anchor::DOWNLOADS, "Distill");
         assert_eq!(found("Distill Timestamps")[0].target(), Some(distill));

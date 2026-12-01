@@ -3,7 +3,7 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use super::{KeyEvent, KeyPhase, Switch};
+use super::{Key, KeyEvent, KeyPhase, Switch};
 
 /// A system player whose launch may be attributed to a transport key.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -49,7 +49,7 @@ impl MusicLaunch {
 pub struct MusicBlock {
     enabled: Switch,
     tap_live: bool,
-    trigger: Option<Duration>,
+    trigger: Option<(Key, Duration)>,
     last_gesture: Option<Duration>,
     judged: HashSet<MusicProcess>,
 }
@@ -84,7 +84,7 @@ impl MusicBlock {
             && !event.replay
             && !event.timestamp.is_zero()
         {
-            self.trigger = (!platform.music_is_running()).then_some(event.timestamp);
+            self.trigger = (!platform.music_is_running()).then_some((event.key, event.timestamp));
         }
     }
 
@@ -95,7 +95,7 @@ impl MusicBlock {
         now: Duration,
         platform: &impl MusicApplications,
     ) -> MusicLaunch {
-        if !self.claim_launch(process, now) {
+        if self.claim_launch(process, now).is_none() {
             return MusicLaunch::Allow;
         }
         if platform.force_quit(process) || platform.quit(process) {
@@ -105,21 +105,20 @@ impl MusicBlock {
         }
     }
 
-    /// Spends the pending trigger without holding policy state across a platform callback.
-    pub fn claim_launch(&mut self, process: MusicProcess, now: Duration) -> bool {
+    /// Spends the pending trigger and returns the transport key that caused the launch.
+    pub fn claim_launch(&mut self, process: MusicProcess, now: Duration) -> Option<Key> {
         if process.pid <= 0
             || !self.tap_live
             || !self.enabled.enabled()
             || !self.judged.insert(process)
         {
-            return false;
+            return None;
         }
-        let Some(trigger) = self.trigger.take() else {
-            return false;
-        };
-        now.checked_sub(trigger)
+        let (key, timestamp) = self.trigger.take()?;
+        (now.checked_sub(timestamp)
             .is_some_and(|age| age <= Duration::from_secs(2))
-            && self.last_gesture.is_none_or(|gesture| gesture < trigger)
+            && self.last_gesture.is_none_or(|gesture| gesture < timestamp))
+        .then_some(key)
     }
 
     /// Forgets the judged process when it exits, allowing later PID reuse.
