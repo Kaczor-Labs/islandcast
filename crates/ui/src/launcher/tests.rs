@@ -1,0 +1,183 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, WindowOptions, prelude::*};
+use islandcast_core::launcher::index::{Entry, Index, Kind};
+use islandcast_core::launcher::palette::{Effect, Palette};
+use islandcast_core::launcher::system_action::SystemAction;
+
+use super::{Answer, Dialog, Launcher};
+use crate::images::Images;
+
+struct Scene {
+    window: AnyWindowHandle,
+    view: Entity<Launcher>,
+    effects: Rc<RefCell<Vec<Effect>>>,
+    answers: Rc<RefCell<Vec<Answer>>>,
+}
+
+fn application(name: &str) -> Entry {
+    let mut entry = Entry::new(format!("/Applications/{name}.app"), name, Kind::Application);
+    entry.bundle_id = Some(format!("com.example.{}", name.to_lowercase()));
+    entry.build_search_profile();
+    entry
+}
+
+fn open(cx: &mut TestAppContext) -> Scene {
+    cx.update(gpui_kit::init);
+    let effects = Rc::new(RefCell::new(Vec::new()));
+    let answers = Rc::new(RefCell::new(Vec::new()));
+    let (window, view) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    let applications = ["Calendar", "Mail", "Notes", "Safari"].map(application);
+                    let palette = Palette::new(Index::new(applications.to_vec(), Vec::new()));
+                    Launcher::new(palette, Images::none(), "1.0", || 1_800_000_000.0, window, cx)
+                })
+            })
+        })
+        .expect("the window opens");
+    cx.update(|cx| {
+        let seen = effects.clone();
+        cx.subscribe(&view, move |_, effect: &Effect, _| {
+            seen.borrow_mut().push(effect.clone());
+        })
+        .detach();
+        let seen = answers.clone();
+        cx.subscribe(&view, move |_, answer: &Answer, _| {
+            seen.borrow_mut().push(answer.clone());
+        })
+        .detach();
+    });
+    let scene = Scene {
+        window,
+        view,
+        effects,
+        answers,
+    };
+    scene.update(cx, |view, window, cx| view.present(window, cx));
+    scene
+}
+
+impl Scene {
+    fn update(
+        &self,
+        cx: &mut TestAppContext,
+        change: impl FnOnce(&mut Launcher, &mut gpui_kit::Window, &mut gpui_kit::Context<Launcher>),
+    ) {
+        cx.update_window(self.window, |_, window, cx| {
+            self.view
+                .update(cx, |view, cx| change(view, window, cx));
+            window.render_frame(cx);
+        })
+        .expect("the window is open");
+    }
+
+    fn input(&self, cx: &mut TestAppContext, text: &str) {
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.input(text, cx);
+            window.render_frame(cx);
+        })
+        .expect("the window is open");
+    }
+
+    fn press(&self, cx: &mut TestAppContext, keystroke: &str) {
+        cx.update_window(self.window, |_, window, cx| {
+            window.press(keystroke, cx);
+            window.render_frame(cx);
+        })
+        .expect("the window is open");
+    }
+
+    fn query(&self, cx: &mut TestAppContext) -> String {
+        cx.update(|cx| self.view.read(cx).palette().query().to_owned())
+    }
+}
+
+#[gpui_kit::test]
+fn typing_a_name_and_return_opens_the_application(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.input(cx, "saf");
+    assert_eq!(scene.query(cx), "saf");
+
+    scene.press(cx, "enter");
+    assert_eq!(
+        scene.effects.borrow().as_slice(),
+        [
+            Effect::Save,
+            Effect::Hide,
+            Effect::Launch("/Applications/Safari.app".to_owned())
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn the_arrows_move_the_selection_the_return_key_opens(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "down");
+    scene.press(cx, "down");
+    scene.press(cx, "up");
+    scene.press(cx, "enter");
+    assert_eq!(
+        scene.effects.borrow().last(),
+        Some(&Effect::Launch("/Applications/Mail.app".to_owned()))
+    );
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_menu_then_clears_the_field_then_hides(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.input(cx, "no");
+    scene.press(cx, "cmd-k");
+    assert!(cx.update(|cx| scene.view.read(cx).palette().is_menu_open()));
+
+    scene.press(cx, "escape");
+    assert!(!cx.update(|cx| scene.view.read(cx).palette().is_menu_open()));
+    assert_eq!(scene.query(cx), "no");
+
+    scene.press(cx, "escape");
+    assert_eq!(scene.query(cx), "");
+    assert!(scene.effects.borrow().is_empty());
+
+    scene.press(cx, "escape");
+    assert_eq!(scene.effects.borrow().as_slice(), [Effect::Hide]);
+}
+
+#[gpui_kit::test]
+fn an_answer_is_copied_and_never_opened(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.input(cx, "128*4+16");
+    scene.press(cx, "enter");
+    assert_eq!(
+        scene.effects.borrow().as_slice(),
+        [Effect::Hide, Effect::Copy("528".to_owned())]
+    );
+}
+
+#[gpui_kit::test]
+fn a_question_owns_the_keyboard_until_it_is_answered(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    let restart = || Dialog {
+        symbol: "restart",
+        title: "Restart this Mac?".to_owned(),
+        message: "Unsaved changes may be lost.".to_owned(),
+        confirm_title: Some("Restart".to_owned()),
+        answer: Answer::Run(SystemAction::Restart),
+    };
+
+    scene.update(cx, |view, _, cx| view.ask(restart(), cx));
+    scene.press(cx, "escape");
+    assert!(scene.answers.borrow().is_empty(), "declining ran the action");
+    assert!(scene.effects.borrow().is_empty(), "declining hid the launcher");
+
+    scene.update(cx, |view, _, cx| view.ask(restart(), cx));
+    scene.press(cx, "enter");
+    assert_eq!(
+        scene.answers.borrow().as_slice(),
+        [Answer::Run(SystemAction::Restart)]
+    );
+    assert!(scene.effects.borrow().is_empty(), "the answer opened a row");
+}

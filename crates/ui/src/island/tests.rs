@@ -1,0 +1,135 @@
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    Context, MouseButton, Render, TestAppContext, VisualTestContext, Window, div, point,
+    prelude::*, px, size,
+};
+
+use super::{Morph, Outline, Pill};
+use crate::theme;
+
+const PILL: (f32, f32) = (96.0, 24.0);
+const PANEL: (f32, f32) = (750.0, 475.0);
+
+#[gpui_kit::test]
+fn a_left_click_opens_and_a_right_click_asks_for_the_menu(cx: &mut TestAppContext) {
+    let clicks = Rc::new(RefCell::new(Vec::new()));
+    let (left, right) = (clicks.clone(), clicks.clone());
+    let window = cx.open_window(size(px(PILL.0), px(PILL.1)), |_, _| {
+        Pill::new(
+            move |_| left.borrow_mut().push("open"),
+            move |_| right.borrow_mut().push("menu"),
+        )
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let center = cx.update(|window, cx| {
+        window.render_frame(cx);
+        let size = window.viewport_size();
+        point(size.width / 2., size.height / 2.)
+    });
+
+    cx.simulate_click(center, Default::default());
+    assert_eq!(clicks.borrow().as_slice(), ["open"]);
+
+    cx.simulate_mouse_down(center, MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(center, MouseButton::Right, Default::default());
+    assert_eq!(clicks.borrow().as_slice(), ["open", "menu"]);
+}
+
+struct Blank;
+
+impl Render for Blank {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+#[gpui_kit::test]
+fn the_surface_grows_out_of_the_pill_and_shrinks_back_into_it(cx: &mut TestAppContext) {
+    let outline = Rc::new(Cell::new(None));
+    let closed = Rc::new(Cell::new(0));
+    let (report, count) = (outline.clone(), closed.clone());
+    let window = cx.open_window(size(px(PANEL.0), px(PANEL.1)), |_, cx| {
+        let content = cx.new(|_| Blank);
+        Morph::new(
+            content.into(),
+            PILL,
+            PANEL,
+            move |outline, _| report.set(Some(outline)),
+            move |_| count.set(count.get() + 1),
+        )
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let frame_after = |cx: &mut VisualTestContext, elapsed: u64| {
+        cx.executor().advance_clock(Duration::from_millis(elapsed));
+        cx.update(|window, cx| window.render_frame(cx));
+        outline.get()
+    };
+    let resting = Outline {
+        x: (PANEL.0 - PILL.0) / 2.0,
+        y: 0.0,
+        width: PILL.0,
+        height: PILL.1,
+        radius: PILL.1 / 2.0,
+    };
+    let open = Outline {
+        x: 0.0,
+        y: 0.0,
+        width: PANEL.0,
+        height: PANEL.1,
+        radius: theme::radius::PANEL,
+    };
+
+    assert_eq!(frame_after(&mut cx, 0), None, "a closed surface has no outline");
+
+    window.update(&mut cx, |morph, _, cx| morph.open(cx)).unwrap();
+    assert_eq!(frame_after(&mut cx, 0), Some(resting), "the grow starts at the pill");
+    let growing = frame_after(&mut cx, 60).expect("the surface is shown");
+    assert!(growing.width > PILL.0 && growing.width < PANEL.0);
+    assert!(growing.height > PILL.1 && growing.height < PANEL.1);
+    assert_eq!(growing.x, (PANEL.0 - growing.width) / 2.0, "it stays centred");
+    assert_eq!(growing.y, 0.0, "it stays under the top edge");
+    assert_eq!(frame_after(&mut cx, 180), Some(open));
+
+    window.update(&mut cx, |morph, _, cx| morph.close(cx)).unwrap();
+    let shrinking = frame_after(&mut cx, 60).expect("the surface is shown");
+    assert!(shrinking.width > PILL.0 && shrinking.width < PANEL.0);
+    assert_eq!(closed.get(), 0, "the shrink ended early");
+    frame_after(&mut cx, 120);
+    assert_eq!(closed.get(), 1, "the shrink ends once");
+    assert!(!window.update(&mut cx, |morph, _, _| morph.is_shown()).unwrap());
+}
+
+#[gpui_kit::test]
+fn a_shrink_turned_around_keeps_growing_from_where_it_was(cx: &mut TestAppContext) {
+    let outline = Rc::new(Cell::new(None));
+    let report = outline.clone();
+    let window = cx.open_window(size(px(PANEL.0), px(PANEL.1)), |_, cx| {
+        let content = cx.new(|_| Blank);
+        Morph::new(
+            content.into(),
+            PILL,
+            PANEL,
+            move |outline, _| report.set(Some(outline)),
+            |_| {},
+        )
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let width_after = |cx: &mut VisualTestContext, elapsed: u64| {
+        cx.executor().advance_clock(Duration::from_millis(elapsed));
+        cx.update(|window, cx| window.render_frame(cx));
+        outline.get().map_or(0.0, |outline: Outline| outline.width)
+    };
+
+    window.update(&mut cx, |morph, _, cx| morph.open(cx)).unwrap();
+    width_after(&mut cx, 200);
+    window.update(&mut cx, |morph, _, cx| morph.close(cx)).unwrap();
+    let before = width_after(&mut cx, 60);
+    window.update(&mut cx, |morph, _, cx| morph.open(cx)).unwrap();
+    let after = width_after(&mut cx, 0);
+    assert!((after - before).abs() < 1.0, "the turn jumped from {before} to {after}");
+    assert_eq!(width_after(&mut cx, 180), PANEL.0);
+}
