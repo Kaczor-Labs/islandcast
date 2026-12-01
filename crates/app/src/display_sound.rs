@@ -781,14 +781,15 @@ pub(crate) fn observe_feedback(island: &Rc<crate::Island>, cx: &mut App) {
         if let Some(island) = weak.upgrade() {
             let width = feedback.read(cx).width();
             if island.display_sound.width.replace(width) != width {
-                cx.spawn(async move |_| place_feedback(&island)).detach();
+                cx.spawn(async move |cx| place_feedback(&island, cx))
+                    .detach();
             }
         }
     })
     .detach();
 }
 
-pub(crate) fn place_feedback(island: &crate::Island) {
+pub(crate) fn place_feedback(island: &crate::Island, cx: &AsyncApp) {
     let resting = crate::Island::resting_frame();
     let open = if island.settings.panel.is_visible() {
         resting.map(crate::window_frame)
@@ -800,6 +801,7 @@ pub(crate) fn place_feedback(island: &crate::Island) {
     // The resting pill is as wide as the download it shows; a level being shown narrows it again.
     let pill = resting.map(|frame| island.download_pill_frame(frame));
     island.display_sound.place(&island.pill, pill, open);
+    cx.update(crate::downloads_extras::update_notice_clock);
 }
 
 pub(crate) fn dispatch(
