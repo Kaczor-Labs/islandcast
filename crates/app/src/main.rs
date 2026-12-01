@@ -279,6 +279,7 @@ fn start(cx: &mut App) {
         shortcut: Cell::new(shortcut),
         hyper_key,
         shortcut_note: RefCell::new(None),
+        shortcut_refused: Cell::new(false),
         capture: RefCell::new(None),
         display_sound,
         emoji: emoji::Emoji::default(),
@@ -955,6 +956,8 @@ struct Island {
     shortcut: Cell<Option<Chord>>,
     /// Why macOS did not take that chord.
     shortcut_note: RefCell<Option<SharedString>>,
+    /// macOS refused the chord just recorded, so the previous one was kept.
+    shortcut_refused: Cell<bool>,
     /// Hears the keys while the recorder is recording.
     capture: RefCell<Option<KeyCapture>>,
     display_sound: display_sound::Feature,
@@ -1239,9 +1242,13 @@ impl Island {
                 eprintln!("Islandcast could not register the launcher shortcut: {error}");
                 "macOS did not take this shortcut. Record another one.".into()
             });
+        let refused: Option<SharedString> = self.shortcut_refused.take().then(|| {
+            "macOS did not take that shortcut. Your previous shortcut is still selected.".into()
+        });
         self.hyper_key.register_shortcut(self.shortcut.get(), false);
         self.shortcut_note.replace(
-            note.or_else(|| window_management::take_launcher_conflict(self))
+            note.or(refused)
+                .or_else(|| window_management::take_launcher_conflict(self))
                 .or_else(|| app_hotkeys::take_launcher_conflict(self)),
         );
     }
@@ -1319,12 +1326,26 @@ impl Island {
                 if window_management::allows_launcher_shortcut(self, chord)
                     && cx.update(|cx| app_hotkeys::allows_launcher_shortcut(self, chord, cx)) =>
             {
-                self.shortcut.set(chord);
-                // A recording still under way registers the chord when it stops.
-                if self.capture.borrow().is_none() {
+                // Kept only once macOS takes it, so a refused chord never replaces one that
+                // works (Tinycast/Features/HotKeys/Service/ShortcutCaptureSession.swift:255-267).
+                let recording = self.capture.borrow().is_some();
+                let taken = set_launcher_shortcut(chord);
+                if recording {
+                    // The recorder keeps the keys until it stops, and registers the chord then.
+                    let _ = set_launcher_shortcut(None);
+                }
+                if let Err(error) = taken {
+                    eprintln!(
+                        "Islandcast could not register the recorded launcher shortcut: {error}"
+                    );
+                    self.shortcut_refused.set(true);
+                } else {
+                    self.shortcut.set(chord);
+                    self.edit_palette(cx, |_| {});
+                }
+                if !recording {
                     self.register_shortcut();
                 }
-                self.edit_palette(cx, |_| {});
             }
             Change::Shortcut(_) => {}
             Change::Sensitivity(index) => {
