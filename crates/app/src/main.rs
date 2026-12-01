@@ -34,6 +34,8 @@ use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
 use islandcast_ui::settings::{Close, Settings};
 
+mod emoji;
+
 fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -199,6 +201,7 @@ fn start(cx: &mut App) {
         shortcut: Cell::new(shortcut),
         shortcut_note: RefCell::new(None),
         capture: RefCell::new(None),
+        emoji: emoji::Emoji::default(),
     });
     let _ = island.set(bound.clone());
 
@@ -281,6 +284,7 @@ fn start(cx: &mut App) {
         eprintln!("Islandcast cannot hear the launcher shortcut: {error}");
     }
     bound.register_shortcut();
+    emoji::start(&bound, cx);
 }
 
 /// Opens the hidden Settings window: its pages, and the surface that grows it out of the pill.
@@ -301,6 +305,14 @@ fn open_settings(
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
                 cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
             };
+            let emoji = cx.new(|cx| {
+                islandcast_ui::settings::emoji::EmojiSettings::new(
+                    launcher.clone(),
+                    images(),
+                    window,
+                    cx,
+                )
+            });
             let panes = vec![
                 (Tab::General, general.clone().into()),
                 (
@@ -312,9 +324,10 @@ fn open_settings(
                     items(Kind::SystemAction, window, cx).into(),
                 ),
                 (Tab::About, about.clone().into()),
+                (Tab::Emoji, emoji.clone().into()),
             ];
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
-            let _ = views.set((view.clone(), general, about));
+            let _ = views.set((view.clone(), general, about, emoji));
             cx.new(|_| {
                 Morph::new(
                     view.into(),
@@ -338,7 +351,7 @@ fn open_settings(
         .update(cx, |_, window, _| Panel::adopt_settings(window))
         .expect("the Settings window remains open")
         .expect("the Settings window is an AppKit panel");
-    let (view, general, about) = views.get().expect("the Settings views were built").clone();
+    let (view, general, about, emoji) = views.get().expect("the Settings views were built").clone();
     SettingsWindow {
         panel,
         window,
@@ -346,6 +359,7 @@ fn open_settings(
         view,
         general,
         about,
+        emoji,
     }
 }
 
@@ -437,6 +451,10 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             Some(Command::Settings) => later_settings(island, None, cx),
             Some(Command::About) => later_settings(island, Some(Tab::About), cx),
             Some(Command::Quit) => cx.quit(),
+            Some(Command::SearchEmoji) => {
+                let island = island.clone();
+                cx.spawn(async move |cx| emoji::show(&island, cx)).detach();
+            }
             None => {}
         },
         Effect::QuitIslandcast => cx.quit(),
@@ -496,6 +514,7 @@ struct SettingsWindow {
     view: Entity<Settings>,
     general: Entity<General>,
     about: Entity<About>,
+    emoji: Entity<islandcast_ui::settings::emoji::EmojiSettings>,
 }
 
 /// The three panels, the views in them and what the app itself remembers.
@@ -512,6 +531,7 @@ struct Island {
     shortcut_note: RefCell<Option<SharedString>>,
     /// Hears the keys while the recorder is recording.
     capture: RefCell<Option<KeyCapture>>,
+    emoji: emoji::Emoji,
 }
 
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
@@ -562,6 +582,9 @@ impl Island {
         let Some(frame) = Self::resting_frame() else {
             return;
         };
+        if !self.launcher.is_visible() && !self.settings.panel.is_visible() {
+            self.emoji.capture_target();
+        }
         if self.settings.panel.is_visible() {
             // One surface grows out of the pill at a time: Settings makes way at once.
             let settings = &self.settings;
@@ -637,6 +660,9 @@ impl Island {
         let Some(frame) = Self::resting_frame() else {
             return;
         };
+        if !self.launcher.is_visible() && !self.settings.panel.is_visible() {
+            self.emoji.capture_target();
+        }
         // The launcher makes way at once; its own shrink would end with the pill back.
         let _ = self.window.update(cx, |_, _, cx| {
             self.morph.update(cx, |morph, cx| morph.close_now(cx));

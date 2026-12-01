@@ -569,3 +569,100 @@ fn bad_database_is_left_untouched() {
     assert!(Store::open(directory.path()).is_err());
     assert_eq!(std::fs::read(&invalid).unwrap(), contents);
 }
+
+#[cfg(feature = "storage")]
+#[test]
+fn command_shortcut_is_unbound_by_default_and_survives_reopening() {
+    use crate::chord::{Chord, Modifiers};
+
+    let folder = tempfile::tempdir().expect("create a local test directory");
+    let mut store = Store::open(folder.path()).expect("open a fresh picker database");
+    let shortcut = Chord {
+        key_code: 14,
+        modifiers: Modifiers {
+            option: true,
+            control: true,
+            ..Modifiers::default()
+        },
+    };
+    assert_eq!(store.shortcut().expect("read the initial binding"), None);
+    store
+        .set_shortcut(Some(shortcut))
+        .expect("store the binding");
+    drop(store);
+    let mut store = Store::open(folder.path()).expect("reopen the picker database");
+    assert_eq!(
+        store.shortcut().expect("read the saved binding"),
+        Some(shortcut)
+    );
+    store.set_shortcut(None).expect("clear the binding");
+    assert_eq!(
+        store.shortcut().expect("read after clearing the binding"),
+        None
+    );
+}
+
+/// Timing workloads from Tests/EmojiSearchPerformanceTests.swift. The Rust UI caches grid
+/// results until the query or library changes, so this measures uncached catalog search.
+#[test]
+#[ignore = "diagnostic timings; run with --ignored --nocapture"]
+fn measure_catalog_load_and_search_workloads() {
+    use std::{hint::black_box, time::Instant};
+
+    let languages = KEYWORD_PACKS_FOR_TIMING.map(str::to_owned);
+    let load_start = Instant::now();
+    let catalog = Catalog::load(&languages);
+    eprintln!("Loaded {:?} in {:?}", languages, load_start.elapsed());
+    let workloads = [
+        (
+            "review",
+            &[
+                "pray",
+                ":+1:",
+                "lol",
+                "hand waving",
+                "waving hand",
+                "and waving",
+                "dwa",
+                "face joy",
+                "tears joy",
+                "red heart",
+            ][..],
+            100,
+        ),
+        (
+            "typing",
+            &[
+                "p",
+                "pr",
+                "pra",
+                "pray",
+                "h",
+                "ha",
+                "han",
+                "hand",
+                "hand w",
+                "hand wa",
+                "hand wav",
+                "hand wavi",
+                "hand wavin",
+                "hand waving",
+            ][..],
+            40,
+        ),
+    ];
+    let mut checksum = 0;
+    for (name, queries, rounds) in workloads {
+        let start = Instant::now();
+        for _ in 0..rounds {
+            for query in queries {
+                checksum += black_box(catalog.search(black_box(query), &[])).len();
+            }
+        }
+        let searches = rounds * queries.len();
+        eprintln!("{name}: {searches} searches in {:?}", start.elapsed());
+    }
+    assert!(checksum > 0, "the workloads returned matches");
+}
+
+const KEYWORD_PACKS_FOR_TIMING: [&str; 2] = ["fr", "ja"];

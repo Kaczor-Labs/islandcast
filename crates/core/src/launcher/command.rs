@@ -3,7 +3,7 @@
 // Tinycast/Features/Launcher/Model/CommandID.swift and CommandCatalog.swift.
 // AGPL-3.0-or-later.
 //
-// Changed in the port: only the three commands Islandcast has are kept, under Islandcast's name.
+// Changed in the port: only the commands Islandcast has are kept, under Islandcast's name.
 
 //! The launcher's own commands: the rows that open Settings and quit the app.
 
@@ -15,10 +15,11 @@ pub enum Command {
     Settings,
     About,
     Quit,
+    SearchEmoji,
 }
 
 impl Command {
-    pub const ALL: [Self; 3] = [Self::Settings, Self::About, Self::Quit];
+    pub const ALL: [Self; 4] = [Self::Settings, Self::About, Self::Quit, Self::SearchEmoji];
 
     /// The entry's id, and the value stored for it.
     pub fn id(self) -> &'static str {
@@ -26,6 +27,7 @@ impl Command {
             Self::Settings => "command:settings",
             Self::About => "command:about",
             Self::Quit => "command:quit",
+            Self::SearchEmoji => "command:search-emoji",
         }
     }
 
@@ -40,6 +42,7 @@ impl Command {
             Self::Settings => "Islandcast Settings",
             Self::About => "About Islandcast",
             Self::Quit => "Quit Islandcast",
+            Self::SearchEmoji => "Search Emoji & Symbols",
         }
     }
 
@@ -48,6 +51,7 @@ impl Command {
             Self::Settings => "gearshape.fill",
             Self::About => "info.circle.fill",
             Self::Quit => "power",
+            Self::SearchEmoji => "face.smiling.inverse",
         }
     }
 
@@ -55,6 +59,7 @@ impl Command {
         match self {
             Self::Settings | Self::About => IconTint::Gray,
             Self::Quit => IconTint::Red,
+            Self::SearchEmoji => IconTint::Orange,
         }
     }
 }
@@ -83,7 +88,12 @@ mod tests {
         let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(
             names,
-            ["About Islandcast", "Islandcast Settings", "Quit Islandcast"]
+            [
+                "About Islandcast",
+                "Islandcast Settings",
+                "Quit Islandcast",
+                "Search Emoji & Symbols"
+            ]
         );
         for entry in &entries {
             let command = Command::for_entry_id(&entry.id).expect("a command's entry names it");

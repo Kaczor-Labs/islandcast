@@ -50,6 +50,7 @@ pub mod text_items;
 pub mod window_management;
 
 pub mod emoji;
+pub use shortcut::{on_command_shortcut, set_command_shortcut};
 /// Above the menu bar (24) and its status items (25), below pop-up menus (101).
 const ISLAND_LEVEL: NSWindowLevel = NSMainMenuWindowLevel + 2;
 

@@ -1,6 +1,7 @@
 //! Carbon's registered hot keys, delivered by the application's event loop.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::{c_ulong, c_void};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -9,6 +10,7 @@ use std::rc::Rc;
 
 use block2::RcBlock;
 use islandcast_core::chord::{Chord, Modifiers};
+use islandcast_core::launcher::command::Command;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
@@ -23,10 +25,20 @@ const LAUNCHER: HotKeyId = HotKeyId {
     id: 1,
 };
 
+type Callback = Rc<dyn Fn()>;
+
+#[derive(Default)]
+struct CommandBinding {
+    callback: Option<Callback>,
+    chord: Option<Chord>,
+    registered: Option<NonNull<c_void>>,
+}
+
 thread_local! {
-    static CALLBACK: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+    static CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
     static HANDLER_INSTALLED: Cell<bool> = const { Cell::new(false) };
     static REGISTERED: Cell<Option<NonNull<c_void>>> = const { Cell::new(None) };
+    static COMMANDS: RefCell<HashMap<u32, CommandBinding>> = RefCell::new(HashMap::new());
 }
 
 #[repr(C)]
@@ -101,6 +113,10 @@ impl std::error::Error for ShortcutError {}
 pub fn on_launcher_shortcut(callback: impl Fn() + 'static) -> Result<(), ShortcutError> {
     crate::main_thread();
     CALLBACK.with(|slot| slot.replace(Some(Rc::new(callback))));
+    install_handler()
+}
+
+fn install_handler() -> Result<(), ShortcutError> {
     if HANDLER_INSTALLED.get() {
         return Ok(());
     }
@@ -142,18 +158,86 @@ pub fn on_launcher_shortcut(callback: impl Fn() + 'static) -> Result<(), Shortcu
 /// Panics if called off the main thread.
 pub fn set_launcher_shortcut(chord: Option<Chord>) -> Result<(), ShortcutError> {
     crate::main_thread();
-    if let Some(registered) = REGISTERED.take() {
+    REGISTERED.set(replace_shortcut(REGISTERED.take(), LAUNCHER, chord)?);
+    Ok(())
+}
+
+fn command_hot_key(command: Command) -> HotKeyId {
+    let index = Command::ALL
+        .iter()
+        .position(|&entry| entry == command)
+        .expect("every command has a slot in Command::ALL");
+    HotKeyId {
+        id: index as u32 + 2,
+        ..LAUNCHER
+    }
+}
+
+/// Installs the action invoked by a configurable command shortcut.
+///
+/// # Errors
+///
+/// Returns the native status if the Carbon handler cannot be installed.
+///
+/// # Panics
+///
+/// Panics if called off the main thread.
+pub fn on_command_shortcut(
+    command: Command,
+    callback: impl Fn() + 'static,
+) -> Result<(), ShortcutError> {
+    crate::main_thread();
+    install_handler()?;
+    COMMANDS.with_borrow_mut(|commands| {
+        commands
+            .entry(command_hot_key(command).id)
+            .or_default()
+            .callback = Some(Rc::new(callback));
+    });
+    Ok(())
+}
+
+/// Replaces the command's registered global chord, or removes it when cleared.
+///
+/// # Errors
+///
+/// Returns the native status if macOS refuses the replacement.
+///
+/// # Panics
+///
+/// Panics if called off the main thread.
+pub fn set_command_shortcut(command: Command, chord: Option<Chord>) -> Result<(), ShortcutError> {
+    crate::main_thread();
+    let key = command_hot_key(command);
+    COMMANDS.with_borrow_mut(|commands| {
+        let binding = commands.entry(key.id).or_default();
+        if binding.chord == chord {
+            return Ok(());
+        }
+        binding.chord = None;
+        binding.registered = replace_shortcut(binding.registered.take(), key, chord)?;
+        binding.chord = chord;
+        Ok(())
+    })
+}
+
+fn replace_shortcut(
+    registered: Option<NonNull<c_void>>,
+    id: HotKeyId,
+    chord: Option<Chord>,
+) -> Result<Option<NonNull<c_void>>, ShortcutError> {
+    if let Some(registered) = registered {
         // SAFETY: the reference came from `RegisterEventHotKey` and is released exactly once.
         unsafe { UnregisterEventHotKey(registered) };
     }
-    let Some(chord) = chord else { return Ok(()) };
+    let Some(chord) = chord else { return Ok(None) };
     let mut hot_key = null_mut();
     // SAFETY: Carbon is called on the main thread and the output slot lives through the call.
     let status = unsafe {
         RegisterEventHotKey(
             u32::from(chord.key_code),
             chord.modifiers.carbon(),
-            LAUNCHER,
+            id,
             GetApplicationEventTarget(),
             0,
             &mut hot_key,
@@ -165,8 +249,7 @@ pub fn set_launcher_shortcut(chord: Option<Chord>) -> Result<(), ShortcutError> 
             status,
         });
     }
-    REGISTERED.set(NonNull::new(hot_key));
-    Ok(())
+    Ok(NonNull::new(hot_key))
 }
 
 /// Hears every key pressed in Islandcast's own windows while a shortcut is being recorded.
@@ -239,10 +322,14 @@ unsafe extern "C" fn hot_key_pressed(_: *mut c_void, event: *mut c_void, _: *mut
             from_mut(&mut id).cast(),
         )
     };
-    if status != 0 || id != LAUNCHER {
+    if status != 0 || id.signature != LAUNCHER.signature {
         return NOT_HANDLED;
     }
-    let callback = CALLBACK.with(|slot| slot.borrow().clone());
+    let callback = if id == LAUNCHER {
+        CALLBACK.with_borrow(Clone::clone)
+    } else {
+        COMMANDS.with_borrow(|commands| commands.get(&id.id)?.callback.clone())
+    };
     let Some(callback) = callback else {
         return NOT_HANDLED;
     };
@@ -307,5 +394,32 @@ mod tests {
         assert_eq!(handle(LAUNCHER), 0);
         assert_eq!(calls.get(), 1);
         CALLBACK.with(|slot| slot.take());
+    }
+
+    #[test]
+    fn command_and_launcher_events_dispatch_to_distinct_callbacks() {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let log = calls.clone();
+        CALLBACK.with_borrow_mut(|callback| {
+            *callback = Some(Rc::new(move || log.borrow_mut().push("launcher")));
+        });
+        let emoji = command_hot_key(Command::SearchEmoji);
+        let log = calls.clone();
+        COMMANDS.with_borrow_mut(|commands| {
+            commands.entry(emoji.id).or_default().callback =
+                Some(Rc::new(move || log.borrow_mut().push("emoji")));
+        });
+        assert_eq!(handle(emoji), 0);
+        assert_eq!(handle(LAUNCHER), 0);
+        assert_eq!(
+            handle(HotKeyId {
+                signature: 0,
+                ..emoji
+            }),
+            NOT_HANDLED
+        );
+        assert_eq!(*calls.borrow(), ["emoji", "launcher"]);
+        CALLBACK.with(|callback| callback.take());
+        COMMANDS.with_borrow_mut(HashMap::clear);
     }
 }

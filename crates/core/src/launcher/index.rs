@@ -166,6 +166,12 @@ impl Entry {
             .is_none_or(|primary| *primary == self.id)
     }
 
+    /// Entries with a Settings visibility control can also be hidden from the launcher.
+    pub fn can_hide_from_search(&self) -> bool {
+        self.kind.descriptor().can_hide_from_search
+            || self.id == super::command::Command::SearchEmoji.id()
+    }
+
     pub fn kind_label(&self) -> &'static str {
         self.kind.descriptor().label
     }

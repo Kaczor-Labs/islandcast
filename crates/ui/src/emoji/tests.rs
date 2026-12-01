@@ -1,0 +1,169 @@
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, WindowOptions, prelude::*};
+use islandcast_core::emoji::{Action, Catalog, Library, Paste, Preferences, Tone};
+use islandcast_core::launcher::command::{self, Command};
+use islandcast_core::launcher::index::Index;
+use islandcast_core::launcher::palette::{Effect, Palette};
+
+use super::{Origin, Request};
+use crate::{images::Images, launcher::Launcher};
+
+struct Scene {
+    window: AnyWindowHandle,
+    view: Entity<Launcher>,
+    requests: Rc<RefCell<Vec<Request>>>,
+    effects: Rc<RefCell<Vec<Effect>>>,
+}
+
+impl Scene {
+    fn new(cx: &mut TestAppContext) -> Self {
+        cx.update(gpui_kit::init);
+        let (window, view) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| {
+                        let palette = Palette::new(Index::new(Vec::new(), command::entries()));
+                        Launcher::new(palette, Images::none(), "1.0", || 0.0, window, cx)
+                    })
+                })
+            })
+            .expect("open a test launcher");
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let effects = Rc::new(RefCell::new(Vec::new()));
+        cx.update(|cx| {
+            let requests = requests.clone();
+            cx.subscribe(&view, move |_, request: &Request, _| {
+                requests.borrow_mut().push(*request)
+            })
+            .detach();
+            let effects = effects.clone();
+            cx.subscribe(&view, move |_, effect: &Effect, _| {
+                effects.borrow_mut().push(effect.clone())
+            })
+            .detach();
+        });
+        Self {
+            window,
+            view,
+            requests,
+            effects,
+        }
+    }
+
+    fn update(
+        &self,
+        cx: &mut TestAppContext,
+        act: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+    ) {
+        cx.update_window(self.window, |_, window, cx| {
+            act(window, cx);
+            window.render_frame(cx);
+        })
+        .expect("update the test launcher");
+    }
+
+    fn open_picker(&self, cx: &mut TestAppContext) {
+        self.update(cx, |window, cx| {
+            self.view.update(cx, |view, cx| {
+                view.init_emoji(
+                    Preferences {
+                        tone: Tone::Dark,
+                        ..Preferences::default()
+                    },
+                    Library::default(),
+                    cx,
+                );
+                view.set_emoji_catalog(Catalog::load(&[]), cx);
+                view.open_emoji(Origin::Launcher, Some("Notes"), None, window, cx);
+            })
+        });
+    }
+
+    fn input(&self, cx: &mut TestAppContext, query: &str) {
+        self.update(cx, |window, cx| window.input(query, cx));
+    }
+
+    fn press(&self, cx: &mut TestAppContext, key: &str) {
+        self.update(cx, |window, cx| window.press(key, cx));
+    }
+}
+
+#[gpui_kit::test]
+fn command_enters_a_picker_that_restores_the_original_launcher_query(cx: &mut TestAppContext) {
+    let scene = Scene::new(cx);
+    scene.update(cx, |window, cx| {
+        scene.view.update(cx, |view, cx| view.present(window, cx))
+    });
+    scene.input(cx, "search emoji");
+    scene.press(cx, "enter");
+    assert_eq!(
+        scene.effects.borrow().last(),
+        Some(&Effect::RunCommand(Command::SearchEmoji.id().to_owned()))
+    );
+    scene.open_picker(cx);
+    scene.input(cx, "waving hand");
+    scene.press(cx, "escape");
+    assert!(
+        cx.update(|cx| scene.view.read(cx).emoji_is_open()),
+        "first Escape clears picker search"
+    );
+    scene.press(cx, "escape");
+    assert!(
+        !cx.update(|cx| scene.view.read(cx).emoji_is_open()),
+        "second Escape returns to the launcher"
+    );
+    assert_eq!(
+        cx.update(|cx| scene.view.read(cx).palette().query().to_owned()),
+        "search emoji"
+    );
+}
+
+#[gpui_kit::test]
+fn search_for_a_glyph_and_request_every_delivery_mode(cx: &mut TestAppContext) {
+    let scene = Scene::new(cx);
+    scene.open_picker(cx);
+    scene.input(cx, "hand waving");
+    for (key, action) in [
+        ("alt-enter", Action::Paste(Paste::KeepOpen)),
+        ("cmd-enter", Action::Copy),
+        ("enter", Action::Paste(Paste::Close)),
+    ] {
+        scene.press(cx, key);
+        let request = scene.requests.borrow().last().copied();
+        assert!(
+            matches!(request, Some(Request::Deliver(entry, requested)) if entry.glyph() == "👋" && requested == action),
+            "{key} requested {request:?}"
+        );
+    }
+    scene.press(cx, "escape");
+    scene.input(cx, "quuxxyz");
+    scene.press(cx, "enter");
+    assert_eq!(
+        scene.requests.borrow().len(),
+        3,
+        "an empty search has no delivery action"
+    );
+}
+
+#[gpui_kit::test]
+fn category_menu_can_find_a_filter_and_keeps_it_during_search(cx: &mut TestAppContext) {
+    let scene = Scene::new(cx);
+    scene.open_picker(cx);
+    scene.press(cx, "cmd-p");
+    scene.input(cx, "currency");
+    scene.press(cx, "enter");
+    scene.input(cx, "rocket");
+    scene.press(cx, "enter");
+    assert!(
+        scene.requests.borrow().is_empty(),
+        "rocket is outside the currency category"
+    );
+    scene.press(cx, "escape");
+    scene.input(cx, "euro");
+    scene.press(cx, "enter");
+    assert!(
+        matches!(scene.requests.borrow().as_slice(), [Request::Deliver(entry, _)] if entry.glyph() == "€")
+    );
+}
