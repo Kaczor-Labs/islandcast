@@ -336,38 +336,6 @@ fn a_second_click_or_a_click_elsewhere_ends_a_recording(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn the_page_shows_what_it_is_given_and_reports_a_switch(cx: &mut TestAppContext) {
-    let scene = open(cx);
-    scene.click(cx, "show-animations");
-    assert_eq!(scene.take_changes(), [Change::ShowAnimations(false)]);
-
-    // The page holds no setting itself: until the app answers, the switch still reads on.
-    scene.click(cx, "show-animations");
-    assert_eq!(scene.take_changes(), [Change::ShowAnimations(false)]);
-
-    scene.act(cx, |window, cx| {
-        scene.general.update(cx, |general, cx| {
-            let mut values = values();
-            values.preferences.animations_enabled = false;
-            general.set_values(values, window, cx);
-        });
-    });
-    scene.click(cx, "show-animations");
-    assert_eq!(scene.take_changes(), [Change::ShowAnimations(true)]);
-}
-
-#[gpui_kit::test]
-fn a_link_on_the_about_page_asks_for_its_address(cx: &mut TestAppContext) {
-    let scene = open(cx);
-    scene.click(cx, "settings-tab-about");
-    scene.click(cx, "about-link-source");
-    assert_eq!(
-        scene.links.borrow().as_slice(),
-        ["https://github.com/Kaczor-Labs/islandcast"]
-    );
-}
-
-#[gpui_kit::test]
 fn leaving_the_page_ends_its_recording(cx: &mut TestAppContext) {
     let scene = open(cx);
     scene.click(cx, "record-show-launcher");
@@ -445,4 +413,36 @@ fn putting_the_window_away_puts_a_result_light_out(cx: &mut TestAppContext) {
     });
     assert_eq!(lit(cx), None);
     assert!(cx.update(|cx| scene.settings.read(cx).pulse.is_none()));
+}
+
+#[gpui_kit::test]
+fn the_page_shows_what_it_is_given_and_reports_a_switch(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.click(cx, "show-animations");
+    assert_eq!(scene.take_changes(), [Change::ShowAnimations(false)]);
+
+    // The page holds no setting itself: until the app answers, the switch still reads on.
+    scene.click(cx, "show-animations");
+    assert_eq!(scene.take_changes(), [Change::ShowAnimations(false)]);
+
+    scene.act(cx, |window, cx| {
+        scene.general.update(cx, |general, cx| {
+            let mut values = values();
+            values.preferences.animations_enabled = false;
+            general.set_values(values, window, cx);
+        });
+    });
+    scene.click(cx, "show-animations");
+    assert_eq!(scene.take_changes(), [Change::ShowAnimations(true)]);
+}
+
+#[gpui_kit::test]
+fn a_link_on_the_about_page_asks_for_its_address(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.click(cx, "settings-tab-about");
+    scene.click(cx, "about-link-source");
+    assert_eq!(
+        scene.links.borrow().as_slice(),
+        ["https://github.com/Kaczor-Labs/islandcast"]
+    );
 }
