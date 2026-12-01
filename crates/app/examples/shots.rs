@@ -18,10 +18,14 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, HeadlessAppContext, Window,
-    WindowBounds, WindowOptions, assets::Assets, div, linear_color_stop, linear_gradient,
+    WindowBounds, WindowOptions, assets::Assets, div, linear_color_stop, linear_gradient, point,
     prelude::*, px, rgb, rgba, size,
 };
 use islandcast::{images, now};
+use islandcast_core::hyper_key::{
+    ConflictingApp, Diagnostics, KeyboardTap, PhysicalKey, Preferences, QuickPress, SecureInput,
+    Severity, Status, Takeover,
+};
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH};
 use islandcast_core::launcher::command;
 use islandcast_core::launcher::index::{Entry, Index, Kind};
@@ -35,6 +39,7 @@ use islandcast_ui::launcher::settings::Items;
 use islandcast_ui::settings::about::About;
 use islandcast_ui::settings::backup::Backup;
 use islandcast_ui::settings::general::{General, Values};
+use islandcast_ui::settings::hyper_key::Snapshot;
 use islandcast_ui::settings::{Settings, WINDOW};
 
 mod capture_shots;
@@ -307,7 +312,11 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     login_note: None,
                     system_number_format: Default::default(),
                 };
-                let general = cx.new(|cx| General::new(values, images(), window, cx));
+                let general = cx.new(|cx| {
+                    let mut general = General::new(values, images(), window, cx);
+                    general.set_hyper_key(hyper_snapshot(false), window, cx);
+                    general
+                });
                 downloads_extras::general(&general, cx);
                 let backup_view = cx.new(|_| Backup::default());
                 let _ = backup.set(backup_view.clone());
@@ -328,7 +337,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 });
                 let island = cx.new(|_| islandcast_ui::settings::island::Island::new(true));
                 let mut panes = vec![
-                    (Tab::General, general.into()),
+                    (Tab::General, general.clone().into()),
                     (Tab::Backup, backup_view.into()),
                     (Tab::Applications, applications.into()),
                     (Tab::SystemActions, system_actions.into()),
@@ -362,7 +371,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                         |_| {},
                     )
                 });
-                slot.set(Some(morph.clone()));
+                slot.set(Some((morph.clone(), general)));
                 cx.new(|_| Stage {
                     size: SETTINGS_STAGE,
                     outline,
@@ -373,7 +382,8 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
         })
         .expect("the stage opens");
     cx.simulate_window_scale_factor_change(window, 2.0);
-    let morph: Entity<Morph> = slot.take().expect("the views were built");
+    let (morph, general): (Entity<Morph>, Entity<General>) =
+        slot.take().expect("the views were built");
     cx.update_window(window, |_, _, cx| {
         morph.update(cx, |morph, cx| morph.open(cx))
     })
@@ -388,6 +398,29 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
             .expect("the window is open");
         capture(cx, window, folder, name);
     };
+    act(cx, "11a-settings-hyper-diagnostics.png", &|window, cx| {
+        general.update(cx, |general, cx| {
+            general.set_hyper_key(hyper_snapshot(true), window, cx);
+            general
+                .scroll_handle()
+                .set_offset(point(px(0.0), px(-180.0)));
+        });
+    });
+    act(cx, "11b-settings-hyper-conflicts.png", &|_, cx| {
+        general.update(cx, |general, cx| {
+            general
+                .scroll_handle()
+                .set_offset(point(px(0.0), px(-410.0)));
+            cx.notify();
+        });
+    });
+    cx.update_window(window, |_, window, cx| {
+        general.update(cx, |general, cx| {
+            general.set_hyper_key(hyper_snapshot(false), window, cx);
+            general.scroll_handle().set_offset(point(px(0.0), px(0.0)));
+        });
+    })
+    .expect("the window is open");
     act(cx, "12-settings-recording.png", &|window, cx| {
         window.click("record-show-launcher", cx);
     });
@@ -810,4 +843,47 @@ fn window_management_shots(cx: &mut HeadlessAppContext, folder: &Path) {
         .expect("the Settings stage is open");
     cx.advance_clock(Duration::from_millis(500));
     capture(cx, window, folder, "19-window-management-editor.png");
+}
+
+/// A fixed diagnostics snapshot. Rendering the example does not need a tap or an HID client.
+fn hyper_snapshot(expanded: bool) -> Snapshot {
+    let preferences = Preferences {
+        key: PhysicalKey::CapsLock,
+        quick_press: QuickPress::Escape,
+        secure_input_compatibility: true,
+        ..Preferences::default()
+    };
+    let takeover = Takeover {
+        keyboards: vec!["External keyboard".into()],
+        likely_apps: vec!["Keyboard Utility".into()],
+    };
+    Snapshot {
+        preferences,
+        status: Status::Active,
+        takeover: expanded.then(|| takeover.clone()),
+        diagnostics: expanded.then(|| Diagnostics {
+            active_key: Some(PhysicalKey::CapsLock),
+            event_tap_enabled: Some(true),
+            run_loop_source_valid: Some(true),
+            remapped_keyboards: vec!["Built-in keyboard".into()],
+            conflicting_apps: vec![ConflictingApp {
+                name: "Keyboard Utility".into(),
+                severity: Severity::Warning,
+            }],
+            karabiner_virtual_keyboards: vec!["Karabiner DriverKit VirtualHIDKeyboard".into()],
+            karabiner_conflict: true,
+            caps_lock_mapping_conflicts: vec!["All keyboards".into()],
+            takeover: Some(takeover.clone()),
+            keyboard_taps: vec![KeyboardTap {
+                app_name: "Keyboard Utility".into(),
+                is_slow: true,
+            }],
+            secure_input_compatibility_active: true,
+            secure_input: Some(SecureInput {
+                reported_owner: Some("Password Manager".into()),
+                owner_is_login_window: false,
+                likely_owners: vec!["Terminal".into()],
+            }),
+        }),
+    }
 }

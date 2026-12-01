@@ -18,6 +18,7 @@ use gpui_kit::{
 };
 use islandcast_core::chord::{self, Capture, Chord};
 
+use super::hyper_key;
 use islandcast_core::downloads_extras::inline::NumberFormat;
 use islandcast_core::settings::general::{
     CalcNumberStyle, EscapeKeyBehavior, PopToRootTimeout, Preferences,
@@ -58,11 +59,13 @@ pub enum Change {
     EscapeBehavior(EscapeKeyBehavior),
     ShowAnimations(bool),
     CalcNumberStyle(CalcNumberStyle),
+    HyperKey(hyper_key::Change),
 }
 
 pub struct General {
     values: Values,
     recording: bool,
+    hyper_key: hyper_key::Section,
     sensitivity: Entity<SelectState<Vec<SharedString>>>,
     pop_to_root: Picker<PopToRootTimeout>,
     escape_behavior: Picker<EscapeKeyBehavior>,
@@ -136,6 +139,7 @@ impl General {
         Self {
             values,
             recording: false,
+            hyper_key: hyper_key::Section::new(window, cx),
             sensitivity,
             pop_to_root,
             escape_behavior,
@@ -192,6 +196,21 @@ impl General {
         cx.notify();
     }
 
+    /// Updates the Hyper Key section with the app's settings and status.
+    pub fn set_hyper_key(
+        &mut self,
+        snapshot: hyper_key::Snapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hyper_key.set_snapshot(snapshot, window, cx);
+    }
+
+    /// The General page's scroll, also used to frame offscreen Settings captures.
+    pub fn scroll_handle(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
     fn set_recording(&mut self, recording: bool, cx: &mut Context<Self>) {
         if self.recording == recording {
             return;
@@ -243,7 +262,9 @@ impl General {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .child(form::recorder_key_caps(&chord.keycaps()))
+                    .child(form::recorder_key_caps(
+                        &self.hyper_key.snapshot.preferences.keycaps(chord),
+                    ))
                     .child(
                         div()
                             .id("clear-show-launcher")
@@ -426,14 +447,18 @@ impl Render for General {
             .child(form::page(
                 "settings-general",
                 &self.scroll,
-                vec![
+                [
                     form::section(Some("Global Shortcuts"), vec![show_launcher.build()]),
                     self.general_section(cx),
                     form::section(Some("Appearance"), vec![animations.build()]),
-                    // Hyper Key is inserted here, before Calculator.
+                ]
+                .into_iter()
+                .chain(self.hyper_key.render(cx))
+                .chain([
                     form::section(Some("Calculator"), calculator),
                     form::section(Some("Search"), vec![sensitivity.build(), ranking.build()]),
-                ],
+                ])
+                .collect(),
             ))
     }
 }
