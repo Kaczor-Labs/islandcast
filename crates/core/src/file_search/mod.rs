@@ -263,7 +263,13 @@ mod tests {
             .status()
             .unwrap();
         assert!(made.success());
-        assert_eq!(read_head(&pipe, 5), None);
+        // A hang is a failure: the read runs on a thread, capped at five seconds.
+        let (done, read) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(read_head(&pipe, 5)));
+        assert_eq!(
+            read.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(None)
+        );
     }
 
     #[cfg(unix)]
