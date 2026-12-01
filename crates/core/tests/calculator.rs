@@ -363,6 +363,9 @@ fn follows_source_rules_the_port_once_missed() {
         (FIRST_OF_JULY, "next july", Some("1 July")),
         (FIRST_OF_JULY, "last july", Some("1 July")),
         (FIRST_OF_JULY, "next august", Some("1 August")),
+        // CalcTimeZone.swift:372 parses the minute as a number.
+        (FRIDAY, "5:5 pm london in tokyo", Some("1:05 AM (tomorrow)")),
+        (FRIDAY, "5:60 pm london in tokyo", None),
     ] {
         let env = Environment {
             unix_seconds: now,

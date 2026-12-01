@@ -372,8 +372,11 @@ pub(super) fn parse_clock(raw: &str, allow_plain_hour: bool) -> Option<NaiveTime
     }
     let mut fields = body.split(':');
     let hour: u32 = fields.next()?.parse().ok()?;
+    // One-digit minutes count, as in Tinycast/Features/Calculator/Model/CalcTimeZone.swift:372.
     let minute = fields.next().map_or(Some(0), |value| {
-        (value.len() == 2).then(|| value.parse().ok()).flatten()
+        matches!(value.len(), 1 | 2)
+            .then(|| value.parse().ok())
+            .flatten()
     })?;
     let second = fields.next().map_or(Some(0), |value| {
         (value.len() == 2).then(|| value.parse().ok()).flatten()
