@@ -1730,6 +1730,7 @@ impl Render for Launcher {
         let menu = self
             .emoji_menu(window, cx)
             .or_else(|| menu.map(|menu| self.menu(&menu, window, cx)));
+        let dismissal = menu.is_some().then(|| menu_dismissal(cx));
         let dialog = self.dialog.clone().map(|dialog| self.dialog(&dialog, cx));
         div()
             .id("launcher")
@@ -1748,8 +1749,30 @@ impl Render for Launcher {
             .child(list)
             .child(header)
             .child(bar)
+            .children(dismissal)
             .children(menu)
             .children(dialog)
             .into_any_element()
     }
+}
+
+/// Covers the launcher under an open menu: a click outside the menu only closes it, as
+/// Tinycast's panel consumes that whole gesture (Tinycast/Palette/PalettePanel.swift:240-256).
+fn menu_dismissal(cx: &mut Context<Launcher>) -> AnyElement {
+    let dismiss = |view: &mut Launcher,
+                   _: &gpui_kit::MouseDownEvent,
+                   window: &mut Window,
+                   cx: &mut Context<Launcher>| {
+        view.palette.close_menu();
+        view.close_emoji_menu();
+        view.sync(window, cx);
+    };
+    div()
+        .id("launcher-menu-dismissal")
+        .occlude()
+        .absolute()
+        .inset_0()
+        .on_mouse_down(MouseButton::Left, cx.listener(dismiss))
+        .on_mouse_down(MouseButton::Right, cx.listener(dismiss))
+        .into_any_element()
 }

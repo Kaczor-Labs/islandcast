@@ -2,7 +2,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, WindowOptions, prelude::*};
+use gpui_kit::{
+    AnyWindowHandle, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    VisualTestContext, WindowOptions, point, prelude::*, px,
+};
 use islandcast_core::launcher::index::{Entry, Index, Kind};
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::launcher::system_action::SystemAction;
@@ -99,6 +102,17 @@ impl Scene {
         .expect("the window is open");
     }
 
+    fn click_at(&self, cx: &mut TestAppContext, position: Point<Pixels>, button: MouseButton) {
+        let mut cx = VisualTestContext::from_window(self.window, cx);
+        cx.simulate_mouse_down(position, button, Modifiers::default());
+        cx.simulate_mouse_up(position, button, Modifiers::default());
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+
+    fn menu_is_open(&self, cx: &mut TestAppContext) -> bool {
+        cx.update(|cx| self.view.read(cx).palette().is_menu_open())
+    }
+
     fn query(&self, cx: &mut TestAppContext) -> String {
         cx.update(|cx| self.view.read(cx).palette().query().to_owned())
     }
@@ -189,6 +203,29 @@ fn escape_closes_the_menu_then_clears_the_field_then_hides(cx: &mut TestAppConte
 
     scene.press(cx, "escape");
     assert_eq!(scene.effects.borrow().as_slice(), [Effect::Hide]);
+}
+
+#[gpui_kit::test]
+fn a_click_outside_the_actions_menu_only_closes_it(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    // A row near the top of the list, far to the left of the menu.
+    let row = point(px(60.0), px(super::HEADER_ZONE + 2.0 * super::ROW_HEIGHT));
+    for button in [MouseButton::Left, MouseButton::Right] {
+        scene.press(cx, "cmd-k");
+        assert!(scene.menu_is_open(cx));
+        scene.click_at(cx, row, button);
+        assert!(!scene.menu_is_open(cx), "{button:?} left the menu open");
+        assert!(
+            scene.effects.borrow().is_empty(),
+            "{button:?} reached the row under the menu"
+        );
+    }
+    // The same click with no menu open does reach a row.
+    scene.click_at(cx, row, MouseButton::Left);
+    assert!(matches!(
+        scene.effects.borrow().last(),
+        Some(Effect::Launch(_))
+    ));
 }
 
 #[gpui_kit::test]
