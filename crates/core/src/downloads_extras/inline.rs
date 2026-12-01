@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Days, Utc};
-use csscolorparser::Color;
+use csscolorparser_new::Color;
 
 #[cfg(feature = "storage")]
 use super::{Store, StoreError};
@@ -578,7 +578,7 @@ impl Swatch {
                 return None;
             }
         }
-        csscolorparser::parse(input).ok().map(Self)
+        csscolorparser_new::parse(input).ok().map(Self)
     }
 
     /// Returns color channels in RGBA order for the swatch surface.

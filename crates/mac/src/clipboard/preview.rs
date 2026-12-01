@@ -1,0 +1,102 @@
+// Ported from Tinycast ea30b309809b1337a7716c4239a28a119d831fc5 (AGPL-3.0-or-later).
+// Tinycast/Platform/Images/{FilePreviewThumbnail,ImageDerivative}.swift.
+
+use std::path::Path;
+
+use block2::RcBlock;
+use objc2::AnyThread;
+use objc2_app_kit::NSWorkspace;
+use objc2_foundation::{NSBundle, NSError, NSFileManager, NSString};
+use objc2_quick_look_thumbnailing::{
+    QLThumbnailGenerationRequest,
+    QLThumbnailGenerationRequestRepresentationTypes as Representations, QLThumbnailGenerator,
+    QLThumbnailRepresentation,
+};
+
+use super::board::file_url;
+use super::image::{image_dimensions, image_source, png_bytes, thumbnail};
+
+/// Name, bundle identifier and icon bytes for a clipboard source or application exclusion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApplicationInfo {
+    pub name: String,
+    pub bundle_id: String,
+    pub icon: Option<Vec<u8>>,
+}
+
+/// Reads a selected application bundle without launching it.
+pub fn application_at(path: &Path) -> Option<ApplicationInfo> {
+    let url = file_url(path)?;
+    let bundle = NSBundle::bundleWithURL(&url)?;
+    let bundle_id = bundle.bundleIdentifier()?.to_string();
+    let name = NSFileManager::defaultManager()
+        .displayNameAtPath(&NSString::from_str(path.to_str()?))
+        .to_string();
+    Some(ApplicationInfo {
+        name,
+        bundle_id,
+        icon: file_icon(path),
+    })
+}
+
+/// Looks up an installed clipboard source by its bundle ID.
+pub fn application_info(bundle_id: &str) -> Option<ApplicationInfo> {
+    let url = NSWorkspace::sharedWorkspace()
+        .URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle_id))?;
+    application_at(Path::new(&url.path()?.to_string()))
+}
+
+/// Reads the native icon as TIFF bytes for files without a usable thumbnail.
+pub fn file_icon(path: &Path) -> Option<Vec<u8>> {
+    let icon = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path.to_str()?));
+    Some(icon.TIFFRepresentation()?.to_vec())
+}
+
+/// Gets a captured image's first-frame dimensions without loading its pixels.
+pub fn image_size(path: &Path) -> Option<(u32, u32)> {
+    let (width, height) = image_dimensions(image_source(path)?.as_ref())?;
+    Some((width as u32, height as u32))
+}
+
+/// Renders a thumbnail of an owned image with its orientation applied.
+pub fn owned_thumbnail(path: &Path, max_side: u32) -> Option<Vec<u8>> {
+    let source = image_source(path)?;
+    png_bytes(thumbnail(&source, max_side as usize)?.as_ref())
+}
+
+/// Requests a native file thumbnail and returns its PNG through a worker-safe callback.
+pub fn file_thumbnail(
+    path: &Path,
+    max_side: u32,
+    done: impl Fn(Option<Vec<u8>>) + Send + Sync + 'static,
+) -> bool {
+    let Some(url) = file_url(path) else {
+        return false;
+    };
+    let length = f64::from(max_side);
+    let block = RcBlock::new(
+        move |representation: *mut QLThumbnailRepresentation, _: *mut NSError| {
+            // SAFETY: Quick Look retains the representation through the completion block call.
+            let result = unsafe { representation.as_ref() }.and_then(|representation| {
+                // SAFETY: the CGImage is used only while this callback's representation is alive.
+                let image = unsafe { representation.CGImage() };
+                png_bytes(&image)
+            });
+            done(result);
+        },
+    );
+    // SAFETY: Quick Look keeps the request and its completion block alive until it replies.
+    unsafe {
+        let generator = QLThumbnailGenerator::sharedGenerator();
+        let request =
+            QLThumbnailGenerationRequest::initWithFileAtURL_size_scale_representationTypes(
+                QLThumbnailGenerationRequest::alloc(),
+                &url,
+                objc2_core_foundation::CGSize::new(length, length),
+                1.,
+                Representations::All,
+            );
+        generator.generateBestRepresentationForRequest_completionHandler(&request, &block);
+    }
+    true
+}
