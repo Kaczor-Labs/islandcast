@@ -135,8 +135,31 @@ fn ansi_character(key_code: u16) -> Option<&'static str> {
         "1", "2", "3", "4", "6", "5", "=", "9", "7", "-", "8", "0", "]", "o", "u", "[", "i", "p",
         "", "l", "j", "'", "k", ";", "\\", ",", "/", "n", "m", ".", "", "", "`",
     ];
+    // The number pad's printing keys, past the end of the main table.
+    const PAD: [(u16, &str); 16] = [
+        (65, "."),
+        (67, "*"),
+        (69, "+"),
+        (75, "/"),
+        (78, "-"),
+        (81, "="),
+        (82, "0"),
+        (83, "1"),
+        (84, "2"),
+        (85, "3"),
+        (86, "4"),
+        (87, "5"),
+        (88, "6"),
+        (89, "7"),
+        (91, "8"),
+        (92, "9"),
+    ];
     KEYS.get(usize::from(key_code))
         .copied()
+        .or_else(|| {
+            PAD.iter()
+                .find_map(|&(code, key)| (code == key_code).then_some(key))
+        })
         .filter(|key| !key.is_empty())
 }
 
@@ -198,6 +221,36 @@ mod tests {
         assert_eq!(chord(43, command).keycaps(), ["⌘", ","]);
         assert_eq!(chord(97, Modifiers::default()).keycaps(), ["F6"]);
         assert_eq!(chord(127, command).keycaps(), ["⌘", "?"]);
+    }
+
+    #[test]
+    fn number_pad_keys_read_as_the_characters_an_ansi_layout_prints() {
+        let command = Modifiers {
+            command: true,
+            ..Modifiers::default()
+        };
+        let caps = |key_code| chord(key_code, command).keycaps().pop().unwrap();
+        let pad = [
+            (65, "."),
+            (67, "*"),
+            (69, "+"),
+            (75, "/"),
+            (78, "-"),
+            (81, "="),
+            (82, "0"),
+            (83, "1"),
+            (84, "2"),
+            (85, "3"),
+            (86, "4"),
+            (87, "5"),
+            (88, "6"),
+            (89, "7"),
+            (91, "8"),
+            (92, "9"),
+        ];
+        for (key_code, glyph) in pad {
+            assert_eq!(caps(key_code), glyph, "key code {key_code}");
+        }
     }
 
     #[test]

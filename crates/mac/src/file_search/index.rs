@@ -9,7 +9,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use islandcast_core::file_search::{Filter, Hit, Policy, Query, Ranking};
+use islandcast_core::file_search::{Filter, Hit, Policy, Query, Ranking, typed_location};
 use objc2::rc::autoreleasepool;
 
 use super::crawler::{Child, Lister, NoMaterialization};
@@ -433,19 +433,8 @@ impl Index {
 
 pub(super) fn direct(query: &Query, home: &Path, types: &mut TypeFilter) -> Option<Hit> {
     let location = query.location.as_deref()?;
-    let path = if location == "~" {
-        home.to_owned()
-    } else if let Some(tail) = location.strip_prefix("~/") {
-        home.join(tail)
-    } else {
-        PathBuf::from(location)
-    };
     let _no_downloads = NoMaterialization::enter();
-    let path = path.canonicalize().ok()?;
-    let directory = path.metadata().ok()?.is_dir();
-    if location.ends_with('/') && !directory {
-        return None;
-    }
+    let (path, directory) = typed_location(location, home)?;
     let hit = Hit::new(path, directory, home);
     types.accepts(&hit.name, directory).then_some(hit)
 }

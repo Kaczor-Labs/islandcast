@@ -24,6 +24,7 @@ impl Anchor {
     pub const GENERAL_GLOBAL_SHORTCUTS: Self = Self::new(Tab::General, "Global Shortcuts");
     pub const GENERAL_GENERAL: Self = Self::new(Tab::General, "General");
     pub const GENERAL_APPEARANCE: Self = Self::new(Tab::General, "Appearance");
+    pub const GENERAL_COMPACT_SHORTCUTS: Self = Self::new(Tab::General, "Compact Shortcuts");
     pub const GENERAL_HYPER_KEY: Self = Self::new(Tab::General, "Hyper Key");
     pub const GENERAL_CALCULATOR: Self = Self::new(Tab::General, "Calculator");
     pub const GENERAL_SEARCH: Self = Self::new(Tab::General, "Search");

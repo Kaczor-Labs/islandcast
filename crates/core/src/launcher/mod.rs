@@ -7,6 +7,7 @@ pub mod aliases;
 pub mod app_hotkeys;
 pub mod bundle_names;
 pub mod command;
+pub mod compact_bar;
 pub mod edge_dissolve;
 pub mod escape;
 pub mod favorites;

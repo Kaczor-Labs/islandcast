@@ -138,7 +138,10 @@ pub enum Request {
     Action(Hit, Action),
     Drag(Hit),
     Privacy,
+    /// The Back control.
     Close,
+    /// Escape with nothing left to clear; the general Escape setting decides.
+    Escape,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -295,8 +298,14 @@ impl Screen {
     }
 
     pub fn remove(&mut self, hit: &Hit, cx: &mut Context<Self>) {
-        let mut results = std::mem::take(&mut self.results);
-        results.retain(|entry| entry.path != hit.path);
+        // Built beside the current rows, so `set_results` sees the old selection and
+        // clears the preview when the last row goes.
+        let results = self
+            .results
+            .iter()
+            .filter(|entry| entry.path != hit.path)
+            .cloned()
+            .collect();
         self.set_results(results, cx);
     }
 
@@ -431,10 +440,13 @@ impl Screen {
                 } else if self.menu.is_some() {
                     self.close_menu(window, cx);
                 } else if !self.query.is_empty() {
+                    // Setting the value does not report a change, so search for it here.
                     self.input
                         .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.query.clear();
+                    self.search(cx);
                 } else {
-                    cx.emit(Request::Close);
+                    cx.emit(Request::Escape);
                 }
             }
             "enter" if mods.platform => self.activate(Action::Reveal, cx),

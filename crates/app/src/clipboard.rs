@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
@@ -26,7 +26,6 @@ use gpui_kit::{
     ImageFormat, PathPromptOptions, Window,
 };
 use islandcast::{images, now};
-use islandcast_core::Rect;
 use islandcast_core::clipboard::{
     Action, Board, CaptureEnvironment, Command, Content, CopyPath, CopyPathError, CopyText,
     CopyTextResult, Details, Entry, EntryId, FinderKeys, FinderRoute, Frame, History,
@@ -35,8 +34,8 @@ use islandcast_core::clipboard::{
     PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS,
     RenameFront, Settings, Switch, TypeFilter, notice,
 };
+use islandcast_core::island::notice::{self as island_notice, Notice as IslandNotice, Stack};
 use islandcast_core::launcher::command::{self, Command as LauncherCommand};
-use islandcast_core::launcher::panel_frame;
 use islandcast_core::settings::tab::Tab;
 use islandcast_mac::clipboard::{
     self as mac, CaptureEvent, ClipboardMutation, ClipboardPermission, CommandHotkeys,
@@ -46,15 +45,13 @@ use islandcast_mac::clipboard::{
 use islandcast_mac::text_items::{ClipboardTransfer, on_clipboard_transfer};
 use islandcast_mac::{KeyCapture, Panel, set_launcher_shortcut};
 use islandcast_ui::clipboard::notice::{Notice, SIZE as NOTICE_SIZE, Tone};
-use islandcast_ui::clipboard::{History as Screen, Inspection, Presented, Request};
+use islandcast_ui::clipboard::{History as Screen, Inspection, Presented, Request, decode};
 use islandcast_ui::settings::clipboard::{Change, Excluded, Kind, Page, Values, chord_of};
 
 use super::{Island, data_folder, later_hide, panel_options};
 
 /// How long a notice stays under the island.
 const NOTICE_TIME: Duration = Duration::from_secs(2);
-/// The gap between the island and a notice under it.
-const NOTICE_GAP: f64 = 8.0;
 /// How long the launcher's focus takes to return to the application under it.
 const FOCUS_RETURN: Duration = Duration::from_millis(80);
 /// How long a file's preview may take to arrive.
@@ -84,8 +81,6 @@ struct NoticePanel {
     panel: Panel,
     window: AnyWindowHandle,
     view: Entity<Notice>,
-    /// Counts the notices shown, so an older one's timer does not hide a newer one.
-    shown: Cell<u64>,
 }
 
 /// Which plain-text paste step to take.
@@ -93,6 +88,8 @@ struct NoticePanel {
 enum PlainStep {
     Run,
     Advance,
+    /// The command was switched off: nothing more is pasted and a lent board is given back.
+    Stop,
 }
 
 /// What a picture is for.
@@ -111,6 +108,8 @@ struct Clipboard {
     pages: [Entity<Page>; 2],
     notice: Option<NoticePanel>,
     taildrop: RefCell<taildrop::Taildrop>,
+    /// Which of the Clipboard and Taildrop notices are up, and so which one shows.
+    notices: RefCell<Stack>,
     monitor: RefCell<Option<HistoryMonitor>>,
     hotkeys: RefCell<Option<CommandHotkeys>>,
     /// The commands whose shortcut macOS did not take.
@@ -125,6 +124,8 @@ struct Clipboard {
     plain_menu: RefCell<PlainPasteMenu>,
     copy_path: RefCell<CopyPath>,
     copy_text: RefCell<CopyText>,
+    /// Set to stop the Copy Text recognition in flight when a newer one replaces it.
+    copy_text_stop: RefCell<Arc<AtomicBool>>,
     ocr: RefCell<OcrQueue>,
     /// What the Excluded Applications list shows for each bundle identifier.
     applications: RefCell<HashMap<String, Excluded>>,
@@ -182,6 +183,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         pages,
         notice: open_notice(cx),
         taildrop: RefCell::default(),
+        notices: RefCell::default(),
         monitor: RefCell::new(None),
         hotkeys: RefCell::new(None),
         refused: RefCell::new(BTreeSet::new()),
@@ -194,6 +196,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         plain_menu: RefCell::new(PlainPasteMenu::default()),
         copy_path: RefCell::new(CopyPath::default()),
         copy_text: RefCell::new(CopyText::default()),
+        copy_text_stop: RefCell::default(),
         ocr: RefCell::new(OcrQueue::default()),
         applications: RefCell::new(HashMap::new()),
         target: Cell::new(HistoryTarget::Session),
@@ -227,11 +230,22 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         })
         .detach();
     }
-    // The launcher shows its own list again on every summon and when the screen is closed.
+    // The launcher shows its own list again on every summon and when the screen is closed or
+    // another feature's screen takes its place.
     cx.observe(&island.view, {
         let screen = screen.clone();
         move |launcher, cx| {
-            if !launcher.read(cx).has_page() && screen.read(cx).is_shown() {
+            if !launcher.read(cx).shows_page(screen.entity_id()) && screen.read(cx).is_shown() {
+                screen.update(cx, |screen, cx| screen.dismiss(cx));
+            }
+        }
+    })
+    .detach();
+    // The launcher put away: the screen lets go of what it held until it is opened again.
+    cx.observe(&island.morph, {
+        let screen = screen.clone();
+        move |morph, cx| {
+            if !morph.read(cx).is_shown() && screen.read(cx).is_shown() {
                 screen.update(cx, |screen, cx| screen.dismiss(cx));
             }
         }
@@ -378,7 +392,6 @@ fn open_notice(cx: &mut App) -> Option<NoticePanel> {
         panel,
         window: window.into(),
         view: view?,
-        shown: Cell::new(0),
     })
 }
 
@@ -428,22 +441,11 @@ impl Clipboard {
         self.history.borrow().settings().switches.contains(&switch)
     }
 
-    /// Shows a line under the island, or under the launcher while that is open.
+    /// Shows a line under the island, or under the launcher while that is open, for two
+    /// seconds.
     fn notify(&self, message: impl Into<String>, tone: Tone, cx: &mut App) {
-        let (Some(notice), Some(pill)) = (&self.notice, Island::resting_frame()) else {
+        let Some(notice) = &self.notice else {
             return;
-        };
-        let anchor = if self.island.launcher.is_visible() {
-            panel_frame(pill)
-        } else {
-            pill
-        };
-        let (width, height) = (f64::from(NOTICE_SIZE.0), f64::from(NOTICE_SIZE.1));
-        let frame = Rect {
-            x: (anchor.x + (anchor.width - width) / 2.0).floor(),
-            y: anchor.y - NOTICE_GAP - height,
-            width,
-            height,
         };
         let message = message.into();
         let shown = notice.window.update(cx, |_, _, cx| {
@@ -454,21 +456,54 @@ impl Clipboard {
         if shown.is_err() {
             return;
         }
-        notice.panel.place(Some(frame));
-        let turn = notice.shown.get() + 1;
-        notice.shown.set(turn);
+        let now = self.notice_clock(cx);
+        self.notices
+            .borrow_mut()
+            .post(IslandNotice::Clipboard, Some(NOTICE_TIME), now);
+        self.place_notices(cx);
         let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) else {
             return;
         };
         cx.spawn(async move |cx| {
             cx.background_executor().timer(NOTICE_TIME).await;
-            if let Some(notice) = &clipboard.notice
-                && notice.shown.get() == turn
-            {
-                notice.panel.place(None);
-            }
+            cx.update(|cx| {
+                let now = clipboard.notice_clock(cx);
+                clipboard.notices.borrow_mut().expire(now);
+                clipboard.place_notices(cx);
+            });
         })
         .detach();
+    }
+
+    /// The notices' clock: virtual in tests, as gpui's executor keeps it.
+    fn notice_clock(&self, cx: &App) -> Duration {
+        cx.background_executor()
+            .now()
+            .saturating_duration_since(self.started)
+    }
+
+    /// Puts the Clipboard and Taildrop notices where they belong now: under the launcher at its
+    /// current height while it is open, and only the newest one up.
+    fn place_notices(&self, cx: &impl AppContext) {
+        let pill = Island::resting_frame();
+        let launcher = pill
+            .filter(|_| self.island.launcher.is_visible())
+            .map(|pill| self.island.launcher_frame(pill, cx));
+        let shown = self.notices.borrow().shown();
+        if let Some(notice) = &self.notice {
+            let (width, height) = (f64::from(NOTICE_SIZE.0), f64::from(NOTICE_SIZE.1));
+            let settings = self.island.settings.native.visible_frame();
+            let frame = island_notice::anchor(pill, launcher, settings)
+                .filter(|_| shown == Some(IslandNotice::Clipboard))
+                .map(|anchor| island_notice::under(anchor, width, height));
+            notice.panel.place(frame);
+        }
+        self.taildrop.borrow().place(
+            &self.island,
+            pill,
+            launcher,
+            shown == Some(IslandNotice::Taildrop),
+        );
     }
 
     fn report(&self, error: &HistoryError, cx: &mut App) {
@@ -499,7 +534,12 @@ impl Clipboard {
     }
 
     fn screen_is_open(&self, cx: &mut App) -> bool {
-        self.launcher_is_open(cx) && self.island.view.read(cx).has_page()
+        self.launcher_is_open(cx)
+            && self
+                .island
+                .view
+                .read(cx)
+                .shows_page(self.screen.entity_id())
     }
 }
 
@@ -664,7 +704,12 @@ impl Clipboard {
         }
         self.settle(cx);
         if self.screen_is_open(cx) {
-            self.refresh(cx);
+            if self.settings().history_enabled {
+                self.refresh(cx);
+            } else {
+                // History switched off: its screen has nothing left to show.
+                self.close_screen(cx);
+            }
         }
     }
 
@@ -690,6 +735,9 @@ impl Clipboard {
                     self.report(&error, cx);
                 }
                 self.sequence.take();
+                if self.screen_is_open(cx) {
+                    self.refresh(cx);
+                }
             }
             Change::Switch(switch, is_on) => {
                 if is_on && switch.needs_accessibility() {
@@ -703,6 +751,14 @@ impl Clipboard {
                         settings.switches.remove(&switch);
                     }
                 });
+                // A command switched off mid-way does nothing more.
+                match switch {
+                    Switch::PastePlainText if !is_on => {
+                        self.plain_step(PlainStep::Stop);
+                    }
+                    Switch::CopyPath if !is_on => self.copy_path.borrow_mut().cancel(),
+                    _ => {}
+                }
             }
             Change::Links(links) => self.store(cx, |settings| settings.links = links),
             Change::GrantAccess => {
@@ -931,15 +987,22 @@ impl Clipboard {
         self.offload(
             cx,
             move || mac::recognize(&source, || now_ms() < deadline),
-            move |clipboard, result, _| {
-                let mut history = clipboard.history.borrow_mut();
-                let finished =
+            move |clipboard, result, cx| {
+                let finished = {
+                    let mut history = clipboard.history.borrow_mut();
                     clipboard
                         .ocr
                         .borrow_mut()
-                        .finish(&mut history, job, result, now_ms());
+                        .finish(&mut history, job, result, now_ms())
+                };
                 if let Err(error) = finished {
                     eprintln!("Islandcast could not save recognized text: {error}");
+                    return;
+                }
+                // Newly read text can make an image match the search on screen.
+                let screen = clipboard.screen.read(cx);
+                if screen.is_shown() && !screen.query(cx).trim().is_empty() {
+                    clipboard.refresh(cx);
                 }
             },
         );
@@ -1059,7 +1122,8 @@ impl Clipboard {
         );
     }
 
-    /// Hands the screen an owned image's picture, from the cache or freshly drawn.
+    /// Hands the screen an owned image's picture, from the cache or freshly drawn, decoded off
+    /// the main thread. A row's picture is decoded at its tile's size, as the source's is.
     fn picture(self: &Rc<Self>, id: EntryId, path: &Path, picture: Picture, cx: &mut App) {
         let side = match picture {
             Picture::Row => ROW_PIXELS,
@@ -1069,21 +1133,35 @@ impl Clipboard {
             return;
         };
         let path = path.to_owned();
+        let renderer = cx.svg_renderer();
         self.offload(
             cx,
-            move || match std::fs::read(&cache) {
-                Ok(png) => Some((png, false)),
-                Err(_) => mac::owned_thumbnail(&path, edge).map(|png| (png, true)),
+            move || {
+                let shown = |png: Vec<u8>| {
+                    match picture {
+                        Picture::Row => mac::png_thumbnail(&png, ROW_PIXELS),
+                        Picture::Preview => Some(png),
+                    }
+                    .and_then(|png| decode(png, renderer.clone()))
+                };
+                // A cached copy that no longer decodes is drawn again from the original.
+                if let Some(image) = std::fs::read(&cache).ok().and_then(&shown) {
+                    return Some((image, None));
+                }
+                let png = mac::owned_thumbnail(&path, edge)?;
+                Some((shown(png.clone())?, Some(png)))
             },
             move |clipboard, drawn, cx| {
-                let Some((png, is_new)) = drawn else { return };
-                if is_new {
+                let Some((image, drawing)) = drawn else {
+                    return;
+                };
+                if let Some(png) = drawing {
                     // The cache only saves the drawing next time.
                     let _ = clipboard.history.borrow().save_thumbnail(id, side, &png);
                 }
                 clipboard.screen.update(cx, |screen, cx| match picture {
-                    Picture::Row => screen.set_thumbnail(id, png, cx),
-                    Picture::Preview => screen.set_preview(id, png, cx),
+                    Picture::Row => screen.set_thumbnail(id, image, cx),
+                    Picture::Preview => screen.set_preview(id, image, cx),
                 });
             },
         );
@@ -1098,14 +1176,18 @@ impl Clipboard {
         if !asked {
             return;
         }
+        let renderer = cx.svg_renderer();
         self.offload(
             cx,
-            move || receiver.recv_timeout(PREVIEW_WAIT).ok().flatten(),
-            move |clipboard, png, cx| {
-                if let Some(png) = png {
+            move || {
+                let png = receiver.recv_timeout(PREVIEW_WAIT).ok().flatten()?;
+                decode(png, renderer)
+            },
+            move |clipboard, image, cx| {
+                if let Some(image) = image {
                     clipboard
                         .screen
-                        .update(cx, |screen, cx| screen.set_preview(id, png, cx));
+                        .update(cx, |screen, cx| screen.set_preview(id, image, cx));
                 }
             },
         );
@@ -1244,11 +1326,21 @@ impl Clipboard {
             .borrow_mut()
             .begin(&entry, &board, now_ms(), mac::file_kind);
         let Some(job) = job else { return };
+        // The history makes way for the app the text goes to, and an older reading stops.
+        self.hide_now(cx);
+        let stop = Arc::new(AtomicBool::new(false));
+        self.copy_text_stop
+            .replace(stop.clone())
+            .store(true, Ordering::Relaxed);
         self.notify(notice::READING_TEXT, Tone::Info, cx);
         let (source, deadline) = (job.source.clone(), job.deadline);
         self.offload(
             cx,
-            move || mac::recognize(&source, || now_ms() < deadline),
+            move || {
+                mac::recognize(&source, || {
+                    !stop.load(Ordering::Relaxed) && now_ms() < deadline
+                })
+            },
             move |clipboard, result, cx| {
                 let Some(mut board) = MacBoard::main_thread() else {
                     return;
@@ -1472,6 +1564,10 @@ impl Clipboard {
         match step {
             PlainStep::Run => plain.run(&settings, &mut host, self.elapsed()),
             PlainStep::Advance => plain.advance(&mut host, self.elapsed()),
+            PlainStep::Stop => {
+                plain.stop(&mut host);
+                PlainPasteEffect::Idle
+            }
         }
     }
 

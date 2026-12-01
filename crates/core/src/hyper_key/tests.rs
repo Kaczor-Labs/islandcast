@@ -507,3 +507,13 @@ fn spelling_round_trips_hyper_aliases_and_named_keys() {
     assert_eq!(hyper.text(binding), "hyper+k");
     assert_eq!(plain.text(binding), "ctrl+option+shift+cmd+k");
 }
+
+#[test]
+fn a_bad_preference_costs_only_its_own_setting() {
+    let prefs = Preferences::from_json(
+        r#"{"hyperKeyPhysicalKey":"capsLock","hyperKeyIncludesShift":"no","hyperKeyQuickPress":"escape"}"#,
+    );
+    assert_eq!(prefs.key, PhysicalKey::CapsLock);
+    assert!(prefs.includes_shift);
+    assert_eq!(prefs.quick_press, QuickPress::Escape);
+}

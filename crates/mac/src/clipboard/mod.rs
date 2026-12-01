@@ -37,7 +37,7 @@ mod preview;
 
 pub use preview::{
     ApplicationInfo, application_at, application_info, file_icon, file_thumbnail, image_size,
-    owned_thumbnail,
+    owned_thumbnail, png_thumbnail,
 };
 
 mod hotkeys;

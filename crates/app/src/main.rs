@@ -23,6 +23,7 @@ use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
 use islandcast_core::launcher::command::Command;
+use islandcast_core::launcher::compact_bar;
 use islandcast_core::launcher::index::{Index, Kind};
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::launcher::ranking::{self, RankingStore};
@@ -41,7 +42,7 @@ use islandcast_ui::launcher::settings::{Items, ScopesChange};
 use islandcast_ui::launcher::{Answer, Dialog, Launcher};
 use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
-use islandcast_ui::settings::{Close, Settings};
+use islandcast_ui::settings::{Close, EndRecording, Settings};
 
 mod capture;
 mod clipboard;
@@ -143,6 +144,9 @@ fn general_values(
             .unwrap_or_default(),
         ranking_is_empty: palette.ranking.is_empty(),
         shows_suggestions: palette.shows_suggestions,
+        compact_mode: palette.compact_mode(),
+        compact_bar: palette.compact_bar().clone(),
+        off_commands: off_commands(palette),
         preferences: palette.preferences.clone(),
         launch_at_login: app_settings::launch_at_login(),
         login_note: None,
@@ -150,8 +154,20 @@ fn general_values(
     }
 }
 
+/// The Compact Shortcuts whose feature is off, which General marks Off.
+fn off_commands(palette: &Palette) -> Vec<Command> {
+    compact_bar::OPTIONS
+        .into_iter()
+        .filter(|&command| !palette.is_command_enabled(command))
+        .collect()
+}
+
 fn start(cx: &mut App) {
     let backup_status = backup::restore_on_start();
+    let restore_failed = matches!(
+        backup_status,
+        Some(islandcast_ui::settings::backup::Status::Failure(_))
+    );
     gpui_kit::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| theme.cursor_blink = CursorBlink::steady());
@@ -301,6 +317,13 @@ fn start(cx: &mut App) {
             let Some(island) = island.upgrade() else {
                 return;
             };
+            // A feature went on or off: General's Compact Shortcuts say so while it is open.
+            let off = off_commands(view.read(cx).palette());
+            if island.settings.general.read(cx).values().off_commands != off {
+                let island = island.clone();
+                cx.spawn(async move |cx| island.refresh_general(cx))
+                    .detach();
+            }
             if !island.morph.read(cx).is_opening_or_open() {
                 return;
             }
@@ -317,6 +340,9 @@ fn start(cx: &mut App) {
                         island.morph.update(cx, |morph, cx| {
                             morph.set_panel_geometry(height, shortcuts, cx);
                         });
+                        // Notices hang from the launcher's lower edge, which just moved.
+                        display_sound::place_feedback(&island, cx);
+                        clipboard::place_notice(cx);
                     }
                 })
                 .detach();
@@ -333,6 +359,10 @@ fn start(cx: &mut App) {
     bound.set_animations(preferences.animations_enabled, cx);
     bound.set_shows_in_captures(preferences.island_shows_in_captures);
     bound.watch_number_format(cx);
+    if restore_failed {
+        // The user restarted for this restore; say on screen that it did not happen.
+        later_settings(&bound, Some(Tab::Backup), cx);
+    }
     cx.on_app_quit({
         let island = bound.clone();
         move |_| {
@@ -399,6 +429,14 @@ fn start(cx: &mut App) {
         }
     })
     .detach();
+    cx.subscribe(&settings_view, {
+        let island = bound.clone();
+        move |_, _: &EndRecording, cx| {
+            let island = island.clone();
+            cx.spawn(async move |cx| island.end_recordings(cx)).detach();
+        }
+    })
+    .detach();
     cx.subscribe(&general, {
         let island = bound.clone();
         move |_, change: &Change, cx| {
@@ -416,17 +454,8 @@ fn start(cx: &mut App) {
         move |_, change: &ShowInCaptures, cx| {
             let island = island.clone();
             let shows = change.0;
-            cx.spawn(async move |cx| {
-                island.edit_palette(cx, |palette| {
-                    palette.preferences.island_shows_in_captures = shows
-                });
-                island.set_shows_in_captures(shows);
-                island
-                    .settings
-                    .island
-                    .update(cx, |page, cx| page.set_shows(shows, cx));
-            })
-            .detach();
+            cx.spawn(async move |cx| island.set_captures_shown(shows, cx))
+                .detach();
         }
     })
     .detach();
@@ -988,7 +1017,8 @@ impl Island {
         pill_frame(&displays())
     }
 
-    fn launcher_frame(&self, pill: Rect, cx: &AsyncApp) -> Rect {
+    /// The launcher's frame at its current height: the compact bar's or the full list's.
+    fn launcher_frame(&self, pill: Rect, cx: &impl AppContext) -> Rect {
         let height = cx.read_entity(&self.view, |view, _| view.panel_height());
         pill.grown_from_top(PANEL_WIDTH, f64::from(height))
     }
@@ -1005,7 +1035,7 @@ impl Island {
                 .place(frame.map(|pill| self.launcher_frame(pill, cx)));
         }
         display_sound::place_feedback(self, cx);
-        clipboard::place_notice();
+        clipboard::place_notice(cx);
     }
 
     fn launcher_is_open(&self, cx: &mut AsyncApp) -> bool {
@@ -1069,19 +1099,24 @@ impl Island {
             height
         });
         let Ok(height) = presented else { return };
-        if self.launcher.is_visible() {
+        let reopened = self.launcher.is_visible();
+        if reopened {
+            // Opened again while it was still closing: it keeps its place and takes the new
+            // height, and the notices under it follow.
             self.launcher.resize_from_top(f64::from(height));
-            self.launcher.make_key();
+        } else {
+            self.launcher
+                .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
+            self.launcher
+                .place(Some(frame.grown_from_top(PANEL_WIDTH, f64::from(height))));
+            self.pill.place(None);
+        }
+        display_sound::place_feedback(self, cx);
+        clipboard::place_notice(cx);
+        self.launcher.make_key();
+        if reopened {
             return;
         }
-        self.launcher
-            .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
-        self.launcher
-            .place(Some(frame.grown_from_top(PANEL_WIDTH, f64::from(height))));
-        self.pill.place(None);
-        display_sound::place_feedback(self, cx);
-        clipboard::place_notice();
-        self.launcher.make_key();
         cx.update(|cx| file_search::root_query(self, cx));
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
@@ -1132,7 +1167,7 @@ impl Island {
         }
         island.launcher.place(None);
         display_sound::place_feedback(island, cx);
-        clipboard::place_notice();
+        clipboard::place_notice(cx);
         cx.update(text_items::launcher_closed);
         // The next summon lists what is installed now.
         Self::rescan(island, cx);
@@ -1191,7 +1226,7 @@ impl Island {
         settings.native.raise();
         self.display_sound.recheck_tap();
         display_sound::place_feedback(self, cx);
-        clipboard::place_notice();
+        clipboard::place_notice(cx);
         // Activating the application is asynchronous, so the window is raised again on the
         // next turn, unless it was closed in between.
         let island = self.clone();
@@ -1205,21 +1240,37 @@ impl Island {
 
     /// Puts the Settings window away and ends whatever its pages were recording.
     fn hide_settings(self: &Rc<Self>, cx: &mut AsyncApp) {
+        self.end_recordings(cx);
+        let settings = &self.settings;
+        let _ = settings.window.update(cx, |_, window, cx| {
+            window_management::leave_settings(settings, window, cx);
+        });
+        settings.view.update(cx, |view, cx| view.put_away(cx));
+        settings.native.close();
+        display_sound::place_feedback(self, cx);
+        clipboard::place_notice(cx);
+    }
+
+    /// Ends every Settings shortcut recorder, which resumes the shortcuts it paused.
+    fn end_recordings(self: &Rc<Self>, cx: &mut AsyncApp) {
         display_sound::stop_recording(self, cx);
         app_hotkeys::stop_recording(self, cx);
         let settings = &self.settings;
-        let _ = settings.window.update(cx, |_, window, cx| {
-            settings
-                .general
-                .update(cx, |general, cx| general.stop_recording(cx));
-            window_management::leave_settings(settings, window, cx);
-            settings
-                .capture_page
-                .update(cx, |page, cx| page.stop_recording(cx));
-        });
-        settings.native.close();
-        display_sound::place_feedback(self, cx);
-        clipboard::place_notice();
+        settings
+            .general
+            .update(cx, |general, cx| general.stop_recording(cx));
+        settings
+            .window_management
+            .update(cx, |page, cx| page.stop_recording(cx));
+        settings
+            .capture_page
+            .update(cx, |page, cx| page.stop_recording(cx));
+        settings
+            .emoji
+            .update(cx, |page, cx| page.stop_recording(cx));
+        settings
+            .file_search
+            .update(cx, |page, cx| page.stop_recording(cx));
     }
 
     fn general_values(&self, cx: &mut AsyncApp) -> Values {
@@ -1336,6 +1387,12 @@ impl Island {
             Change::ShowSuggestions(shows) => {
                 self.edit_palette(cx, |palette| palette.shows_suggestions = shows);
             }
+            Change::CompactMode(compact) => {
+                self.edit_palette(cx, |palette| palette.set_compact_mode(compact));
+            }
+            Change::CompactShortcut(edit) => {
+                self.edit_palette(cx, |palette| palette.edit_compact_bar(edit));
+            }
             Change::LaunchAtLogin(enabled) => {
                 let note = app_settings::set_launch_at_login(enabled)
                     .err()
@@ -1410,6 +1467,21 @@ impl Island {
         self.pill.set_shows_in_captures(shows);
         self.launcher.set_shows_in_captures(shows);
         self.settings.native.set_shows_in_captures(shows);
+    }
+
+    /// "Show in screenshots and videos" is one setting, stored in settings.json, whether the
+    /// Island page or the Capture page changes it.
+    fn set_captures_shown(self: &Rc<Self>, shows: bool, cx: &mut AsyncApp) {
+        self.edit_palette(cx, |palette| {
+            palette.preferences.island_shows_in_captures = shows
+        });
+        self.set_shows_in_captures(shows);
+        self.settings
+            .island
+            .update(cx, |page, cx| page.set_shows(shows, cx));
+        if let Some(capture) = self.capture_feature.get() {
+            capture.set_sharing(self, shows, cx);
+        }
     }
 
     fn watch_number_format(self: &Rc<Self>, cx: &App) {

@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::DEFAULT_SHORTCUT;
 use super::aliases::Aliases;
 use super::app_hotkeys::AppHotkeys;
+use super::compact_bar::CompactBar;
 use super::favorites::Favorites;
 use super::palette::Palette;
 use super::search_scopes;
@@ -27,6 +28,10 @@ pub struct Stored {
     pub hidden_launcher_kinds: Vec<String>,
     pub launcher_aliases: BTreeMap<String, String>,
     pub compact_mode: Option<bool>,
+    /// The compact bar's command ids. A missing or invalid list means the default one, and
+    /// costs no other setting.
+    #[serde(deserialize_with = "list_or_none")]
+    pub compact_bar_commands: Option<Vec<String>>,
     pub launcher_shows_suggestions: Option<bool>,
     /// Where applications are looked for. A missing key means the default places.
     pub launcher_search_scopes: Option<Vec<String>>,
@@ -43,6 +48,14 @@ pub struct Stored {
     pub preferences: Preferences,
 }
 
+/// Reads a value that is not a list of strings as none.
+fn list_or_none<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
 /// A recorded shortcut, or the record that the user removed it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredShortcut {
@@ -50,9 +63,10 @@ pub struct StoredShortcut {
 }
 
 impl Stored {
-    /// Reads a settings file; text that is not one reads as the defaults.
+    /// Reads a settings file; text that is not one reads as the defaults, and a value that
+    /// cannot be read costs only its own setting.
     pub fn from_json(text: &str) -> Self {
-        serde_json::from_str(text).unwrap_or_default()
+        crate::settings::from_json_by_key(text)
     }
 
     pub fn to_json(&self) -> String {
@@ -86,7 +100,8 @@ impl Stored {
                 .collect(),
             launcher_aliases: palette.aliases.all().clone(),
             application_hotkeys: palette.app_hotkeys.all().clone(),
-            compact_mode: Some(palette.compact_mode),
+            compact_mode: Some(palette.compact_mode()),
+            compact_bar_commands: Some(palette.compact_bar().ids()),
             launcher_shows_suggestions: Some(palette.shows_suggestions),
             launcher_search_scopes: Some(palette.search_scopes.clone()),
             root_search_sensitivity: Some(palette.sensitivity.id().to_owned()),
@@ -102,7 +117,13 @@ impl Stored {
             Visibility::new(self.hidden_launcher_items, self.hidden_launcher_kinds);
         palette.aliases = Aliases::new(self.launcher_aliases);
         palette.app_hotkeys = AppHotkeys::new(self.application_hotkeys);
-        palette.compact_mode = self.compact_mode.unwrap_or(true);
+        palette.set_compact_mode(self.compact_mode.unwrap_or(true));
+        palette.set_compact_bar(
+            self.compact_bar_commands
+                .as_deref()
+                .and_then(CompactBar::from_ids)
+                .unwrap_or_default(),
+        );
         palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or(true);
         palette.search_scopes = self
             .launcher_search_scopes
@@ -134,7 +155,7 @@ mod tests {
         palette
             .app_hotkeys
             .set("com.example.notes", Some(DEFAULT_SHORTCUT));
-        palette.compact_mode = false;
+        palette.set_compact_mode(false);
         palette.shows_suggestions = false;
         palette.search_scopes = vec!["~/Applications".to_owned()];
         palette.sensitivity = SearchSensitivity::High;
@@ -158,7 +179,7 @@ mod tests {
 
         let mut fresh = Palette::new(Index::new(Vec::new(), Vec::new()));
         Stored::from_json("not json").apply(&mut fresh);
-        assert!(fresh.compact_mode);
+        assert!(fresh.compact_mode());
         assert!(fresh.shows_suggestions);
         assert_eq!(fresh.search_scopes, search_scopes::DEFAULTS);
         assert_eq!(fresh.sensitivity, SearchSensitivity::Medium);
@@ -175,6 +196,62 @@ mod tests {
             palette.shows_suggestions = !expected;
             Stored::from_json(json).apply(&mut palette);
             assert_eq!(palette.shows_suggestions, expected, "settings {json}");
+        }
+    }
+
+    #[test]
+    fn window_mode_and_compact_shortcuts_survive_a_restart() {
+        use crate::launcher::command::Command;
+        use crate::launcher::compact_bar::Edit;
+
+        let mut palette = Palette::new(Index::default());
+        palette.set_compact_mode(false);
+        palette.edit_compact_bar(Edit::Remove(Command::SearchFiles));
+        palette.edit_compact_bar(Edit::MoveUp(Command::SearchEmoji));
+        let json = Stored::of(&palette, None).to_json();
+        assert!(json.contains("\"compactMode\": false"));
+        assert!(json.contains("\"compactBarCommands\""));
+
+        let mut restored = Palette::new(Index::default());
+        Stored::from_json(&json).apply(&mut restored);
+        assert!(!restored.compact_mode());
+        assert_eq!(
+            restored.compact_bar().commands(),
+            [
+                Command::SearchEmoji,
+                Command::ClipboardHistory,
+                Command::SearchQuicklinks,
+            ]
+        );
+
+        for json in ["{}", r#"{"compactBarCommands":["unknown"]}"#] {
+            Stored::from_json(json).apply(&mut restored);
+            assert!(restored.compact_mode(), "settings {json}");
+            assert_eq!(
+                *restored.compact_bar(),
+                CompactBar::default(),
+                "settings {json}"
+            );
+        }
+        Stored::from_json(r#"{"compactBarCommands":[]}"#).apply(&mut restored);
+        assert!(restored.compact_bar().commands().is_empty());
+    }
+
+    #[test]
+    fn a_bad_shortcut_list_keeps_the_other_launcher_settings() {
+        let mut palette = Palette::new(Index::default());
+        for json in [
+            r#"{"compactMode":false,"launcherShowsSuggestions":false,"compactBarCommands":false}"#,
+            r#"{"compactMode":false,"launcherShowsSuggestions":false,"compactBarCommands":[1,2]}"#,
+        ] {
+            Stored::from_json(json).apply(&mut palette);
+            assert!(!palette.compact_mode(), "settings {json}");
+            assert!(!palette.shows_suggestions, "settings {json}");
+            assert_eq!(
+                *palette.compact_bar(),
+                CompactBar::default(),
+                "settings {json}"
+            );
         }
     }
 
@@ -218,6 +295,41 @@ mod tests {
         assert_eq!(stored.favorite_apps, ["com.example.notes"]);
         assert_eq!(stored.shortcut(), None);
         assert!(!stored.preferences.animations_enabled);
+    }
+
+    #[test]
+    fn a_bad_value_costs_only_its_own_setting() {
+        let json = r#"{
+            "favoriteApps": ["com.example.notes"],
+            "launcherAliases": {"n": "com.example.notes"},
+            "hotkey.togglePalette": {"chord": null},
+            "compactMode": "yes",
+            "launcherShowsSuggestions": false,
+            "fileSearch": {"enabled": true, "scopes": "~"},
+            "fileSearchShortcut": 7,
+            "hotkey.app": {"com.example.notes": "bad"},
+            "animationsEnabled": "no",
+            "islandShowsInCaptures": false,
+            "calculatorNumberStyle": "english"
+        }"#;
+        let stored = Stored::from_json(json);
+        assert_eq!(stored.favorite_apps, ["com.example.notes"]);
+        assert_eq!(stored.launcher_aliases.len(), 1);
+        assert_eq!(stored.shortcut(), None);
+        assert_eq!(stored.compact_mode, None);
+        assert_eq!(stored.launcher_shows_suggestions, Some(false));
+        assert_eq!(
+            stored.file_search,
+            crate::file_search::Preferences::default()
+        );
+        assert_eq!(stored.file_search_shortcut, None);
+        assert!(stored.application_hotkeys.is_empty());
+        assert!(stored.preferences.animations_enabled);
+        assert!(!stored.preferences.island_shows_in_captures);
+        assert_eq!(
+            stored.preferences.calc_number_style,
+            crate::settings::general::CalcNumberStyle::English
+        );
     }
 
     #[test]

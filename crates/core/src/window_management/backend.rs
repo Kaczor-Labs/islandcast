@@ -42,8 +42,14 @@ pub trait WindowBackend {
     /// Reads the current frame without repeating capability queries.
     fn frame(&mut self, window: &Self::Window) -> Option<Rect>;
 
-    /// Reads a fullscreen transition with a reduced platform messaging timeout.
+    /// Reads only the fullscreen state, with a reduced platform messaging timeout.
     fn fullscreen_during_transition(&mut self, window: &Self::Window) -> Option<bool>;
+
+    /// Reads only the fullscreen state at the normal timeout, for a command that starts from it
+    /// (Tinycast/Features/WindowManagement/Service/WindowMover.swift:34-38, 195).
+    fn fullscreen(&mut self, window: &Self::Window) -> Option<bool> {
+        self.fullscreen_during_transition(window)
+    }
 
     /// Requests native fullscreen exit once.
     fn exit_fullscreen(&mut self, window: &Self::Window) -> ExitFullscreen;

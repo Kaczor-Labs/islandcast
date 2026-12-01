@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Row, Transaction, params};
 use tempfile::{Builder, TempDir};
 use thiserror::Error;
 use unicode_segmentation::UnicodeSegmentation;
@@ -138,6 +138,9 @@ pub struct History {
     settings: Settings,
     store: Option<Store>,
     capture: Capture,
+    /// False when the saved preferences could not be read: this session's changes stay in
+    /// memory, so they never write defaults over them.
+    saves: bool,
 }
 
 #[derive(Debug)]
@@ -167,13 +170,35 @@ impl History {
 
     /// Opens history and preferences in the caller's folder, falling back to session storage when needed.
     pub fn open(folder: &Path, now: i64) -> Result<Self, HistoryError> {
-        let store = Store::open(folder).or_else(|_| Store::session())?;
-        let settings = store.load_settings()?;
+        let (store, settings) = match Store::open(folder) {
+            Ok(store) => {
+                let settings = store.load_settings()?;
+                (store, settings)
+            }
+            // The saved preferences still decide whether this session records, and from
+            // which apps. Unreadable, history stays off rather than record with defaults.
+            Err(_) => match Store::saved_settings(folder) {
+                Some(settings) => (Store::session()?, settings),
+                None => {
+                    return Ok(Self {
+                        base: folder.to_owned(),
+                        settings: Settings {
+                            history_enabled: false,
+                            ..Settings::default()
+                        },
+                        store: None,
+                        capture: Capture::default(),
+                        saves: false,
+                    });
+                }
+            },
+        };
         let mut history = Self {
             base: folder.to_owned(),
             settings,
             store: Some(store),
             capture: Capture::default(),
+            saves: true,
         };
         if history.settings.history_enabled {
             if let Some(store) = &mut history.store
@@ -205,6 +230,13 @@ impl History {
 
     /// Saves preferences, applies retention immediately, and closes or reopens history as needed.
     pub fn set_settings(&mut self, settings: Settings, now: i64) -> Result<(), HistoryError> {
+        if !self.saves {
+            self.settings = Settings {
+                history_enabled: false,
+                ..settings
+            };
+            return Ok(());
+        }
         if settings.history_enabled {
             if let Some(store) = &mut self.store {
                 if settings.index_text && !store.indexed {
@@ -558,6 +590,18 @@ fn check_length(text: &str) -> Result<(), HistoryError> {
     }
 }
 
+fn read_settings(db: &Connection) -> Result<Settings, HistoryError> {
+    let stored: Option<String> = db
+        .query_row("SELECT value FROM preferences WHERE id=1", [], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    Ok(stored
+        .map(|value| serde_json::from_str(&value))
+        .transpose()?
+        .unwrap_or_default())
+}
+
 impl Store {
     fn open(base: &Path) -> Result<Self, HistoryError> {
         let mut directories = fs::DirBuilder::new();
@@ -642,16 +686,29 @@ impl Store {
     }
 
     fn load_settings(&self) -> Result<Settings, HistoryError> {
-        let stored: Option<String> = self
-            .db
-            .query_row("SELECT value FROM preferences WHERE id=1", [], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        Ok(stored
-            .map(|value| serde_json::from_str(&value))
-            .transpose()?
-            .unwrap_or_default())
+        read_settings(&self.db)
+    }
+
+    /// Reads the saved preferences without writing, for a store that cannot open. Defaults
+    /// when nothing was ever saved; `None` when a saved database cannot be read.
+    fn saved_settings(base: &Path) -> Option<Settings> {
+        let path = base.join(DATABASE);
+        match fs::metadata(&path) {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Some(Settings::default());
+            }
+            Err(_) => return None,
+            Ok(_) => {}
+        }
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        db.busy_timeout(std::time::Duration::from_millis(500))
+            .ok()?;
+        read_settings(&db).ok()
     }
 
     fn save_settings(&self, settings: &Settings) -> Result<(), HistoryError> {

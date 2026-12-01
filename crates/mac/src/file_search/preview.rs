@@ -1,8 +1,6 @@
 // Ported from Tinycast v0.17.0 (c2690533874e22df6bef89e8288b2e4e246bc258), AGPL-3.0-or-later.
 // Tinycast/Features/FileSearch/{Model/FileSearchPreviewKind,UI/FileSearchSurface,UI/QuickLookSurface,UI/PDFSurface,UI/FileSearchMediaPlayer}.swift.
 
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -80,12 +78,7 @@ pub fn inspect(hit: &Hit) -> Inspection {
 
 fn read_text(path: &Path) -> Option<String> {
     let _no_downloads = NoMaterialization::enter();
-    let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(HEAD_LIMIT as u64)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    let bytes = islandcast_core::file_search::read_head(path, HEAD_LIMIT)?;
     if bytes.contains(&0) {
         return None;
     }

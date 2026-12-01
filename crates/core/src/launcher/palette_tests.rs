@@ -17,7 +17,7 @@ fn palette() -> Palette {
         .map(application)
         .to_vec();
     let mut palette = Palette::new(Index::new(applications, Vec::new()));
-    palette.compact_mode = false;
+    palette.set_compact_mode(false);
     palette.shows_suggestions = true;
     palette
 }
@@ -164,6 +164,141 @@ fn compact_root_expands_selects_shortcuts_and_collapses_in_stock_order() {
         press(&mut palette, Key::Escape, BARE, &nothing).effects,
         [Effect::Hide]
     );
+}
+
+#[test]
+fn the_compact_bar_follows_the_users_order_and_the_window_mode() {
+    use crate::launcher::compact_bar::Edit;
+
+    let nothing = HashSet::new();
+    let command = |command: Command| Entry::new(command.id(), command.name(), Kind::Command);
+    let mut palette = Palette::new(Index::new(
+        Vec::new(),
+        vec![
+            command(Command::ClipboardHistory),
+            command(Command::SearchEmoji),
+            command(Command::SearchSnippets),
+        ],
+    ));
+    palette.edit_compact_bar(Edit::Remove(Command::SearchQuicklinks));
+    palette.edit_compact_bar(Edit::Add(Command::SearchSnippets));
+    palette.edit_compact_bar(Edit::MoveUp(Command::SearchEmoji));
+    // Search Files is on the bar but its feature is off, so it has no button.
+    assert_eq!(
+        palette.compact_commands().collect::<Vec<_>>(),
+        [
+            Command::SearchEmoji,
+            Command::ClipboardHistory,
+            Command::SearchSnippets,
+        ]
+    );
+    press(&mut palette, Key::Right, BARE, &nothing);
+    assert_eq!(palette.compact_selection(), Some(Command::SearchEmoji));
+
+    palette.set_compact_mode(false);
+    assert!(!palette.is_compact());
+    assert_eq!(palette.run_compact_command(Command::SearchEmoji), None);
+    palette.set_compact_mode(true);
+    assert!(palette.is_compact());
+}
+
+#[test]
+fn a_pick_on_the_compact_bar_ends_with_the_window_mode_and_with_its_shortcut() {
+    use crate::launcher::compact_bar::Edit;
+
+    let nothing = HashSet::new();
+    let command = |command: Command| Entry::new(command.id(), command.name(), Kind::Command);
+    let mut palette = Palette::new(Index::new(
+        Vec::new(),
+        vec![
+            command(Command::ClipboardHistory),
+            command(Command::SearchEmoji),
+        ],
+    ));
+    let pick_emoji = |palette: &mut Palette| {
+        palette.clear_compact_selection();
+        press(palette, Key::Right, BARE, &nothing);
+        press(palette, Key::Right, BARE, &nothing);
+        assert_eq!(palette.compact_selection(), Some(Command::SearchEmoji));
+    };
+
+    // Compact, Expanded, Compact again with the launcher open: Return runs nothing.
+    pick_emoji(&mut palette);
+    palette.set_compact_mode(false);
+    palette.set_compact_mode(true);
+    assert!(
+        press(&mut palette, Key::Return, BARE, &nothing)
+            .effects
+            .is_empty()
+    );
+
+    // A shortcut taken off the bar and put back is not picked any more.
+    pick_emoji(&mut palette);
+    palette.edit_compact_bar(Edit::Remove(Command::SearchEmoji));
+    palette.edit_compact_bar(Edit::Add(Command::SearchEmoji));
+    assert_eq!(palette.compact_selection(), None);
+
+    // Moving it keeps the pick.
+    pick_emoji(&mut palette);
+    palette.edit_compact_bar(Edit::MoveUp(Command::SearchEmoji));
+    assert_eq!(
+        press(&mut palette, Key::Return, BARE, &nothing).effects,
+        [Effect::RunCommand(Command::SearchEmoji.id().to_owned())]
+    );
+}
+
+#[test]
+fn a_pick_on_the_compact_bar_ends_when_its_feature_is_switched_off() {
+    // The source checks the pick against the shortcuts whose feature is on
+    // (Tinycast/Palette/RootPaletteView.swift:430-431, 756-757).
+    let nothing = HashSet::new();
+    let mut palette = Palette::new(Index::new(Vec::new(), Vec::new()));
+    palette.set_file_search(Some(std::path::Path::new("/Users/someone")));
+    press(&mut palette, Key::Right, BARE, &nothing);
+    assert_eq!(palette.compact_selection(), Some(Command::SearchFiles));
+
+    palette.set_file_search(None);
+    assert_eq!(palette.compact_selection(), None);
+    assert!(
+        press(&mut palette, Key::Return, BARE, &nothing)
+            .effects
+            .is_empty()
+    );
+    press(&mut palette, Key::Down, BARE, &nothing);
+    assert!(!palette.is_compact());
+}
+
+#[test]
+fn a_command_kept_out_of_the_lists_keeps_its_compact_button() {
+    let nothing = HashSet::new();
+    let snippets = Command::SearchSnippets;
+    let owns = |id: &str| id == snippets.id();
+    let mut palette = Palette::new(Index::new(
+        Vec::new(),
+        vec![Entry::new(
+            Command::SearchEmoji.id(),
+            Command::SearchEmoji.name(),
+            Kind::Command,
+        )],
+    ));
+    palette.set_compact_mode(true);
+    palette.edit_compact_bar(crate::launcher::compact_bar::Edit::Replace(
+        Command::SearchFiles,
+        snippets,
+    ));
+    // Snippets is on but "Show in launcher" is off: no row, but the bar keeps its button.
+    palette.replace_unlisted_commands(owns, [snippets.id().to_owned()]);
+    assert!(palette.is_command_enabled(snippets));
+    assert_eq!(
+        palette.compact_commands().collect::<Vec<_>>(),
+        [Command::SearchEmoji, snippets]
+    );
+    palette.set_query("snippets");
+    assert!(names(&palette, &nothing).is_empty());
+
+    // Snippets off altogether: the button goes too.
+    palette.replace_unlisted_commands(owns, []);
+    assert!(!palette.is_command_enabled(snippets));
 }
 
 #[test]
