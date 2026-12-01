@@ -15,14 +15,18 @@ pub enum Tab {
     Applications,
     SystemActions,
     About,
+    Clipboard,
+    ClipboardFiles,
 }
 
 impl Tab {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Applications,
         Self::SystemActions,
         Self::About,
+        Self::Clipboard,
+        Self::ClipboardFiles,
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
@@ -36,6 +40,8 @@ impl Tab {
             Self::Applications => "applications",
             Self::SystemActions => "system-actions",
             Self::About => "about",
+            Self::Clipboard => "clipboard",
+            Self::ClipboardFiles => "clipboard-files",
         }
     }
 
@@ -45,6 +51,8 @@ impl Tab {
             Self::Applications => "Applications",
             Self::SystemActions => "System Actions",
             Self::About => "About",
+            Self::Clipboard => "Clipboard",
+            Self::ClipboardFiles => "Clipboard & Files",
         }
     }
 
@@ -54,6 +62,8 @@ impl Tab {
             Self::Applications => "square.grid.2x2.fill",
             Self::SystemActions => "bolt.fill",
             Self::About => "info.circle.fill",
+            Self::Clipboard => "list.clipboard.fill",
+            Self::ClipboardFiles => "doc.on.clipboard.fill",
         }
     }
 
@@ -62,6 +72,7 @@ impl Tab {
             Self::General | Self::About => IconTint::Gray,
             Self::Applications => IconTint::Cyan,
             Self::SystemActions => IconTint::Orange,
+            Self::Clipboard | Self::ClipboardFiles => IconTint::Indigo,
         }
     }
 }
@@ -72,16 +83,23 @@ pub enum Section {
     General,
     Launcher,
     Advanced,
+    Features,
 }
 
 impl Section {
-    pub const ALL: [Self; 3] = [Self::General, Self::Launcher, Self::Advanced];
+    pub const ALL: [Self; 4] = [
+        Self::General,
+        Self::Launcher,
+        Self::Advanced,
+        Self::Features,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Launcher => "Launcher",
             Self::Advanced => "Advanced",
+            Self::Features => "Features",
         }
     }
 
@@ -90,6 +108,7 @@ impl Section {
             Self::General => &[Tab::General],
             Self::Launcher => &[Tab::Applications, Tab::SystemActions],
             Self::Advanced => &[Tab::About],
+            Self::Features => &[Tab::Clipboard, Tab::ClipboardFiles],
         }
     }
 }

@@ -1,0 +1,1423 @@
+// Ported from Tinycast ea30b309809b1337a7716c4239a28a119d831fc5 (AGPL-3.0-or-later).
+// Tinycast/Features/Clipboard/UI/ClipboardCoordinator.swift and
+// Tinycast/Features/Clipboard/Service/{ClipboardManager,Paster}.swift.
+// The Clipboard & Files commands from Vorssaint Utils 89d2626 (GPL-3.0-or-later).
+//
+// Changed in the port: one owner holds the history and carries out what the History screen, the
+// Settings pages, the shortcuts and the key tap ask for. The views hold no history of their own.
+
+//! Clipboard history in the app: capture, the History screen, the commands, their shortcuts
+//! and the two Settings pages.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui_kit::{
+    AnyView, AnyWindowHandle, App, AppContext, AsyncApp, Entity, ForegroundExecutor,
+    PathPromptOptions, Window,
+};
+use islandcast::{images, now};
+use islandcast_core::Rect;
+use islandcast_core::clipboard::{
+    Action, Board, CaptureEnvironment, Command, Content, CopyPath, CopyPathError, CopyText,
+    CopyTextResult, Details, Entry, EntryId, FinderKeys, FinderRoute, Frame, History,
+    HistoryAction, HistoryDelivery, HistoryEffect, HistoryError, HistoryTarget, ImageKeyRoute,
+    ImageSaveError, ImageSaves, MAX_TEXT_LENGTH, OcrQueue, PREVIEW_PIXELS, PlainPaste,
+    PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS, RenameFront, Settings, Switch,
+    TypeFilter, notice,
+};
+use islandcast_core::launcher::command::Command as LauncherCommand;
+use islandcast_core::launcher::panel_frame;
+use islandcast_core::settings::tab::Tab;
+use islandcast_mac::clipboard::{
+    self as mac, CaptureEvent, ClipboardMutation, ClipboardPermission, CommandHotkeys,
+    FinderImageRead, HistoryMonitor, KeyInput, KeyTap, MacBoard, MacPathReader, MacPlainPaste,
+    PlainPasteMenu, Polling, Session,
+};
+use islandcast_mac::{KeyCapture, Panel, set_launcher_shortcut};
+use islandcast_ui::clipboard::notice::{Notice, SIZE as NOTICE_SIZE, Tone};
+use islandcast_ui::clipboard::{History as Screen, Inspection, Presented, Request};
+use islandcast_ui::settings::clipboard::{Change, Excluded, Kind, Page, Values};
+
+use super::{Island, data_folder, later_hide, panel_options};
+
+/// How long a notice stays under the island.
+const NOTICE_TIME: Duration = Duration::from_secs(2);
+/// The gap between the island and a notice under it.
+const NOTICE_GAP: f64 = 8.0;
+/// How long the launcher's focus takes to return to the application under it.
+const FOCUS_RETURN: Duration = Duration::from_millis(80);
+/// How long a file's preview may take to arrive.
+const PREVIEW_WAIT: Duration = Duration::from_secs(10);
+
+thread_local! {
+    /// The Settings pages, built with the Settings window before the feature is set up.
+    static PAGES: RefCell<Option<[Entity<Page>; 2]>> = const { RefCell::new(None) };
+    static CLIPBOARD: RefCell<Option<Rc<Clipboard>>> = const { RefCell::new(None) };
+}
+
+fn now_ms() -> i64 {
+    (now() * 1_000.0) as i64
+}
+
+/// A lowercase reason as a sentence.
+fn sentence(reason: &str) -> String {
+    let mut characters = reason.chars();
+    match characters.next() {
+        Some(first) => first.to_uppercase().chain(characters).collect(),
+        None => String::new(),
+    }
+}
+
+/// The panel a notice is shown in, and the view in it.
+struct NoticePanel {
+    panel: Panel,
+    window: AnyWindowHandle,
+    view: Entity<Notice>,
+    /// Counts the notices shown, so an older one's timer does not hide a newer one.
+    shown: Cell<u64>,
+}
+
+/// Which plain-text paste step to take.
+#[derive(Clone, Copy)]
+enum PlainStep {
+    Run,
+    Advance,
+}
+
+/// What a picture is for.
+#[derive(Clone, Copy)]
+enum Picture {
+    Row,
+    Preview,
+}
+
+/// The history, its screen and everything that feeds or uses it.
+struct Clipboard {
+    island: Rc<Island>,
+    history: RefCell<History>,
+    environment: CaptureEnvironment,
+    screen: Entity<Screen>,
+    pages: [Entity<Page>; 2],
+    notice: Option<NoticePanel>,
+    monitor: RefCell<Option<HistoryMonitor>>,
+    hotkeys: RefCell<Option<CommandHotkeys>>,
+    /// The commands whose shortcut macOS did not take.
+    refused: RefCell<BTreeSet<Command>>,
+    /// Hears the keys while a recorder is recording.
+    capture: RefCell<Option<KeyCapture>>,
+    tap: RefCell<Option<KeyTap>>,
+    finder: RefCell<FinderKeys>,
+    saves: RefCell<ImageSaves>,
+    plain: RefCell<PlainPaste>,
+    plain_menu: RefCell<PlainPasteMenu>,
+    copy_path: RefCell<CopyPath>,
+    copy_text: RefCell<CopyText>,
+    ocr: RefCell<OcrQueue>,
+    /// What the Disabled Applications list shows for each bundle identifier.
+    applications: RefCell<HashMap<String, Excluded>>,
+    /// The application a paste from the History screen goes into.
+    target: Cell<HistoryTarget>,
+    /// The History screen was summoned by its shortcut, so Escape puts the launcher away.
+    summoned: Cell<bool>,
+    last_version: Cell<i64>,
+    /// A switch is on that needs Accessibility access the app does not have yet.
+    awaits_trust: Cell<bool>,
+    /// Advances when work on another thread is no longer wanted.
+    epoch: Arc<AtomicU64>,
+    started: Instant,
+    app: AsyncApp,
+    executor: ForegroundExecutor,
+}
+
+/// The two Settings pages, for the Settings window to show.
+pub(crate) fn panes(window: &mut Window, cx: &mut App) -> [(Tab, AnyView); 2] {
+    let mut page = |kind| cx.new(|cx| Page::new(kind, Values::default(), images(), window, cx));
+    let pages = [page(Kind::History), page(Kind::Files)];
+    let panes = [
+        (Tab::Clipboard, pages[0].clone().into()),
+        (Tab::ClipboardFiles, pages[1].clone().into()),
+    ];
+    PAGES.with(|slot| slot.replace(Some(pages)));
+    panes
+}
+
+/// Opens the history and starts everything the feature runs: capture, the History screen, the
+/// shortcuts, the key tap and the Settings pages.
+pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
+    let (Some(pages), Some(folder)) = (PAGES.with(|slot| slot.take()), data_folder()) else {
+        return;
+    };
+    let history = match History::open(&folder.join("Clipboard"), now_ms()) {
+        Ok(history) => history,
+        Err(error) => {
+            eprintln!("Islandcast could not open clipboard history: {error}");
+            return;
+        }
+    };
+    let screen = island.window.update(cx, |_, window, cx| {
+        cx.new(|cx| Screen::new(images(), mac::file_kind, window, cx))
+    });
+    let Ok(screen) = screen else { return };
+    let clipboard = Rc::new(Clipboard {
+        island: island.clone(),
+        history: RefCell::new(history),
+        environment: mac::capture_environment(),
+        screen: screen.clone(),
+        pages,
+        notice: open_notice(cx),
+        monitor: RefCell::new(None),
+        hotkeys: RefCell::new(None),
+        refused: RefCell::new(BTreeSet::new()),
+        capture: RefCell::new(None),
+        tap: RefCell::new(None),
+        finder: RefCell::new(FinderKeys::default()),
+        saves: RefCell::new(ImageSaves::default()),
+        plain: RefCell::new(PlainPaste::default()),
+        plain_menu: RefCell::new(PlainPasteMenu::default()),
+        copy_path: RefCell::new(CopyPath::default()),
+        copy_text: RefCell::new(CopyText::default()),
+        ocr: RefCell::new(OcrQueue::default()),
+        applications: RefCell::new(HashMap::new()),
+        target: Cell::new(HistoryTarget::Session),
+        summoned: Cell::new(false),
+        last_version: Cell::new(-1),
+        awaits_trust: Cell::new(false),
+        epoch: Arc::new(AtomicU64::new(0)),
+        started: Instant::now(),
+        app: cx.to_async(),
+        executor: cx.foreground_executor().clone(),
+    });
+
+    cx.subscribe(&screen, {
+        let clipboard = clipboard.clone();
+        move |_, request: &Request, cx| clipboard.handle(request.clone(), cx)
+    })
+    .detach();
+    for page in &clipboard.pages {
+        cx.subscribe(page, {
+            let clipboard = clipboard.clone();
+            move |_, change: &Change, cx| clipboard.apply(change.clone(), cx)
+        })
+        .detach();
+    }
+    // The launcher shows its own list again on every summon and when the screen is closed.
+    cx.observe(&island.view, {
+        let screen = screen.clone();
+        move |launcher, cx| {
+            if !launcher.read(cx).has_page() && screen.read(cx).is_shown() {
+                screen.update(cx, |screen, cx| screen.dismiss(cx));
+            }
+        }
+    })
+    .detach();
+
+    let weak = Rc::downgrade(&clipboard);
+    let monitor = HistoryMonitor::install(Session::Active, move |event| {
+        if let Some(clipboard) = weak.upgrade() {
+            clipboard.captured(event);
+        }
+    });
+    clipboard.monitor.replace(monitor);
+    let weak = Rc::downgrade(&clipboard);
+    let hotkeys = CommandHotkeys::install(move |command| {
+        if let Some(clipboard) = weak.upgrade() {
+            clipboard.later(move |clipboard, cx| clipboard.run(command, Origin::Shortcut, cx));
+        }
+    });
+    clipboard.hotkeys.replace(hotkeys);
+    clipboard.settle(cx);
+    CLIPBOARD.with(|slot| slot.replace(Some(clipboard)));
+}
+
+/// Runs one of the feature's launcher commands.
+pub(crate) fn run(command: LauncherCommand, cx: &mut App) {
+    let command = match command {
+        LauncherCommand::ClipboardHistory => Command::History,
+        LauncherCommand::PastePlainText => Command::PastePlainText,
+        LauncherCommand::CopyPath => Command::CopyPath,
+        LauncherCommand::RenameInFinder => Command::RenameInFinder,
+        _ => return,
+    };
+    if let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) {
+        clipboard.run(command, Origin::Launcher, cx);
+    }
+}
+
+fn open_notice(cx: &mut App) -> Option<NoticePanel> {
+    let (width, height) = (f64::from(NOTICE_SIZE.0), f64::from(NOTICE_SIZE.1));
+    let mut view = None;
+    let window = cx
+        .open_window(panel_options(width, height), |_, cx| {
+            let notice = cx.new(|_| Notice::new(images()));
+            view = Some(notice.clone());
+            notice
+        })
+        .ok()?;
+    let panel = window
+        .update(cx, |_, window, _| Panel::adopt_pill(window))
+        .ok()??;
+    Some(NoticePanel {
+        panel,
+        window: window.into(),
+        view: view?,
+        shown: Cell::new(0),
+    })
+}
+
+/// Where a command was asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// A launcher row: the launcher is open and holds the keyboard.
+    Launcher,
+    Shortcut,
+}
+
+impl Clipboard {
+    /// Runs `act` in a task of its own: AppKit's callbacks arrive outside gpui's updates.
+    fn later(self: &Rc<Self>, act: impl FnOnce(&Rc<Self>, &mut App) + 'static) {
+        let (clipboard, app) = (self.clone(), self.app.clone());
+        self.executor
+            .spawn(async move { app.update(|cx| act(&clipboard, cx)) })
+            .detach();
+    }
+
+    /// Runs `work` off the main thread and `then` with its result back on it.
+    fn offload<R: Send + 'static>(
+        self: &Rc<Self>,
+        cx: &mut App,
+        work: impl FnOnce() -> R + Send + 'static,
+        then: impl FnOnce(&Rc<Self>, R, &mut App) + 'static,
+    ) {
+        let clipboard = self.clone();
+        let task = cx.background_spawn(async move { work() });
+        cx.spawn(async move |cx| {
+            let result = task.await;
+            cx.update(|cx| then(&clipboard, result, cx));
+        })
+        .detach();
+    }
+
+    /// Milliseconds on a clock that never steps back, for the plain-text paste's timing.
+    fn elapsed(&self) -> i64 {
+        i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX)
+    }
+
+    fn settings(&self) -> Settings {
+        self.history.borrow().settings().clone()
+    }
+
+    fn is_on(&self, switch: Switch) -> bool {
+        self.history.borrow().settings().switches.contains(&switch)
+    }
+
+    /// Shows a line under the island, or under the launcher while that is open.
+    fn notify(&self, message: impl Into<String>, tone: Tone, cx: &mut App) {
+        let (Some(notice), Some(pill)) = (&self.notice, Island::resting_frame()) else {
+            return;
+        };
+        let anchor = if self.island.launcher.is_visible() {
+            panel_frame(pill)
+        } else {
+            pill
+        };
+        let (width, height) = (f64::from(NOTICE_SIZE.0), f64::from(NOTICE_SIZE.1));
+        let frame = Rect {
+            x: (anchor.x + (anchor.width - width) / 2.0).floor(),
+            y: anchor.y - NOTICE_GAP - height,
+            width,
+            height,
+        };
+        let message = message.into();
+        let shown = notice.window.update(cx, |_, _, cx| {
+            notice
+                .view
+                .update(cx, |view, cx| view.show(message, tone, cx));
+        });
+        if shown.is_err() {
+            return;
+        }
+        notice.panel.place(Some(frame));
+        let turn = notice.shown.get() + 1;
+        notice.shown.set(turn);
+        let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) else {
+            return;
+        };
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(NOTICE_TIME).await;
+            if let Some(notice) = &clipboard.notice
+                && notice.shown.get() == turn
+            {
+                notice.panel.place(None);
+            }
+        })
+        .detach();
+    }
+
+    fn report(&self, error: &HistoryError, cx: &mut App) {
+        let message = match error {
+            HistoryError::TooLong(_) => notice::too_long(MAX_TEXT_LENGTH),
+            other => sentence(&other.to_string()),
+        };
+        self.notify(message, Tone::Danger, cx);
+    }
+
+    /// Puts the launcher away at once, so the keys that follow reach the application under it.
+    fn hide_now(&self, cx: &mut App) {
+        let island = self.island.clone();
+        let _ = island.window.update(cx, |_, _, cx| {
+            island.morph.update(cx, |morph, cx| morph.close_now(cx));
+        });
+        island.launcher.place(None);
+        cx.spawn(async move |cx| Island::finish_hide(&island, cx))
+            .detach();
+    }
+
+    fn launcher_is_open(&self, cx: &mut App) -> bool {
+        let island = &self.island;
+        island
+            .window
+            .update(cx, |_, _, cx| island.morph.read(cx).is_opening_or_open())
+            .unwrap_or(false)
+    }
+
+    fn screen_is_open(&self, cx: &mut App) -> bool {
+        self.launcher_is_open(cx) && self.island.view.read(cx).has_page()
+    }
+}
+
+/// Settings: what is stored, and everything that follows from it.
+impl Clipboard {
+    fn excluded(&self, settings: &Settings) -> Vec<Excluded> {
+        let mut known = self.applications.borrow_mut();
+        settings
+            .excluded_apps
+            .iter()
+            .map(|bundle_id| {
+                known
+                    .entry(bundle_id.clone())
+                    .or_insert_with(|| match mac::application_info(bundle_id) {
+                        Some(info) => Excluded {
+                            bundle_id: bundle_id.clone(),
+                            name: info.name,
+                            icon: info.icon,
+                        },
+                        None => Excluded {
+                            bundle_id: bundle_id.clone(),
+                            name: bundle_id.clone(),
+                            icon: None,
+                        },
+                    })
+                    .clone()
+            })
+            .collect()
+    }
+
+    /// Makes capture, the shortcuts, the key tap, the launcher's rows and the Settings pages
+    /// agree with the stored settings.
+    fn settle(self: &Rc<Self>, cx: &mut App) {
+        let settings = self.settings();
+        if let Some(monitor) = &*self.monitor.borrow() {
+            monitor.set_enabled(if settings.history_enabled {
+                Polling::Enabled
+            } else {
+                Polling::Disabled
+            });
+        }
+        if !(settings.history_enabled && settings.index_text) {
+            self.ocr.borrow_mut().cancel();
+        }
+        // A recording keeps the shortcuts out of macOS until it stops.
+        if self.capture.borrow().is_none() {
+            self.register_shortcuts(&settings);
+        }
+        let is_trusted = mac::accessibility_granted();
+        self.install_tap(&settings);
+        self.awaits_trust.set(
+            !is_trusted
+                && settings
+                    .switches
+                    .iter()
+                    .any(|switch| switch.needs_accessibility()),
+        );
+        self.island.view.update(cx, |launcher, cx| {
+            let palette = launcher.palette_mut();
+            for command in Command::ALL {
+                palette
+                    .visibility
+                    .set_item_visible(settings.command_visible(command), command.id());
+                let alias = settings
+                    .commands
+                    .get(&command)
+                    .map_or("", |command| command.alias.as_str());
+                palette.aliases.set_alias(alias, command.id());
+            }
+            cx.notify();
+        });
+        let values = Values {
+            excluded: self.excluded(&settings),
+            settings,
+            refused: self.refused.borrow().clone(),
+            is_trusted,
+        };
+        let _ = self.island.settings.window.update(cx, |_, window, cx| {
+            for page in &self.pages {
+                let values = values.clone();
+                page.update(cx, |page, cx| page.set_values(values, window, cx));
+            }
+        });
+    }
+
+    fn register_shortcuts(&self, settings: &Settings) {
+        let mut hotkeys = self.hotkeys.borrow_mut();
+        let Some(hotkeys) = hotkeys.as_mut() else {
+            return;
+        };
+        let mut refused = BTreeSet::new();
+        for command in Command::ALL {
+            let shortcut = settings
+                .shortcut(command)
+                .filter(|_| settings.command_enabled(command));
+            if !hotkeys.set(command, shortcut) {
+                refused.insert(command);
+            }
+        }
+        self.refused.replace(refused);
+    }
+
+    /// Installs or removes the tap that hears ⌘X and ⌘V in Finder.
+    fn install_tap(self: &Rc<Self>, settings: &Settings) {
+        let cuts = settings.switches.contains(&Switch::FinderCutPaste);
+        let pastes_images = settings.switches.contains(&Switch::FinderPasteImage);
+        if !cuts {
+            self.finder.borrow_mut().forget();
+        }
+        if !pastes_images {
+            self.saves.borrow_mut().cancel();
+        }
+        if !(cuts || pastes_images) {
+            if self.tap.take().is_some() {
+                self.finder.borrow_mut().reset();
+            }
+            return;
+        }
+        if self.tap.borrow().is_some() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let tap = KeyTap::install(move |input| {
+            weak.upgrade()
+                .is_some_and(|clipboard| clipboard.finder_key(input))
+        });
+        self.tap.replace(tap);
+    }
+
+    /// Stores changed settings and applies them.
+    fn store(self: &Rc<Self>, cx: &mut App, change: impl FnOnce(&mut Settings)) {
+        let mut settings = self.settings();
+        change(&mut settings);
+        let stored = self.history.borrow_mut().set_settings(settings, now_ms());
+        if let Err(error) = stored {
+            self.report(&error, cx);
+        }
+        self.settle(cx);
+        if self.screen_is_open(cx) {
+            self.refresh(cx);
+        }
+    }
+
+    /// Carries out a change asked for on a Settings page.
+    fn apply(self: &Rc<Self>, change: Change, cx: &mut App) {
+        match change {
+            Change::HistoryEnabled(enabled) => {
+                self.store(cx, |settings| settings.history_enabled = enabled);
+            }
+            Change::Retention(retention) => {
+                self.store(cx, |settings| settings.retention = retention)
+            }
+            Change::IndexText(indexed) => self.store(cx, |settings| settings.index_text = indexed),
+            Change::DefaultAction(action) => {
+                self.store(cx, |settings| settings.default_action = action);
+            }
+            Change::Include(bundle_id) => self.store(cx, |settings| {
+                settings.excluded_apps.remove(&bundle_id);
+            }),
+            Change::Exclude => self.exclude(cx),
+            Change::Clear => {
+                if let Err(error) = self.history.borrow_mut().clear() {
+                    self.report(&error, cx);
+                }
+            }
+            Change::Switch(switch, is_on) => {
+                if is_on && switch.needs_accessibility() {
+                    // The system asks once; the page then offers its own way to the setting.
+                    mac::request_accessibility();
+                }
+                self.store(cx, |settings| {
+                    if is_on {
+                        settings.switches.insert(switch);
+                    } else {
+                        settings.switches.remove(&switch);
+                    }
+                });
+            }
+            Change::Links(links) => self.store(cx, |settings| settings.links = links),
+            Change::GrantAccess => {
+                mac::open_permission_settings(ClipboardPermission::Accessibility);
+            }
+            Change::Alias(command, alias) => self.store(cx, |settings| {
+                settings.commands.entry(command).or_default().alias = alias;
+            }),
+            Change::Shortcut(command, shortcut) => self.store(cx, |settings| {
+                settings.commands.entry(command).or_default().shortcut = shortcut;
+            }),
+            Change::ShowInLauncher(command, shown) => self.store(cx, |settings| {
+                settings
+                    .commands
+                    .entry(command)
+                    .or_default()
+                    .show_in_launcher = shown;
+            }),
+            Change::Recording(true) => self.record(),
+            Change::Recording(false) => {
+                self.capture.take();
+                self.island.register_shortcut();
+                self.settle(cx);
+            }
+        }
+    }
+
+    /// Keeps every chord in force out of macOS, so it reaches the recorder instead.
+    fn record(self: &Rc<Self>) {
+        let _ = set_launcher_shortcut(None);
+        if let Some(hotkeys) = self.hotkeys.borrow_mut().as_mut() {
+            for command in Command::ALL {
+                hotkeys.set(command, None);
+            }
+        }
+        let weak = Rc::downgrade(self);
+        let capture = KeyCapture::start(move |chord| {
+            if let Some(clipboard) = weak.upgrade() {
+                // In a task of its own: the monitor runs inside AppKit's event dispatch.
+                clipboard.later(move |clipboard, cx| {
+                    for page in &clipboard.pages {
+                        page.update(cx, |page, cx| page.key_pressed(chord, cx));
+                    }
+                });
+            }
+            // While it records, the recorder takes every key.
+            true
+        });
+        self.capture.replace(capture);
+    }
+
+    /// Asks for applications and stops recording copies from them.
+    fn exclude(self: &Rc<Self>, cx: &mut App) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Add".into()),
+        });
+        let clipboard = self.clone();
+        cx.spawn(async move |cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            let chosen: Vec<_> = paths
+                .iter()
+                .filter_map(|path| mac::application_at(path))
+                .collect();
+            cx.update(|cx| {
+                clipboard.store(cx, |settings| {
+                    for application in &chosen {
+                        settings.excluded_apps.insert(application.bundle_id.clone());
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+}
+
+/// Capture: what the monitor's timer finds on the clipboard.
+impl Clipboard {
+    fn captured(self: &Rc<Self>, event: CaptureEvent) {
+        let Some(board) = MacBoard::main_thread() else {
+            return;
+        };
+        match event {
+            CaptureEvent::Baseline => {
+                self.last_version.set(board.version());
+                self.history.borrow_mut().capture().start(&board);
+            }
+            CaptureEvent::Stop => self.history.borrow_mut().capture().stop(),
+            CaptureEvent::Poll => {
+                let version = board.version();
+                let changed = self.last_version.replace(version) != version;
+                let indexes = self.history.borrow().settings().index_text;
+                let trusted = self.awaits_trust.get() && mac::accessibility_granted();
+                if changed || indexes || trusted {
+                    self.later(move |clipboard, cx| {
+                        if trusted {
+                            clipboard.settle(cx);
+                        }
+                        if changed {
+                            clipboard.poll(cx);
+                        }
+                        clipboard.recognize(cx);
+                    });
+                }
+            }
+        }
+    }
+
+    /// Saves a new copy. An image is encoded off the main thread first.
+    fn poll(self: &Rc<Self>, cx: &mut App) {
+        let Some(mut board) = MacBoard::main_thread() else {
+            return;
+        };
+        let polled = self
+            .history
+            .borrow_mut()
+            .poll(&mut board, &self.environment, now_ms());
+        match polled {
+            Ok(Some(mut image)) => {
+                let (format, bytes) = (image.format, std::mem::take(&mut image.bytes));
+                self.offload(
+                    cx,
+                    move || mac::encode_capture(format, bytes),
+                    move |clipboard, png, cx| {
+                        let Some(png) = png else { return };
+                        let saved =
+                            clipboard
+                                .history
+                                .borrow_mut()
+                                .finish_image(image, png, now_ms());
+                        if matches!(saved, Ok(Some(_))) && clipboard.screen_is_open(cx) {
+                            clipboard.refresh(cx);
+                        }
+                    },
+                );
+            }
+            Ok(None) => {
+                if self.screen_is_open(cx) {
+                    self.refresh(cx);
+                }
+            }
+            Err(error) => eprintln!("Islandcast could not record a copy: {error}"),
+        }
+    }
+
+    /// Reads the text of the next image or PDF while the Mac is idle.
+    fn recognize(self: &Rc<Self>, cx: &mut App) {
+        let job = {
+            let history = self.history.borrow();
+            self.ocr
+                .borrow_mut()
+                .next(&history, now_ms(), mac::idle_duration(), mac::file_kind)
+        };
+        let Ok(Some(job)) = job else { return };
+        let (source, deadline) = (job.source.clone(), job.deadline);
+        self.offload(
+            cx,
+            move || mac::recognize(&source, || now_ms() < deadline),
+            move |clipboard, result, _| {
+                let mut history = clipboard.history.borrow_mut();
+                let finished =
+                    clipboard
+                        .ocr
+                        .borrow_mut()
+                        .finish(&mut history, job, result, now_ms());
+                if let Err(error) = finished {
+                    eprintln!("Islandcast could not save recognized text: {error}");
+                }
+            },
+        );
+    }
+}
+
+/// The History screen: what it asks for and what the history answers.
+impl Clipboard {
+    /// Shows the History screen in the launcher's window.
+    fn open_screen(self: &Rc<Self>, summoned: bool, cx: &mut App) {
+        let settings = self.settings();
+        if !settings.history_enabled {
+            return;
+        }
+        // The launcher's panel never becomes the active application, so the one in front is
+        // still the one the user was in.
+        let front = mac::front_app().filter(|app| u32::try_from(app.pid) != Ok(std::process::id()));
+        self.target.set(
+            front
+                .as_ref()
+                .map_or(HistoryTarget::Session, |app| HistoryTarget::App(app.pid)),
+        );
+        self.summoned.set(summoned);
+        let presented = Presented {
+            default_action: settings.default_action,
+            target: front.and_then(|app| mac::application_name(app.pid)),
+        };
+        let island = &self.island;
+        let _ = island.window.update(cx, |_, window, cx| {
+            self.screen
+                .update(cx, |screen, cx| screen.present(presented, window, cx));
+            let page: AnyView = self.screen.clone().into();
+            island
+                .view
+                .update(cx, |launcher, cx| launcher.show_page(page, cx));
+        });
+    }
+
+    fn close_screen(&self, cx: &mut App) {
+        if self.summoned.get() {
+            later_hide(&self.island, cx);
+            return;
+        }
+        let island = &self.island;
+        let _ = island.window.update(cx, |_, window, cx| {
+            island
+                .view
+                .update(cx, |launcher, cx| launcher.close_page(window, cx));
+        });
+    }
+
+    fn search(&self, query: &str, filter: TypeFilter, cx: &mut App) {
+        let results = self
+            .history
+            .borrow()
+            .search(query, filter)
+            .unwrap_or_default();
+        let calendar = mac::calendar(now_ms());
+        self.screen.update(cx, |screen, cx| {
+            screen.set_results(results.entries, results.landing, calendar, cx);
+        });
+    }
+
+    /// Runs the screen's own search again, after the history changed under it.
+    fn refresh(&self, cx: &mut App) {
+        let (query, filter) = {
+            let screen = self.screen.read(cx);
+            (screen.query(cx), screen.filter())
+        };
+        self.search(&query, filter, cx);
+    }
+
+    fn entry(&self, id: EntryId) -> Option<Entry> {
+        self.history.borrow().entry(id).ok().flatten()
+    }
+
+    fn handle(self: &Rc<Self>, request: Request, cx: &mut App) {
+        match request {
+            Request::Search { query, filter } => self.search(&query, filter, cx),
+            Request::Inspect(id) => self.inspect(id, cx),
+            Request::Thumbnails(ids) => {
+                for id in ids {
+                    if let Some(Content::Image(path)) = self.entry(id).map(|entry| entry.content) {
+                        self.picture(id, &path, Picture::Row, cx);
+                    }
+                }
+            }
+            Request::Run { id, action } => self.act(id, action, cx),
+            Request::DeleteAll => {
+                if let Err(error) = self.history.borrow_mut().clear() {
+                    self.report(&error, cx);
+                }
+                self.refresh(cx);
+            }
+            Request::Edit { id, text } => self.edit(id, &text, cx),
+            Request::Leave => self.close_screen(cx),
+        }
+    }
+
+    /// Gathers what the preview says about an entry; the disk is read off the main thread.
+    fn inspect(self: &Rc<Self>, id: EntryId, cx: &mut App) {
+        let Some(entry) = self.entry(id) else { return };
+        match &entry.content {
+            Content::Image(path) => self.picture(id, path, Picture::Preview, cx),
+            Content::File(path) => self.file_preview(id, path, cx),
+            Content::Text(_) => {}
+        }
+        let home = mac::home_directory().to_string_lossy().into_owned();
+        self.offload(
+            cx,
+            move || inspection(&entry, home),
+            move |clipboard, inspection, cx| {
+                clipboard.screen.update(cx, |screen, cx| {
+                    screen.set_inspection(id, inspection, cx);
+                });
+            },
+        );
+    }
+
+    /// Hands the screen an owned image's picture, from the cache or freshly drawn.
+    fn picture(self: &Rc<Self>, id: EntryId, path: &Path, picture: Picture, cx: &mut App) {
+        let side = match picture {
+            Picture::Row => ROW_PIXELS,
+            Picture::Preview => PREVIEW_PIXELS,
+        };
+        let Ok(Some((cache, edge))) = self.history.borrow().thumbnail(id, side) else {
+            return;
+        };
+        let path = path.to_owned();
+        self.offload(
+            cx,
+            move || match std::fs::read(&cache) {
+                Ok(png) => Some((png, false)),
+                Err(_) => mac::owned_thumbnail(&path, edge).map(|png| (png, true)),
+            },
+            move |clipboard, drawn, cx| {
+                let Some((png, is_new)) = drawn else { return };
+                if is_new {
+                    // The cache only saves the drawing next time.
+                    let _ = clipboard.history.borrow().save_thumbnail(id, side, &png);
+                }
+                clipboard.screen.update(cx, |screen, cx| match picture {
+                    Picture::Row => screen.set_thumbnail(id, png, cx),
+                    Picture::Preview => screen.set_preview(id, png, cx),
+                });
+            },
+        );
+    }
+
+    /// Asks Quick Look for a referenced file's picture.
+    fn file_preview(self: &Rc<Self>, id: EntryId, path: &Path, cx: &mut App) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let asked = mac::file_thumbnail(path, PREVIEW_PIXELS, move |png| {
+            let _ = sender.send(png);
+        });
+        if !asked {
+            return;
+        }
+        self.offload(
+            cx,
+            move || receiver.recv_timeout(PREVIEW_WAIT).ok().flatten(),
+            move |clipboard, png, cx| {
+                if let Some(png) = png {
+                    clipboard
+                        .screen
+                        .update(cx, |screen, cx| screen.set_preview(id, png, cx));
+                }
+            },
+        );
+    }
+
+    /// Carries out an action on an entry.
+    fn act(self: &Rc<Self>, id: EntryId, action: Action, cx: &mut App) {
+        let now = now_ms();
+        let wanted = match action {
+            Action::Reuse(paste) => HistoryAction::Reuse(paste),
+            Action::PasteKeepingOpen => HistoryAction::PasteKeepingOpen,
+            Action::Reveal => HistoryAction::Reveal,
+            Action::Open => HistoryAction::Open,
+            Action::CopyPath => HistoryAction::CopyPath,
+            Action::TogglePin => {
+                let pinned = self.history.borrow_mut().toggle_pin(id, now);
+                if let Err(error) = pinned {
+                    self.report(&error, cx);
+                }
+                self.refresh(cx);
+                self.screen.update(cx, |screen, cx| screen.reveal(id, cx));
+                return;
+            }
+            Action::Delete => {
+                let deleted = self.history.borrow_mut().delete(id);
+                if let Err(error) = deleted {
+                    self.report(&error, cx);
+                }
+                self.refresh(cx);
+                return;
+            }
+            Action::CopyText => {
+                self.copy_text(id, cx);
+                return;
+            }
+            // The screen opens these itself and asks again with what the user entered.
+            Action::Edit | Action::DeleteAll => return,
+        };
+        let Some(mut board) = MacBoard::main_thread() else {
+            return;
+        };
+        let effect = self.history.borrow_mut().run(
+            id,
+            wanted,
+            self.target.get(),
+            (&mut board, &self.environment),
+            now,
+        );
+        match effect {
+            Ok(effect) => self.perform(effect, action, cx),
+            Err(error) => self.report(&error, cx),
+        }
+    }
+
+    /// Finishes an action the history has done its part of.
+    fn perform(self: &Rc<Self>, effect: HistoryEffect, action: Action, cx: &mut App) {
+        match effect {
+            HistoryEffect::Close if action == Action::CopyPath => {
+                self.hide_now(cx);
+                self.notify(notice::COPIED_PATH, Tone::Info, cx);
+            }
+            HistoryEffect::Close => later_hide(&self.island, cx),
+            HistoryEffect::KeepOpen => self.refresh(cx),
+            HistoryEffect::Edited(id) => {
+                self.refresh(cx);
+                self.screen.update(cx, |screen, cx| screen.reveal(id, cx));
+            }
+            HistoryEffect::Paste(delivery) => {
+                let delay = match delivery {
+                    HistoryDelivery::ActivateAndPaste { delay, .. } => {
+                        // The launcher holds the keyboard until it is gone.
+                        self.hide_now(cx);
+                        mac::activate_history_target(delivery);
+                        delay
+                    }
+                    HistoryDelivery::PasteWithoutActivation { delay, .. } => {
+                        self.refresh(cx);
+                        delay
+                    }
+                };
+                let weak = Rc::downgrade(self);
+                mac::after(delay, move || {
+                    if !mac::deliver_history_paste(delivery)
+                        && let Some(clipboard) = weak.upgrade()
+                    {
+                        clipboard.later(|clipboard, cx| {
+                            clipboard.notify(notice::PASTE_ACCESSIBILITY, Tone::Danger, cx);
+                        });
+                    }
+                });
+            }
+            HistoryEffect::Reveal(path) => {
+                mac::reveal_file(&path);
+                later_hide(&self.island, cx);
+            }
+            HistoryEffect::Open(path) => {
+                mac::open_file(&path);
+                later_hide(&self.island, cx);
+            }
+            // Dragging a row out of the list is not wired.
+            HistoryEffect::Drag(_) => {}
+            HistoryEffect::Unavailable => self.notify(notice::UNAVAILABLE, Tone::Danger, cx),
+            HistoryEffect::MissingFile => self.notify(notice::MISSING_FILE, Tone::Danger, cx),
+            HistoryEffect::MissingImage => self.notify(notice::MISSING_IMAGE, Tone::Danger, cx),
+            HistoryEffect::Clipboard(_) => self.notify(notice::COPY_FAILED, Tone::Danger, cx),
+        }
+    }
+
+    /// Saves an edited entry and copies it.
+    fn edit(self: &Rc<Self>, id: EntryId, text: &str, cx: &mut App) {
+        let Some(mut board) = MacBoard::main_thread() else {
+            return;
+        };
+        let edited = self.history.borrow_mut().edit_and_copy(
+            id,
+            text,
+            (&mut board, &self.environment),
+            now_ms(),
+        );
+        match edited {
+            Ok(effect) => self.perform(effect, Action::Edit, cx),
+            Err(HistoryError::TooLong(_)) => {
+                self.notify(notice::too_long(MAX_TEXT_LENGTH), Tone::Danger, cx);
+            }
+            Err(_) => self.notify(notice::SAVE_FAILED, Tone::Danger, cx),
+        }
+    }
+
+    /// Reads an image's text and copies it.
+    fn copy_text(self: &Rc<Self>, id: EntryId, cx: &mut App) {
+        let (Some(entry), Some(board)) = (self.entry(id), MacBoard::main_thread()) else {
+            return;
+        };
+        let job = self
+            .copy_text
+            .borrow_mut()
+            .begin(&entry, &board, now_ms(), mac::file_kind);
+        let Some(job) = job else { return };
+        self.notify(notice::READING_TEXT, Tone::Info, cx);
+        let (source, deadline) = (job.source.clone(), job.deadline);
+        self.offload(
+            cx,
+            move || mac::recognize(&source, || now_ms() < deadline),
+            move |clipboard, result, cx| {
+                let Some(mut board) = MacBoard::main_thread() else {
+                    return;
+                };
+                let copied =
+                    clipboard
+                        .copy_text
+                        .borrow_mut()
+                        .finish(job, result, &mut board, now_ms());
+                let (message, tone) = match copied {
+                    CopyTextResult::Copied => (notice::COPIED_TEXT, Tone::Info),
+                    CopyTextResult::NoText => (notice::NO_TEXT, Tone::Info),
+                    CopyTextResult::ClipboardChanged => (notice::CLIPBOARD_CHANGED, Tone::Info),
+                    CopyTextResult::Unavailable | CopyTextResult::Failed => {
+                        (notice::TEXT_FAILED, Tone::Danger)
+                    }
+                    CopyTextResult::Cancelled => return,
+                };
+                clipboard.notify(message, tone, cx);
+            },
+        );
+    }
+}
+
+/// What the preview's Information block needs, read from the disk and the system.
+fn inspection(entry: &Entry, home: String) -> Inspection {
+    let source = entry
+        .source
+        .as_deref()
+        .and_then(mac::application_info)
+        .map(|application| application.name);
+    let mut details = Details {
+        source,
+        home,
+        copied: mac::copied_label(entry.copied_at),
+        ..Details::default()
+    };
+    let mut is_missing = false;
+    match &entry.content {
+        Content::Text(_) => {}
+        Content::Image(path) => {
+            details.pixel_size = mac::image_size(path);
+            details.file_bytes = std::fs::metadata(path).ok().map(|file| file.len());
+        }
+        Content::File(path) => {
+            let file = std::fs::metadata(path).ok();
+            is_missing = file.is_none();
+            details.file_kind = mac::file_kind(path);
+            details.type_name = mac::file_type_name(path);
+            details.file_bytes = file.filter(|file| file.is_file()).map(|file| file.len());
+        }
+    }
+    Inspection {
+        details,
+        is_missing,
+    }
+}
+
+/// The commands: the History screen, Paste Plain Text, Copy Path and Rename in Finder.
+impl Clipboard {
+    fn run(self: &Rc<Self>, command: Command, origin: Origin, cx: &mut App) {
+        if !self.settings().command_enabled(command) {
+            return;
+        }
+        match command {
+            Command::History => self.summon(origin, cx),
+            Command::PastePlainText => {
+                if origin == Origin::Launcher {
+                    self.hide_now(cx);
+                }
+                let effect = self.plain_step(PlainStep::Run);
+                self.follow_plain(effect, cx);
+            }
+            Command::CopyPath => {
+                // Read before the launcher goes: it names the application the user was in.
+                let target = mac::copy_path_target();
+                if origin == Origin::Launcher {
+                    self.hide_now(cx);
+                }
+                self.copy_path(target, cx);
+            }
+            Command::RenameInFinder => {
+                if origin == Origin::Launcher {
+                    self.hide_now(cx);
+                    let weak = Rc::downgrade(self);
+                    mac::after(FOCUS_RETURN, move || {
+                        if let Some(clipboard) = weak.upgrade() {
+                            clipboard.rename();
+                        }
+                    });
+                } else {
+                    self.rename();
+                }
+            }
+        }
+    }
+
+    /// The History command: from a launcher row it opens in the launcher; its shortcut opens
+    /// the launcher on it, and puts it away when it is already showing.
+    fn summon(self: &Rc<Self>, origin: Origin, cx: &mut App) {
+        if origin == Origin::Launcher {
+            self.open_screen(false, cx);
+            return;
+        }
+        if self.screen_is_open(cx) {
+            later_hide(&self.island, cx);
+            return;
+        }
+        let is_open = self.launcher_is_open(cx);
+        let clipboard = self.clone();
+        cx.spawn(async move |cx| {
+            if !is_open {
+                clipboard.island.show(cx);
+            }
+            cx.update(|cx| clipboard.open_screen(!is_open, cx));
+        })
+        .detach();
+    }
+
+    /// Takes one step of the plain-text paste with the system behind it.
+    fn plain_step(&self, step: PlainStep) -> PlainPasteEffect {
+        let Some(mut board) = MacBoard::main_thread() else {
+            return PlainPasteEffect::Idle;
+        };
+        let settings = self.settings();
+        let mut menu = self.plain_menu.borrow_mut();
+        let mut host =
+            MacPlainPaste::new(&mut board, &mut menu, |board: &mut MacBoard, mutation| {
+                let mut history = self.history.borrow_mut();
+                match mutation {
+                    ClipboardMutation::Prepare => {
+                        // A copy that cannot be recorded must not stop the paste.
+                        let _ = history.prepare_write(board, &self.environment, now_ms());
+                    }
+                    ClipboardMutation::Written(version) => {
+                        history.capture().acknowledge(board, version);
+                    }
+                }
+            });
+        let mut plain = self.plain.borrow_mut();
+        match step {
+            PlainStep::Run => plain.run(&settings, &mut host, self.elapsed()),
+            PlainStep::Advance => plain.advance(&mut host, self.elapsed()),
+        }
+    }
+
+    /// Waits for the paste's next step, or says why it did not happen.
+    fn follow_plain(self: &Rc<Self>, effect: PlainPasteEffect, cx: &mut App) {
+        match effect {
+            PlainPasteEffect::Idle => {}
+            PlainPasteEffect::At(at) => {
+                let wait = u64::try_from(at.saturating_sub(self.elapsed())).unwrap_or_default();
+                let weak = Rc::downgrade(self);
+                mac::after(Duration::from_millis(wait), move || {
+                    if let Some(clipboard) = weak.upgrade() {
+                        clipboard.later(|clipboard, cx| {
+                            let effect = clipboard.plain_step(PlainStep::Advance);
+                            clipboard.follow_plain(effect, cx);
+                        });
+                    }
+                });
+            }
+            PlainPasteEffect::Complete(PlainPasteResult::Refused(error)) => match error {
+                PlainPasteError::Accessibility => {
+                    mac::request_accessibility();
+                    self.notify(notice::PASTE_ACCESSIBILITY, Tone::Danger, cx);
+                }
+                PlainPasteError::Clipboard => {
+                    self.notify(notice::PASTE_UNREADABLE, Tone::Danger, cx);
+                }
+                PlainPasteError::Disabled => {}
+            },
+            PlainPasteEffect::Complete(_) => {}
+        }
+    }
+
+    /// Reads the path or the link of what is in front and copies it.
+    fn copy_path(
+        self: &Rc<Self>,
+        target: Option<islandcast_core::clipboard::CopyPathTarget>,
+        cx: &mut App,
+    ) {
+        let settings = self.settings();
+        let Ok(token) = self.copy_path.borrow_mut().begin(&settings) else {
+            return;
+        };
+        let Some(target) = target else {
+            self.copy_path.borrow_mut().cancel();
+            self.notify(notice::UNAVAILABLE, Tone::Danger, cx);
+            return;
+        };
+        let turn = self.epoch.fetch_add(1, Ordering::Relaxed) + 1;
+        let epoch = self.epoch.clone();
+        let home = mac::home_directory().to_string_lossy().into_owned();
+        self.offload(
+            cx,
+            move || {
+                let mut reader = MacPathReader::new(move || epoch.load(Ordering::Relaxed) == turn);
+                CopyPath::resolve(&target, &home, &mut reader)
+            },
+            move |clipboard, read, cx| {
+                let Some(mut board) = MacBoard::main_thread() else {
+                    return;
+                };
+                let copied = read.and_then(|result| {
+                    clipboard
+                        .copy_path
+                        .borrow_mut()
+                        .finish(token, result, &mut board)
+                });
+                let (message, tone) = match copied {
+                    Ok(Some(result)) => (
+                        result
+                            .links
+                            .map_or_else(|| notice::COPIED_PATH.to_owned(), notice::copied_links),
+                        Tone::Info,
+                    ),
+                    Ok(None) | Err(CopyPathError::Disabled) => return,
+                    Err(error) => {
+                        if !clipboard.copy_path.borrow().accepts(token) {
+                            // A newer request took this one's place.
+                            return;
+                        }
+                        clipboard.copy_path.borrow_mut().cancel();
+                        let message = match error {
+                            CopyPathError::FinderAutomation => notice::FINDER_AUTOMATION,
+                            CopyPathError::BrowserAutomation => notice::BROWSER_AUTOMATION,
+                            CopyPathError::Accessibility => notice::DOCUMENT_ACCESSIBILITY,
+                            CopyPathError::Write => notice::COPY_FAILED,
+                            _ => notice::UNAVAILABLE,
+                        };
+                        (message.to_owned(), Tone::Danger)
+                    }
+                };
+                clipboard.notify(message, tone, cx);
+            },
+        );
+    }
+
+    /// Starts renaming Finder's selection, when Finder is in front.
+    fn rename(&self) {
+        let front = mac::front_finder().map_or(RenameFront::Other, RenameFront::Finder);
+        let route = self.finder.borrow_mut().rename(front);
+        self.route_finder(route, None);
+    }
+
+    /// Carries out what the Finder rules decided about a key or a rename.
+    fn route_finder(&self, route: FinderRoute, original: Option<KeyInput>) {
+        let FinderRoute::Check(request) = route else {
+            return;
+        };
+        let Some(board) = MacBoard::main_thread() else {
+            return;
+        };
+        let focus = mac::finder_focus(request.pid);
+        let route = self
+            .finder
+            .borrow_mut()
+            .resolve(request, Some(focus), board.version());
+        mac::deliver_finder_key(route, request, original);
+    }
+
+    /// A key seen by the tap. Returns whether the key is kept from the application in front.
+    fn finder_key(self: &Rc<Self>, input: KeyInput) -> bool {
+        let cuts = self.is_on(Switch::FinderCutPaste);
+        let pastes_images = self.is_on(Switch::FinderPasteImage);
+        if !input.down {
+            let cut = cuts && self.finder.borrow_mut().up(input.code) == FinderRoute::Swallow;
+            let image =
+                pastes_images && self.saves.borrow_mut().up(input.code) == ImageKeyRoute::Swallow;
+            return cut || image;
+        }
+        let key = input.finder_key();
+        let finder = mac::front_finder();
+        if cuts {
+            let route = self.finder.borrow_mut().down(key, finder);
+            match route {
+                FinderRoute::Swallow => return true,
+                FinderRoute::Check(_) => {
+                    // The focus is read after the tap has answered, so typing never waits on it.
+                    let weak = Rc::downgrade(self);
+                    mac::after(Duration::ZERO, move || {
+                        if let Some(clipboard) = weak.upgrade() {
+                            clipboard.route_finder(route, Some(input));
+                        }
+                    });
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if !pastes_images {
+            return false;
+        }
+        let route = self.saves.borrow_mut().down(key, finder, || {
+            let board = MacBoard::main_thread()?;
+            Frame::read(&board, board.version()).ok()
+        });
+        match route {
+            ImageKeyRoute::Pass => false,
+            ImageKeyRoute::Swallow => true,
+            ImageKeyRoute::Save(token) => {
+                let weak = Rc::downgrade(self);
+                mac::after(Duration::ZERO, move || {
+                    if let Some(clipboard) = weak.upgrade() {
+                        clipboard.save_image(token, input);
+                    }
+                });
+                true
+            }
+        }
+    }
+
+    /// Saves the copied image into Finder's folder, or gives the paste back to Finder.
+    fn save_image(
+        self: &Rc<Self>,
+        token: islandcast_core::clipboard::ImageSaveToken,
+        input: KeyInput,
+    ) {
+        let Some(board) = MacBoard::main_thread() else {
+            return;
+        };
+        if !self.saves.borrow().accepts(&token) {
+            return;
+        }
+        match mac::read_finder_image(&board, &token) {
+            Ok(FinderImageRead::Ready(image)) => {
+                let stamp = mac::finder_image_timestamp(now_ms());
+                let turn = self.epoch.load(Ordering::Relaxed);
+                let epoch = self.epoch.clone();
+                self.later(move |clipboard, cx| {
+                    clipboard.offload(
+                        cx,
+                        move || {
+                            mac::save_finder_image(image, &stamp, move || {
+                                epoch.load(Ordering::Relaxed) == turn
+                            })
+                        },
+                        move |clipboard, saved, cx| {
+                            clipboard.saves.borrow_mut().finish(&token);
+                            clipboard.report_save(saved.err(), cx);
+                        },
+                    );
+                });
+            }
+            Ok(FinderImageRead::Replay) => {
+                mac::replay_key(input);
+                self.saves.borrow_mut().finish(&token);
+            }
+            Err(error) => {
+                self.saves.borrow_mut().finish(&token);
+                self.later(move |clipboard, cx| clipboard.report_save(Some(error), cx));
+            }
+        }
+    }
+
+    fn report_save(&self, error: Option<ImageSaveError>, cx: &mut App) {
+        if let Some(error) = error.filter(|error| *error != ImageSaveError::Cancelled) {
+            self.notify(sentence(&error.to_string()), Tone::Danger, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sentence;
+
+    #[test]
+    fn a_reason_becomes_a_sentence() {
+        assert_eq!(
+            sentence("the image could not be saved here"),
+            "The image could not be saved here"
+        );
+        assert_eq!(sentence(""), "");
+    }
+}

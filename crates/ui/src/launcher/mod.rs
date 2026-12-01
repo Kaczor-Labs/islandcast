@@ -62,6 +62,8 @@ pub struct Launcher {
     dialog: Option<Dialog>,
     window: AnyWindowHandle,
     _subscriptions: [Subscription; 4],
+    /// A feature's own screen, shown in place of the launcher's until it is closed.
+    page: Option<gpui_kit::AnyView>,
 }
 
 /// What the app must do; the view itself never launches, quits or copies.
@@ -160,7 +162,26 @@ impl Launcher {
             dialog: None,
             window: window.window_handle(),
             _subscriptions: [typed, menu_typed, keys, resigned],
+            page: None,
         }
+    }
+
+    /// Shows a feature's own screen in place of the launcher's. The screen owns the keyboard
+    /// until `close_page` or the next `present`.
+    pub fn show_page(&mut self, page: gpui_kit::AnyView, cx: &mut Context<Self>) {
+        self.page = Some(page);
+        cx.notify();
+    }
+
+    /// Puts a feature's screen away and gives the caret back to the search field.
+    pub fn close_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page.take().is_some() {
+            self.sync(window, cx);
+        }
+    }
+
+    pub fn has_page(&self) -> bool {
+        self.page.is_some()
     }
 
     pub fn palette(&self) -> &Palette {
@@ -185,6 +206,7 @@ impl Launcher {
     /// The launcher was summoned: an empty field with the caret in it.
     pub fn present(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette.opened();
+        self.page = None;
         self.dialog = None;
         self.command_held = false;
         self.hovered_row = None;
@@ -238,7 +260,7 @@ impl Launcher {
     }
 
     fn keystroke(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if window.window_handle() != self.window {
+        if window.window_handle() != self.window || self.page.is_some() {
             return;
         }
         let stroke = &event.keystroke;
@@ -1157,6 +1179,16 @@ impl Launcher {
 
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(page) = self.page.clone() {
+            return div()
+                .id("launcher")
+                .relative()
+                .w(px(PANEL.0))
+                .h(px(PANEL.1))
+                .text_color(theme::text_primary())
+                .child(page)
+                .into_any_element();
+        }
         let now = (self.clock)();
         let running = self.running.clone();
         let version = self.version.clone();
@@ -1194,5 +1226,6 @@ impl Render for Launcher {
             .child(bar)
             .children(menu)
             .children(dialog)
+            .into_any_element()
     }
 }

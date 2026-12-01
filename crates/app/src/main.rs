@@ -34,6 +34,8 @@ use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
 use islandcast_ui::settings::{Close, Settings};
 
+mod clipboard;
+
 fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -201,6 +203,7 @@ fn start(cx: &mut App) {
         capture: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
+    clipboard::setup(&bound, cx);
 
     let place = later(Island::place);
     place(cx);
@@ -301,7 +304,7 @@ fn open_settings(
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
                 cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
             };
-            let panes = vec![
+            let mut panes = vec![
                 (Tab::General, general.clone().into()),
                 (
                     Tab::Applications,
@@ -313,6 +316,7 @@ fn open_settings(
                 ),
                 (Tab::About, about.clone().into()),
             ];
+            panes.extend(clipboard::panes(window, cx));
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
             let _ = views.set((view.clone(), general, about));
             cx.new(|_| {
@@ -437,6 +441,12 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             Some(Command::Settings) => later_settings(island, None, cx),
             Some(Command::About) => later_settings(island, Some(Tab::About), cx),
             Some(Command::Quit) => cx.quit(),
+            Some(
+                command @ (Command::ClipboardHistory
+                | Command::PastePlainText
+                | Command::CopyPath
+                | Command::RenameInFinder),
+            ) => clipboard::run(command, cx),
             None => {}
         },
         Effect::QuitIslandcast => cx.quit(),

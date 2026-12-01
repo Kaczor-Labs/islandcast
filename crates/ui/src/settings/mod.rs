@@ -25,6 +25,8 @@ use crate::theme::{self, spacing};
 pub mod about;
 pub mod general;
 
+pub mod clipboard;
+
 #[cfg(test)]
 mod tests;
 
