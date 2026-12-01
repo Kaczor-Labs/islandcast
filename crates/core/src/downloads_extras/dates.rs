@@ -590,7 +590,7 @@ fn explicit_date(text: &str, year: i32, pair: bool) -> Option<(NaiveDate, bool)>
 fn date_year(text: &str) -> Option<i32> {
     let year: i32 = text.parse().ok()?;
     let year = if text.len() == 2 {
-        if year < 70 { year + 2000 } else { year + 1900 }
+        if year <= 68 { year + 2000 } else { year + 1900 }
     } else {
         year
     };

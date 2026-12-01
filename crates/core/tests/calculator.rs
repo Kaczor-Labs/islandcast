@@ -348,6 +348,9 @@ fn follows_source_rules_the_port_once_missed() {
         // CalcDateTime.swift:430 shifts the first moment before the difference.
         (FRIDAY, "tomorrow - today + 2 hours", Some("1 day 2 hr")),
         (FRIDAY, "today - 1.1.2026 + 1 week - 1", Some("210 days")),
+        // CalcDateTime.swift:1304: two-digit years up to 68 are 20xx.
+        (FRIDAY, "weekday on 31.12.69", Some("Wednesday")),
+        (FRIDAY, "weekday on 31.12.68", Some("Monday")),
     ] {
         let env = Environment {
             unix_seconds: now,
