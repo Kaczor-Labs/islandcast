@@ -656,15 +656,19 @@ impl Queue {
             .filter(|job| matches!(job.state, State::Saved(_)))
             .map(|job| (job.source.clone(), (job.completed, job.id)))
             .collect();
+        // Only real failures fold under a later save and count for the bulk controls; cancelled
+        // and interrupted rows stay (Tinycast/Features/Notchcast/Downloads/Model/
+        // DistillQueueList.swift:32 and :63).
+        let failure = |job: &Job| matches!(job.state, State::Failed(_));
         rows.retain(|job| {
-            !job.state.failed()
+            !failure(job)
                 || !saved
                     .get(&job.source)
                     .is_some_and(|when| *when > (job.completed, job.id))
         });
         let failures = rows
             .iter()
-            .filter(|job| job.state.failed())
+            .filter(|job| failure(job))
             .map(|job| job.id)
             .collect();
         rows.sort_by_key(|job| {
@@ -758,8 +762,9 @@ impl Queue {
     pub fn remove_failed(&self, store: &mut Store, ids: &[JobId]) -> Result<(), StoreError> {
         if self.kind == QueueKind::Distill {
             store.update::<Data, _>(self.kind.key(), |data| {
-                data.jobs
-                    .retain(|job| !(job.state.failed() && ids.contains(&job.id)));
+                data.jobs.retain(|job| {
+                    !(matches!(job.state, State::Failed(_)) && ids.contains(&job.id))
+                });
                 Ok(())
             })?;
         }
@@ -988,6 +993,54 @@ mod tests {
         let next = new.start(&mut store, &settings).unwrap();
         assert_eq!(next[0].job.source, "https://b.com");
         assert_eq!(new.list(&store).unwrap()[0].state, State::Interrupted);
+    }
+
+    #[test]
+    fn distill_keeps_cancelled_rows_out_of_the_failure_controls() {
+        let mut store = Store::memory();
+        let mut queue = Queue::open(&mut store, QueueKind::Distill, 1).unwrap();
+        let settings = Settings::default();
+        let mut finish = |queue: &mut Queue, store: &mut Store, link: &str, outcome, now| {
+            queue.enqueue(store, JobKind::Distill, link, now).unwrap();
+            queue.release_distill(store).unwrap();
+            let runs = queue.start(store, &settings).unwrap();
+            queue.complete(store, &runs[0], outcome, now).unwrap();
+            runs[0].job.id
+        };
+        let cancelled = finish(
+            &mut queue,
+            &mut store,
+            "https://a.com",
+            Outcome::Cancelled,
+            2,
+        );
+        let failed = finish(
+            &mut queue,
+            &mut store,
+            "https://b.com",
+            Outcome::Failed("gone".into()),
+            3,
+        );
+        finish(
+            &mut queue,
+            &mut store,
+            "https://a.com",
+            Outcome::Saved("a.md".into()),
+            4,
+        );
+        let list = queue.distill_list(&store).unwrap();
+        assert_eq!(list.failures, [failed]);
+        assert!(list.rows.iter().any(|job| job.id == cancelled));
+        queue
+            .remove_failed(&mut store, &[cancelled, failed])
+            .unwrap();
+        let left: Vec<_> = queue
+            .list(&store)
+            .unwrap()
+            .iter()
+            .map(|job| job.id)
+            .collect();
+        assert!(left.contains(&cancelled) && !left.contains(&failed));
     }
 
     #[test]
