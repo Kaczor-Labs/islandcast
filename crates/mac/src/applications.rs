@@ -25,9 +25,10 @@ use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
-    NSApplicationActivationPolicy, NSBitmapImageFileType, NSBitmapImageRep, NSImage,
-    NSRunningApplication, NSWorkspace, NSWorkspaceDidLaunchApplicationNotification,
-    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceOpenConfiguration,
+    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSBitmapImageFileType,
+    NSBitmapImageRep, NSImage, NSRunningApplication, NSWorkspace,
+    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
+    NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{
     NSArray, NSDate, NSDictionary, NSError, NSLocale, NSNotification, NSPoint, NSRect, NSSize,
@@ -346,6 +347,45 @@ pub fn open_application(path: &str) {
         &configuration,
         Some(&completion),
     );
+}
+
+/// What an application's hot key does: bring it forward if it is not in front, hide it if it
+/// is, and open it if it is not running.
+pub fn toggle_application(bundle_id: &str) {
+    let bundle_id = NSString::from_str(bundle_id);
+    let running = NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle_id)
+        .iter()
+        .next();
+    if let Some(running) = &running
+        && running.isActive()
+    {
+        running.hide();
+        return;
+    }
+    let workspace = NSWorkspace::sharedWorkspace();
+    let url = running
+        .as_ref()
+        .and_then(|running| running.bundleURL())
+        .or_else(|| workspace.URLForApplicationWithBundleIdentifier(&bundle_id));
+    if let Some(url) = url {
+        // What a click in the Dock does; activating alone does none of it reliably.
+        workspace.openApplicationAtURL_configuration_completionHandler(
+            &url,
+            &NSWorkspaceOpenConfiguration::new(),
+            None,
+        );
+    } else if let Some(running) = running {
+        // Running, but its bundle was moved or deleted since it was launched.
+        running.unhide();
+        running.activateWithOptions(NSApplicationActivationOptions::empty());
+    }
+}
+
+/// Whether macOS knows an application with this bundle identifier, wherever it is installed.
+pub fn is_application_installed(bundle_id: &str) -> bool {
+    NSWorkspace::sharedWorkspace()
+        .URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle_id))
+        .is_some()
 }
 
 pub fn show_in_finder(path: &str) {

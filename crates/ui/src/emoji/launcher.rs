@@ -5,6 +5,7 @@ use islandcast_core::chord::Chord;
 use islandcast_core::emoji::{
     self, Action, Catalog, Direction, Library, Paste, PinMove, Preferences, Zoom,
 };
+use islandcast_core::launcher::command::Command;
 use islandcast_core::launcher::menu::SearchQuery;
 
 use super::{Effect, Launcher};
@@ -114,6 +115,11 @@ impl Launcher {
     ) {
         self.emoji.shortcut = chord;
         self.emoji.shortcut_note = note;
+        let id = Command::SearchEmoji.id();
+        self.palette_mut().replace_hotkey_caps(
+            |entry| entry == id,
+            chord.map(|chord| (id.to_owned(), chord.keycaps())),
+        );
         cx.notify();
     }
 
@@ -356,11 +362,7 @@ impl Launcher {
                 "," => {
                     self.close_emoji_menu();
                     self.palette.close_menu();
-                    cx.emit(Effect::RunCommand(
-                        islandcast_core::launcher::command::Command::Settings
-                            .id()
-                            .into(),
-                    ));
+                    cx.emit(Effect::RunCommand(Command::Settings.id().into()));
                     return true;
                 }
                 _ => {}

@@ -1,3 +1,4 @@
+mod app_hotkeys;
 mod backup;
 mod display_sound;
 mod hyper_key;
@@ -255,6 +256,7 @@ fn start(cx: &mut App) {
         capture: RefCell::new(None),
         display_sound,
         emoji: emoji::Emoji::default(),
+        app_hotkeys: app_hotkeys::AppHotkeys::default(),
         window_management,
         capture_feature: OnceCell::new(),
         pill_view,
@@ -380,6 +382,7 @@ fn start(cx: &mut App) {
         eprintln!("Islandcast cannot hear the launcher shortcut: {error}");
     }
     bound.register_shortcut();
+    app_hotkeys::start(&bound, cx);
     emoji::start(&bound, cx);
     window_management::wire(&bound, cx);
     capture::setup(&bound, cx);
@@ -425,6 +428,7 @@ fn open_settings(
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
                 cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
             };
+            let applications = items(Kind::Application, window, cx);
             let emoji = cx.new(|cx| {
                 islandcast_ui::settings::emoji::EmojiSettings::new(
                     launcher.clone(),
@@ -453,10 +457,7 @@ fn open_settings(
             let mut panes = vec![
                 (Tab::General, general.clone().into()),
                 (Tab::Backup, backup::page(backup_status, cx).into()),
-                (
-                    Tab::Applications,
-                    items(Kind::Application, window, cx).into(),
-                ),
+                (Tab::Applications, applications.clone().into()),
                 (
                     Tab::SystemActions,
                     items(Kind::SystemAction, window, cx).into(),
@@ -490,6 +491,7 @@ fn open_settings(
             let _ = views.set((
                 view.clone(),
                 general,
+                applications,
                 about,
                 emoji,
                 window_management,
@@ -519,7 +521,7 @@ fn open_settings(
         .update(cx, |_, window, _| Panel::adopt_settings(window))
         .expect("the Settings window remains open")
         .expect("the Settings window is an AppKit panel");
-    let (view, general, about, emoji, window_management, capture_page, island) =
+    let (view, general, applications, about, emoji, window_management, capture_page, island) =
         views.get().expect("the Settings views were built").clone();
     SettingsWindow {
         panel,
@@ -527,6 +529,7 @@ fn open_settings(
         morph,
         view,
         general,
+        applications,
         about,
         emoji,
         window_management,
@@ -595,34 +598,11 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             save(palette, island.shortcut.get());
             text_items::save_favorites(cx, &palette.favorites);
         }
-        Effect::RunSystemAction(action) => {
-            let prompt = match action.confirmation() {
-                Confirmation::Computed => {
-                    let targets = islandcast_mac::quit_all_target_count();
-                    if targets == 0 {
-                        later_hide(island, cx);
-                        return;
-                    }
-                    system_action::quit_all_prompt(targets)
-                }
-                _ => action.prompt(islandcast_mac::finder_warns_before_emptying_trash()),
-            };
-            match prompt {
-                Some(prompt) => view.update(cx, |view, cx| {
-                    view.ask(
-                        Dialog {
-                            symbol: prompt.symbol,
-                            title: prompt.title,
-                            message: prompt.message,
-                            confirm_title: Some(prompt.confirm_title),
-                            answer: Answer::Run(action),
-                        },
-                        cx,
-                    );
-                }),
-                None => run_system_action(island, action, cx),
-            }
-        }
+        Effect::RunSystemAction(action) => match SystemActionRequest::of(action) {
+            SystemActionRequest::Nothing => later_hide(island, cx),
+            SystemActionRequest::Ask(dialog) => view.update(cx, |view, cx| view.ask(dialog, cx)),
+            SystemActionRequest::Run => run_system_action(island, action, cx),
+        },
         Effect::RunCommand(id) => match Command::for_entry_id(&id) {
             Some(Command::Settings) => later_settings(island, None, cx),
             Some(Command::About) => later_settings(island, Some(Tab::About), cx),
@@ -659,6 +639,59 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             })
             .detach();
         }
+    }
+}
+
+/// What choosing a system action leads to, from its launcher row or from its shortcut.
+enum SystemActionRequest {
+    /// Quit All Applications with nothing to quit.
+    Nothing,
+    /// The action wants a yes first.
+    Ask(Dialog),
+    Run,
+}
+
+impl SystemActionRequest {
+    fn of(action: SystemAction) -> Self {
+        let prompt = match action.confirmation() {
+            Confirmation::Computed => {
+                let targets = islandcast_mac::quit_all_target_count();
+                if targets == 0 {
+                    return Self::Nothing;
+                }
+                system_action::quit_all_prompt(targets)
+            }
+            _ => action.prompt(islandcast_mac::finder_warns_before_emptying_trash()),
+        };
+        match prompt {
+            Some(prompt) => Self::Ask(Dialog {
+                symbol: prompt.symbol,
+                title: prompt.title,
+                message: prompt.message,
+                confirm_title: Some(prompt.confirm_title),
+                answer: Answer::Run(action),
+            }),
+            None => Self::Run,
+        }
+    }
+}
+
+/// A system action's shortcut was pressed: the same thing its launcher row does, with the
+/// launcher brought up only for an action that asks first.
+fn request_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App) {
+    match SystemActionRequest::of(action) {
+        SystemActionRequest::Nothing => {}
+        SystemActionRequest::Ask(dialog) => {
+            let island = island.clone();
+            cx.spawn(async move |cx| {
+                if !island.launcher.is_visible() {
+                    island.show(cx);
+                }
+                island.view.update(cx, |view, cx| view.ask(dialog, cx));
+            })
+            .detach();
+        }
+        SystemActionRequest::Run => run_system_action(island, action, cx),
     }
 }
 
@@ -717,6 +750,7 @@ struct SettingsWindow {
     morph: Entity<Morph>,
     view: Entity<Settings>,
     general: Entity<General>,
+    applications: Entity<Items>,
     about: Entity<About>,
     emoji: Entity<islandcast_ui::settings::emoji::EmojiSettings>,
     window_management: Entity<islandcast_ui::settings::window_management::WindowManagement>,
@@ -740,6 +774,7 @@ struct Island {
     capture: RefCell<Option<KeyCapture>>,
     display_sound: display_sound::Feature,
     emoji: emoji::Emoji,
+    app_hotkeys: app_hotkeys::AppHotkeys,
     window_management: window_management::WindowManagement,
     capture_feature: OnceCell<Rc<capture::Runtime>>,
     pill_view: Entity<Pill>,
@@ -802,6 +837,7 @@ impl Island {
         window_management::remember_focus(self);
         if self.settings.panel.is_visible() {
             display_sound::stop_recording(self, cx);
+            app_hotkeys::stop_recording(self, cx);
             // One surface grows out of the pill at a time: Settings makes way at once.
             let settings = &self.settings;
             let _ = settings.window.update(cx, |_, window, cx| {
@@ -886,14 +922,15 @@ impl Island {
         display_sound::place_feedback(island);
         cx.update(text_items::launcher_closed);
         // The next summon lists what is installed now.
-        let view = island.view.clone();
+        let island = island.clone();
         cx.spawn(async move |cx| {
             // Only the applications are taken from the scan, so every feature's rows stay.
             let index = cx.background_spawn(async { scan() }).await;
-            view.update(cx, |view, cx| {
+            island.view.update(cx, |view, cx| {
                 view.palette_mut().index.replace_applications(index);
                 cx.notify();
             });
+            cx.update(|cx| app_hotkeys::remove_uninstalled(&island, cx));
         })
         .detach();
     }
@@ -956,6 +993,7 @@ impl Island {
     /// Starts the shrink; `finish_hide_settings` swaps the panels back when it is done.
     fn hide_settings(self: &Rc<Self>, cx: &mut AsyncApp) {
         display_sound::stop_recording(self, cx);
+        app_hotkeys::stop_recording(self, cx);
         let settings = &self.settings;
         let _ = settings.window.update(cx, |_, window, cx| {
             settings
@@ -992,8 +1030,10 @@ impl Island {
                 "macOS did not take this shortcut. Record another one.".into()
             });
         self.hyper_key.register_shortcut(self.shortcut.get(), false);
-        self.shortcut_note
-            .replace(note.or_else(|| window_management::take_launcher_conflict(self)));
+        self.shortcut_note.replace(
+            note.or_else(|| window_management::take_launcher_conflict(self))
+                .or_else(|| app_hotkeys::take_launcher_conflict(self)),
+        );
     }
 
     /// Carries out a change asked for on the General page, stores it and shows the result.
@@ -1003,6 +1043,7 @@ impl Island {
                 // The chord in force must reach the recorder instead of summoning the launcher.
                 let _ = set_launcher_shortcut(None);
                 window_management::pause_for_launcher_recording(self);
+                app_hotkeys::pause(self);
                 self.hyper_key.register_shortcut(None, true);
                 let general = self.settings.general.clone();
                 let executor = cx.foreground_executor().clone();
@@ -1024,8 +1065,12 @@ impl Island {
                 self.capture.take();
                 self.register_shortcut();
                 window_management::launcher_shortcut_changed(self, cx);
+                app_hotkeys::resume(self, cx);
             }
-            Change::Shortcut(chord) if window_management::allows_launcher_shortcut(self, chord) => {
+            Change::Shortcut(chord)
+                if window_management::allows_launcher_shortcut(self, chord)
+                    && cx.update(|cx| app_hotkeys::allows_launcher_shortcut(self, chord, cx)) =>
+            {
                 self.shortcut.set(chord);
                 // A recording still under way registers the chord when it stops.
                 if self.capture.borrow().is_none() {
@@ -1066,7 +1111,8 @@ impl Island {
                 cx.update(downloads_extras::update_calculator);
             }
             Change::HyperKey(change) => {
-                if self.hyper_key.apply(change) {
+                let retarget = self.hyper_key.apply(change);
+                if retarget {
                     self.shortcut
                         .set(self.hyper_key.retarget(self.shortcut.get()));
                     if self.capture.borrow().is_none() {
@@ -1074,6 +1120,7 @@ impl Island {
                     }
                     self.edit_palette(cx, |_| {});
                 }
+                app_hotkeys::hyper_key_changed(self, retarget, cx);
                 self.hyper_key
                     .refresh(self.settings.window, &self.settings.general, cx);
             }

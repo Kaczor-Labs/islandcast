@@ -28,6 +28,7 @@ use islandcast_core::downloads_extras::{
     card_syntax as syntax,
     inline::{Answer as InlineAnswer, Calculation, Swatch, Value},
 };
+use islandcast_core::hyper_key;
 use islandcast_core::launcher::command::Command;
 use islandcast_core::launcher::edge_dissolve::EdgeDissolve;
 use islandcast_core::launcher::index::{Entry, Kind};
@@ -60,6 +61,8 @@ pub struct Launcher {
     applied_scroll: Option<u64>,
     images: Images,
     running: HashSet<String>,
+    /// How the Hyper Key is set, which decides how a hot key held with it is spelled.
+    hyper_key: hyper_key::Preferences,
     version: SharedString,
     clock: Box<dyn Fn() -> f64>,
     /// ⌘ is down, so favorites show their digit.
@@ -175,6 +178,7 @@ impl Launcher {
             applied_scroll: None,
             images,
             running: HashSet::new(),
+            hyper_key: hyper_key::Preferences::default(),
             version: version.into(),
             clock: Box::new(clock),
             command_held: false,
@@ -233,6 +237,20 @@ impl Launcher {
     pub fn set_running(&mut self, running: HashSet<String>, cx: &mut Context<Self>) {
         self.running = running;
         cx.notify();
+    }
+
+    pub fn set_hyper_key(&mut self, preferences: hyper_key::Preferences, cx: &mut Context<Self>) {
+        self.hyper_key = preferences;
+        cx.notify();
+    }
+
+    /// The keys of the entry's hot key, one string per cap: an application's, or the one the
+    /// entry's feature reported.
+    pub fn hotkey_caps(&self, entry: &Entry) -> Option<Vec<String>> {
+        match self.palette.app_hotkeys.chord_of(entry) {
+            Some(chord) => Some(self.hyper_key.keycaps(chord)),
+            None => self.palette.hotkey_caps(entry).map(<[String]>::to_vec),
+        }
     }
 
     /// The launcher was summoned: an empty field with the caret in it.
@@ -568,6 +586,9 @@ impl Launcher {
             .alias(entry.preference_key())
             .map(str::to_owned);
         let hovered = self.hovered_row == Some(row);
+        let shortcut_caps = self
+            .hotkey_caps(entry)
+            .unwrap_or_else(|| entry.shortcut_keycaps.clone());
         let trailing = match slot.filter(|_| self.command_held) {
             Some(slot) => key_caps(&format!("⌘{slot}")).into_any_element(),
             None => text(
@@ -609,13 +630,13 @@ impl Launcher {
                     .rounded(px(radius::KEY_CAP))
                     .bg(theme::control_surface())
             }))
-            .when(!entry.shortcut_keycaps.is_empty(), |row| {
+            .when(!shortcut_caps.is_empty(), |row| {
                 row.child(
                     div()
                         .flex()
                         .flex_none()
                         .gap(px(spacing::XXS))
-                        .children(entry.shortcut_keycaps.iter().map(|glyph| key_cap(glyph))),
+                        .children(shortcut_caps.iter().map(|glyph| key_cap(glyph))),
                 )
             })
             .child(div().flex_1().min_w(px(spacing::SM)))

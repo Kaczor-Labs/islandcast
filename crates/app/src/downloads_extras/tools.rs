@@ -9,7 +9,7 @@ use gpui_kit::{AppContext, Context, Task};
 use islandcast_core::chord::{self, Capture, Chord};
 use islandcast_core::downloads_extras::{
     Cancellation, Notice, Store,
-    commands::Builtin,
+    commands::{Builtin, CommandPreferences},
     scripts::{self, Scripts},
     small_tools,
     torrent::{self, Torrents},
@@ -23,7 +23,7 @@ use islandcast_mac::{
 };
 use islandcast_ui::downloads_extras::{Binding, IslandActivity, Screen};
 
-use super::{Runtime, UPDATE_INTERVAL, now};
+use super::{ENTRY_PREFIX, Runtime, UPDATE_INTERVAL, now};
 
 pub(super) struct Desktop {
     pub scripts: Scripts,
@@ -92,20 +92,20 @@ impl Runtime {
     pub(super) fn update_shortcuts(&mut self, cx: &mut Context<Self>) {
         self.desktop.shortcuts.clear();
         self.desktop.shortcut_error = None;
-        let builtins = self
-            .settings
-            .commands
+        let bindings = self.bindings(CommandPreferences::chord);
+        let keycaps: Vec<_> = bindings
             .iter()
-            .filter_map(|(&id, prefs)| Some((prefs.chord()?, id.entry_id().to_owned())));
-        let rows = Scripts::list(&self.store).unwrap_or_default();
-        let scripts = rows.iter().filter_map(|row| {
-            row.title()?;
-            Some((row.draft.command.chord()?, row.id.entry_id()))
+            .map(|(command, chord)| (command.clone(), chord.keycaps()))
+            .collect();
+        self.island.view.update(cx, |view, cx| {
+            view.palette_mut()
+                .replace_hotkey_caps(|id| id.starts_with(ENTRY_PREFIX), keycaps);
+            cx.notify();
         });
         let executor = cx.foreground_executor().clone();
         let app = cx.to_async();
         let runtime = cx.weak_entity();
-        for (chord, command) in builtins.chain(scripts) {
+        for (command, chord) in bindings {
             let (executor, app, runtime) = (executor.clone(), app.clone(), runtime.clone());
             match ActionShortcut::register(chord, move || {
                 let (mut app, runtime, command) = (app.clone(), runtime.clone(), command.clone());

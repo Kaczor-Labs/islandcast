@@ -99,6 +99,10 @@ impl HyperKey {
         }
     }
 
+    pub(super) fn preferences(&self) -> Preferences {
+        self.preferences.get()
+    }
+
     pub(super) fn retarget(&self, shortcut: Option<Chord>) -> Option<Chord> {
         shortcut.map(|chord| self.preferences.get().retarget(chord))
     }

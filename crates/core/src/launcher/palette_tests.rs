@@ -481,3 +481,43 @@ fn calculator_style_applies_to_the_card_and_the_text_copied_from_it() {
     assert_eq!(palette.number_format(), NumberFormat::ENGLISH);
     assert_eq!(copied(&mut palette, "2.5 + 1").as_deref(), Some("3.5"));
 }
+
+#[test]
+fn an_application_with_a_hot_key_leaves_the_suggestions() {
+    fn suggested(palette: &Palette) -> Vec<String> {
+        let results = palette.index.ordered_results("", palette.stores(NOW));
+        results.entries[results.favorite_count..][..results.suggestion_count]
+            .iter()
+            .map(|&index| palette.index.entries()[index].name.clone())
+            .collect()
+    }
+
+    let mut palette = palette();
+    for _ in 0..3 {
+        palette.ranking.visit("com.example.notes", None, NOW);
+        palette.ranking.visit("com.example.mail", None, NOW);
+    }
+    assert_eq!(suggested(&palette), ["Mail", "Notes"]);
+    palette
+        .app_hotkeys
+        .set("com.example.notes", Some(crate::launcher::DEFAULT_SHORTCUT));
+    assert_eq!(suggested(&palette), ["Mail"]);
+
+    // So does an entry whose own feature reported a hot key for it.
+    let mail = palette
+        .index
+        .entries()
+        .iter()
+        .find(|entry| entry.name == "Mail")
+        .expect("Mail is listed")
+        .clone();
+    assert_eq!(palette.hotkey_caps(&mail), None);
+    palette.replace_hotkey_caps(|_| true, [(mail.id.clone(), vec!["⌘".to_owned()])]);
+    assert_eq!(palette.hotkey_caps(&mail), Some(&["⌘".to_owned()][..]));
+    assert!(suggested(&palette).is_empty());
+    // A feature replaces only what it owns.
+    palette.replace_hotkey_caps(|id| id != mail.id, []);
+    assert!(suggested(&palette).is_empty());
+    palette.replace_hotkey_caps(|id| id == mail.id, []);
+    assert_eq!(suggested(&palette), ["Mail"]);
+}

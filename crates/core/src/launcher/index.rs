@@ -4,10 +4,11 @@
 //
 // Changed in the port: only the kinds Islandcast lists are kept (applications, commands and
 // system actions), so the rules for meetings, extensions, snippets and the other kinds are
-// left out, as are per-entry hotkeys. The source memoizes a result per query; the view here
-// asks once per change instead. `localizedCaseInsensitiveCompare` has no Rust counterpart, so
-// names sort by their folded form. Reading bundles from disk is in the `mac` crate; `scan`
-// takes what it read.
+// left out. Only an application's hot key is kept here; each other feature keeps its own and
+// reports the key caps. The source memoizes a
+// result per query; the view here asks once per change instead.
+// `localizedCaseInsensitiveCompare` has no Rust counterpart, so names sort by their folded
+// form. Reading bundles from disk is in the `mac` crate; `scan` takes what it read.
 
 //! The launcher's entries and the order they are listed in.
 
@@ -15,6 +16,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use super::aliases::Aliases;
+use super::app_hotkeys::AppHotkeys;
 use super::favorites::Favorites;
 use super::naming::{self, SearchProfile, Sources};
 use super::order::{self, CategoryQuery, Query, Signals};
@@ -378,6 +380,9 @@ pub struct Stores<'stores> {
     pub favorites: &'stores Favorites,
     pub ranking: &'stores RankingStore,
     pub aliases: &'stores Aliases,
+    pub hotkeys: &'stores AppHotkeys,
+    /// The hot keys the other features reported, by entry id.
+    pub hotkey_caps: &'stores HashMap<String, Vec<String>>,
     pub shows_suggestions: bool,
     pub sensitivity: SearchSensitivity,
     /// Seconds since the Unix epoch, read once for the whole pass.
@@ -620,9 +625,18 @@ impl Index {
         suggestions::select(&eligible, stores.now, |index| Traits {
             signals: self.signals(index, stores),
             installed_at: self.search_entries[index].installed_at,
-            has_hot_key: false,
+            has_hot_key: self.has_hot_key(index, stores),
             priority: None,
         })
+    }
+
+    /// Whichever feature holds it: an application's, a window command's on its entry, or one
+    /// a feature reported.
+    fn has_hot_key(&self, index: usize, stores: Stores<'_>) -> bool {
+        let entry = &self.search_entries[index];
+        !entry.shortcut_keycaps.is_empty()
+            || stores.hotkey_caps.contains_key(&entry.id)
+            || stores.hotkeys.chord_of(entry).is_some()
     }
 
     fn signals(&self, index: usize, stores: Stores<'_>) -> Signals {

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::DEFAULT_SHORTCUT;
 use super::aliases::Aliases;
+use super::app_hotkeys::AppHotkeys;
 use super::favorites::Favorites;
 use super::palette::Palette;
 use super::search_text::SearchSensitivity;
@@ -29,6 +30,9 @@ pub struct Stored {
     /// The chord that summons the launcher. A missing key means the default one.
     #[serde(rename = "hotkey.togglePalette")]
     pub launcher_shortcut: Option<StoredShortcut>,
+    /// The hot key each application was given, by bundle identifier.
+    #[serde(rename = "hotkey.app")]
+    pub application_hotkeys: BTreeMap<String, Chord>,
     #[serde(flatten)]
     pub preferences: Preferences,
 }
@@ -75,6 +79,7 @@ impl Stored {
                 .cloned()
                 .collect(),
             launcher_aliases: palette.aliases.all().clone(),
+            application_hotkeys: palette.app_hotkeys.all().clone(),
             launcher_shows_suggestions: Some(palette.shows_suggestions),
             root_search_sensitivity: Some(palette.sensitivity.id().to_owned()),
             preferences: palette.preferences.clone(),
@@ -86,6 +91,7 @@ impl Stored {
         palette.visibility =
             Visibility::new(self.hidden_launcher_items, self.hidden_launcher_kinds);
         palette.aliases = Aliases::new(self.launcher_aliases);
+        palette.app_hotkeys = AppHotkeys::new(self.application_hotkeys);
         palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or(true);
         palette.sensitivity = self
             .root_search_sensitivity
@@ -109,6 +115,9 @@ mod tests {
             .visibility
             .set_item_visible(false, "com.example.mail");
         palette.aliases.set_alias("n", "com.example.notes");
+        palette
+            .app_hotkeys
+            .set("com.example.notes", Some(DEFAULT_SHORTCUT));
         palette.shows_suggestions = false;
         palette.sensitivity = SearchSensitivity::High;
         let chord = Chord {
@@ -117,6 +126,7 @@ mod tests {
         };
         let json = Stored::of(&palette, Some(chord)).to_json();
         assert!(json.contains("\"favoriteApps\""));
+        assert!(json.contains("\"hotkey.app\""));
         assert!(json.contains("\"rootSearchSensitivity\": \"high\""));
 
         let mut restored = Palette::new(Index::new(Vec::new(), Vec::new()));

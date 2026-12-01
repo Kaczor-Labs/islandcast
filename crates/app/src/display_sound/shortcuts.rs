@@ -9,6 +9,7 @@ use islandcast_core::{
     display_sound::Preferences,
     launcher::{
         index::Kind,
+        palette::Palette,
         system_action::{ALL, SystemAction},
     },
 };
@@ -29,7 +30,6 @@ impl Bindings {
     pub(super) fn new(prefs: Option<Rc<Preferences>>, cx: &mut App) -> Self {
         let stored: HashMap<_, _> = ALL
             .into_iter()
-            .filter(|action| action.is_display_sound())
             .filter_map(|action| match prefs.as_ref()?.read_shortcut(action) {
                 Ok(chord) => chord.map(|chord| (action, chord)),
                 Err(error) => {
@@ -85,11 +85,26 @@ impl Bindings {
             .detach();
         })
         .detach();
+        island.view.update(cx, |view, cx| {
+            island.display_sound.bindings.report(view.palette_mut());
+            cx.notify();
+        });
         let island = island.clone();
         cx.spawn(async move |cx| {
             island.display_sound.bindings.register_all(&island, cx);
         })
         .detach();
+    }
+
+    /// Tells the launcher which actions have a shortcut, so their rows spell it.
+    fn report(&self, palette: &mut Palette) {
+        palette.replace_hotkey_caps(
+            |id| SystemAction::for_entry_id(id).is_some(),
+            self.stored
+                .borrow()
+                .iter()
+                .map(|(action, chord)| (action.entry_id(), chord.keycaps())),
+        );
     }
 
     fn register(
@@ -99,7 +114,7 @@ impl Bindings {
         island: &Rc<Island>,
         cx: &AsyncApp,
     ) -> Result<(), ShortcutError> {
-        if !cx.update(|cx| Self::is_enabled(island, action, cx)) {
+        if !cx.update(|cx| Self::is_enabled(island, cx)) {
             return Ok(());
         }
         let weak = Rc::downgrade(island);
@@ -111,8 +126,8 @@ impl Bindings {
                 .spawn(async move {
                     let Some(island) = weak.upgrade() else { return };
                     app.update(|cx| {
-                        if Self::is_enabled(&island, action, cx) {
-                            crate::run_system_action(&island, action, cx);
+                        if Self::is_enabled(&island, cx) {
+                            crate::request_system_action(&island, action, cx);
                         }
                     });
                 })
@@ -122,21 +137,21 @@ impl Bindings {
         Ok(())
     }
 
-    fn is_enabled(island: &Island, action: SystemAction, cx: &App) -> bool {
+    /// Switching System Actions off takes every shortcut with it. An action hidden from the
+    /// launcher keeps its shortcut.
+    fn is_enabled(island: &Island, cx: &App) -> bool {
         let visibility = &island.view.read(cx).palette().visibility;
         visibility.is_kind_enabled(Kind::SystemAction)
-            && visibility.is_item_visible(&action.entry_id())
     }
 
     fn register_all(&self, island: &Rc<Island>, cx: &AsyncApp) {
         if self.capture.borrow().is_some() {
             return;
         }
-        cx.update(|cx| {
-            self.registered
-                .borrow_mut()
-                .retain(|action, _| Self::is_enabled(island, *action, cx));
-        });
+        if !cx.update(|cx| Self::is_enabled(island, cx)) {
+            self.registered.borrow_mut().clear();
+            return;
+        }
         for action in ALL {
             if !self.registered.borrow().contains_key(&action)
                 && let Some(chord) = self.stored.borrow().get(&action).copied()
@@ -236,6 +251,10 @@ impl Bindings {
         }
         self.view.update(cx, |view, cx| {
             view.set_chords(self.stored.borrow().clone(), cx)
+        });
+        island.view.update(cx, |view, cx| {
+            self.report(view.palette_mut());
+            cx.notify();
         });
     }
 }

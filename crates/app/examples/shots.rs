@@ -22,6 +22,7 @@ use gpui_kit::{
     prelude::*, px, rgb, rgba, size,
 };
 use islandcast::{images, now};
+use islandcast_core::chord::{Chord, Modifiers};
 use islandcast_core::hyper_key::{
     ConflictingApp, Diagnostics, KeyboardTap, PhysicalKey, Preferences, QuickPress, SecureInput,
     Severity, Status, Takeover,
@@ -31,6 +32,7 @@ use islandcast_core::launcher::command;
 use islandcast_core::launcher::index::{Entry, Index, Kind};
 use islandcast_core::launcher::palette::Palette;
 use islandcast_core::launcher::search_text::SearchSensitivity;
+use islandcast_core::launcher::system_action::SystemAction;
 use islandcast_core::launcher::{DEFAULT_SHORTCUT, PANEL_HEIGHT, PANEL_WIDTH};
 use islandcast_core::settings::tab::Tab;
 use islandcast_ui::island::{Morph, Outline, Pill};
@@ -176,6 +178,25 @@ fn palette() -> (Palette, HashSet<String>) {
     .collect();
     let mut palette = Palette::new(Index::new(applications, command::entries()));
     capture_shots::register(&mut palette);
+    // A hot key on a favourite, one on a plain row, and one a feature reported for its command.
+    let option = |key_code| Chord {
+        key_code,
+        modifiers: Modifiers {
+            option: true,
+            ..Modifiers::default()
+        },
+    };
+    palette.app_hotkeys.set("com.apple.mail", Some(option(46)));
+    palette
+        .app_hotkeys
+        .set("com.apple.Terminal", Some(DEFAULT_SHORTCUT));
+    palette.replace_hotkey_caps(
+        |_| false,
+        [(
+            SystemAction::VolumeUp.entry_id(),
+            DEFAULT_SHORTCUT.keycaps(),
+        )],
+    );
     for key in [
         "com.apple.Safari",
         "com.apple.Notes",
@@ -287,9 +308,11 @@ fn launcher(cx: &mut HeadlessAppContext, (palette, running): (Palette, HashSet<S
 fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launcher>) {
     let slot = Rc::new(Cell::new(None));
     let backup = Rc::new(OnceCell::new());
+    let application_page = Rc::new(OnceCell::new());
     let (window, _) = cx
         .update(|cx| {
             let (slot, launcher, backup) = (slot.clone(), launcher.clone(), backup.clone());
+            let application_page = application_page.clone();
             gpui_kit::open_window(options(SETTINGS_STAGE), cx, move |window, cx| {
                 let outline = Rc::new(Cell::new(Outline {
                     x: (WINDOW.0 - PILL.0) / 2.0,
@@ -324,6 +347,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 let applications = cx.new(|cx| {
                     Items::new(launcher.clone(), Kind::Application, images(), window, cx)
                 });
+                let _ = application_page.set(applications.clone());
                 let system_actions = cx.new(|cx| {
                     Items::new(launcher.clone(), Kind::SystemAction, images(), window, cx)
                 });
@@ -428,10 +452,26 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
         window.press("escape", cx);
         choose_tab(window, cx, "applications");
     });
+    let application_page = application_page.get().expect("the page was made");
+    act(
+        cx,
+        "13a-settings-application-hot-key-recording.png",
+        &|window, cx| {
+            window.click("record-hotkey-com.apple.Maps", cx);
+        },
+    );
+    act(
+        cx,
+        "13b-settings-application-hot-key-taken.png",
+        &|_, cx| {
+            application_page.update(cx, |page, cx| page.refuse("Mail", cx));
+        },
+    );
     act(
         cx,
         "14-settings-applications-filtered.png",
         &|window, cx| {
+            application_page.update(cx, |page, cx| page.stop_recording(cx));
             window.click("items-filter", cx);
             window.input("ma", cx);
         },

@@ -10,9 +10,9 @@ mod symbols;
 mod system_actions;
 
 pub use applications::{
-    abbreviate_path, file_icon_png, is_application_running, on_running_applications_changed,
-    open_application, quit_all_target_count, quit_application, running_applications,
-    scan_applications, show_in_finder,
+    abbreviate_path, file_icon_png, is_application_installed, is_application_running,
+    on_running_applications_changed, open_application, quit_all_target_count, quit_application,
+    running_applications, scan_applications, show_in_finder, toggle_application,
 };
 pub use shortcut::{
     ActionShortcut, KeyCapture, ShortcutError, on_launcher_shortcut, set_launcher_shortcut,

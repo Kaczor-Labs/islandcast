@@ -27,7 +27,7 @@ use islandcast_mac::text_items::{
 };
 use islandcast_ui::settings::text_items::TextItemsSettings;
 use islandcast_ui::text_items::{
-    Dispatch, Item, ItemAction, Library, LibraryKind, Request, Screen, TextItems,
+    Dispatch, Item, ItemAction, Library, LibraryKind, Request, Screen, TextItems, shortcut_caps,
 };
 
 use crate::{Island, data_folder, images, now};
@@ -712,6 +712,16 @@ impl Runtime {
                 palette
                     .index
                     .replace_commands(|id| owned.contains(&id), entries);
+                palette.replace_hotkey_caps(
+                    |id| {
+                        owned.contains(&id)
+                            || id.starts_with("quicklink:")
+                            || id.starts_with("snippet:")
+                    },
+                    shortcuts
+                        .iter()
+                        .map(|(id, shortcut)| (id.clone(), shortcut_caps(*shortcut))),
+                );
                 cx.notify();
             });
         }
