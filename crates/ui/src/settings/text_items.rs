@@ -271,7 +271,7 @@ impl TextItemsSettings {
                         Button::new(format!("{key}-edit"))
                             .small()
                             .ghost()
-                            .icon(gpui_kit::assets::IconName::Pencil)
+                            .label("Edit")
                             .accessibility_label(format!("Edit {}", item.name()))
                             .tooltip("Edit")
                             .on_click(move |_, _, cx| {
@@ -282,7 +282,7 @@ impl TextItemsSettings {
                         Button::new(format!("{key}-delete"))
                             .small()
                             .ghost()
-                            .icon(gpui_kit::assets::IconName::Trash)
+                            .label("Delete")
                             .accessibility_label(format!("Delete {}", item.name()))
                             .tooltip("Delete")
                             .on_click(move |_, _, cx| {

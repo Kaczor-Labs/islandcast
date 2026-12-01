@@ -1,6 +1,10 @@
 use std::rc::Rc;
 
-use gpui_kit::{AnyView, AnyWindowHandle, App, AppContext, Entity, HeadlessAppContext, Window};
+use gpui_kit::{
+    AnyView, AnyWindowHandle, App, AppContext, Entity, HeadlessAppContext, Window,
+    test::TestWindowExt,
+};
+use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::settings::tab::Tab;
 use islandcast_core::text_items::{
     placeholders::Arguments,
@@ -168,9 +172,55 @@ pub(super) fn launcher(
         })
         .expect("the scene is open");
         capture(cx, window, folder, name);
+        if name == "20-quicklinks-browser.png" {
+            cx.update_window(window, |_, window, cx| window.press("cmd-k", cx))
+                .expect("the browser is open");
+            capture(cx, window, folder, "29-quicklink-actions.png");
+        }
     }
     cx.update_window(window, |_, window, cx| {
         launcher.update(cx, |launcher, cx| launcher.set_text_items(None, window, cx));
     })
     .expect("the scene is open");
+    let samples = cx.update(|cx| {
+        let demo = library.read(cx);
+        [
+            (&demo.links[0], Kind::Quicklink),
+            (&demo.snippets[0], Kind::Snippet),
+        ]
+        .map(|(row, kind)| {
+            let mut entry = Entry::new(row.key(), row.name(), kind);
+            entry.subtitle = row.detail().map(str::to_owned);
+            entry.text_item_menu = Some(row.menu(false));
+            (kind, entry)
+        })
+    });
+    cx.update_window(window, |_, window, cx| {
+        launcher.update(cx, |launcher, cx| {
+            for (kind, entry) in samples {
+                launcher.palette_mut().index.replace_kind(kind, vec![entry]);
+            }
+            launcher.present(window, cx);
+        });
+        window.render_frame(cx);
+        window.input("planet", cx);
+    })
+    .expect("the launcher is open");
+    capture(cx, window, folder, "30-quicklink-root.png");
+    cx.update_window(window, |_, window, cx| {
+        launcher.update(cx, |launcher, cx| launcher.present(window, cx));
+        window.render_frame(cx);
+        window.input("meeting notes", cx);
+    })
+    .expect("the launcher is open");
+    capture(cx, window, folder, "31-snippet-root.png");
+    cx.update_window(window, |_, window, cx| {
+        launcher.update(cx, |launcher, cx| {
+            for kind in [Kind::Quicklink, Kind::Snippet] {
+                launcher.palette_mut().index.replace_kind(kind, vec![]);
+            }
+            launcher.present(window, cx);
+        });
+    })
+    .expect("the launcher is open");
 }
