@@ -8,6 +8,7 @@
 
 //! The About page: what Islandcast is, its version and where its source lives.
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::{
     AnyElement, Context, EventEmitter, FontWeight, ScrollHandle, SharedString, Window, div,
     prelude::*, px,
@@ -132,6 +133,7 @@ impl About {
                 theme::text_tertiary(),
             ))
             .child(arrow)
+            .test_support()
             .into_any_element()
     }
 }

@@ -10,6 +10,7 @@
 
 //! The Settings window: a sidebar of pages and the page chosen in it.
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::{
     AnyElement, AnyView, AnyWindowHandle, Context, EventEmitter, FontWeight, KeystrokeEvent,
     SharedString, Subscription, Window, div, prelude::*, px, rgb,
@@ -134,7 +135,8 @@ impl Settings {
                 light(rgb(0x00FF_5F57).into())
                     .id("settings-close")
                     .cursor_pointer()
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Close))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Close)))
+                    .test_support(),
             )
             // A window that grows out of the pill is neither minimized nor zoomed.
             .child(light(theme::white(0.16)))
@@ -169,6 +171,7 @@ impl Settings {
                 theme::text_primary(),
             ))
             .on_click(cx.listener(move |view, _, _, cx| view.select(tab, cx)))
+            .test_support()
             .into_any_element()
     }
 
@@ -249,6 +252,7 @@ impl Settings {
                     }))
             })
             .child(glyph)
+            .test_support()
             .into_any_element()
     }
 
