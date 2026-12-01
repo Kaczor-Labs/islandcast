@@ -24,7 +24,9 @@ struct CancelState {
 impl Cancellation {
     pub fn cancel(&self) {
         let mut state = self.0.lock().expect("archive cancellation lock poisoned");
-        state.cancelled = true;
+        if std::mem::replace(&mut state.cancelled, true) {
+            return;
+        }
         if let Some(group) = state.group {
             let _ = kill_process_group(group, Signal::INT);
         }
@@ -62,15 +64,17 @@ impl Cancellation {
         let child = command.process_group(0).spawn()?;
         let group = Pid::from_raw(child.id() as i32);
         state.group = group;
-        Ok((child, ProcessGroup(self)))
+        Ok((child, ProcessGroup { cancel: self }))
     }
 }
 
-struct ProcessGroup<'a>(&'a Cancellation);
+struct ProcessGroup<'a> {
+    cancel: &'a Cancellation,
+}
 
 impl Drop for ProcessGroup<'_> {
     fn drop(&mut self) {
-        self.0
+        self.cancel
             .0
             .lock()
             .expect("archive cancellation lock poisoned")

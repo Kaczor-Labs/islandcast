@@ -351,6 +351,29 @@ fn failed_workers_remove_partial_outputs() {
 }
 
 #[test]
+fn a_missing_in_place_archive_keeps_files_already_extracted() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("Trip.zip");
+    let job = Job::new(archive, true);
+    fs::create_dir(job.staging()).unwrap();
+    fs::write(job.staging().join("saved"), "already extracted").unwrap();
+    let tools = Tools::new(|_| None, copy, placement::exclusive);
+
+    let end = tools.extract(&job, None, &Cancellation::default(), |_| None);
+
+    assert!(end.result.is_err());
+    assert_eq!(
+        end.salvaged.as_deref(),
+        Some(dir.path().join("saved").as_path())
+    );
+    assert_eq!(
+        fs::read(dir.path().join("saved")).unwrap(),
+        b"already extracted"
+    );
+    assert!(!job.staging().exists());
+}
+
+#[test]
 fn multiple_outputs_stay_together_and_publish_exclusively() {
     let dir = tempfile::tempdir().unwrap();
     let staging = dir.path().join("staging");

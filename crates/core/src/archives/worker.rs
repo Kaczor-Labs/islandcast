@@ -2,7 +2,7 @@
 // Archives/Service/{ArchiveExtractor,ArchiveCompressor}.swift,
 // fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b, AGPL-3.0-or-later. Compression also derives from
 // Vorssaint Utils, Sources/Vorssaint/Services/Notch/NotchFileToolsSupport.swift,
-// faada18, GPL-3.0-or-later.
+// faada18, GPL-3.0-or-later. Copyright (C) 2026 Vorssaint.
 
 use std::fs::{self, DirBuilder};
 use std::io;
