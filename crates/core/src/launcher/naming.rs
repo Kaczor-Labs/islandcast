@@ -6,8 +6,8 @@
 
 use std::collections::HashSet;
 
-use crate::fuzzy;
 use super::search_text::SearchText;
+use crate::fuzzy;
 
 /// Every name an entry carries before folding.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]

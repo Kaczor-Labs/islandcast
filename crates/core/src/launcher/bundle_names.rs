@@ -175,21 +175,35 @@ mod tests {
     #[test]
     fn a_display_name_wins_and_blank_counts_as_absent() {
         let info = |pairs: &'static [(&'static str, &'static str)]| {
-            in_info(move |key| pairs.iter().find(|pair| pair.0 == key).map(|pair| pair.1.to_owned()))
+            in_info(move |key| {
+                pairs
+                    .iter()
+                    .find(|pair| pair.0 == key)
+                    .map(|pair| pair.1.to_owned())
+            })
         };
         assert_eq!(
-            info(&[("CFBundleDisplayName-macos", ""), ("CFBundleDisplayName", "Playground")]),
+            info(&[
+                ("CFBundleDisplayName-macos", ""),
+                ("CFBundleDisplayName", "Playground")
+            ]),
             Some("Playground".to_owned())
         );
         assert_eq!(
-            info(&[("CFBundleDisplayName", "Shown"), ("CFBundleName-macos", "Internal")]),
+            info(&[
+                ("CFBundleDisplayName", "Shown"),
+                ("CFBundleName-macos", "Internal")
+            ]),
             Some("Shown".to_owned())
         );
         assert_eq!(
             info(&[("CFBundleDisplayName", ""), ("CFBundleName", "RapidAPI")]),
             Some("RapidAPI".to_owned())
         );
-        assert_eq!(info(&[("CFBundleDisplayName", "  "), ("CFBundleName", "")]), None);
+        assert_eq!(
+            info(&[("CFBundleDisplayName", "  "), ("CFBundleName", "")]),
+            None
+        );
     }
 
     #[test]
@@ -197,22 +211,50 @@ mod tests {
         assert!(codes(&["zh-Hans-CN"]).contains(&"zh_CN".to_owned()));
         assert_eq!(
             codes(&["zh-Hans-US"]),
-            ["zh-Hans-US", "zh_Hans_US", "zh-Hans", "zh_Hans", "zh-US", "zh_US", "zh-CN", "zh_CN", "zh", "en"]
+            [
+                "zh-Hans-US",
+                "zh_Hans_US",
+                "zh-Hans",
+                "zh_Hans",
+                "zh-US",
+                "zh_US",
+                "zh-CN",
+                "zh_CN",
+                "zh",
+                "en"
+            ]
         );
         assert_eq!(
             codes(&["zh-Hant-HK"]),
-            ["zh-Hant-HK", "zh_Hant_HK", "zh-Hant", "zh_Hant", "zh-HK", "zh_HK", "zh-TW", "zh_TW", "zh", "en"]
+            [
+                "zh-Hant-HK",
+                "zh_Hant_HK",
+                "zh-Hant",
+                "zh_Hant",
+                "zh-HK",
+                "zh_HK",
+                "zh-TW",
+                "zh_TW",
+                "zh",
+                "en"
+            ]
         );
         let has = |preferred: &[&str], code: &str| codes(preferred).contains(&code.to_owned());
         assert!(!has(&["zh-Hans-HK"], "zh_HK") && has(&["zh-Hans-HK"], "zh_CN"));
         assert!(!has(&["zh-Hant-CN"], "zh_CN") && has(&["zh-Hant-CN"], "zh_TW"));
         assert!(has(&["zh-Hans"], "zh_CN"));
         assert!(has(&["zh-Hant-TW"], "zh_TW") && !has(&["zh-Hant-TW"], "zh_CN"));
-        assert_eq!(codes(&["zh-Hans-CN"]).last().map(String::as_str), Some("en"));
+        assert_eq!(
+            codes(&["zh-Hans-CN"]).last().map(String::as_str),
+            Some("en")
+        );
         assert_eq!(codes(&["pt-BR"]), ["pt-BR", "pt_BR", "pt", "en"]);
         assert_eq!(codes(&["nb-NO"]), ["nb-NO", "nb_NO", "nb", "no", "en"]);
         assert_eq!(codes(&["nb"]), ["nb", "no", "en"]);
-        assert_eq!(codes(&["nb-NO", "nb", "no"]), ["nb-NO", "nb_NO", "nb", "no", "en"]);
+        assert_eq!(
+            codes(&["nb-NO", "nb", "no"]),
+            ["nb-NO", "nb_NO", "nb", "no", "en"]
+        );
         assert_eq!(codes(&["nn-NO"]), ["nn-NO", "nn_NO", "nn", "en"]);
     }
 
@@ -224,29 +266,50 @@ mod tests {
     ) -> Vec<String> {
         let table: HashMap<&str, &str> = table.iter().copied().collect();
         names(base, Some(region), &codes(preferred), |code| {
-            table.get(code).map(|&name| name.to_owned()).into_iter().collect()
+            table
+                .get(code)
+                .map(|&name| name.to_owned())
+                .into_iter()
+                .collect()
         })
     }
 
     #[test]
     fn translations_lead_and_the_base_name_stays_searchable() {
         let calculator = [("no", "Kalkulator"), ("de", "Rechner")];
-        let named = |preferred: &[&str], region| bundle_names("Calculator", &calculator, preferred, region);
+        let named =
+            |preferred: &[&str], region| bundle_names("Calculator", &calculator, preferred, region);
         assert_eq!(named(&["nb-NO"], "en"), ["Kalkulator", "Calculator"]);
-        assert_eq!(named(&["de-DE", "nb-NO"], "en"), ["Rechner", "Kalkulator", "Calculator"]);
+        assert_eq!(
+            named(&["de-DE", "nb-NO"], "en"),
+            ["Rechner", "Kalkulator", "Calculator"]
+        );
         assert_eq!(named(&["en-US"], "en"), ["Calculator"]);
         assert_eq!(named(&["nb-NO"], "no"), ["Kalkulator"]);
         assert_eq!(named(&["nb-NO"], "nb"), ["Kalkulator"]);
         assert_eq!(named(&["no"], "no"), ["Kalkulator"]);
 
         let notes = [("de", "Notizen")];
-        assert_eq!(bundle_names("Notater", &notes, &["nb-NO", "de-DE"], "no"), ["Notater", "Notizen"]);
-        assert_eq!(bundle_names("Notater", &notes, &["de-DE", "nb-NO"], "nb"), ["Notizen", "Notater"]);
+        assert_eq!(
+            bundle_names("Notater", &notes, &["nb-NO", "de-DE"], "no"),
+            ["Notater", "Notizen"]
+        );
+        assert_eq!(
+            bundle_names("Notater", &notes, &["de-DE", "nb-NO"], "nb"),
+            ["Notizen", "Notater"]
+        );
 
         let both = [("nb", "Bokmål-kalkulator"), ("no", "Kalkulator")];
-        let named = |preferred: &[&str], region| bundle_names("Calculator", &both, preferred, region);
-        assert_eq!(named(&["nb-NO"], "en"), ["Bokmål-kalkulator", "Kalkulator", "Calculator"]);
+        let named =
+            |preferred: &[&str], region| bundle_names("Calculator", &both, preferred, region);
+        assert_eq!(
+            named(&["nb-NO"], "en"),
+            ["Bokmål-kalkulator", "Kalkulator", "Calculator"]
+        );
         assert_eq!(named(&["nb-NO"], "no"), ["Bokmål-kalkulator", "Kalkulator"]);
-        assert_eq!(named(&["no", "nb"], "nb"), ["Kalkulator", "Bokmål-kalkulator"]);
+        assert_eq!(
+            named(&["no", "nb"], "nb"),
+            ["Kalkulator", "Bokmål-kalkulator"]
+        );
     }
 }

@@ -16,7 +16,6 @@ use std::collections::{HashMap, HashSet};
 
 use super::aliases::Aliases;
 use super::favorites::Favorites;
-use crate::fuzzy;
 use super::naming::{self, SearchProfile, Sources};
 use super::order::{self, CategoryQuery, Query, Signals};
 use super::ranking::RankingStore;
@@ -24,6 +23,7 @@ use super::search_text::{SearchSensitivity, SearchText};
 use super::suggestions::{self, Traits};
 use super::system_action;
 use super::visibility::Visibility;
+use crate::fuzzy;
 
 /// What an entry is; the order here is the order the kinds are listed in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

@@ -8,12 +8,12 @@
 
 use std::collections::HashSet;
 
-use crate::fuzzy;
 use super::naming::{self, SearchProfile, Sources};
 use super::order::{self, CategoryQuery, Query, Signals};
 use super::ranking::{self, LauncherUsage, LauncherVisit};
 use super::search_text::{Outcome, SearchSensitivity, SearchText, match_in};
 use super::suggestions::{self, Traits};
+use crate::fuzzy;
 
 fn outcome(query: &str, target: &str) -> Option<Outcome> {
     match_in(

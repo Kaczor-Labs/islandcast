@@ -38,8 +38,18 @@ impl Stored {
     pub fn of(palette: &Palette) -> Self {
         Self {
             favorite_apps: palette.favorites.keys().to_vec(),
-            hidden_launcher_items: palette.visibility.hidden_item_keys().iter().cloned().collect(),
-            hidden_launcher_kinds: palette.visibility.disabled_kinds().iter().cloned().collect(),
+            hidden_launcher_items: palette
+                .visibility
+                .hidden_item_keys()
+                .iter()
+                .cloned()
+                .collect(),
+            hidden_launcher_kinds: palette
+                .visibility
+                .disabled_kinds()
+                .iter()
+                .cloned()
+                .collect(),
             launcher_aliases: palette.aliases.all().clone(),
             launcher_shows_suggestions: Some(palette.shows_suggestions),
             root_search_sensitivity: Some(palette.sensitivity.id().to_owned()),
@@ -48,7 +58,8 @@ impl Stored {
 
     pub fn apply(self, palette: &mut Palette) {
         palette.favorites = Favorites::new(self.favorite_apps);
-        palette.visibility = Visibility::new(self.hidden_launcher_items, self.hidden_launcher_kinds);
+        palette.visibility =
+            Visibility::new(self.hidden_launcher_items, self.hidden_launcher_kinds);
         palette.aliases = Aliases::new(self.launcher_aliases);
         palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or(true);
         palette.sensitivity = self
@@ -68,7 +79,9 @@ mod tests {
     fn settings_survive_a_round_trip_and_a_bad_file_reads_as_defaults() {
         let mut palette = Palette::new(Index::new(Vec::new(), Vec::new()));
         palette.favorites.toggle("com.example.notes");
-        palette.visibility.set_item_visible(false, "com.example.mail");
+        palette
+            .visibility
+            .set_item_visible(false, "com.example.mail");
         palette.aliases.set_alias("n", "com.example.notes");
         palette.shows_suggestions = false;
         palette.sensitivity = SearchSensitivity::High;

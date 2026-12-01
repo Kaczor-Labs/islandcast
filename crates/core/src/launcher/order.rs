@@ -12,10 +12,10 @@ use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use crate::fuzzy;
 use super::naming::SearchProfile;
 use super::ranking::LauncherUsage;
 use super::search_text::{Outcome, SearchSensitivity, SearchText, match_in};
+use crate::fuzzy;
 
 /// Folded once per pass, in both forms the fields compare against.
 #[derive(Clone, Debug)]

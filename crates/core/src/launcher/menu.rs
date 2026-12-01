@@ -4,7 +4,7 @@
 // Tinycast/Palette/PaletteScreen.swift (`matching`), Tinycast/Palette/ActionMenuSearchQuery.swift,
 // Tinycast/Features/Launcher/UI/AppActionsMenu.swift,
 // Tinycast/Features/Launcher/UI/FavoriteActions.swift and
-// Tinycast/Features/Calculator/CalcActionsMenu.swift, with the tests from
+// Tinycast/Features/Calculator/UI/CalculatorCardView.swift (`CalcActionsMenu`), with the tests from
 // Tests/ActionMenuSearchTests.swift. AGPL-3.0-or-later.
 //
 // Changed in the port: a row names its action instead of holding a closure, so the launcher
@@ -15,8 +15,8 @@
 //! What the launcher's menus hold, how typing filters them and how tall they open.
 
 use super::calc::CalcResult;
-use crate::fuzzy;
 use super::index::{Entry, Kind};
+use crate::fuzzy;
 
 /// What choosing a menu row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

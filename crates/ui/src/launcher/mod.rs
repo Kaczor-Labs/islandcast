@@ -4,7 +4,8 @@
 // AppRow.swift and SectionHeader.swift, Tinycast/Palette/EmptyResults.swift and
 // SlotChordReveal.swift, Tinycast/DesignSystem/PopoverMenu.swift, BarButton.swift,
 // KeyCapChip.swift, MenuCircleButton.swift and IconTile.swift, and
-// Tinycast/Features/Calculator/UI/CalcCard.swift. AGPL-3.0-or-later.
+// Tinycast/Features/Launcher/UI/LeadCard.swift and
+// Tinycast/Features/Calculator/UI/CalculatorCardView.swift. AGPL-3.0-or-later.
 //
 // Changed in the port: SwiftUI views become one gpui view. The source's glass surfaces are
 // AppKit materials; here the panel's blur is the window's own and the bar controls and menus
@@ -19,11 +20,12 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, FontWeight, Hsla,
-    KeystrokeEvent, MouseButton, ScrollHandle, SharedString, Subscription, Window, div,
+    HighlightStyle, KeystrokeEvent, MouseButton, ScrollHandle, SharedString, StyledText,
+    Subscription, Window, div,
     linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
 };
 use islandcast_core::IconTint;
-use islandcast_core::launcher::calc::{CalcResult, Payload};
+use islandcast_core::launcher::calc::{CalcResult, Payload, syntax};
 use islandcast_core::launcher::edge_dissolve::EdgeDissolve;
 use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::launcher::menu::{self, MenuItem};
@@ -508,13 +510,32 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let column = |value: String, weight: FontWeight, badge: Option<String>| {
+            let dimmed = syntax::dimmed(&value).into_iter().map(|range| {
+                let style = HighlightStyle {
+                    color: Some(theme::text_tertiary()),
+                    ..HighlightStyle::default()
+                };
+                (range, style)
+            });
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
+                .min_w_0()
                 .items_center()
                 .gap(px(spacing::MD))
-                .child(text(value, font::CALC_RESULT, theme::text_primary()).font_weight(weight))
+                .px(px(spacing::MD))
+                .child(
+                    div()
+                        .max_w_full()
+                        .overflow_hidden()
+                        .text_size(px(font::CALC_RESULT))
+                        .line_height(px((font::CALC_RESULT * 1.3).round()))
+                        .text_color(theme::text_primary())
+                        .font_weight(weight)
+                        .whitespace_nowrap()
+                        .child(StyledText::new(value).with_highlights(dimmed)),
+                )
                 .children(badge.map(|badge| {
                     text(badge, font::KEY_CAP, theme::text_secondary())
                         .px(px(spacing::SM))
@@ -523,38 +544,64 @@ impl Launcher {
                         .bg(theme::control_surface())
                 }))
         };
-        let (answer, color) = match &result.payload {
-            Payload::Value { display, .. } => (display.clone(), theme::text_primary()),
-            Payload::Error(message) => (message.clone(), theme::text_secondary()),
+        let content = match &result.payload {
+            Payload::Value { display, .. } => {
+                let arrow = self.images.symbol(
+                    "arrow.right",
+                    font::CALC_ARROW,
+                    Weight::Semibold,
+                    theme::text_tertiary(),
+                    24.0,
+                );
+                div()
+                    .flex()
+                    .items_center()
+                    .child(column(
+                        result.expression.clone(),
+                        FontWeight::MEDIUM,
+                        result.source_badge.clone(),
+                    ))
+                    .child(arrow)
+                    .child(column(
+                        display.clone(),
+                        FontWeight::SEMIBOLD,
+                        result.target_badge.clone(),
+                    ))
+            }
+            Payload::Error(message) => {
+                let warning = self.images.symbol(
+                    "exclamationmark.triangle",
+                    font::ROW_TITLE,
+                    Weight::Regular,
+                    theme::text_secondary(),
+                    20.0,
+                );
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(spacing::MD))
+                    .child(warning)
+                    .child(text(message.clone(), font::ROW_TITLE, theme::text_secondary()))
+            }
         };
-        let arrow = self.images.symbol(
-            "arrow.right",
-            font::CALC_ARROW,
-            Weight::Semibold,
-            theme::text_tertiary(),
-            24.0,
-        );
         let hovered = self.hovered_row == Some(row);
         div()
             .id("calc-card")
-            .flex()
             .flex_none()
-            .items_center()
             .h(px(CARD_HEIGHT))
             .mb(px(spacing::XS))
-            .px(px(spacing::XL))
             .rounded(px(radius::CARD))
             .opacity(opacity)
             .bg(theme::card_fill())
-            .when(selected, |this| this.bg(theme::selection()))
-            .when(!selected && hovered, |this| this.bg(theme::white(0.08)))
-            .child(column(
-                result.expression.clone(),
-                FontWeight::MEDIUM,
-                result.source_badge.clone(),
-            ))
-            .child(arrow)
-            .child(column(answer, FontWeight::SEMIBOLD, result.target_badge.clone()).text_color(color))
+            .child(
+                content
+                    .size_full()
+                    .px(px(spacing::XL))
+                    .rounded(px(radius::CARD))
+                    .when(selected, |this| this.bg(theme::selection()))
+                    .when(!selected && hovered, |this| this.bg(theme::row_hover())),
+            )
             .on_mouse_move(cx.listener(move |view, _, _, cx| {
                 if view.hovered_row != Some(row) {
                     view.hovered_row = Some(row);
