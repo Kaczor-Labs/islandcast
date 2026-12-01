@@ -7,10 +7,12 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use islandcast_core::downloads_extras::Cancellation;
-use islandcast_core::downloads_extras::inline::{CalendarNames, Environment, NumberFormat, Rates};
+use islandcast_core::downloads_extras::inline::{
+    CalendarNames, Environment, NumberFormat, Rates, WeekRules,
+};
 use objc2_foundation::{
-    NSArray, NSDateFormatter, NSLocale, NSNumberFormatter, NSNumberFormatterStyle, NSString,
-    NSTimeZone, ns_string,
+    NSArray, NSCalendar, NSDateFormatter, NSLocale, NSNumberFormatter, NSNumberFormatterStyle,
+    NSString, NSTimeZone, ns_string,
 };
 
 use super::web;
@@ -20,6 +22,7 @@ const FIAT: &str = "https://tinycast.dev/api/v1/currencies";
 /// Captures the current macOS time, time zone and regional formatting for a search.
 pub fn environment(numbers: Option<NumberFormat>) -> Environment {
     let locale = NSLocale::currentLocale();
+    let calendar = NSCalendar::currentCalendar();
     let clock =
         NSDateFormatter::dateFormatFromTemplate_options_locale(ns_string!("j"), 0, Some(&locale));
     let twelve_hour_clock = clock.is_some_and(|format| format.to_string().contains('a'));
@@ -38,6 +41,11 @@ pub fn environment(numbers: Option<NumberFormat>) -> Environment {
         twelve_hour_clock,
         meridiem,
         calendar_names: calendar_names(&formatter).map(Arc::new),
+        week_rules: WeekRules::new(
+            calendar.firstWeekday().saturating_sub(1) as u32,
+            calendar.minimumDaysInFirstWeek() as u32,
+        )
+        .unwrap_or_default(),
         numbers: numbers.unwrap_or_else(|| {
             let formatter = NSNumberFormatter::new();
             formatter.setLocale(Some(&locale));

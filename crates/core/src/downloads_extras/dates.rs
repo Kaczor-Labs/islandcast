@@ -13,7 +13,7 @@ use chrono_tz::Tz;
 use regex::Regex;
 
 use super::calculator::{card, collapse, display, text, timespan};
-use super::inline::{Calculation, Environment};
+use super::inline::{Calculation, Environment, WeekRules};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Zone {
@@ -310,8 +310,8 @@ fn evaluate_date(raw: &str, env: &Environment) -> Option<Calculation> {
         )
     {
         let day = zone.local(landing.instant).date_naive();
-        let delta = i64::from(weekday.num_days_from_sunday())
-            - i64::from(day.weekday().num_days_from_sunday());
+        let delta = i64::from(env.week_rules.days_since_start(weekday))
+            - i64::from(env.week_rules.days_since_start(day.weekday()));
         let target = day.checked_add_signed(Duration::days(delta))?;
         return Some(moment_card(
             raw,
@@ -1238,15 +1238,16 @@ fn facts(query: &str, now: DateTime<Utc>, zone: Zone, env: &Environment) -> Opti
         if let Some(week) = fields.next().and_then(|field| field.parse::<u32>().ok())
             && (1..=53).contains(&week)
         {
-            let year = fields
-                .next()
-                .map_or(Some(today.year()), |field| field.parse().ok())?;
-            if fields.next().is_some() {
+            let year = match fields.next() {
+                Some(year) => year.parse().ok()?,
+                None => week_year(today, env.week_rules)?,
+            };
+            if !(1..=9999).contains(&year) || fields.next().is_some() {
                 return None;
             }
-            let start =
-                first_week(year)?.checked_add_signed(Duration::weeks(i64::from(week - 1)))?;
-            if start >= first_week(year + 1)? {
+            let start = first_week(year, env.week_rules)?
+                .checked_add_signed(Duration::weeks(i64::from(week - 1)))?;
+            if start >= first_week(year + 1, env.week_rules)? {
                 return None;
             }
             let end = start.checked_add_signed(Duration::days(6))?;
@@ -1308,17 +1309,16 @@ fn facts(query: &str, now: DateTime<Utc>, zone: Zone, env: &Environment) -> Opti
     let source = local_date(day, source_pattern, env);
     let value = match kind {
         "Week of the Year" => {
-            let first = first_week(day.year() + 1)
-                .filter(|next| day >= *next)
-                .or_else(|| first_week(day.year()))?;
+            let year = week_year(day, env.week_rules)?;
+            let first = first_week(year, env.week_rules)?;
             ((day - first).num_weeks() + 1).to_string()
         }
         "Day of the Year" => day.ordinal().to_string(),
         "Day of the Week" => local_date(day, "%A", env),
         "Day of the Month" => day.day().to_string(),
         "Week of the Month" => {
-            ((day.day() + day.with_day(1)?.weekday().num_days_from_sunday() - 1) / 7 + 1)
-                .to_string()
+            let first = first_week_of_period(day.with_day(1)?, env.week_rules)?;
+            ((day - first).num_days().div_euclid(7) + 1).to_string()
         }
         "Age" => {
             if day > today
@@ -1338,11 +1338,26 @@ fn facts(query: &str, now: DateTime<Utc>, zone: Zone, env: &Environment) -> Opti
     Some(card(query, source, kind, text(value, false)))
 }
 
-fn first_week(year: i32) -> Option<NaiveDate> {
-    let day = NaiveDate::from_ymd_opt(year, 1, 1)?;
-    day.checked_sub_signed(Duration::days(i64::from(
-        day.weekday().num_days_from_sunday(),
-    )))
+fn first_week(year: i32, rules: WeekRules) -> Option<NaiveDate> {
+    first_week_of_period(NaiveDate::from_ymd_opt(year, 1, 1)?, rules)
+}
+
+fn first_week_of_period(day: NaiveDate, rules: WeekRules) -> Option<NaiveDate> {
+    let days = rules.days_since_start(day.weekday());
+    let offset = if 7 - days < rules.days_in_first_week() {
+        i64::from(7 - days)
+    } else {
+        -i64::from(days)
+    };
+    day.checked_add_signed(Duration::days(offset))
+}
+
+fn week_year(date: NaiveDate, rules: WeekRules) -> Option<i32> {
+    let year = date.year();
+    if date >= first_week(year + 1, rules)? {
+        return Some(year + 1);
+    }
+    Some(year - i32::from(date < first_week(year, rules)?))
 }
 
 fn period_count(

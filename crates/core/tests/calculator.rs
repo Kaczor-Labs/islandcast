@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use islandcast_core::downloads_extras::inline::{
-    Calculation, Environment, NumberFormat, RateSchedule, Rates, Value, calculate,
+    Calculation, Environment, NumberFormat, RateSchedule, Rates, Value, WeekRules, calculate,
 };
 use serde::Deserialize;
 
@@ -41,6 +41,11 @@ impl FixtureRun {
                 .starts_with("en_GB")
                 .then(|| ["am".into(), "pm".into()]),
             calendar_names: None,
+            week_rules: if self.locale.starts_with("en_GB") {
+                WeekRules::new(1, 4).unwrap()
+            } else {
+                WeekRules::default()
+            },
             region: (!self.region.is_empty()).then(|| self.region.clone()),
             numbers,
         }
@@ -244,6 +249,7 @@ fn matches_source_calculator_probe_without_timing() {
         twelve_hour_clock: true,
         meridiem: None,
         calendar_names: None,
+        week_rules: WeekRules::default(),
         numbers: NumberFormat::ENGLISH,
     };
     let rates = Rates {
@@ -284,4 +290,34 @@ fn matches_source_calculator_probe_without_timing() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn uses_regional_week_boundaries_at_the_start_of_the_year() {
+    // At midday on Friday 1 January 2021, London is in week 53 of 2020.
+    let mut env = Environment {
+        unix_seconds: 1_609_502_400,
+        time_zone: "Europe/London".into(),
+        region: None,
+        twelve_hour_clock: false,
+        meridiem: None,
+        calendar_names: None,
+        week_rules: WeekRules::new(1, 4).unwrap(),
+        numbers: NumberFormat::ENGLISH,
+    };
+    let card = calculate("week 53", &env, None).unwrap();
+    assert_eq!(card.source_badge.as_deref(), Some("2020"));
+    assert_eq!(
+        field_value(&card, "display").as_deref(),
+        Some("Mon, 28 Dec – Sun, 3 Jan, 2021")
+    );
+    for (query, expected) in [("week number", "53"), ("week of month", "0")] {
+        assert_eq!(
+            field_value(&calculate(query, &env, None).unwrap(), "display").as_deref(),
+            Some(expected)
+        );
+    }
+    env.week_rules = WeekRules::default();
+    let card = calculate("week number", &env, None).unwrap();
+    assert_eq!(field_value(&card, "display").as_deref(), Some("1"));
 }

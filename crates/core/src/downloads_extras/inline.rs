@@ -54,6 +54,40 @@ pub struct CalendarNames {
     pub short_weekdays: [String; 7],
 }
 
+/// Regional week numbering, with Sunday numbered 0 through Saturday numbered 6.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeekRules {
+    first_weekday: u32,
+    minimum_days: u32,
+}
+
+impl WeekRules {
+    /// Returns week rules for a valid first weekday and a minimum of 1 through 7 days.
+    pub fn new(first_weekday: u32, minimum_days: u32) -> Option<Self> {
+        (first_weekday < 7 && (1..=7).contains(&minimum_days)).then_some(Self {
+            first_weekday,
+            minimum_days,
+        })
+    }
+
+    pub(super) fn days_since_start(self, weekday: chrono::Weekday) -> u32 {
+        (weekday.num_days_from_sunday() + 7 - self.first_weekday) % 7
+    }
+
+    pub(super) fn days_in_first_week(self) -> u32 {
+        self.minimum_days
+    }
+}
+
+impl Default for WeekRules {
+    fn default() -> Self {
+        Self {
+            first_weekday: 0,
+            minimum_days: 1,
+        }
+    }
+}
+
 /// Clock and regional inputs captured by the platform for one search.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Environment {
@@ -65,6 +99,7 @@ pub struct Environment {
     /// Optional localized morning and afternoon labels.
     pub meridiem: Option<[String; 2]>,
     pub calendar_names: Option<Arc<CalendarNames>>,
+    pub week_rules: WeekRules,
     pub numbers: NumberFormat,
 }
 
@@ -590,6 +625,7 @@ mod tests {
             twelve_hour_clock: false,
             meridiem: None,
             calendar_names: None,
+            week_rules: WeekRules::default(),
             numbers: NumberFormat::ENGLISH,
         }
     }
