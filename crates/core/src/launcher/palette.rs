@@ -1306,6 +1306,13 @@ impl Palette {
         let term = (!names_category).then_some(self.query.as_str());
         self.ranking
             .visit(app.preference_key(), term, environment.now);
+        // An application opens before the files are written, so ↵ never waits on the disk
+        // (Tinycast/Features/Launcher/Model/LauncherRankingStore.swift:154-164). Every other
+        // kind saves first: Quit, for one, ends the process before a later effect runs.
+        if app.kind == Kind::Application {
+            effects.extend([Effect::Hide, Effect::Launch(app.id.clone()), Effect::Save]);
+            return;
+        }
         effects.push(Effect::Save);
         match app.kind {
             Kind::SystemAction => {
@@ -1318,10 +1325,7 @@ impl Palette {
                 app.id.clone(),
                 crate::text_items::launcher::ItemAction::Open,
             )),
-            Kind::Application => {
-                effects.push(Effect::Hide);
-                effects.push(Effect::Launch(app.id.clone()));
-            }
+            Kind::Application => {} // Opened above.
         }
     }
 

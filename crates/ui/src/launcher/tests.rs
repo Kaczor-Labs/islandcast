@@ -128,9 +128,9 @@ fn typing_a_name_and_return_opens_the_application(cx: &mut TestAppContext) {
     assert_eq!(
         scene.effects.borrow().as_slice(),
         [
-            Effect::Save,
             Effect::Hide,
-            Effect::Launch("/Applications/Safari.app".to_owned())
+            Effect::Launch("/Applications/Safari.app".to_owned()),
+            Effect::Save,
         ]
     );
 }
@@ -180,9 +180,11 @@ fn the_arrows_move_the_selection_the_return_key_opens(cx: &mut TestAppContext) {
     scene.press(cx, "down");
     scene.press(cx, "up");
     scene.press(cx, "enter");
-    assert_eq!(
-        scene.effects.borrow().last(),
-        Some(&Effect::Launch("/Applications/Mail.app".to_owned()))
+    assert!(
+        scene
+            .effects
+            .borrow()
+            .contains(&Effect::Launch("/Applications/Mail.app".to_owned()))
     );
 }
 
@@ -222,10 +224,13 @@ fn a_click_outside_the_actions_menu_only_closes_it(cx: &mut TestAppContext) {
     }
     // The same click with no menu open does reach a row.
     scene.click_at(cx, row, MouseButton::Left);
-    assert!(matches!(
-        scene.effects.borrow().last(),
-        Some(Effect::Launch(_))
-    ));
+    assert!(
+        scene
+            .effects
+            .borrow()
+            .iter()
+            .any(|effect| matches!(effect, Effect::Launch(_)))
+    );
 }
 
 #[gpui_kit::test]

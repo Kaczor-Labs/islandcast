@@ -223,9 +223,9 @@ fn return_launches_and_teaches_the_ranking() {
     assert_eq!(
         outcome.effects,
         [
-            Effect::Save,
             Effect::Hide,
-            Effect::Launch("/Applications/Notes.app".to_owned())
+            Effect::Launch("/Applications/Notes.app".to_owned()),
+            Effect::Save,
         ]
     );
     assert!(palette.ranking.has_ranking("com.example.notes"));
