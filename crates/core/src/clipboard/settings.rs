@@ -155,3 +155,14 @@ impl Settings {
         self.commands.get(&command)?.shortcut
     }
 }
+
+/// Where the active history is being stored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Storage {
+    Disabled,
+    #[default]
+    Persistent,
+    Session,
+    /// Off because the saved preferences could not be read.
+    Unavailable,
+}

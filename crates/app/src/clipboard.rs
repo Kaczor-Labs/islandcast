@@ -627,6 +627,7 @@ impl Clipboard {
             settings,
             refused: self.refused.borrow().clone(),
             is_trusted,
+            storage: self.history.borrow().storage(),
         };
         let _ = self.island.settings.window.update(cx, |_, window, cx| {
             for page in &self.pages {

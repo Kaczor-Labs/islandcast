@@ -481,7 +481,7 @@ fn a_damaged_store_is_rebuilt_with_the_saved_exclusions_or_left_alone() -> Resul
 
     let damaged = damage(folder.path(), &["preferences", "pending_secret_checkpoint"])?;
     let closed = History::open(folder.path(), 3)?;
-    assert_eq!(closed.storage(), Storage::Disabled);
+    assert_eq!(closed.storage(), Storage::Unavailable);
     assert!(!closed.settings().history_enabled);
     let kept = fs::read(folder.path().join("clipboard.sqlite3"))?;
     assert!(
@@ -518,7 +518,7 @@ fn a_store_that_cannot_open_keeps_the_saved_exclusions_or_records_nothing()
     // changes never write defaults over what was saved.
     fs::write(folder.path().join("clipboard.sqlite3"), b"unreadable")?;
     let mut closed = History::open(folder.path(), 3)?;
-    assert_eq!(closed.storage(), Storage::Disabled);
+    assert_eq!(closed.storage(), Storage::Unavailable);
     assert!(!closed.settings().history_enabled);
     let mut settings = closed.settings().clone();
     settings.history_enabled = true;

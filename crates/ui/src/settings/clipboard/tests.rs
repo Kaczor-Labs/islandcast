@@ -8,7 +8,7 @@ use gpui_kit::{
     prelude::*,
 };
 use islandcast_core::chord::{Chord, Modifiers};
-use islandcast_core::clipboard::{Command, Settings, Shortcut, Switch};
+use islandcast_core::clipboard::{Command, Settings, Shortcut, Storage, Switch};
 
 use super::{Change, Excluded, Kind, Page, Values, chord_of, shortcut_of};
 use crate::images::Images;
@@ -329,4 +329,22 @@ fn taildrop_device_controls_share_the_published_command_id(cx: &mut TestAppConte
         });
     });
     assert!(!scene.shows(cx, SharedString::from(recorder)));
+}
+
+#[gpui_kit::test]
+fn the_history_page_says_when_history_cannot_be_saved(cx: &mut TestAppContext) {
+    let scene = open(cx, Kind::History, Values::default());
+    assert!(!scene.shows(cx, "clipboard-storage-notice"));
+    for storage in [Storage::Session, Storage::Unavailable] {
+        let values = Values {
+            storage,
+            ..Values::default()
+        };
+        scene.act(cx, |window, cx| {
+            scene
+                .page
+                .update(cx, |page, cx| page.set_values(values, window, cx));
+        });
+        assert!(scene.shows(cx, "clipboard-storage-notice"), "{storage:?}");
+    }
 }

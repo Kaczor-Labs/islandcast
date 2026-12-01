@@ -11,7 +11,9 @@ use thiserror::Error;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::entry::valid_text;
-use super::{Capture, Captured, Content, Copy, Entry, EntryId, Retention, Settings, TypeFilter};
+use super::{
+    Capture, Captured, Content, Copy, Entry, EntryId, Retention, Settings, Storage, TypeFilter,
+};
 
 mod ocr;
 pub use ocr::OcrQueue;
@@ -106,14 +108,6 @@ pub enum HistoryError {
     Settings(#[from] serde_json::Error),
     #[error("could not remove a submitted secret from clipboard history")]
     SecretKept,
-}
-
-/// Where the active history is being stored.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Storage {
-    Disabled,
-    Persistent,
-    Session,
 }
 
 /// One history query in display order, with the landing row and first ten pins.
@@ -220,6 +214,7 @@ impl History {
     /// Reports whether history is backed by disk, by this session, or closed.
     pub fn storage(&self) -> Storage {
         match &self.store {
+            None if !self.saves => Storage::Unavailable,
             None => Storage::Disabled,
             Some(store) if store.session.is_some() => Storage::Session,
             Some(_) => Storage::Persistent,
