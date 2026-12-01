@@ -624,6 +624,10 @@ impl Store {
                     ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase
                 ) =>
             {
+                // Unreadable preferences keep the file: a rebuild would record with defaults.
+                let saved = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .map_err(HistoryError::from)
+                    .and_then(|db| read_settings(&db))?;
                 fs::remove_file(&path)?;
                 for name in [
                     "clipboard.sqlite3-wal",
@@ -633,7 +637,9 @@ impl Store {
                     remove_if_present(&base.join(name))?;
                 }
                 create_private_database(&path)?;
-                Self::initialize(Connection::open(path)?, images, None)
+                let store = Self::initialize(Connection::open(path)?, images, None)?;
+                store.save_settings(&saved)?;
+                Ok(store)
             }
             result => result,
         }
