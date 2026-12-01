@@ -412,6 +412,7 @@ fn main() {
     record(&mut cx, 12);
 
     settings(&mut cx, &folder, &view);
+    window_management_shots(&mut cx, &folder);
 }
 
 /// Renders the feature with synthetic preferences and entries, without scanning installed apps.
@@ -436,11 +437,15 @@ fn window_management_shots(cx: &mut HeadlessAppContext, folder: &Path) {
         BuiltIn::ALL
             .into_iter()
             .map(|command| {
-                Entry::new(
+                let mut entry = Entry::new(
                     ActionId::BuiltIn(command).to_string(),
                     command.title(),
                     Kind::WindowCommand,
-                )
+                );
+                if command == BuiltIn::Center {
+                    entry.shortcut_keycaps = DEFAULT_SHORTCUT.keycaps();
+                }
+                entry
             })
             .chain([Entry::new(
                 ActionId::Custom(custom.id).to_string(),
@@ -482,7 +487,7 @@ fn window_management_shots(cx: &mut HeadlessAppContext, folder: &Path) {
                         Shortcut::Chord(DEFAULT_SHORTCUT),
                     )],
                 )
-                .with_reference(Some((1440., 900.)));
+                .with_reference(|| Some((1440., 900.)));
                 let pane = cx.new(|cx| WindowManagement::new(view, values, images(), window, cx));
                 cx.new(|cx| {
                     let mut settings = Settings::new(

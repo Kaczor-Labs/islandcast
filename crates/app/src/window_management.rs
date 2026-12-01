@@ -79,9 +79,9 @@ impl WindowManagement {
             .unwrap_or_default();
         values
             .with_registration_notes(self.keys.borrow().notes.clone())
-            .with_reference(
-                MacWindowBackend::new().and_then(|backend| backend.editor_reference_size()),
-            )
+            .with_reference(|| {
+                MacWindowBackend::new().and_then(|backend| backend.editor_reference_size())
+            })
     }
 
     pub(super) fn project(&self, index: &mut Index) {
@@ -608,6 +608,17 @@ fn set_shortcut(
             }
         }
         Err(StoreError::ShortcutConflict { owner }) => {
+            let owner = ActionId::from_entry_id(&owner)
+                .and_then(|action| match action {
+                    ActionId::BuiltIn(command) => Some(command.title().to_owned()),
+                    ActionId::Custom(id) => store
+                        .borrow()
+                        .custom_size(id)
+                        .ok()
+                        .flatten()
+                        .map(|size| size.draft.name),
+                })
+                .unwrap_or(owner);
             let page = island.settings.window_management.downgrade();
             page.update(cx, |page, cx| {
                 page.set_conflict(format!("Used by {owner}").into(), cx)
@@ -642,6 +653,16 @@ fn apply_change(island: &Rc<Island>, change: Change, cx: &mut AsyncApp) {
         return;
     };
     let result = match change {
+        Change::OpenAccessibilitySettings => {
+            islandcast_mac::open_url(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+            );
+            return;
+        }
+        Change::RefreshModifierShortcuts => {
+            launcher_shortcut_changed(island, cx);
+            return;
+        }
         Change::Enabled(enabled) => {
             let store = store.borrow();
             store.settings().and_then(|mut settings| {

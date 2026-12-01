@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable, Sizable, WindowExt};
@@ -36,16 +37,20 @@ pub enum Change {
     Shortcut(ActionId, Option<Shortcut>),
     SaveSize(Option<SizeId>, SizeDraft),
     DeleteSize(SizeId),
+    OpenAccessibilitySettings,
+    RefreshModifierShortcuts,
 }
 
+type EditorReference = fn() -> Option<(f64, f64)>;
+
 /// Current information from the app's window management store.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub struct Values {
     settings: Settings,
     sizes: Vec<CustomSize>,
     shortcuts: Vec<(ActionId, Shortcut)>,
     registration_notes: Vec<(ActionId, SharedString)>,
-    reference: Option<(f64, f64)>,
+    reference: Option<EditorReference>,
 }
 
 impl Values {
@@ -67,8 +72,8 @@ impl Values {
         self
     }
 
-    pub fn with_reference(mut self, reference: Option<(f64, f64)>) -> Self {
-        self.reference = reference;
+    pub fn with_reference(mut self, reference: EditorReference) -> Self {
+        self.reference = Some(reference);
         self
     }
 }
@@ -85,7 +90,7 @@ pub struct WindowManagement {
     conflict: Option<SharedString>,
     error: Option<SharedString>,
     editor: Option<gpui_kit::WeakEntity<SizeEditor>>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl EventEmitter<Change> for WindowManagement {}
@@ -111,6 +116,33 @@ impl WindowManagement {
         let resigned = cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
                 view.stop_recording(cx);
+            } else if view.values.shortcuts.iter().any(|(action, shortcut)| {
+                matches!(shortcut, Shortcut::Modifier { .. })
+                    && view
+                        .values
+                        .registration_notes
+                        .iter()
+                        .any(|(id, _)| id == action)
+            }) {
+                cx.emit(Change::RefreshModifierShortcuts);
+            }
+        });
+        let page = cx.weak_entity();
+        let handle = window.window_handle();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let stroke = &event.keystroke;
+            if window.window_handle() == handle
+                && stroke.key == "escape"
+                && !stroke.modifiers.modified()
+            {
+                page.update(cx, |page, cx| {
+                    if page.editing_alias.take().is_some() {
+                        cx.stop_propagation();
+                        window.blur(cx);
+                        cx.notify();
+                    }
+                })
+                .ok();
             }
         });
         Self {
@@ -124,7 +156,7 @@ impl WindowManagement {
             conflict: None,
             error: None,
             editor: None,
-            _subscriptions: [aliased, changed, resigned],
+            _subscriptions: [aliased, changed, resigned, keys],
         }
     }
 
@@ -227,7 +259,12 @@ impl WindowManagement {
         cx.notify();
     }
 
-    fn alias_field(&self, action: ActionId, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn alias_field(
+        &mut self,
+        action: ActionId,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if self.editing_alias == Some(action) && enabled {
             return Input::new(&self.alias)
                 .small()
@@ -242,8 +279,37 @@ impl WindowManagement {
             .aliases
             .alias(&id)
             .map(str::to_owned);
+        let group = SharedString::from(format!("alias-{id}"));
+        let clear = (enabled && alias.is_some()).then(|| {
+            let glyph = self.images.borrow_mut().symbol(
+                "xmark.circle.fill",
+                11.0,
+                Weight::Regular,
+                theme::text_tertiary(),
+                14.0,
+            );
+            div()
+                .id("clear-alias")
+                .absolute()
+                .right(px(spacing::SM))
+                .invisible()
+                .group_hover(group.clone(), |style| style.visible())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, _, cx| {
+                        cx.stop_propagation();
+                        view.edit_launcher(
+                            |palette| palette.aliases.set_alias("", &action.to_string()),
+                            cx,
+                        );
+                    }),
+                )
+                .child(glyph)
+        });
         let well = form::field_well(alias.is_some())
-            .id(SharedString::from(format!("alias-{id}")))
+            .id(group.clone())
+            .group(group)
+            .relative()
             .child(
                 text(
                     alias.unwrap_or_else(|| "Add Alias".into()),
@@ -252,7 +318,8 @@ impl WindowManagement {
                 )
                 .overflow_hidden()
                 .text_ellipsis(),
-            );
+            )
+            .children(clear);
         if enabled {
             well.cursor_pointer()
                 .on_mouse_down(
@@ -275,8 +342,37 @@ impl WindowManagement {
             .find(|(owner, _)| *owner == action)
             .map(|(_, key)| *key);
         let waiting = self.recording == Some(action);
+        let needs_access = matches!(current, Some(Shortcut::Modifier { .. }))
+            && self
+                .values
+                .registration_notes
+                .iter()
+                .any(|(id, _)| *id == action);
+        let warning = needs_access.then(|| {
+            let this = cx.weak_entity();
+            let symbol = self.images.borrow_mut().symbol(
+                "exclamationmark.triangle.fill",
+                11.0,
+                Weight::Regular,
+                theme::text_secondary(),
+                13.0,
+            );
+            div()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Button::new("modifier-accessibility")
+                        .ghost()
+                        .xsmall()
+                        .accessibility_label("Open Accessibility settings")
+                        .child(symbol)
+                        .on_click(move |_, _, cx| {
+                            this.update(cx, |_, cx| cx.emit(Change::OpenAccessibilitySettings))
+                                .ok();
+                        }),
+                )
+        });
         let content = match current {
-            _ if waiting => text(
+            _ if waiting && (self.conflict.is_some() || current.is_none()) => text(
                 self.conflict
                     .clone()
                     .unwrap_or_else(|| "Waiting for a shortcut…".into()),
@@ -301,17 +397,14 @@ impl WindowManagement {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .gap(px(spacing::XXS))
-                    .children(caps.iter().map(|glyph| {
-                        form::recorder_key_cap(glyph)
-                            .min_w(px(12.0))
-                            .px(px(spacing::XXS))
-                    }))
+                    .child(form::recorder_key_caps(&caps))
                     .child(
                         div()
                             .id("clear-shortcut")
                             .absolute()
                             .right_0()
+                            .rounded_full()
+                            .bg(theme::menu_surface())
                             .invisible()
                             .group_hover(group.clone(), |style| style.visible())
                             .on_mouse_down(
@@ -321,7 +414,8 @@ impl WindowManagement {
                                     cx.emit(Change::Shortcut(action, None));
                                 }),
                             )
-                            .child(clear),
+                            .child(clear)
+                            .test_support(),
                     )
                     .into_any_element()
             }
@@ -333,6 +427,8 @@ impl WindowManagement {
             .id(SharedString::from(format!("record-{id}")))
             .group(group)
             .cursor_pointer()
+            .when(waiting, |this| this.border_color(theme::white(0.45)))
+            .children(warning)
             .child(content)
             .on_mouse_down(
                 MouseButton::Left,
@@ -342,11 +438,12 @@ impl WindowManagement {
                     view.record(next, cx);
                 }),
             )
+            .test_support()
             .into_any_element()
     }
 
     fn edit_size(&mut self, size: Option<CustomSize>, window: &mut Window, cx: &mut Context<Self>) {
-        let reference = self.values.reference;
+        let reference = self.values.reference.and_then(|reference| reference());
         let action = size.as_ref().map(|size| size.id);
         let page = cx.weak_entity();
         let images = self.images.clone();
@@ -362,10 +459,16 @@ impl WindowManagement {
             } else {
                 "New Custom Size"
             };
+            let submit = editor.downgrade();
             dialog
                 .width(px(480.))
                 .title(title)
                 .child(editor.clone())
+                .on_ok(move |_, _, cx| {
+                    submit.update(cx, |editor, cx| editor.save(cx)).ok();
+                    // The app closes the dialog after it has saved the draft.
+                    false
+                })
                 .on_close({
                     let page = page.clone();
                     move |_, _, cx| {
@@ -654,3 +757,6 @@ impl Render for WindowManagement {
             ))
     }
 }
+
+#[cfg(test)]
+mod tests;

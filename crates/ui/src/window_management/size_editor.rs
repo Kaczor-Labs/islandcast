@@ -1,5 +1,6 @@
 // Ported to Rust on 2026-12-01 from Tinycast (AGPL-3.0-or-later).
 // Tinycast/Features/WindowManagement/Settings/CustomWindowSizeEditorPanel.swift @ 63f29fd06813e8ddf4d32b14ad200accec1f543d
+// Tinycast/Features/WindowManagement/Settings/WindowLayoutNumberField.swift @ 63f29fd06813e8ddf4d32b14ad200accec1f543d
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -34,6 +35,14 @@ const POSITIONS: [[(Anchor, &str); 3]; 3] = [
         (Anchor::BottomRight, "rectangle.inset.bottomtrailing.filled"),
     ],
 ];
+
+#[derive(Clone, Copy)]
+enum NumberField {
+    Width,
+    Height,
+    OffsetX,
+    OffsetY,
+}
 
 /// Edits a draft while the app owns the persistent library.
 pub(crate) struct SizeEditor {
@@ -70,16 +79,38 @@ impl SizeEditor {
             number(draft.spec.height.value),
         ];
         let offsets = [number(draft.spec.offset.x), number(draft.spec.offset.y)];
-        let mut subscriptions = Vec::new();
-        for input in std::iter::once(&name).chain(&dimensions).chain(&offsets) {
-            subscriptions.push(cx.subscribe(input, |editor, _, event, cx| match event {
-                InputEvent::PressEnter { .. } => editor.save(cx),
-                InputEvent::Change => {
-                    editor.error = None;
-                    cx.notify();
-                }
-                _ => {}
-            }));
+        let mut subscriptions = vec![cx.subscribe(&name, |editor, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                editor.error = None;
+                cx.notify();
+            }
+        })];
+        let fields = [
+            NumberField::Width,
+            NumberField::Height,
+            NumberField::OffsetX,
+            NumberField::OffsetY,
+        ];
+        for (field, input) in fields.into_iter().zip(dimensions.iter().chain(&offsets)) {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                move |editor, input, event, window, cx| match event {
+                    InputEvent::Change => {
+                        editor.commit_number(field, &input.read(cx).value(), false);
+                        editor.error = None;
+                        cx.notify();
+                    }
+                    InputEvent::Blur => {
+                        let value = input.read(cx).value();
+                        let normalized = editor.commit_number(field, &value, true).to_string();
+                        if value.as_str() != normalized {
+                            input.update(cx, |input, cx| input.set_value(normalized, window, cx));
+                        }
+                    }
+                    _ => {}
+                },
+            ));
         }
         Self {
             draft,
@@ -98,7 +129,7 @@ impl SizeEditor {
         cx.notify();
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().to_owned();
         if name.is_empty() {
             return;
@@ -111,6 +142,39 @@ impl SizeEditor {
         spec.offset.x = Offset::commit_axis(&self.offsets[0].read(cx).value(), spec.offset.x);
         spec.offset.y = Offset::commit_axis(&self.offsets[1].read(cx).value(), spec.offset.y);
         cx.emit(draft);
+    }
+
+    fn commit_number(&mut self, field: NumberField, input: &str, normalize: bool) -> i32 {
+        use NumberField::*;
+
+        let accepts = |candidate| normalize || input.trim().parse::<i32>() == Ok(candidate);
+        let spec = &mut self.draft.spec;
+        match field {
+            Width | Height => {
+                let dimension = if matches!(field, Width) {
+                    &mut spec.width
+                } else {
+                    &mut spec.height
+                };
+                let next = dimension.commit(input);
+                if accepts(next.value) {
+                    *dimension = next;
+                }
+                dimension.value
+            }
+            OffsetX | OffsetY => {
+                let offset = if matches!(field, OffsetX) {
+                    &mut spec.offset.x
+                } else {
+                    &mut spec.offset.y
+                };
+                let next = Offset::commit_axis(input, *offset);
+                if accepts(next) {
+                    *offset = next;
+                }
+                *offset
+            }
+        }
     }
 
     fn set_unit(
@@ -269,7 +333,9 @@ impl Render for SizeEditor {
             )
             .child(field(
                 "Name",
-                Input::new(&self.name).accessibility_id("Name"),
+                Input::new(&self.name)
+                    .id("custom-size-name")
+                    .accessibility_id("Name"),
             ))
             .child(field(
                 "Size",
