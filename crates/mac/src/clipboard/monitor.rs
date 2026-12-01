@@ -209,14 +209,19 @@ impl State {
         if self.timer.borrow().is_none() {
             return;
         }
-        self.stop_timer();
         let state = Rc::downgrade(self);
         let back = move || {
             if let Some(state) = state.upgrade() {
                 state.wake();
             }
         };
-        self.resting.replace(EventMonitor::input(back));
+        let watchers = EventMonitor::input(back);
+        // Nothing would start the timer again, so keep polling.
+        if watchers.is_empty() {
+            return;
+        }
+        self.stop_timer();
+        self.resting.replace(watchers);
     }
 
     /// Reads the clipboard once for whatever arrived while resting, then polls again.

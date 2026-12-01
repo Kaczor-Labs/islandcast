@@ -988,6 +988,36 @@ fn ocr_queue_has_work_until_a_scan_comes_back_empty() -> Result<(), HistoryError
 }
 
 #[test]
+fn ocr_queue_rests_after_a_failed_entry_is_deleted() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    history.set_settings(
+        Settings {
+            index_text: true,
+            ..Settings::default()
+        },
+        1,
+    )?;
+    let photo = image(&mut history, 2);
+    let idle = Duration::from_secs(2);
+    let mut queue = OcrQueue::default();
+    let job = queue
+        .next(&history, 10, idle, |_| FileKind::Other)?
+        .expect("the image");
+    queue.finish(&mut history, job, OcrResult::Failed, 20)?;
+    history.delete(photo.id)?;
+    for now in [1_000, 2_000] {
+        assert!(
+            queue
+                .next(&history, now, idle, |_| FileKind::Other)?
+                .is_none()
+        );
+    }
+    assert!(!queue.has_work(&history), "the failed entry is gone");
+    Ok(())
+}
+
+#[test]
 fn history_rests_only_when_left_alone_with_nothing_waiting() {
     let alone = HISTORY_REST_AFTER;
     let busy = HISTORY_REST_AFTER - Duration::from_millis(1);

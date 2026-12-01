@@ -934,11 +934,11 @@ impl Clipboard {
     /// must be retried, or text recognition with copies left to read.
     fn backlog(&self) -> Backlog {
         let pending = self.secret_checkpoint.get()
-            || self.history.try_borrow().is_ok_and(|history| {
-                self.ocr
-                    .try_borrow()
-                    .is_ok_and(|ocr| ocr.has_work(&history))
-            });
+            || match (self.history.try_borrow(), self.ocr.try_borrow()) {
+                (Ok(history), Ok(ocr)) => ocr.has_work(&history),
+                // A borrow held elsewhere means work is under way.
+                _ => true,
+            };
         if pending {
             Backlog::Pending
         } else {
@@ -1027,6 +1027,9 @@ impl Clipboard {
         if !settings.history_enabled {
             return;
         }
+        // A key-only copy made while History rests reaches no input watcher without
+        // Accessibility, so read the clipboard before listing it.
+        self.poll(cx);
         // The launcher's panel never becomes the active application, so the one in front is
         // still the one the user was in.
         let front = mac::front_app().filter(|app| u32::try_from(app.pid) != Ok(std::process::id()));
