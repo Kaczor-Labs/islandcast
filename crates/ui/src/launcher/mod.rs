@@ -357,6 +357,11 @@ impl Launcher {
             self.root_arguments = Default::default();
         }
         self.sync(window, cx);
+        if preserve {
+            // Typing replaces the kept search (Tinycast/Palette/PaletteWindowController.swift:245-258).
+            self.input
+                .update(cx, |input, cx| input.select_all(window, cx));
+        }
     }
 
     /// Shows a question or a failure over the list.

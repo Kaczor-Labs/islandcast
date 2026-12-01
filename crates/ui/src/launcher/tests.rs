@@ -272,6 +272,18 @@ fn pasted_lines_join_with_spaces(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn typing_after_a_quick_reopen_replaces_the_kept_search(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.input(cx, "saf");
+    scene.update(cx, |view, window, cx| {
+        view.present_preserving_search(window, cx)
+    });
+    assert_eq!(scene.query(cx), "saf");
+    scene.input(cx, "no");
+    assert_eq!(scene.query(cx), "no");
+}
+
+#[gpui_kit::test]
 fn a_command_chord_never_flashes_the_favorite_digits(cx: &mut TestAppContext) {
     let scene = open(cx);
     let revealed = |cx: &mut TestAppContext| cx.update(|cx| scene.view.read(cx).command_held);
