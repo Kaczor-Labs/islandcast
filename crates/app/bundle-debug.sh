@@ -35,6 +35,8 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>Include microphone audio in screen recordings when you turn it on.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Islandcast reads your Finder selection when you run AirDrop or Taildrop. Shorten Link reads the active browser link.</string>
 </dict>
 </plist>
 PLIST
