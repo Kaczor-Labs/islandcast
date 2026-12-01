@@ -3,7 +3,7 @@
 
 use gpui_kit::component::Selectable;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AnyElement, Bounds, Context, Entity, Focusable, FontWeight, KeystrokeEvent, MouseButton,
     ScrollHandle, Subscription, Window, canvas, div, fill, point, prelude::*, px, size,
@@ -17,7 +17,7 @@ use crate::emoji::Request;
 use crate::form::{self, Row, metrics, text};
 use crate::images::{Images, Weight};
 use crate::launcher::Launcher;
-use crate::theme::{self, font, radius, spacing};
+use crate::theme::{self, radius, spacing};
 
 const COMMAND: Command = Command::SearchEmoji;
 const PREVIEW_SIZE: f32 = 72.0;
@@ -186,15 +186,8 @@ impl EmojiSettings {
 
     fn recorder(&mut self, chord: Option<Chord>, cx: &mut Context<Self>) -> AnyElement {
         let content = match chord {
-            _ if self.recording => text(
-                "Waiting for a shortcut…",
-                font::KEY_CAP,
-                theme::text_secondary(),
-            )
-            .into_any_element(),
-            None => {
-                text("Record Hotkey", font::KEY_CAP, theme::text_secondary()).into_any_element()
-            }
+            None => form::recorder_label(None, self.recording),
+            Some(_) if self.recording => form::recorder_label(None, true),
             Some(chord) => div()
                 .relative()
                 .flex()
@@ -260,17 +253,11 @@ impl EmojiSettings {
                 metrics::DISABLED_OPACITY
             })
             .trailing(
-                form::field_well(!self.saved_alias.is_empty())
-                    .px(px(0.0))
-                    .child(
-                        Input::new(&self.alias)
-                            .id("emoji-command-alias")
-                            .aria_label("Alias")
-                            .appearance(false)
-                            .size_full()
-                            .px(px(spacing::SM))
-                            .text_size(px(font::KEY_CAP)),
-                    ),
+                form::field_well(true).child(
+                    form::alias_editor(&self.alias)
+                        .id("emoji-command-alias")
+                        .aria_label("Alias"),
+                ),
             )
             .trailing(self.recorder(chord, cx))
             .trailing(form::checkbox(
@@ -310,7 +297,7 @@ impl EmojiSettings {
                         Button::new(("emoji-columns", columns.count()))
                             .ghost()
                             .compact()
-                            .selected(selected)
+                            // The preview and the label show the choice, as in the source.
                             .flex_1()
                             .h(px(PREVIEW_SIZE + 22.0))
                             .accessibility_label(format!("{} columns", columns.count()))

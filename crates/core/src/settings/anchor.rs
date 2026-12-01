@@ -29,6 +29,7 @@ impl Anchor {
     pub const GENERAL_SEARCH: Self = Self::new(Tab::General, "Search");
 
     pub const APPLICATIONS_APPLICATIONS: Self = Self::new(Tab::Applications, "Applications");
+    pub const APPLICATIONS_SEARCH_SCOPES: Self = Self::new(Tab::Applications, "Search Scopes");
 
     pub const SYSTEM_ACTIONS_SYSTEM_ACTIONS: Self = Self::new(Tab::SystemActions, "System Actions");
 
@@ -71,7 +72,7 @@ impl Anchor {
 
     pub const ISLAND: Self = Self::new(Tab::Island, "Island");
     pub const KEYBOARD_MOUSE: Self = Self::new(Tab::KeyboardMouse, "Keyboard & Mouse");
-    pub const DICTATION_MODEL: Self = Self::new(Tab::Dictation, "Model");
+    pub const DOWNLOADS_TRANSCRIPTION: Self = Self::new(Tab::Downloads, "Transcription Model");
     pub const DISPLAY_SOUND_DISPLAY: Self = Self::new(Tab::DisplaySound, "Display");
     pub const DISPLAY_SOUND_SOUND: Self = Self::new(Tab::DisplaySound, "Sound");
     pub const CAPTURE: Self = Self::new(Tab::Capture, "Capture");

@@ -45,6 +45,7 @@ fn values() -> Values {
         sensitivities: vec!["Low".into(), "Medium".into(), "High".into()],
         sensitivity: 1,
         ranking_is_empty: false,
+        shows_suggestions: false,
         preferences: Default::default(),
         launch_at_login: false,
         login_note: None,
@@ -258,16 +259,13 @@ fn a_window_being_opened_starts_over_and_an_open_one_moves_to_the_page(cx: &mut 
 }
 
 #[gpui_kit::test]
-fn command_w_and_the_close_button_ask_for_the_window_to_be_put_away(cx: &mut TestAppContext) {
+fn command_w_asks_for_the_window_to_be_put_away_and_escape_does_not(cx: &mut TestAppContext) {
     let scene = open(cx);
     scene.act(cx, |window, cx| window.press("cmd-w", cx));
     assert_eq!(scene.closes.get(), 1);
 
-    scene.click(cx, "settings-close");
-    assert_eq!(scene.closes.get(), 2);
-
     scene.act(cx, |window, cx| window.press("escape", cx));
-    assert_eq!(scene.closes.get(), 2, "Escape put the window away");
+    assert_eq!(scene.closes.get(), 1, "Escape put the window away");
 }
 
 #[gpui_kit::test]

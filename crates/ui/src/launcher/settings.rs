@@ -1,25 +1,31 @@
 // Ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
 // ea30b309809b1337a7716c4239a28a119d831fc5,
-// Tinycast/Features/Launcher/Settings/ApplicationsSettingsView.swift, LauncherItemsSection.swift
-// and LauncherItemsTable.swift, Tinycast/Features/SystemActions/Settings/
-// SystemActionsSettingsView.swift, `AliasField` and `SettingsFilterField` of
-// Tinycast/DesignSystem/SettingsComponents.swift, and, for an application's hot key,
+// Tinycast/Features/Launcher/Settings/ApplicationsSettingsView.swift, SearchScopesSection.swift,
+// LauncherItemsSection.swift and LauncherItemsTable.swift, Tinycast/Features/SystemActions/
+// Settings/SystemActionsSettingsView.swift, `AliasField`, `SettingsScopeRow` and
+// `SettingsFilterField` of Tinycast/DesignSystem/SettingsComponents.swift, and, for an
+// application's hot key,
 // Tinycast/Features/HotKeys/UI/ShortcutRecorder.swift and the commit rules of
 // Tinycast/Features/HotKeys/Service/ShortcutCaptureSession.swift. AGPL-3.0-or-later.
 //
 // Changed in the port: the source hosts each row in an AppKit table that reuses a screenful of
 // cells; here only the rows in view are built. Each source row has a text field of its own; here
-// one field moves to the row being edited. A category switched off shows no list at all. Search
-// scopes are not ported. The source says what a recorder is waiting for, and who holds a chord
+// one field moves to the row being edited. A category switched off shows no list at all. The
+// panel that adds a search scope is the app's to open, so the page asks for it. The source says what a recorder is waiting for, and who holds a chord
 // it refused, in a callout beside the field; here the field's own edge and text do. A hot key
 // is a chord: the source's modifier-only hot keys and its Copy Deeplink menu are not ported.
 
 //! The Settings pages that list what the launcher finds: Applications and System Actions.
 
+use std::collections::HashSet;
+use std::path::Path;
 use std::time::Duration;
 
 use gpui_kit::base::TestSupportExt;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, Context, Entity, EventEmitter, KeystrokeEvent, MouseButton,
     ScrollHandle, SharedString, Subscription, Task, Window, div, point, prelude::*, px,
@@ -29,6 +35,7 @@ use islandcast_core::chord::{self, Capture, Chord};
 use islandcast_core::launcher::app_hotkeys::AppHotkeys;
 use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::launcher::palette::Effect;
+use islandcast_core::launcher::search_scopes;
 
 use super::{Launcher, icon};
 use crate::form::{self, Row, metrics, text};
@@ -45,6 +52,10 @@ const UNMEASURED_VIEWPORT: f32 = 700.0;
 /// Where the first table row starts in the page: the switch's section, the list's header and
 /// the filter row above it. Overscan covers what this is off by.
 const TABLE_TOP: f32 = 170.0;
+/// What the Search Scopes section takes above the table besides its rows: the space before it,
+/// its header and its row of buttons. Near enough, as `TABLE_TOP` is.
+const SCOPES_CHROME: f32 = 104.0;
+const SCOPE_ROW_HEIGHT: f32 = metrics::TABLE_ROW_HEIGHT + 1.0;
 
 /// What one of the pages is called and asks for.
 struct Wording {
@@ -101,6 +112,20 @@ pub enum HotkeyChange {
     },
 }
 
+/// What the Search Scopes section asks the app to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopesChange {
+    /// Ask for folders and applications to add, and hand them to [`Items::add_scopes`].
+    Add,
+    /// The list changed: read the applications again.
+    Changed,
+}
+
+/// The home folder a scope's `~` stands for.
+fn home() -> Option<String> {
+    std::env::var("HOME").ok().filter(|home| !home.is_empty())
+}
+
 /// One category's page: its switch, and its items with an alias and a checkbox each. An
 /// application also has the recorder of its hot key.
 pub struct Items {
@@ -114,10 +139,13 @@ pub struct Items {
     recording: Option<String>,
     /// Who holds the chord the recorder just refused, and the wait that takes the note away.
     conflict: Option<(SharedString, Task<()>)>,
+    /// The search scopes that were last looked for on disk, and the ones that were not there.
+    /// Refreshed when the list changes or Settings regains focus.
+    missing_scopes: Option<(Vec<String>, HashSet<String>)>,
     scroll: ScrollHandle,
     images: Images,
     window: AnyWindowHandle,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl Items {
@@ -152,6 +180,11 @@ impl Items {
         });
         // The launcher's menus hide items and switch categories too.
         let changed = cx.observe(&launcher, |_, _, cx| cx.notify());
+        let activated = cx.observe_window_activation(window, |view, window, cx| {
+            if window.is_window_active() && view.missing_scopes.take().is_some() {
+                cx.notify();
+            }
+        });
         Self {
             launcher,
             kind,
@@ -160,11 +193,149 @@ impl Items {
             editing: None,
             recording: None,
             conflict: None,
+            missing_scopes: None,
             scroll: ScrollHandle::new(),
             images,
             window: window.window_handle(),
-            _subscriptions: [filtered, aliased, keys, changed],
+            _subscriptions: [filtered, aliased, keys, changed, activated],
         }
+    }
+
+    /// The page's scroll position, for a caller that brings the list into view.
+    pub fn scroll_handle(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
+    fn scopes(&self, cx: &Context<Self>) -> Vec<String> {
+        self.launcher.read(cx).palette().search_scopes.clone()
+    }
+
+    fn set_scopes(&mut self, scopes: Vec<String>, cx: &mut Context<Self>) {
+        self.launcher.update(cx, |launcher, cx| {
+            launcher.palette_mut().search_scopes = scopes;
+            cx.emit(Effect::Save);
+            cx.notify();
+        });
+        cx.emit(ScopesChange::Changed);
+        cx.notify();
+    }
+
+    /// Adds the paths the user chose to the search scopes. One already listed is not added
+    /// twice.
+    pub fn add_scopes(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        let current = self.scopes(cx);
+        let scopes =
+            search_scopes::normalize(current.iter().cloned().chain(paths), home().as_deref());
+        if scopes != current {
+            self.set_scopes(scopes, cx);
+        }
+    }
+
+    /// The scopes that are not on disk, cached between refreshes.
+    fn missing(&mut self, scopes: &[String]) -> &HashSet<String> {
+        let is_current = self
+            .missing_scopes
+            .as_ref()
+            .is_some_and(|(known, _)| known == scopes);
+        if !is_current {
+            let home = home();
+            let missing = scopes
+                .iter()
+                .filter(|scope| !Path::new(&search_scopes::expand(scope, home.as_deref())).exists())
+                .cloned()
+                .collect();
+            self.missing_scopes = Some((scopes.to_vec(), missing));
+        }
+        &self.missing_scopes.get_or_insert_default().1
+    }
+
+    /// One search scope: its Finder icon and path, a warning if it is gone, and its remove
+    /// button.
+    fn scope_row(&mut self, scope: &str, is_missing: bool, cx: &mut Context<Self>) -> AnyElement {
+        let path = search_scopes::expand(scope, home().as_deref());
+        let mut row = Row::new(scope.to_owned())
+            .icon(self.images.file_icon(&path, metrics::LIST_ICON))
+            .height(metrics::TABLE_ROW_HEIGHT);
+        if is_missing {
+            let warning = self.images.symbol(
+                "exclamationmark.triangle.fill",
+                13.0,
+                Weight::Regular,
+                cx.theme().warning,
+                16.0,
+            );
+            row = row.label_opacity(metrics::DISABLED_OPACITY).trailing(
+                div()
+                    .id(SharedString::from(format!("missing-scope-{scope}")))
+                    .tooltip(|window, cx| {
+                        Tooltip::new("This location no longer exists.").build(window, cx)
+                    })
+                    .child(warning)
+                    .test_support(),
+            );
+        }
+        let glyph = self.images.symbol(
+            "xmark.circle.fill",
+            13.0,
+            Weight::Regular,
+            theme::text_tertiary(),
+            16.0,
+        );
+        let removed = scope.to_owned();
+        row.trailing(
+            div()
+                .id(SharedString::from(format!("remove-scope-{scope}")))
+                .flex_none()
+                .cursor_pointer()
+                .aria_label(SharedString::from(format!("Remove {scope}")))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    let mut scopes = view.scopes(cx);
+                    scopes.retain(|scope| *scope != removed);
+                    view.set_scopes(scopes, cx);
+                }))
+                .child(glyph)
+                .test_support(),
+        )
+        .build()
+    }
+
+    /// The folders and single applications the launcher looks for applications in.
+    fn scopes_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let scopes = self.scopes(cx);
+        let missing = self.missing(&scopes).clone();
+        let mut rows: Vec<AnyElement> = scopes
+            .iter()
+            .map(|scope| self.scope_row(scope, missing.contains(scope), cx))
+            .collect();
+        let restore = (scopes != search_scopes::DEFAULTS).then(|| {
+            Button::new("restore-search-scopes")
+                .label("Restore Defaults")
+                .small()
+                .outline()
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.set_scopes(search_scopes::defaults(), cx);
+                }))
+        });
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::LG))
+                .min_h(px(metrics::CARD_BUTTON_ROW_HEIGHT))
+                .px(px(metrics::ROW_PADDING))
+                .py(px(spacing::SM))
+                .child(
+                    Button::new("add-search-scope")
+                        .label("Add…")
+                        .small()
+                        .outline()
+                        .tooltip("Add a folder or application to search.")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ScopesChange::Add))),
+                )
+                .children(restore)
+                .into_any_element(),
+        );
+        form::section(Some("Search Scopes"), rows)
     }
 
     /// The items the page lists now, as indices into the index's entries.
@@ -416,7 +587,7 @@ impl Items {
                     .map(|(row, &item)| (row, entries[item].preference_key().to_owned()));
                 if let Some((row, key)) = below {
                     cx.stop_propagation();
-                    self.reveal(row);
+                    self.reveal(row, cx);
                     self.edit(key, window, cx);
                 }
             }
@@ -425,7 +596,7 @@ impl Items {
     }
 
     /// Scrolls just far enough for the table's row to be in view.
-    fn reveal(&self, row: usize) {
+    fn reveal(&self, row: usize, cx: &Context<Self>) {
         if self.kind != Kind::Application {
             return;
         }
@@ -433,16 +604,22 @@ impl Items {
         if viewport <= 0.0 {
             return;
         }
-        let top = TABLE_TOP + row as f32 * metrics::TABLE_ROW_HEIGHT;
+        let above = self.table_top(cx);
+        let top = above + row as f32 * metrics::TABLE_ROW_HEIGHT;
         let bottom = top + metrics::TABLE_ROW_HEIGHT + metrics::PAGE_PADDING;
         let offset = self.scroll.offset();
         let scrolled = -f32::from(offset.y);
         if bottom > scrolled + viewport {
             self.scroll
                 .set_offset(point(offset.x, px(viewport - bottom)));
-        } else if top - TABLE_TOP < scrolled && top < scrolled {
+        } else if top < scrolled {
             self.scroll.set_offset(point(offset.x, px(-top)));
         }
+    }
+
+    fn table_top(&self, cx: &Context<Self>) -> f32 {
+        let scopes = self.scopes(cx).len() as f32;
+        TABLE_TOP + SCOPES_CHROME + scopes * SCOPE_ROW_HEIGHT
     }
 
     fn clear_button(
@@ -605,55 +782,14 @@ impl Items {
     }
 
     fn filter_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let glass = self.images.symbol(
-            "magnifyingglass",
-            12.0,
-            Weight::Regular,
-            theme::text_secondary(),
-            16.0,
-        );
-        let has_query = !self.filter.read(cx).value().is_empty();
-        let filter = self.filter.clone();
-        let clear = has_query.then(|| {
-            let glyph = self.images.symbol(
-                "xmark.circle.fill",
-                12.0,
-                Weight::Regular,
-                theme::text_tertiary(),
-                16.0,
-            );
-            div()
-                .id("clear-filter")
-                .flex_none()
-                .on_click(move |_, window, cx| {
-                    filter.update(cx, |input, cx| {
-                        input.set_value("", window, cx);
-                        cx.emit(InputEvent::Change);
-                    });
-                })
-                .child(glyph)
-                .test_support()
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap(px(spacing::SM))
-            .min_h(px(metrics::ROW_MIN_HEIGHT))
-            .px(px(metrics::ROW_PADDING))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(glass)
-            .child(
-                Input::new(&self.filter)
-                    .id("items-filter")
-                    .aria_label(wording(self.kind).prompt)
-                    .appearance(false)
-                    .flex_1()
-                    .h(px(metrics::FIELD_HEIGHT))
-                    .px(px(0.0))
-                    .text_size(px(metrics::TITLE_FONT)),
-            )
-            .children(clear)
-            .into_any_element()
+        form::filter_field(
+            "items-filter",
+            "clear-filter",
+            wording(self.kind).prompt,
+            &self.filter,
+            &mut self.images,
+            cx,
+        )
     }
 
     fn list(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -665,7 +801,8 @@ impl Items {
                 height if height > 0.0 => height,
                 _ => UNMEASURED_VIEWPORT,
             };
-            let scrolled = (-f32::from(self.scroll.offset().y) - TABLE_TOP).max(0.0);
+            // The scopes sit above the table: their header, a row each and the row of buttons.
+            let scrolled = (-f32::from(self.scroll.offset().y) - self.table_top(cx)).max(0.0);
             let first = (scrolled / metrics::TABLE_ROW_HEIGHT) as usize;
             let in_view = (viewport / metrics::TABLE_ROW_HEIGHT).ceil() as usize + 1;
             let first = first.saturating_sub(OVERSCAN_ROWS).min(count);
@@ -730,6 +867,8 @@ impl Items {
 
 impl EventEmitter<HotkeyChange> for Items {}
 
+impl EventEmitter<ScopesChange> for Items {}
+
 impl Render for Items {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let wording = wording(self.kind);
@@ -764,6 +903,9 @@ impl Render for Items {
                 },
             ));
         let mut sections = vec![form::section(None, vec![switch.build()])];
+        if kind == Kind::Application {
+            sections.push(self.scopes_section(cx));
+        }
         if is_enabled {
             sections.push(self.list(cx));
         }

@@ -32,7 +32,7 @@ pub use ocr::{
 };
 pub use paste::{
     DragPayload, HistoryAction, HistoryDelivery, HistoryEffect, HistoryTarget, NativePaste,
-    PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteHost, PlainPasteResult,
+    PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteHost, PlainPasteResult,
 };
 pub use screen::{
     Action, Chord, DELETE_ALL_CONFIRM, DELETE_ALL_MESSAGE, DELETE_ALL_TITLE, Details, EscapeAction,

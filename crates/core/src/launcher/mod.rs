@@ -18,6 +18,7 @@ pub mod palette;
 pub mod ranking;
 pub mod reveal;
 pub mod romanization;
+pub mod search_scopes;
 pub mod search_text;
 pub mod shortcut;
 pub mod stored;

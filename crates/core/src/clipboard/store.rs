@@ -341,6 +341,17 @@ impl History {
         )?)
     }
 
+    /// Freezes the retained IDs in chronological order for sequential paste.
+    pub fn newest_ids(&self) -> Result<Vec<EntryId>, HistoryError> {
+        let store = self.store_ref()?;
+        let mut statement = store
+            .db
+            .prepare("SELECT id FROM recency ORDER BY rank DESC")?;
+        Ok(statement
+            .query_map([], |row| row.get(0).map(EntryId))?
+            .collect::<Result<_, _>>()?)
+    }
+
     /// Looks up a retained row by stable ID, including one outside the resident window.
     pub fn entry(&self, id: EntryId) -> Result<Option<Entry>, HistoryError> {
         Ok(self.store_ref()?.entry(id)?)
@@ -414,12 +425,21 @@ impl History {
     /// Clears all unpinned rows, including those outside the resident window.
     pub fn clear(&mut self) -> Result<(), HistoryError> {
         self.capture.invalidate_images();
-        let store = self.store_mut()?;
-        store
-            .db
-            .execute("DELETE FROM items WHERE pinned_at IS NULL", [])?;
-        store.clean_deleted()?;
-        Ok(())
+        self.store_ref()?.clear_unpinned()
+    }
+
+    /// Clears unpinned history from Settings, even while capture is off.
+    pub fn clear_all(&mut self) -> Result<(), HistoryError> {
+        self.capture.invalidate_images();
+        let closed_store;
+        let store = match &self.store {
+            Some(store) => store,
+            None => {
+                closed_store = Store::open(&self.base)?;
+                &closed_store
+            }
+        };
+        store.clear_unpinned()
     }
 
     /// Opens a secret prompt, suspending capture and invalidating queued image captures.
@@ -727,6 +747,12 @@ impl Store {
         trim(&transaction)?;
         transaction.commit()?;
         Ok(())
+    }
+
+    fn clear_unpinned(&self) -> Result<(), HistoryError> {
+        self.db
+            .execute("DELETE FROM items WHERE pinned_at IS NULL", [])?;
+        self.clean_deleted()
     }
 
     fn prune(&self, retention: Retention, now: i64) -> Result<(), HistoryError> {

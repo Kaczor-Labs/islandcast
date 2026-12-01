@@ -371,6 +371,8 @@ pub struct Palette {
     /// its own hot keys and reports them with [`Palette::replace_hotkey_caps`].
     hotkey_caps: HashMap<String, Vec<String>>,
     pub shows_suggestions: bool,
+    /// Where applications are looked for, as `search_scopes` stores them.
+    pub search_scopes: Vec<String>,
     pub sensitivity: SearchSensitivity,
     query: String,
     selection: usize,
@@ -397,6 +399,7 @@ impl Palette {
             app_hotkeys: AppHotkeys::default(),
             hotkey_caps: HashMap::new(),
             shows_suggestions: true,
+            search_scopes: super::search_scopes::defaults(),
             sensitivity: SearchSensitivity::default(),
             query: String::new(),
             selection: 0,

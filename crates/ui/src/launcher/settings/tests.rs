@@ -8,8 +8,9 @@ use gpui_kit::{
 use islandcast_core::chord::{Chord, Modifiers};
 use islandcast_core::launcher::index::{Entry, Index, Kind, system_action_entries};
 use islandcast_core::launcher::palette::{Effect, Palette};
+use islandcast_core::launcher::search_scopes;
 
-use super::{CONFLICT_DWELL, HotkeyChange, Items};
+use super::{CONFLICT_DWELL, HotkeyChange, Items, ScopesChange};
 use crate::images::Images;
 use crate::launcher::Launcher;
 
@@ -20,6 +21,8 @@ struct Scene {
     effects: Rc<RefCell<Vec<Effect>>>,
     /// What the hot key recorders asked the app for.
     hotkeys: Rc<RefCell<Vec<HotkeyChange>>>,
+    /// What the Search Scopes section asked the app for.
+    scopes: Rc<RefCell<Vec<ScopesChange>>>,
 }
 
 const MAIL: &str = "com.example.mail";
@@ -62,6 +65,7 @@ fn open(cx: &mut TestAppContext, kind: Kind) -> Scene {
         .expect("the page's window opens");
     let effects = Rc::new(RefCell::new(Vec::new()));
     let hotkeys = Rc::new(RefCell::new(Vec::new()));
+    let scopes = Rc::new(RefCell::new(Vec::new()));
     cx.update(|cx| {
         let seen = effects.clone();
         cx.subscribe(&launcher, move |_, effect: &Effect, _| {
@@ -73,6 +77,11 @@ fn open(cx: &mut TestAppContext, kind: Kind) -> Scene {
             asked.borrow_mut().push(change.clone());
         })
         .detach();
+        let asked = scopes.clone();
+        cx.subscribe(&page, move |_, change: &ScopesChange, _| {
+            asked.borrow_mut().push(*change);
+        })
+        .detach();
     });
     let scene = Scene {
         window,
@@ -80,6 +89,7 @@ fn open(cx: &mut TestAppContext, kind: Kind) -> Scene {
         page,
         effects,
         hotkeys,
+        scopes,
     };
     scene.act(cx, |_, _| {});
     scene
@@ -434,4 +444,66 @@ fn a_recording_row_filtered_out_of_the_list_releases_the_keyboard(cx: &mut TestA
     scene.act(cx, |_, _| {});
     assert!(!scene.shows(cx, format!("record-hotkey-{MAIL}")));
     assert!(!scene.is_recording(cx));
+}
+
+#[gpui_kit::test]
+fn search_scopes_are_removed_added_and_restored_and_each_change_asks_for_a_rescan(
+    cx: &mut TestAppContext,
+) {
+    let scene = open(cx, Kind::Application);
+    let scopes =
+        |cx: &mut TestAppContext| scene.palette(cx, |palette| palette.search_scopes.clone());
+    assert_eq!(scopes(cx), search_scopes::DEFAULTS);
+    assert!(
+        !scene.shows(cx, "restore-search-scopes"),
+        "the defaults offer a restore"
+    );
+
+    scene.click(cx, "remove-scope-/Applications/Utilities");
+    assert!(
+        !scopes(cx)
+            .iter()
+            .any(|scope| scope == "/Applications/Utilities")
+    );
+    assert_eq!(scopes(cx).len(), search_scopes::DEFAULTS.len() - 1);
+    assert_eq!(scene.scopes.take(), [ScopesChange::Changed]);
+    assert_eq!(scene.effects.take(), [Effect::Save]);
+
+    // Adding is the app's panel; the page only asks for it.
+    scene.click(cx, "add-search-scope");
+    assert_eq!(scene.scopes.take(), [ScopesChange::Add]);
+    let page = scene.page.clone();
+    scene.act(cx, |_, cx| {
+        page.update(cx, |page, cx| {
+            // One of them is already listed, with a trailing slash.
+            page.add_scopes(
+                vec!["/opt/tools/".to_owned(), "/Applications/".to_owned()],
+                cx,
+            );
+        });
+    });
+    assert_eq!(scopes(cx).last().map(String::as_str), Some("/opt/tools"));
+    assert_eq!(scopes(cx).len(), search_scopes::DEFAULTS.len());
+    assert_eq!(scene.scopes.take(), [ScopesChange::Changed]);
+    // A folder that is not there is listed with its warning.
+    assert!(scene.shows(cx, "missing-scope-/opt/tools"));
+
+    // What is already listed changes nothing and asks for nothing.
+    scene.act(cx, |_, cx| {
+        page.update(cx, |page, cx| {
+            page.add_scopes(vec!["/opt/tools".to_owned()], cx)
+        });
+    });
+    assert!(scene.scopes.take().is_empty());
+
+    scene.click(cx, "restore-search-scopes");
+    assert_eq!(scopes(cx), search_scopes::DEFAULTS);
+    assert_eq!(scene.scopes.take(), [ScopesChange::Changed]);
+    assert!(!scene.shows(cx, "restore-search-scopes"));
+}
+
+#[gpui_kit::test]
+fn system_actions_have_no_search_scopes(cx: &mut TestAppContext) {
+    let scene = open(cx, Kind::SystemAction);
+    assert!(!scene.shows(cx, "add-search-scope"));
 }

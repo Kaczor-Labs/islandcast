@@ -10,11 +10,11 @@
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
-use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
+use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::{Disableable, IndexPath, Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    Subscription, Window, div, prelude::*,
 };
 use islandcast_core::chord::{self, Capture, Chord};
 
@@ -38,6 +38,8 @@ pub struct Values {
     pub sensitivities: Vec<SharedString>,
     pub sensitivity: usize,
     pub ranking_is_empty: bool,
+    /// Whether the launcher lists the most-used items while nothing is typed.
+    pub shows_suggestions: bool,
     pub preferences: Preferences,
     pub launch_at_login: bool,
     pub login_note: Option<SharedString>,
@@ -54,6 +56,7 @@ pub enum Change {
     /// An index into `Values::sensitivities`.
     Sensitivity(usize),
     ResetRanking,
+    ShowSuggestions(bool),
     LaunchAtLogin(bool),
     PopToRoot(PopToRootTimeout),
     EscapeBehavior(EscapeKeyBehavior),
@@ -331,22 +334,20 @@ impl General {
         }
         let pop = Row::new("Pop to Root Search")
             .subtitle("After the launcher closes.")
-            .trailing(
-                Select::new(&self.pop_to_root)
-                    .id("pop-to-root")
-                    .accessibility_label("Pop to Root Search")
-                    .small()
-                    .w(px(metrics::FIELD_WIDTH * 2.0)),
-            );
+            .trailing(form::popup(
+                &self.pop_to_root,
+                "pop-to-root",
+                "Pop to Root Search",
+                metrics::FIELD_WIDTH * 2.0,
+            ));
         let escape = Row::new("Escape Key Behavior")
             .subtitle("When the search field is empty.")
-            .trailing(
-                Select::new(&self.escape_behavior)
-                    .id("escape-behavior")
-                    .accessibility_label("Escape Key Behavior")
-                    .small()
-                    .w(px(metrics::FIELD_WIDTH * 2.0 + metrics::ROW_PADDING)),
-            );
+            .trailing(form::popup(
+                &self.escape_behavior,
+                "escape-behavior",
+                "Escape Key Behavior",
+                metrics::FIELD_WIDTH * 2.0 + metrics::ROW_PADDING,
+            ));
         form::section(
             Some("General"),
             vec![login.build(), pop.build(), escape.build()],
@@ -405,13 +406,21 @@ impl Render for General {
         }
         let sensitivity = Row::new("Search sensitivity")
             .subtitle("A lower value allows less exact matches.")
-            .trailing(
-                Select::new(&self.sensitivity)
-                    .id("search-sensitivity")
-                    .accessibility_label("Search sensitivity")
-                    .small()
-                    .w(px(metrics::FIELD_WIDTH)),
-            );
+            .trailing(form::popup(
+                &self.sensitivity,
+                "search-sensitivity",
+                "Search sensitivity",
+                metrics::FIELD_WIDTH,
+            ));
+        let suggestions = self
+            .toggle(
+                "show-suggestions",
+                "Show suggestions",
+                self.values.shows_suggestions,
+                Change::ShowSuggestions,
+                cx,
+            )
+            .subtitle("Shows your most-used items when the search field is empty.");
         let animations = self.toggle(
             "show-animations",
             "Show animations",
@@ -421,13 +430,12 @@ impl Render for General {
         );
         let format = Row::new("Number format")
             .subtitle("With a decimal comma, use ; to separate arguments.")
-            .trailing(
-                Select::new(&self.number_style)
-                    .id("calculator-number-style")
-                    .accessibility_label("Number format")
-                    .small()
-                    .w(px(metrics::FIELD_WIDTH * 2.0)),
-            );
+            .trailing(form::popup(
+                &self.number_style,
+                "calculator-number-style",
+                "Number format",
+                metrics::FIELD_WIDTH * 2.0,
+            ));
         let ranking = Row::new("Learned ranking")
             .subtitle("Learned privately from the results you pick.")
             .trailing(self.reset_button(cx));
@@ -456,7 +464,10 @@ impl Render for General {
                 .chain(self.hyper_key.render(cx))
                 .chain([
                     form::section(Some("Calculator"), calculator),
-                    form::section(Some("Search"), vec![sensitivity.build(), ranking.build()]),
+                    form::section(
+                        Some("Search"),
+                        vec![suggestions.build(), sensitivity.build(), ranking.build()],
+                    ),
                 ])
                 .collect(),
             ))

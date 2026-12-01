@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{IndexPath, Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, Context, ElementId, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
@@ -454,24 +454,14 @@ impl Page {
                 // The page takes a click outside a field as leaving it; this one is inside.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
-                    Input::new(&self.alias)
+                    form::alias_editor(&self.alias)
                         .id("alias-editor")
-                        .aria_label(format!("Alias for {title}"))
-                        .appearance(false)
-                        .flex_1()
-                        .h(px(metrics::FIELD_HEIGHT - 2.0))
-                        .px(px(0.0))
-                        .text_size(px(font::KEY_CAP)),
+                        .aria_label(format!("Alias for {title}")),
                 )
                 .test_support()
                 .into_any_element();
         }
         let alias = self.stored_alias(&command);
-        let label = if alias.is_empty() {
-            text("Add Alias", font::KEY_CAP, theme::text_secondary())
-        } else {
-            text(alias.to_owned(), font::KEY_CAP, theme::text_primary())
-        };
         well.cursor_text()
             .on_mouse_down(
                 MouseButton::Left,
@@ -480,7 +470,7 @@ impl Page {
                     view.edit_alias(command.clone(), window, cx);
                 }),
             )
-            .child(label.flex_1().min_w_0().overflow_hidden().text_ellipsis())
+            .child(form::alias_label(alias))
             .test_support()
             .into_any_element()
     }
@@ -497,59 +487,39 @@ impl Page {
                 .get(id.as_ref())
                 .and_then(|settings| settings.shortcut),
         };
-        let content: AnyElement = match shortcut {
-            // Show what the recorder is waiting for even when this device already has a chord.
-            Some(chord) if !is_recording || matches!(&command, RowCommand::Clipboard(_)) => {
-                let clear_command = command.clone();
-                let clear = self.images.symbol(
-                    "xmark.circle.fill",
-                    11.0,
-                    Weight::Regular,
-                    theme::text_tertiary(),
-                    metrics::RECORDER_KEY_CAP,
-                );
-                div()
-                    .relative()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .child(form::recorder_key_caps(&chord.keycaps()))
-                    .child(
-                        div()
-                            .id(command.element("clear-shortcut"))
-                            .absolute()
-                            .right_0()
-                            .rounded_full()
-                            .bg(theme::menu_surface())
-                            .invisible()
-                            .group_hover("recorder", |style| style.visible())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.emit(clear_command.shortcut_change(None));
-                                }),
-                            )
-                            .child(clear)
-                            .test_support(),
-                    )
-                    .into_any_element()
-            }
-            _ => text(
-                if is_recording {
-                    "Waiting for a shortcut…"
-                } else {
-                    "Record Hotkey"
-                },
-                font::KEY_CAP,
-                theme::text_secondary(),
-            )
-            .into_any_element(),
-        };
+        let caps = shortcut.map(|chord| chord.keycaps());
+        let content = form::recorder_label(caps.as_deref(), is_recording);
+        let clear = (caps.is_some() && !is_recording).then(|| {
+            let clear_command = command.clone();
+            let clear = self.images.symbol(
+                "xmark.circle.fill",
+                11.0,
+                Weight::Regular,
+                theme::text_tertiary(),
+                metrics::RECORDER_KEY_CAP,
+            );
+            div()
+                .id(command.element("clear-shortcut"))
+                .absolute()
+                .right(px(spacing::SM))
+                .rounded_full()
+                .bg(theme::menu_surface())
+                .invisible()
+                .group_hover("recorder", |style| style.visible())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(clear_command.shortcut_change(None));
+                    }),
+                )
+                .child(clear)
+                .test_support()
+        });
         form::field_well(true)
             .id(command.element("record-shortcut"))
             .group("recorder")
+            .relative()
             .cursor_pointer()
             // As on the General page: the field's own edge says it is waiting.
             .when(is_recording, |this| this.border_color(theme::white(0.45)))
@@ -564,6 +534,7 @@ impl Page {
                 }),
             )
             .child(content)
+            .children(clear)
             .test_support()
             .into_any_element()
     }
@@ -712,6 +683,7 @@ impl Page {
                 let bundle_id = app.bundle_id.clone();
                 Row::new(app.name.clone())
                     .icon(icon)
+                    .height(metrics::TABLE_ROW_HEIGHT)
                     .trailing(
                         div()
                             .id(SharedString::from(format!("include-{}", app.bundle_id)))
@@ -729,7 +701,7 @@ impl Page {
             div()
                 .flex()
                 .items_center()
-                .min_h(px(metrics::ROW_MIN_HEIGHT))
+                .min_h(px(metrics::CARD_BUTTON_ROW_HEIGHT))
                 .px(px(metrics::ROW_PADDING))
                 .child(
                     Button::new("exclude-application")
@@ -759,13 +731,12 @@ impl Page {
                 settings.history_enabled,
                 Self::emitting(cx, Change::HistoryEnabled),
             ));
-        let retention = Row::new("Keep history for").trailing(
-            Select::new(&self.retention)
-                .id("clipboard-retention")
-                .accessibility_label("Keep history for")
-                .small()
-                .w(px(metrics::FIELD_WIDTH)),
-        );
+        let retention = Row::new("Keep history for").trailing(form::popup(
+            &self.retention,
+            "clipboard-retention",
+            "Keep history for",
+            metrics::FIELD_WIDTH,
+        ));
         let index_text = Row::new("Search text in images and PDFs")
             .subtitle("Recognized on this Mac while idle.")
             .trailing(form::switch(
@@ -776,15 +747,14 @@ impl Page {
             ));
         let default_action = Row::new("Default action")
             .subtitle("↵ does this, and Paste takes its shortcut.")
-            .trailing(
-                Select::new(&self.default_action)
-                    .id("clipboard-default-action")
-                    .accessibility_label("Default action")
-                    .small()
-                    .w(px(metrics::FIELD_WIDTH + 30.0)),
-            );
+            .trailing(form::popup(
+                &self.default_action,
+                "clipboard-default-action",
+                "Default action",
+                metrics::FIELD_WIDTH + 30.0,
+            ));
         let clear = Row::new("Clear history")
-            .subtitle("Removes every item in the history.")
+            .subtitle("Removes unpinned items from the history.")
             .trailing(self.clear_button(cx));
         let excluded = div()
             .flex()
@@ -805,12 +775,12 @@ impl Page {
             .into_any_element();
         let commands = form::section(
             Some("Commands"),
-            vec![self.command_row(
-                RowCommand::Clipboard(Command::History),
-                Command::History.name(),
-                true,
-                cx,
-            )],
+            [Command::History, Command::PasteSequentially]
+                .into_iter()
+                .map(|command| {
+                    self.command_row(RowCommand::Clipboard(command), command.name(), true, cx)
+                })
+                .collect(),
         );
         let history = form::section(
             Some("History"),
@@ -821,11 +791,10 @@ impl Page {
             ],
         );
         let mut sections = vec![form::section(None, vec![enable.build()])];
-        // An off feature shows its switch alone.
         if settings.history_enabled {
             sections.extend([commands, history, excluded]);
-            sections.push(form::section(None, vec![clear.build()]));
         }
+        sections.push(form::section(None, vec![clear.build()]));
         sections
     }
 
@@ -881,27 +850,6 @@ impl Page {
                     ))
                     .build(),
             );
-            if on.contains(&switch) && switch.needs_accessibility() && !self.values.is_trusted {
-                let warning = self.images.symbol(
-                    "exclamationmark.triangle.fill",
-                    13.0,
-                    Weight::Regular,
-                    gpui_kit::rgb(0x00FF_9F0A).into(),
-                    metrics::ROW_ICON,
-                );
-                rows.push(
-                    Row::new("Needs Accessibility access")
-                        .icon(warning)
-                        .trailing(
-                            Button::new(("grant-access", index))
-                                .label("Grant Access…")
-                                .small()
-                                .outline()
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(Change::GrantAccess))),
-                        )
-                        .build(),
-                );
-            }
         }
         rows.extend(extra);
         let mut sections = vec![form::section(Some(header), rows)];
@@ -951,7 +899,21 @@ impl Render for Page {
         let (id, sections) = match self.kind {
             Kind::History => ("settings-clipboard", self.history_sections(cx)),
             Kind::Files => {
-                let mut sections = self.switch_sections("Clipboard", &Switch::CLIPBOARD, None, cx);
+                let mut sections = Vec::new();
+                let on = &self.values.settings.switches;
+                let waits =
+                    !self.values.is_trusted && on.iter().any(|switch| switch.needs_accessibility());
+                if waits {
+                    let page = cx.weak_entity();
+                    sections.push(form::access_notice(
+                        "grant-access",
+                        move |_, cx| {
+                            page.update(cx, |_, cx| cx.emit(Change::GrantAccess)).ok();
+                        },
+                        cx,
+                    ));
+                }
+                sections.extend(self.switch_sections("Clipboard", &Switch::CLIPBOARD, None, cx));
                 let taildrop = self.taildrop_switch(cx);
                 sections.extend(self.switch_sections(
                     "Finder",

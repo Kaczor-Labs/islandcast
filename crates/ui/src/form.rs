@@ -20,27 +20,48 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::base::{Switch, SwitchThumb, SwitchTrack, TestSupportExt, spring};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::searchable_list::{SearchableListDelegate, SearchableListItem};
+use gpui_kit::component::select::{Select, SelectState};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, ElementId, FontWeight,
-    Global, Hsla, Pixels, ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px,
+    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, ElementId, Entity,
+    FontWeight, Global, Hsla, MouseButton, Pixels, ScrollHandle, SharedString, Window, canvas, div,
+    point, prelude::*, px,
 };
 
+use crate::images::{Images, Weight};
 use crate::theme::{self, spacing};
 
 /// The sizes of a grouped form on macOS, in points.
 pub mod metrics {
     /// Space around a page's sections and between them.
     pub const PAGE_PADDING: f32 = 20.0;
-    pub const SECTION_SPACING: f32 = 20.0;
+    pub const SECTION_SPACING: f32 = 29.0;
+    /// The widest a page's column of sections gets; a wider window centres it.
+    pub const CONTENT_WIDTH: f32 = 704.0;
     /// A section's title, set in from the card's edge like the rows' text.
     pub const HEADER_FONT: f32 = 13.0;
-    pub const HEADER_BOTTOM: f32 = 8.0;
+    pub const HEADER_BOTTOM: f32 = 9.0;
     pub const CARD_RADIUS: f32 = 10.0;
     pub const ROW_PADDING: f32 = 10.0;
-    pub const ROW_MIN_HEIGHT: f32 = 38.0;
+    pub const FEATURE_ROW_PADDING: f32 = 8.5;
+    pub const ROW_MIN_HEIGHT: f32 = 36.0;
+    /// The card draws its own border, so the content inset is separate from row padding.
+    pub const CARD_BUTTON_ROW_HEIGHT: f32 = 44.0;
+    /// A switch's track, and the capsule that travels in it.
+    pub const SWITCH_WIDTH: f32 = 36.0;
+    pub const SWITCH_HEIGHT: f32 = 16.0;
+    pub const SWITCH_THUMB_WIDTH: f32 = 21.0;
+    pub const SWITCH_THUMB_HEIGHT: f32 = 12.0;
+    /// The round control at a pop-up's trailing edge.
+    pub const POPUP_CONTROL: f32 = 20.0;
+    /// From the value to the control, and from the control to the row's trailing edge.
+    pub const POPUP_SPACING: f32 = 12.0;
+    pub const POPUP_TRAILING: f32 = 3.5;
     pub const TITLE_FONT: f32 = 13.0;
     pub const SUBTITLE_FONT: f32 = 11.0;
     /// `Theme.Size.settingsRowIcon`.
@@ -72,6 +93,9 @@ pub fn text(value: impl Into<SharedString>, size: f32, color: Hsla) -> gpui_kit:
         .whitespace_nowrap()
         .child(value.into())
 }
+
+/// The title of the notice `access_notice` draws.
+pub const ACCESS_NOTICE: &str = "Needs Accessibility access";
 
 /// How long a search result's pill stays lit, and how long it then takes to fade.
 pub const MARK_DWELL: Duration = Duration::from_millis(2000);
@@ -267,11 +291,20 @@ impl RenderOnce for Page {
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(metrics::SECTION_SPACING))
+                    .justify_center()
                     .p(px(metrics::PAGE_PADDING))
-                    .children(self.sections),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .max_w(px(metrics::CONTENT_WIDTH))
+                            .gap(px(metrics::SECTION_SPACING))
+                            .children(self.sections),
+                    ),
             )
+            .test_support()
     }
 }
 
@@ -329,7 +362,7 @@ pub struct Row {
     icon: Option<AnyElement>,
     trailing: Vec<AnyElement>,
     title_weight: Option<FontWeight>,
-    subtitle_size: f32,
+    padding: f32,
     label_opacity: f32,
     height: Option<f32>,
 }
@@ -338,7 +371,7 @@ impl Row {
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
-            subtitle_size: metrics::SUBTITLE_FONT,
+            padding: metrics::ROW_PADDING,
             label_opacity: 1.0,
             ..Self::default()
         }
@@ -360,10 +393,10 @@ impl Row {
         self
     }
 
-    /// A feature switch's label: a semibold title over a larger subtitle.
+    /// A feature switch's label: a semibold title, in a row as tall as the source's.
     pub fn feature(mut self) -> Self {
         self.title_weight = Some(FontWeight::SEMIBOLD);
-        self.subtitle_size = 12.0;
+        self.padding = metrics::FEATURE_ROW_PADDING;
         self
     }
 
@@ -399,7 +432,7 @@ impl Row {
                 title: self.title,
             })
             .children(self.subtitle.map(|subtitle| {
-                text(subtitle, self.subtitle_size, theme::text_secondary())
+                text(subtitle, metrics::SUBTITLE_FONT, theme::text_secondary())
                     .overflow_hidden()
                     .text_ellipsis()
             }));
@@ -410,7 +443,7 @@ impl Row {
             .px(px(metrics::ROW_PADDING))
             .map(|this| match self.height {
                 Some(height) => this.h(px(height)),
-                None => this.min_h(px(metrics::ROW_MIN_HEIGHT)).py(px(spacing::MD)),
+                None => this.min_h(px(metrics::ROW_MIN_HEIGHT)).py(px(self.padding)),
             })
             .children(
                 self.icon
@@ -423,7 +456,7 @@ impl Row {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(spacing::MD))
+                    .gap(px(spacing::LG))
                     .children(self.trailing),
             )
             .into_any_element()
@@ -437,11 +470,266 @@ pub fn switch(
     checked: bool,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    Switch::new(id)
-        .checked(checked)
-        .small()
+    Toggle {
+        id: id.into(),
+        label: label.into(),
+        checked,
+        on_change: Rc::new(on_change),
+    }
+    .into_any_element()
+}
+
+type ToggleHandler = dyn Fn(bool, &mut Window, &mut App);
+
+/// A switch in the system's shape: a short track with a capsule for a thumb. GPUI Kit's own
+/// switch has a round thumb in a narrower track, so this draws one on the Kit's switch behaviour
+/// and in the Kit's colours.
+#[derive(IntoElement)]
+struct Toggle {
+    id: ElementId,
+    label: SharedString,
+    checked: bool,
+    on_change: Rc<ToggleHandler>,
+}
+
+impl RenderOnce for Toggle {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let inset = (metrics::SWITCH_HEIGHT - metrics::SWITCH_THUMB_HEIGHT) / 2.0;
+        let travel = metrics::SWITCH_WIDTH - metrics::SWITCH_THUMB_WIDTH - 2.0 * inset;
+        let focus = window
+            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let offset = spring(
+            (self.id.clone(), "thumb"),
+            px(if self.checked { travel } else { 0.0 }),
+            cx.theme().motion_tokens().spring_move,
+            window,
+            cx,
+        );
+        let tokens = &cx.theme().tokens;
+        let track = if self.checked {
+            tokens.primary
+        } else {
+            tokens.switch
+        };
+        let thumb = tokens.switch_thumb;
+        // Always a border, so the focus ring tints it and moves nothing.
+        let ring = if focus.is_focused(window) {
+            cx.theme().ring
+        } else {
+            cx.theme().transparent
+        };
+        let on_change = self.on_change;
+        Switch::new(self.id.clone())
+            .checked(self.checked)
+            .accessibility_label(self.label)
+            .on_change(move |next, _, window, cx| on_change(next, window, cx))
+            .track_focus(&focus)
+            .flex_none()
+            .child(
+                SwitchTrack::new((self.id, "track"))
+                    .checked(self.checked)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .w(px(metrics::SWITCH_WIDTH))
+                    .h(px(metrics::SWITCH_HEIGHT))
+                    .px(px(inset - 1.0))
+                    .rounded_full()
+                    .bg(track)
+                    .border_1()
+                    .border_color(ring)
+                    .child(
+                        SwitchThumb::new(self.checked)
+                            .relative()
+                            .left(offset)
+                            .w(px(metrics::SWITCH_THUMB_WIDTH))
+                            .h(px(metrics::SWITCH_THUMB_HEIGHT))
+                            .rounded_full()
+                            .bg(thumb),
+                    ),
+            )
+    }
+}
+
+/// A pop-up button as a grouped form draws it: the chosen value at the row's trailing edge with
+/// a round up-and-down control after it, and no box around the two. `menu_width` is the width of
+/// the list it opens, which the value's own width would make too narrow.
+pub fn popup<D>(
+    state: &Entity<SelectState<D>>,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    menu_width: f32,
+) -> gpui_kit::Div
+where
+    D: SearchableListDelegate + 'static,
+    <D::Item as SearchableListItem>::Value: PartialEq + Clone,
+{
+    // The Kit draws the arrows 12 points wide; the disc behind them is centred on them.
+    const ARROWS: f32 = 12.0;
+    let inset = (metrics::POPUP_CONTROL - ARROWS) / 2.0;
+    let disc = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(px(metrics::POPUP_TRAILING))
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .size(px(metrics::POPUP_CONTROL))
+                .rounded_full()
+                .bg(theme::control_surface()),
+        );
+    let select = Select::new(state)
+        .id(id)
         .accessibility_label(label)
-        .on_click(move |checked, window, cx| on_change(*checked, window, cx))
+        .appearance(false)
+        .icon(Icon::new(IconName::ChevronsUpDown).ml(px(metrics::POPUP_SPACING)))
+        .menu_width(px(menu_width))
+        .small()
+        .pl_0()
+        .pr(px(inset))
+        .h(px(metrics::POPUP_CONTROL))
+        .text_size(px(metrics::TITLE_FONT));
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .pr(px(metrics::POPUP_TRAILING))
+        .child(disc)
+        .child(select)
+}
+
+/// The one notice a page shows while a switch that is on waits for Accessibility access: a
+/// section of its own at the top of the page, however many switches wait.
+pub fn access_notice(
+    id: impl Into<ElementId>,
+    on_grant: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    grant_notice(
+        id,
+        ACCESS_NOTICE,
+        "The switches that are on start working once you grant it.",
+        on_grant,
+        cx,
+    )
+}
+
+/// A notice that something waits for Accessibility access, in a page's own words.
+pub fn grant_notice(
+    id: impl Into<ElementId>,
+    title: &'static str,
+    subtitle: &'static str,
+    on_grant: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let warning = Icon::new(IconName::TriangleAlert)
+        .small()
+        .text_color(cx.theme().warning);
+    let row = Row::new(title)
+        .subtitle(subtitle)
+        .icon(warning.into_any_element())
+        .trailing(
+            Button::new(id)
+                .label("Grant Access…")
+                .small()
+                .outline()
+                .on_click(move |_, window, cx| on_grant(window, cx)),
+        );
+    section(None, vec![row.build()])
+}
+
+/// A row that is one button at its leading edge. The button's label is the row's title, so a
+/// search result can land on it.
+pub fn button_row(
+    id: impl Into<ElementId>,
+    title: &'static str,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let label = Name {
+        kind: NameKind::RowTitle,
+        label: text(title, metrics::TITLE_FONT, theme::text_primary()),
+        title: title.into(),
+    };
+    div()
+        .flex()
+        .items_center()
+        .min_h(px(metrics::ROW_MIN_HEIGHT))
+        .px(px(metrics::ROW_PADDING))
+        .py(px(spacing::SM))
+        .child(
+            Button::new(id)
+                .small()
+                .outline()
+                .child(label)
+                .on_click(move |_, window, cx| on_click(window, cx)),
+        )
+        .into_any_element()
+}
+
+/// The filter row above a long list, shaped like a search field rather than a form text field.
+/// `clear` is the id of the mark that empties it.
+pub fn filter_field(
+    id: impl Into<ElementId>,
+    clear: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    filter: &Entity<InputState>,
+    images: &mut Images,
+    cx: &App,
+) -> AnyElement {
+    let glass = images.symbol(
+        "magnifyingglass",
+        12.0,
+        Weight::Regular,
+        theme::text_secondary(),
+        16.0,
+    );
+    let has_query = !filter.read(cx).value().is_empty();
+    let clear = has_query.then(|| {
+        let glyph = images.symbol(
+            "xmark.circle.fill",
+            12.0,
+            Weight::Regular,
+            theme::text_tertiary(),
+            16.0,
+        );
+        let filter = filter.clone();
+        div()
+            .id(clear)
+            .flex_none()
+            .aria_label("Clear search")
+            .on_click(move |_, window, cx| {
+                filter.update(cx, |input, cx| {
+                    input.set_value("", window, cx);
+                    cx.emit(InputEvent::Change);
+                });
+            })
+            .child(glyph)
+            .test_support()
+    });
+    div()
+        .flex()
+        .items_center()
+        .gap(px(spacing::SM))
+        .min_h(px(metrics::ROW_MIN_HEIGHT))
+        .px(px(metrics::ROW_PADDING))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(glass)
+        .child(
+            Input::new(filter)
+                .id(id)
+                .aria_label(label)
+                .appearance(false)
+                .flex_1()
+                .h(px(metrics::FIELD_HEIGHT))
+                .px(px(0.0))
+                .text_size(px(metrics::TITLE_FONT)),
+        )
+        .children(clear)
         .into_any_element()
 }
 
@@ -452,11 +740,21 @@ pub fn checkbox(
     checked: bool,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    visibility_checkbox(id, label, checked, on_change).into_any_element()
+}
+
+pub fn visibility_checkbox(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Checkbox {
     Checkbox::new(id)
         .checked(checked)
         .accessibility_label(label)
+        // `launcherVisibilityHelp`: hiding a row from the launcher never unbinds its shortcut.
+        .tooltip("Show in launcher. Its shortcut works either way.")
         .on_click(move |checked, window, cx| on_change(*checked, window, cx))
-        .into_any_element()
 }
 
 /// The well a shortcut recorder and an alias field sit in: a fixed width, so a column of them
@@ -475,6 +773,43 @@ pub fn field_well(filled: bool) -> gpui_kit::Div {
         .border_color(theme::white(0.10))
         .overflow_hidden()
         .text_size(px(theme::font::KEY_CAP))
+}
+
+/// What an alias field shows while nobody types in it: the alias, or the prompt for one.
+pub fn alias_label(alias: &str) -> gpui_kit::Div {
+    let label = if alias.is_empty() {
+        text("Add Alias", theme::font::KEY_CAP, theme::text_secondary())
+    } else {
+        text(
+            alias.to_owned(),
+            theme::font::KEY_CAP,
+            theme::text_primary(),
+        )
+    };
+    label.flex_1().min_w_0().overflow_hidden().text_ellipsis()
+}
+
+/// The field an alias is typed in, sized to sit in a `field_well`.
+pub fn alias_editor(state: &Entity<InputState>) -> Input {
+    Input::new(state)
+        .appearance(false)
+        .flex_1()
+        .h(px(metrics::FIELD_HEIGHT - 2.0))
+        .px(px(0.0))
+        .text_size(px(theme::font::KEY_CAP))
+}
+
+/// What a shortcut recorder shows: that it is listening, its keys, or the prompt to record some.
+pub fn recorder_label(caps: Option<&[String]>, listening: bool) -> AnyElement {
+    let slot = div().flex().flex_1().items_center();
+    let prompt = |prompt: &'static str| text(prompt, theme::font::KEY_CAP, theme::text_secondary());
+    // The keys sit in the middle of the well, the prompts at its leading edge.
+    match caps {
+        _ if listening => slot.child(prompt("Waiting for a shortcut…")),
+        Some(caps) => slot.justify_center().child(recorder_key_caps(caps)),
+        None => slot.child(prompt("Record Hotkey")),
+    }
+    .into_any_element()
 }
 
 /// A recorded shortcut's keys, as the recorder draws them: at full size when they fit the

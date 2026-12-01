@@ -1,10 +1,13 @@
 //! SF Symbols drawn to images, so the views can show them without touching AppKit.
 
+use block2::RcBlock;
+use objc2::runtime::Bool;
 use objc2_app_kit::{
-    NSColor, NSFontWeight, NSFontWeightBold, NSFontWeightMedium, NSFontWeightRegular,
-    NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration,
+    NSColor, NSCompositingOperation, NSFontWeight, NSFontWeightBold, NSFontWeightMedium,
+    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration,
+    NSRectFillUsingOperation,
 };
-use objc2_foundation::{NSArray, NSSize, NSString};
+use objc2_foundation::{NSRect, NSSize, NSString};
 
 use crate::applications::image_png;
 
@@ -47,19 +50,36 @@ pub fn symbol_image(
             SymbolWeight::Bold => NSFontWeightBold,
         }
     };
-    let [red, green, blue, alpha] = rgba;
-    let color = NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, alpha);
+    // Monochrome, as SwiftUI draws a symbol by default: a part cut out of a filled shape, such as
+    // the "i" of `info.circle.fill`, stays clear. A palette of one colour would fill it in.
     let configuration =
         NSImageSymbolConfiguration::configurationWithPointSize_weight(point_size, weight)
             .configurationByApplyingConfiguration(
-                &NSImageSymbolConfiguration::configurationWithPaletteColors(
-                    &NSArray::from_retained_slice(&[color]),
-                ),
+                &NSImageSymbolConfiguration::configurationPreferringMonochrome(),
             );
     let symbol = symbol.imageWithSymbolConfiguration(&configuration)?;
     let size = symbol.size();
+    let [red, green, blue, alpha] = rgba;
+    let ink = NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, 1.0);
+    let tinted = NSImage::imageWithSize_flipped_drawingHandler(
+        size,
+        false,
+        &RcBlock::new(move |rect: NSRect| {
+            // The symbol's own coverage scaled by the colour's alpha, then every covered pixel
+            // takes the colour.
+            symbol.drawInRect_fromRect_operation_fraction(
+                rect,
+                NSRect::ZERO,
+                NSCompositingOperation::SourceOver,
+                alpha,
+            );
+            ink.set();
+            NSRectFillUsingOperation(rect, NSCompositingOperation::SourceAtop);
+            Bool::YES
+        }),
+    );
     let png = image_png(
-        &symbol,
+        &tinted,
         NSSize::new(size.width * scale, size.height * scale),
     )?;
     Some(SymbolImage {

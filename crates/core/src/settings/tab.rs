@@ -3,7 +3,7 @@
 // Tinycast/Features/Settings/SettingsTab.swift. AGPL-3.0-or-later.
 //
 // Changed in the port: only the pages Islandcast has are kept, and its own pages are added in
-// a section of their own.
+// a section of their own, before the source's last one.
 
 //! The Settings pages and the sidebar sections that group them.
 
@@ -12,8 +12,6 @@ use crate::IconTint;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     General,
-    Backup,
-    About,
     Applications,
     SystemActions,
     Quicklinks,
@@ -24,20 +22,19 @@ pub enum Tab {
     Emoji,
     Island,
     KeyboardMouse,
-    Dictation,
     DisplaySound,
     Capture,
     ClipboardFiles,
     Downloads,
     SmallTools,
     ScriptCommands,
+    Backup,
+    About,
 }
 
 impl Tab {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 19] = [
         Self::General,
-        Self::Backup,
-        Self::About,
         Self::Applications,
         Self::SystemActions,
         Self::Quicklinks,
@@ -48,16 +45,20 @@ impl Tab {
         Self::Emoji,
         Self::Island,
         Self::KeyboardMouse,
-        Self::Dictation,
         Self::DisplaySound,
         Self::Capture,
         Self::ClipboardFiles,
         Self::Downloads,
         Self::SmallTools,
         Self::ScriptCommands,
+        Self::Backup,
+        Self::About,
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
+        if slug == "dictation" {
+            return Some(Self::Downloads);
+        }
         Self::ALL.into_iter().find(|tab| tab.slug() == slug)
     }
 
@@ -82,7 +83,6 @@ impl Tab {
             Self::Downloads => "downloads",
             Self::SmallTools => "small-tools",
             Self::ScriptCommands => "script-commands",
-            Self::Dictation => "dictation",
             Self::Island => "island",
         }
     }
@@ -107,7 +107,6 @@ impl Tab {
             Self::Downloads => "Downloads",
             Self::SmallTools => "Small Tools",
             Self::ScriptCommands => "Script Commands",
-            Self::Dictation => "Dictation",
             Self::Island => "Island",
         }
     }
@@ -115,7 +114,7 @@ impl Tab {
     pub fn system_image(self) -> &'static str {
         match self {
             Self::General => "switch.2",
-            Self::Backup => "arrow.up.arrow.down",
+            Self::Backup => "arrow.up.arrow.down.circle.fill",
             Self::Applications => "square.grid.2x2.fill",
             Self::SystemActions => "bolt.fill",
             Self::About => "info.circle.fill",
@@ -132,7 +131,6 @@ impl Tab {
             Self::Downloads => "arrow.down.circle.fill",
             Self::SmallTools => "wrench.and.screwdriver.fill",
             Self::ScriptCommands => "terminal.fill",
-            Self::Dictation => "waveform",
             Self::Island => "capsule.fill",
         }
     }
@@ -153,7 +151,6 @@ impl Tab {
             Self::Downloads => IconTint::Cyan,
             Self::SmallTools => IconTint::Gray,
             Self::ScriptCommands => IconTint::Gray,
-            Self::Dictation => IconTint::Cyan,
             Self::Island => IconTint::Gray,
         }
     }
@@ -190,7 +187,7 @@ impl Section {
 
     pub fn tabs(self) -> &'static [Tab] {
         match self {
-            Self::General => &[Tab::General, Tab::Backup, Tab::About],
+            Self::General => &[Tab::General],
             Self::Launcher => &[Tab::Applications, Tab::SystemActions, Tab::Quicklinks],
             Self::Features => &[
                 Tab::Clipboard,
@@ -202,7 +199,6 @@ impl Section {
             Self::Islandcast => &[
                 Tab::Island,
                 Tab::KeyboardMouse,
-                Tab::Dictation,
                 Tab::DisplaySound,
                 Tab::Capture,
                 Tab::ClipboardFiles,
@@ -210,7 +206,7 @@ impl Section {
                 Tab::SmallTools,
                 Tab::ScriptCommands,
             ],
-            Self::Advanced => &[],
+            Self::Advanced => &[Tab::Backup, Tab::About],
         }
     }
 }

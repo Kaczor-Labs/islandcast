@@ -225,6 +225,11 @@ pub static ENTRIES: &[Entry] = &[
     ),
     Entry::row(
         Anchor::GENERAL_SEARCH,
+        "Show suggestions",
+        &["frequent", "recent", "recommended", "empty", "root search"],
+    ),
+    Entry::row(
+        Anchor::GENERAL_SEARCH,
         "Search sensitivity",
         &[
             "fuzzy",
@@ -246,6 +251,11 @@ pub static ENTRIES: &[Entry] = &[
         Anchor::APPLICATIONS_APPLICATIONS,
         "Enable Applications",
         &["hide apps", "visibility"],
+    ),
+    Entry::group(
+        Anchor::APPLICATIONS_SEARCH_SCOPES,
+        "Search Scopes",
+        &["folders", "indexed", "locations", "add folder"],
     ),
     Entry::group(
         Anchor::APPLICATIONS_APPLICATIONS,
@@ -326,6 +336,11 @@ pub static ENTRIES: &[Entry] = &[
         Anchor::CLIPBOARD_COMMANDS,
         "Clipboard commands",
         &["shortcut", "hotkey", "launcher", "paste", "browser"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_COMMANDS,
+        "Paste Sequentially",
+        &["shortcut", "hotkey", "paste next", "history"],
     ),
     Entry::row(
         Anchor::CLIPBOARD_HISTORY,
@@ -583,21 +598,6 @@ pub static ENTRIES: &[Entry] = &[
             "Needs Accessibility access",
         ],
     ),
-    Entry::pane(
-        Tab::Dictation,
-        &[
-            "islandcast",
-            "speech",
-            "voice",
-            "transcription",
-            "microphone",
-        ],
-    ),
-    Entry::row(
-        Anchor::DICTATION_MODEL,
-        "Parakeet Ultra",
-        &["model", "download", "remove", "transcribe"],
-    ),
     Entry::pane(Tab::DisplaySound, &["islandcast", "addons"]),
     Entry::row(
         Anchor::DISPLAY_SOUND_DISPLAY,
@@ -798,6 +798,20 @@ pub static ENTRIES: &[Entry] = &[
         "Disable Automatic iPhone Backups",
         &["finder", "sync"],
     ),
+    Entry::row(
+        Anchor::DOWNLOADS_TRANSCRIPTION,
+        "Parakeet Ultra",
+        &[
+            "model",
+            "dictation",
+            "download",
+            "remove",
+            "speech",
+            "voice",
+            "transcribe",
+            "transcription",
+        ],
+    ),
     Entry::pane(Tab::SmallTools, &["islandcast", "addons"]),
     Entry::row(
         Anchor::SMALL_TOOLS,
@@ -981,7 +995,6 @@ mod tests {
             "Auto-switch input source",
             "Window mode",
             "Compact Shortcuts",
-            "Show suggestions",
             "Follow the cursor across displays",
             "Drag to move the launcher",
             "Cycling",
@@ -1020,8 +1033,6 @@ mod tests {
                 "Show Desktop with F3",
                 "Quit Protection",
                 "Trackpad middle click",
-                "Dictation",
-                "Parakeet Ultra",
                 "Display & Sound",
                 "Display Brightness",
                 "Stop Apple Music opening on media keys",
@@ -1052,6 +1063,7 @@ mod tests {
                 "Distill",
                 "Torrents",
                 "Disable Automatic iPhone Backups",
+                "Parakeet Ultra",
                 "Small Tools",
                 "Small Tools",
                 "Calculator History",
@@ -1109,12 +1121,12 @@ mod tests {
             "a switch shown only under another finds that one"
         );
         assert_eq!(found("Paste Plain Text")[0].tab(), Tab::ClipboardFiles);
-        for query in ["dictation", "microphone", "transcription", "parakeet"] {
+        for query in ["dictation", "transcription", "parakeet"] {
             assert!(
                 found(query)
                     .iter()
-                    .any(|entry| entry.tab() == Tab::Dictation),
-                "{query} opens Dictation"
+                    .any(|entry| entry.anchor() == Some(Anchor::DOWNLOADS_TRANSCRIPTION)),
+                "{query} finds the Downloads transcription model"
             );
         }
         let archive_app = Target::Row(

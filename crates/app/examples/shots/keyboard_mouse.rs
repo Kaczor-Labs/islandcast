@@ -2,18 +2,15 @@
 
 use std::cell::Cell;
 use std::path::Path;
-use std::rc::Rc;
 
 use gpui_kit::{AppContext, HeadlessAppContext};
 use islandcast::images;
 use islandcast_core::keyboard_mouse::{QuitMode, Settings as Preferences};
 use islandcast_core::settings::tab::Tab;
-use islandcast_ui::island::{Morph, Outline};
+use islandcast_ui::settings::Settings;
 use islandcast_ui::settings::keyboard_mouse::{KeyboardMouse, Values};
-use islandcast_ui::settings::{Settings, WINDOW};
-use islandcast_ui::theme;
 
-use super::{PILL, SETTINGS_STAGE, Stage, capture, options};
+use super::{SETTINGS_STAGE, Stage, capture, options};
 
 /// Render the feature with fixture preferences and without scanning installed applications.
 pub(super) fn take(cx: &mut HeadlessAppContext, folder: &Path) {
@@ -34,36 +31,11 @@ pub(super) fn take(cx: &mut HeadlessAppContext, folder: &Path) {
                     settings.present(Some(Tab::KeyboardMouse), false, window, cx);
                     settings
                 });
-                let outline = Rc::new(Cell::new(Outline {
-                    x: 0.0,
-                    y: 0.0,
-                    width: WINDOW.0,
-                    height: WINDOW.1,
-                    radius: theme::radius::PANEL,
-                }));
-                let report = outline.clone();
-                let morph = cx.new(|cx| {
-                    let mut morph = Morph::new(
-                        settings.into(),
-                        PILL,
-                        WINDOW,
-                        move |outline, _| report.set(outline),
-                        |_| {},
-                    );
-                    morph.open(cx);
-                    morph
-                });
-                cx.new(|_| Stage {
-                    size: SETTINGS_STAGE,
-                    outline,
-                    surface: morph.into(),
-                    surface_size: WINDOW,
-                })
+                cx.new(|_| Stage::settings(settings.into()))
             })
         })
         .expect("the Keyboard & Mouse stage opens");
     cx.simulate_window_scale_factor_change(window, 2.0);
-    cx.advance_clock(theme::duration::ENTER);
     capture(cx, window, folder, "17-settings-keyboard-mouse.png");
 
     let page = page_slot.take().expect("the page was built");
