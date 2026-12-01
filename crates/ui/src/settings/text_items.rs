@@ -317,14 +317,14 @@ impl TextItemsSettings {
     }
 
     fn rows(&mut self, library: &Library, needle: &str, cx: &Context<Self>) -> Vec<AnyElement> {
-        let items = library.items(self.kind);
+        let items = library.settings_items(self.kind);
         let (edit_help, delete_help) = match self.kind {
             LibraryKind::Quicklinks => ("Edit Quicklink", "Delete Quicklink"),
             LibraryKind::Snippets => ("Edit Snippet", "Delete Snippet"),
         };
         let danger = cx.theme().danger;
         items
-            .iter()
+            .into_iter()
             .filter(|item| {
                 fuzzy::normalized(item.name()).contains(needle)
                     || item

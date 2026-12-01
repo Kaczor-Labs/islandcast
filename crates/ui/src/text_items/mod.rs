@@ -173,6 +173,17 @@ impl Library {
             LibraryKind::Snippets => &self.snippets,
         }
     }
+
+    /// Settings lists snippets by name whatever their pin, as
+    /// Tinycast/Features/Snippets/Settings/SnippetsSettingsView.swift:143-147 does; pins lead only in
+    /// the browser.
+    pub fn settings_items(&self, kind: LibraryKind) -> Vec<&Item> {
+        let mut items: Vec<_> = self.items(kind).iter().collect();
+        if kind == LibraryKind::Snippets {
+            items.sort_by_cached_key(|item| islandcast_core::fuzzy::normalized(item.name()));
+        }
+        items
+    }
 }
 
 pub use islandcast_core::text_items::launcher::ItemAction;

@@ -131,31 +131,45 @@ fn snippet_argument_prompt_keeps_an_explicit_empty_value(cx: &mut TestAppContext
     assert_eq!(values.get("Attendees").map(String::as_str), Some(""));
 }
 
+/// Snippets saved in a fresh folder, which is removed again; the records stay usable.
+fn saved_snippets(tag: &str, drafts: &[(&str, Option<&str>, bool)]) -> Vec<super::Item> {
+    use islandcast_core::text_items::snippets;
+
+    let folder = std::env::temp_dir().join(format!("islandcast-{tag}-{}", std::process::id()));
+    let library = snippets::Snippets::open(&folder).expect("a fresh snippet folder");
+    let items = drafts
+        .iter()
+        .map(|&(name, keyword, pinned)| {
+            let snippet = library
+                .create(&snippets::Draft {
+                    name: name.into(),
+                    keyword: keyword.map(str::to_owned),
+                    body: "Best regards".into(),
+                    pinned,
+                    ..snippets::Draft::default()
+                })
+                .expect("a snippet in a fresh folder");
+            super::Item::Snippet(snippet)
+        })
+        .collect();
+    std::fs::remove_dir_all(&folder).expect("remove the test folder");
+    items
+}
+
 #[test]
 fn a_launcher_snippet_is_found_by_its_keyword_and_return_pastes_it() {
     use islandcast_core::launcher::index::{Index, Kind};
     use islandcast_core::launcher::palette::{Environment, Palette};
-    use islandcast_core::text_items::snippets;
 
-    let folder = std::env::temp_dir().join(format!(
-        "islandcast-launcher-snippet-{}",
-        std::process::id()
-    ));
-    let snippet = snippets::Snippets::open(&folder)
-        .and_then(|library| {
-            library.create(&snippets::Draft {
-                name: "Email signature".into(),
-                keyword: Some("zqx".into()),
-                body: "Best regards".into(),
-                ..snippets::Draft::default()
-            })
-        })
-        .expect("a snippet in a fresh folder");
-    std::fs::remove_dir_all(&folder).expect("remove the test folder");
+    let items = saved_snippets(
+        "launcher-snippet",
+        &[("Email signature", Some("zqx"), false)],
+    );
     let mut palette = Palette::new(Index::new(Vec::new(), Vec::new()));
-    palette
-        .index
-        .replace_kind(Kind::Snippet, vec![super::Item::Snippet(snippet).entry()]);
+    palette.index.replace_kind(
+        Kind::Snippet,
+        items.iter().map(super::Item::entry).collect(),
+    );
     palette.set_query("zqx");
     let running = Default::default();
     let environment = Environment {
@@ -172,4 +186,27 @@ fn a_launcher_snippet_is_found_by_its_keyword_and_return_pastes_it() {
         screen.primary_action_title(&palette.index, palette.selection(&screen)),
         "Paste Snippet"
     );
+}
+
+#[test]
+fn settings_lists_snippets_by_name_while_the_browser_keeps_pins_first() {
+    let library = super::Library {
+        snippets: saved_snippets(
+            "settings-order",
+            &[("beta", None, true), ("Alpha", None, false)],
+        ),
+        ..super::Library::default()
+    };
+    let settings: Vec<_> = library
+        .settings_items(super::LibraryKind::Snippets)
+        .into_iter()
+        .map(super::Item::name)
+        .collect();
+    assert_eq!(settings, ["Alpha", "beta"]);
+    let browser: Vec<_> = library
+        .items(super::LibraryKind::Snippets)
+        .iter()
+        .map(super::Item::name)
+        .collect();
+    assert_eq!(browser, ["beta", "Alpha"]);
 }
