@@ -579,19 +579,24 @@ pub(super) struct ArgumentField {
 pub(super) fn arguments(
     fields: Vec<Argument>,
     values: &Arguments,
+    first_option: bool,
     window: &mut Window,
     cx: &mut Context<TextItems>,
 ) -> Vec<ArgumentField> {
-    let fields = argument_fields(fields, values, window, cx);
+    let fields = argument_fields(fields, values, first_option, window, cx);
     if let Some(first) = fields.first() {
         first.input.update(cx, |input, cx| input.focus(window, cx));
     }
     fields
 }
 
+/// `first_option`: a snippet choice starts on its first option; a Quicklink field starts blank
+/// and a blank one takes its occurrence's default
+/// (Tinycast/Features/Quicklinks/UI/QuicklinkArgumentsAccessory.swift:52-67).
 pub(super) fn argument_fields(
     fields: Vec<Argument>,
     values: &Arguments,
+    first_option: bool,
     window: &mut Window,
     cx: &mut Context<TextItems>,
 ) -> Vec<ArgumentField> {
@@ -604,7 +609,11 @@ pub(super) fn argument_fields(
                 .get(&argument.name)
                 .map(String::as_str)
                 .or(argument.default.as_deref())
-                .or(argument.options.first().map(String::as_str))
+                .or(argument
+                    .options
+                    .first()
+                    .filter(|_| first_option)
+                    .map(String::as_str))
                 .unwrap_or_default();
             let input = input(value, &argument.name, window, cx);
             ArgumentField { argument, input }

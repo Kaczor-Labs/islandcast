@@ -318,7 +318,9 @@ impl TextItems {
                 Page::Edit(editor::Editor::new_snippet(body, window, cx))
             }
             Screen::Arguments(title, fields, values, verb) => {
-                Page::Arguments(title, editor::arguments(fields, &values, window, cx), verb)
+                let snippet = verb != "Open Quicklink";
+                let fields = editor::arguments(fields, &values, snippet, window, cx);
+                Page::Arguments(title, fields, verb)
             }
             Screen::Confirm(title, message, verb) => Page::Confirm(title, message, Some(verb)),
             Screen::Notice(title, message, verb) => Page::Confirm(title, message, verb),

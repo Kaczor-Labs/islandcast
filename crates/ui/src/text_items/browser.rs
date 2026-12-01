@@ -122,7 +122,10 @@ impl Browser {
                 })
                 .collect();
             let typed = self.typed.get(&key).cloned().unwrap_or_default();
-            self.arguments = Some((key, editor::argument_fields(fields, &typed, window, cx)));
+            self.arguments = Some((
+                key,
+                editor::argument_fields(fields, &typed, false, window, cx),
+            ));
         }
     }
 
