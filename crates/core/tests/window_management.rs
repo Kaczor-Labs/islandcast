@@ -1029,3 +1029,28 @@ fn a_double_tap_only_binding_arms_no_single_tap_timer() {
     assert_eq!(both.deadline(), Some(at(620)));
 }
 
+#[test]
+fn canonically_equivalent_size_names_are_one_name() {
+    // A composed é and an e followed by a combining acute accent.
+    let mut store = WindowStore::in_memory().unwrap();
+    store.create_size(draft("Caf\u{e9}")).unwrap();
+    assert!(matches!(
+        store.create_size(draft("CAFE\u{301}")),
+        Err(StoreError::DuplicateName)
+    ));
+
+    let size = |id, name| {
+        json!({
+            "id": id, "name": name, "width": { "value": 50, "unit": "percent" },
+            "height": { "value": 50, "unit": "percent" }, "anchor": "center"
+        })
+    };
+    let backup = json!({
+        "sizes": [
+            size("f0206e6a-28d0-4127-aa5c-19f602ea6835", "Caf\u{e9}"),
+            size("876c093b-512e-4e3e-a2e4-e35deb49b9c9", "cafe\u{301}"),
+        ]
+    });
+    store.import_backup(&backup.to_string()).unwrap();
+    assert_eq!(store.custom_sizes().unwrap().len(), 1);
+}
