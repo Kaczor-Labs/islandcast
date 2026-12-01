@@ -110,9 +110,9 @@ pub enum Error {
     Throttled,
     #[error("the downloaded audio could not be read")]
     Audio,
-    #[error("prepare the speech model in Dictation Settings and try again")]
+    #[error("Parakeet Ultra could not be prepared.")]
     Model,
-    #[error("Dictation is busy. Try again when it is free.")]
+    #[error("Dictation is in use.")]
     Busy,
     #[error("local speech recognition failed: {0}")]
     Speech(String),
@@ -133,10 +133,26 @@ impl Error {
                 io::ErrorKind::PermissionDenied | io::ErrorKind::StorageFull));
         let hold = (kind == JobKind::Transcript && matches!(self, Self::Model))
             || (kind == JobKind::Distill && distill_hold);
+        let detail = match (self, kind) {
+            (Self::Model, JobKind::Transcript) => {
+                "Parakeet Ultra could not be prepared. Choose Download Transcript to retry."
+                    .to_owned()
+            }
+            (Self::Model, JobKind::Distill) => {
+                "Parakeet Ultra could not be prepared. Choose Run Distill to retry.".to_owned()
+            }
+            (Self::Busy, JobKind::Transcript) => {
+                "Dictation is in use. Choose Download Transcript when it is free.".to_owned()
+            }
+            (Self::Busy, JobKind::Distill) => {
+                "Dictation is in use. Run Distill again when it is free.".to_owned()
+            }
+            _ => self.to_string(),
+        };
         if hold {
-            Outcome::Hold(self.to_string())
+            Outcome::Hold(detail)
         } else {
-            Outcome::Failed(self.to_string())
+            Outcome::Failed(detail)
         }
     }
 }
@@ -1016,7 +1032,9 @@ mod tests {
         };
         assert_eq!(
             execute(&run, &dirs, &mut fake, |_| {}),
-            Outcome::Hold(Error::Model.to_string())
+            Outcome::Hold(
+                "Parakeet Ultra could not be prepared. Choose Download Transcript to retry.".into()
+            )
         );
         assert!(fs::read_dir(&dirs.scratch).unwrap().next().is_none());
     }

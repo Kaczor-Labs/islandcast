@@ -57,3 +57,6 @@ fn executable(path: &Path) -> bool {
     fs::metadata(path)
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
+
+mod model_download;
+pub mod parakeet;

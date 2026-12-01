@@ -8,6 +8,8 @@ pub mod media;
 pub mod queue;
 pub mod scripts;
 pub mod small_tools;
+pub mod speech;
+pub mod speech_use;
 pub mod torrent;
 pub mod web;
 

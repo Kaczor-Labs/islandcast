@@ -809,7 +809,9 @@ fn release(data: &mut Data, matches: impl Fn(&Job) -> bool) -> usize {
 #[cfg(feature = "storage")]
 fn model_related(reason: &str) -> bool {
     let reason = reason.to_ascii_lowercase();
-    reason.contains("dictation") || reason.contains("speech model")
+    reason.contains("dictation")
+        || reason.contains("speech model")
+        || reason.contains("parakeet ultra")
 }
 
 #[cfg(all(test, feature = "storage"))]
@@ -862,7 +864,7 @@ mod tests {
             .complete(
                 &mut store,
                 &runs[0],
-                Outcome::Hold("speech model unavailable".into()),
+                super::super::media::Error::Model.outcome(JobKind::Transcript),
                 2,
             )
             .unwrap();
