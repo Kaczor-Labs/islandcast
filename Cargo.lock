@@ -4014,6 +4014,7 @@ dependencies = [
  "png",
  "regex",
  "rusqlite",
+ "rustix",
  "scraper",
  "serde",
  "serde_json",
@@ -4045,6 +4046,7 @@ dependencies = [
  "libc",
  "log",
  "mach2",
+ "memmap2",
  "notify-debouncer-mini",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -4063,6 +4065,7 @@ dependencies = [
  "objc2-pdf-kit",
  "objc2-quartz-core 0.3.2",
  "objc2-quick-look-thumbnailing",
+ "objc2-quick-look-ui",
  "objc2-screen-capture-kit",
  "objc2-uniform-type-identifiers",
  "objc2-vision",
@@ -5364,6 +5367,18 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "objc2-quick-look-ui"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef5bce23577f7bcbb88339d4f4fcba83bcc376ca6a7f556d1707e49e7986d329"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
  "objc2-foundation 0.3.2",
 ]
 

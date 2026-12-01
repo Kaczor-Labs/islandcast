@@ -225,6 +225,11 @@ pub static ENTRIES: &[Entry] = &[
     ),
     Entry::row(
         Anchor::GENERAL_SEARCH,
+        "Show suggestions",
+        &["frequent", "recent", "recommended", "empty", "root search"],
+    ),
+    Entry::row(
+        Anchor::GENERAL_SEARCH,
         "Search sensitivity",
         &[
             "fuzzy",
@@ -246,6 +251,11 @@ pub static ENTRIES: &[Entry] = &[
         Anchor::APPLICATIONS_APPLICATIONS,
         "Enable Applications",
         &["hide apps", "visibility"],
+    ),
+    Entry::group(
+        Anchor::APPLICATIONS_SEARCH_SCOPES,
+        "Search Scopes",
+        &["folders", "indexed", "locations", "add folder"],
     ),
     Entry::group(
         Anchor::APPLICATIONS_APPLICATIONS,
@@ -326,6 +336,11 @@ pub static ENTRIES: &[Entry] = &[
         Anchor::CLIPBOARD_COMMANDS,
         "Clipboard commands",
         &["shortcut", "hotkey", "launcher", "paste", "browser"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_COMMANDS,
+        "Paste Sequentially",
+        &["shortcut", "hotkey", "paste next", "history"],
     ),
     Entry::row(
         Anchor::CLIPBOARD_HISTORY,
@@ -460,6 +475,43 @@ pub static ENTRIES: &[Entry] = &[
         "New Custom Size",
         &["add", "create", "resize", "window size"],
     ),
+    // File Search
+    Entry::pane(Tab::FileSearch, &["files", "folders", "find", "disk"]),
+    Entry::row(
+        Anchor::FILE_SEARCH,
+        "Enable File Search",
+        &["index", "disk", "show in launcher", "root search"],
+    ),
+    Entry::group(
+        Anchor::FILE_SEARCH_ACCESS,
+        "Full Disk Access",
+        &["permission", "privacy", "grant", "fda"],
+    ),
+    Entry::group(
+        Anchor::FILE_SEARCH_INDEX,
+        "File index",
+        &["rebuild", "refresh", "reindex", "indexed files"],
+    ),
+    Entry::group(
+        Anchor::FILE_SEARCH_COMMANDS,
+        "File search commands",
+        &["shortcut", "launcher"],
+    ),
+    Entry::group(
+        Anchor::FILE_SEARCH_SCOPES,
+        "Search Scopes",
+        &["folders", "locations", "home", "whole disk", "add folder"],
+    ),
+    Entry::row(
+        Anchor::FILE_SEARCH_SCOPES,
+        "Include hidden files",
+        &["dotfiles", "dot folders", "invisible"],
+    ),
+    Entry::group(
+        Anchor::FILE_SEARCH_IGNORES,
+        "Ignore Patterns",
+        &["exclude", "glob", "node_modules", "skip", "ignore folder"],
+    ),
     // Emoji & Symbols
     Entry::pane(Tab::Emoji, &["picker", "character", "unicode", "smiley"]),
     Entry::group(
@@ -545,21 +597,6 @@ pub static ENTRIES: &[Entry] = &[
             "Three Finger Drag",
             "Needs Accessibility access",
         ],
-    ),
-    Entry::pane(
-        Tab::Dictation,
-        &[
-            "islandcast",
-            "speech",
-            "voice",
-            "transcription",
-            "microphone",
-        ],
-    ),
-    Entry::row(
-        Anchor::DICTATION_MODEL,
-        "Parakeet Ultra",
-        &["model", "download", "remove", "transcribe"],
     ),
     Entry::pane(Tab::DisplaySound, &["islandcast", "addons"]),
     Entry::row(
@@ -681,6 +718,46 @@ pub static ENTRIES: &[Entry] = &[
         crate::taildrop::TITLE,
         &["Tailscale", "send files", "devices", "files & downloads"],
     ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVES,
+        "Archives",
+        &["zip", "hatchzip"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVES,
+        "Make Islandcast the default app for archives",
+        &["open with"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVES,
+        "Extract in place",
+        &["unzip", "space"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::Extract.title(),
+        &["unzip"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::CancelAll.title(),
+        &["stop"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::Zip.title(),
+        &["pack"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::SevenZip.title(),
+        &["pack"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_ARCHIVE_COMMANDS,
+        crate::archives::Command::TarZstd.title(),
+        &["pack"],
+    ),
     Entry::pane(Tab::Downloads, &["islandcast", "addons"]),
     Entry::row(
         Anchor::DOWNLOADS,
@@ -720,6 +797,20 @@ pub static ENTRIES: &[Entry] = &[
         Anchor::DOWNLOADS,
         "Disable Automatic iPhone Backups",
         &["finder", "sync"],
+    ),
+    Entry::row(
+        Anchor::DOWNLOADS_TRANSCRIPTION,
+        "Parakeet Ultra",
+        &[
+            "model",
+            "dictation",
+            "download",
+            "remove",
+            "speech",
+            "voice",
+            "transcribe",
+            "transcription",
+        ],
     ),
     Entry::pane(Tab::SmallTools, &["islandcast", "addons"]),
     Entry::row(
@@ -904,7 +995,6 @@ mod tests {
             "Auto-switch input source",
             "Window mode",
             "Compact Shortcuts",
-            "Show suggestions",
             "Follow the cursor across displays",
             "Drag to move the launcher",
             "Cycling",
@@ -943,8 +1033,6 @@ mod tests {
                 "Show Desktop with F3",
                 "Quit Protection",
                 "Trackpad middle click",
-                "Dictation",
-                "Parakeet Ultra",
                 "Display & Sound",
                 "Display Brightness",
                 "Stop Apple Music opening on media keys",
@@ -962,11 +1050,20 @@ mod tests {
                 "Quick rename in Finder",
                 "Paste images as files in Finder",
                 crate::taildrop::TITLE,
+                "Archives",
+                "Make Islandcast the default app for archives",
+                "Extract in place",
+                "Extract Archive…",
+                "Cancel All Extractions",
+                "Compress to ZIP",
+                "Compress to 7z",
+                "Compress to .tar.zst",
                 "Downloads",
                 "Downloads",
                 "Distill",
                 "Torrents",
                 "Disable Automatic iPhone Backups",
+                "Parakeet Ultra",
                 "Small Tools",
                 "Small Tools",
                 "Calculator History",
@@ -1024,16 +1121,27 @@ mod tests {
             "a switch shown only under another finds that one"
         );
         assert_eq!(found("Paste Plain Text")[0].tab(), Tab::ClipboardFiles);
-        for query in ["dictation", "microphone", "transcription", "parakeet"] {
+        for query in ["dictation", "transcription", "parakeet"] {
             assert!(
                 found(query)
                     .iter()
-                    .any(|entry| entry.tab() == Tab::Dictation),
-                "{query} opens Dictation"
+                    .any(|entry| entry.anchor() == Some(Anchor::DOWNLOADS_TRANSCRIPTION)),
+                "{query} finds the Downloads transcription model"
             );
         }
-        assert!(found("islandcast").iter().all(|entry| {
-            entry.target().is_none() && Section::Islandcast.tabs().contains(&entry.tab())
+        let archive_app = Target::Row(
+            Anchor::CLIPBOARD_FILES_ARCHIVES,
+            "Make Islandcast the default app for archives",
+        );
+        let islandcast = found("islandcast");
+        assert!(
+            islandcast
+                .iter()
+                .any(|entry| entry.target() == Some(archive_app))
+        );
+        assert!(islandcast.iter().all(|entry| {
+            Section::Islandcast.tabs().contains(&entry.tab())
+                && (entry.target().is_none() || entry.target() == Some(archive_app))
         }));
     }
 }

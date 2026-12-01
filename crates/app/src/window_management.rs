@@ -128,7 +128,7 @@ fn entries(
 
 /// Take this snapshot before either overlay makes its own window key.
 pub(super) fn remember_focus(island: &Island) {
-    if !island.launcher.is_visible() && !island.settings.panel.is_visible() {
+    if !island.launcher.is_visible() {
         let focus = MacWindowBackend::new().map(|backend| backend.capture_focus());
         island.window_management.focus.set(focus);
     }
@@ -155,8 +155,7 @@ fn run(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
         return;
     }
     let switches_space = matches!(action, ActionId::BuiltIn(command) if SpaceDirection::for_command(command).is_some());
-    let overlays_visible = island.launcher.is_visible() || island.settings.panel.is_visible();
-    let focus = if overlays_visible {
+    let focus = if island.launcher.is_visible() {
         feature.focus.get()
     } else {
         None

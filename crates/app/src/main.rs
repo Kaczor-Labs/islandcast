@@ -1,4 +1,5 @@
 mod app_hotkeys;
+mod archives;
 mod backup;
 mod display_sound;
 mod hyper_key;
@@ -14,15 +15,15 @@ use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, AsyncApp, Bounds, ClipboardItem, Entity, SharedString, Task,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, WindowingRequest, point,
-    px, size,
+    TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    WindowingRequest, point, px, size,
 };
 use islandcast::{images, now, scan};
 use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
 use islandcast_core::launcher::command::Command;
-use islandcast_core::launcher::index::Kind;
+use islandcast_core::launcher::index::{Index, Kind};
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::launcher::ranking::{self, RankingStore};
 use islandcast_core::launcher::search_text::SearchSensitivity;
@@ -30,13 +31,13 @@ use islandcast_core::launcher::stored::{self, Stored};
 use islandcast_core::launcher::system_action::{self, Confirmation, SystemAction};
 use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
 use islandcast_core::settings::tab::Tab;
-use islandcast_core::settings::{WINDOW_HEIGHT, WINDOW_WIDTH, window_frame};
+use islandcast_core::settings::{WINDOW_HEIGHT, WINDOW_WIDTH};
 use islandcast_mac::hyper_key::KeyCapture;
 use islandcast_mac::{
     Panel, displays, on_displays_changed, on_launcher_shortcut, set_launcher_shortcut,
 };
 use islandcast_ui::island::{Morph, Outline, Pill, open_clear_window};
-use islandcast_ui::launcher::settings::Items;
+use islandcast_ui::launcher::settings::{Items, ScopesChange};
 use islandcast_ui::launcher::{Answer, Dialog, Launcher};
 use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
@@ -46,6 +47,7 @@ mod capture;
 mod clipboard;
 mod downloads_extras;
 mod emoji;
+mod file_search;
 mod keyboard_mouse;
 mod window_management;
 use std::time::Instant;
@@ -54,6 +56,13 @@ use islandcast_mac::app_settings;
 use islandcast_ui::settings::island::{Island as IslandSettings, ShowInCaptures};
 
 fn main() {
+    if let Some(result) = islandcast_mac::file_search::helper(std::env::args_os()) {
+        if let Err(error) = result {
+            eprintln!("Could not build the file index: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let _backup_lock = match backup::lock() {
         Ok(lock) => lock,
         Err(error) => {
@@ -65,7 +74,10 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         // The macOS accessory policy keeps Islandcast out of the Dock and menu bar.
         .with_windowing(WindowingRequest::Headless);
-    application.on_open_urls(downloads_extras::open_urls);
+    application.on_open_urls(|urls| {
+        archives::open_urls(&urls);
+        downloads_extras::open_urls(urls);
+    });
     application.run(start);
 }
 
@@ -130,6 +142,7 @@ fn general_values(
             .position(|sensitivity| *sensitivity == palette.sensitivity)
             .unwrap_or_default(),
         ranking_is_empty: palette.ranking.is_empty(),
+        shows_suggestions: palette.shows_suggestions,
         preferences: palette.preferences.clone(),
         launch_at_login: app_settings::launch_at_login(),
         login_note: None,
@@ -180,8 +193,12 @@ fn start(cx: &mut App) {
         .expect("the island window stays open");
     let pill = pill.expect("the island window is an AppKit panel");
 
-    let mut palette = Palette::new(scan());
+    // The stored settings say where to look for applications, so they are read before the scan.
+    let mut palette = Palette::new(Index::default());
     let shortcut = load(&mut palette);
+    palette.index = scan(&palette.search_scopes);
+    let file_home = islandcast_mac::file_search::home();
+    palette.set_file_search(palette.file_preferences.enabled.then_some(&file_home));
     let window_management =
         window_management::WindowManagement::new(data_folder(), &mut palette.index);
     // Language & Region's number format; the downloads feature adds exchange rates later.
@@ -244,8 +261,6 @@ fn start(cx: &mut App) {
             display_sound: &display_sound.controls,
             backup_status,
         },
-        &island,
-        later(Island::finish_hide_settings),
         cx,
     );
     let (general, about, settings_view) = (
@@ -267,11 +282,13 @@ fn start(cx: &mut App) {
         capture: RefCell::new(None),
         display_sound,
         emoji: emoji::Emoji::default(),
+        file_search: file_search::Feature::new(file_home),
         app_hotkeys: app_hotkeys::AppHotkeys::default(),
         window_management,
         capture_feature: OnceCell::new(),
         pill_view,
         download_pill_width: Cell::new(PILL_WIDTH),
+        archive_pill_width: Cell::new(PILL_WIDTH),
         launcher_search_expires: Cell::new(None),
         application_scan: RefCell::new(None),
         previous_app_pid: Cell::new(None),
@@ -309,6 +326,7 @@ fn start(cx: &mut App) {
     .detach();
     text_items::launcher_ready(cx);
     clipboard::setup(&bound, cx);
+    file_search::start(&bound, cx);
     bound.pill_view.update(cx, |pill, _| {
         pill.on_reveal_download(islandcast_mac::downloads_extras::desktop::reveal);
     });
@@ -430,10 +448,42 @@ fn start(cx: &mut App) {
     }
     bound.register_shortcut();
     app_hotkeys::start(&bound, cx);
+    watch_search_scopes(&bound, cx);
     emoji::start(&bound, cx);
     window_management::wire(&bound, cx);
     capture::setup(&bound, cx);
     downloads_extras::setup(&bound, cx);
+    archives::setup(&bound, cx);
+}
+
+/// Does what the Applications page's Search Scopes ask: opens the panel that adds some, and
+/// reads the applications again once the list has changed.
+fn watch_search_scopes(island: &Rc<Island>, cx: &mut App) {
+    let weak = Rc::downgrade(island);
+    cx.subscribe(
+        &island.settings.applications,
+        move |page, change: &ScopesChange, cx| match change {
+            ScopesChange::Add => {
+                let page = page.downgrade();
+                let cx = cx.to_async();
+                islandcast_mac::choose_search_scopes(move |paths| {
+                    // The page stores them, and reports the change if they were new.
+                    page.update(&mut cx.clone(), |page, cx| page.add_scopes(paths, cx))
+                        .ok();
+                });
+            }
+            ScopesChange::Changed => {
+                let weak = weak.clone();
+                cx.spawn(async move |cx| {
+                    if let Some(island) = weak.upgrade() {
+                        Island::rescan(&island, cx);
+                    }
+                })
+                .detach();
+            }
+        },
+    )
+    .detach();
 }
 
 /// What the feature pages that are started before the Settings window are built from.
@@ -443,13 +493,11 @@ struct FeaturePages<'a> {
     backup_status: Option<islandcast_ui::settings::backup::Status>,
 }
 
-/// Opens the hidden Settings window: its pages, and the surface that grows it out of the pill.
+/// Opens the hidden Settings window and its pages.
 fn open_settings(
     launcher: &Entity<Launcher>,
     shortcut: Option<Chord>,
     pages: FeaturePages<'_>,
-    island: &Rc<OnceCell<Rc<Island>>>,
-    closed: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> SettingsWindow {
     let FeaturePages {
@@ -460,8 +508,8 @@ fn open_settings(
     let values = general_values(launcher.read(cx).palette(), shortcut, None);
     let window_values = window_management.values();
     let views = Rc::new(OnceCell::new());
-    let (window, morph) = open_clear_window(panel_options(WINDOW_WIDTH, WINDOW_HEIGHT), cx, {
-        let (views, launcher, island) = (views.clone(), launcher.clone(), island.clone());
+    let (window, _) = open_clear_window(settings_options(), cx, {
+        let (views, launcher) = (views.clone(), launcher.clone());
         let display_sound = display_sound.clone();
         move |window, cx| {
             let island_settings =
@@ -479,6 +527,20 @@ fn open_settings(
             let emoji = cx.new(|cx| {
                 islandcast_ui::settings::emoji::EmojiSettings::new(
                     launcher.clone(),
+                    images(),
+                    window,
+                    cx,
+                )
+            });
+            let file_search = cx.new(|cx| {
+                let file_values = islandcast_ui::file_search::SettingsValues {
+                    preferences: launcher.read(cx).palette().file_preferences.clone(),
+                    shortcut: launcher.read(cx).palette().file_shortcut,
+                    ..Default::default()
+                };
+                islandcast_ui::file_search::Settings::new(
+                    launcher.clone(),
+                    file_values,
                     images(),
                     window,
                     cx,
@@ -527,6 +589,7 @@ fn open_settings(
                     .into(),
                 ),
                 (Tab::Emoji, emoji.clone().into()),
+                (Tab::FileSearch, file_search.clone().into()),
                 (Tab::WindowManagement, window_management.clone().into()),
                 (Tab::Capture, capture_page.clone().into()),
                 (Tab::Island, island_settings.clone().into()),
@@ -541,44 +604,47 @@ fn open_settings(
                 applications,
                 about,
                 emoji,
+                file_search,
                 window_management,
                 capture_page,
                 island_settings,
             ));
-            cx.new(|_| {
-                Morph::new(
-                    view.into(),
-                    (PILL_WIDTH as f32, PILL_HEIGHT as f32),
-                    (WINDOW_WIDTH as f32, WINDOW_HEIGHT as f32),
-                    move |outline, _| {
-                        if let Some(island) = island.get() {
-                            island
-                                .settings
-                                .panel
-                                .set_outline(outline_rect(outline), f64::from(outline.radius));
-                        }
-                    },
-                    closed,
-                )
-            })
+            view
         }
     })
     .expect("the Settings window opens");
-    let panel = window
-        .update(cx, |_, window, _| Panel::adopt_settings(window))
-        .expect("the Settings window remains open")
-        .expect("the Settings window is an AppKit panel");
-    let (view, general, applications, about, emoji, window_management, capture_page, island) =
-        views.get().expect("the Settings views were built").clone();
-    SettingsWindow {
-        panel,
-        window,
-        morph,
+    let (
         view,
         general,
         applications,
         about,
         emoji,
+        file_search,
+        window_management,
+        capture_page,
+        island,
+    ) = views.get().expect("the Settings views were built").clone();
+    let native = window
+        .update(cx, |_, window, cx| {
+            // The close button puts the window away; its pages live as long as the app.
+            let view = view.downgrade();
+            window.on_window_should_close(cx, move |_, cx| {
+                let _ = view.update(cx, |_, cx| cx.emit(Close));
+                false
+            });
+            islandcast_mac::SettingsWindow::adopt(window)
+        })
+        .expect("the Settings window remains open")
+        .expect("the Settings window is an AppKit window");
+    SettingsWindow {
+        native,
+        window,
+        view,
+        general,
+        applications,
+        about,
+        emoji,
+        file_search,
         window_management,
         capture_page,
         island,
@@ -609,6 +675,21 @@ fn later_settings(island: &Rc<Island>, tab: Option<Tab>, cx: &mut App) {
 fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mut App) {
     match effect {
         Effect::Hide => later_hide(island, cx),
+        Effect::File(hit, action) => {
+            let island = island.clone();
+            cx.spawn(async move |cx| file_search::perform(&island, hit, action, cx))
+                .detach();
+        }
+        Effect::DragFile(hit) => {
+            let island = island.clone();
+            cx.spawn(async move |cx| file_search::drag(&island, hit, cx))
+                .detach();
+        }
+        Effect::SearchFiles(query) => {
+            let island = island.clone();
+            cx.spawn(async move |cx| file_search::show(&island, query, cx))
+                .detach();
+        }
         Effect::Launch(path) => islandcast_mac::open_application(&path),
         Effect::ShowInFinder(path) => islandcast_mac::show_in_finder(&path),
         Effect::Quit {
@@ -654,12 +735,18 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             Some(Command::Settings) => later_settings(island, None, cx),
             Some(Command::About) => later_settings(island, Some(Tab::About), cx),
             Some(Command::Quit) => cx.quit(),
+            Some(Command::SearchFiles) => {
+                let island = island.clone();
+                cx.spawn(async move |cx| file_search::show(&island, String::new(), cx))
+                    .detach();
+            }
             Some(Command::SearchEmoji) => {
                 let island = island.clone();
                 cx.spawn(async move |cx| emoji::show(&island, cx)).detach();
             }
             Some(
                 command @ (Command::ClipboardHistory
+                | Command::PasteSequentially
                 | Command::PastePlainText
                 | Command::CopyPath
                 | Command::RenameInFinder),
@@ -795,6 +882,34 @@ fn run_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App) {
     .detach();
 }
 
+/// The Settings window: titled, resizable and at the normal level, as in Tinycast
+/// (`AppWindowController.makeWindow`). It opens at its minimum size.
+fn settings_options() -> WindowOptions {
+    let size = size(px(WINDOW_WIDTH as f32), px(WINDOW_HEIGHT as f32));
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            point(px(0.0), px(0.0)),
+            size,
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Settings".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(
+                px(islandcast_ui::settings::TRAFFIC_LIGHTS.0),
+                px(islandcast_ui::settings::TRAFFIC_LIGHTS.1),
+            )),
+        }),
+        kind: WindowKind::Normal,
+        focus: false,
+        show: false,
+        // The toolbar the view draws moves the window, so its buttons take clicks at once.
+        app_owns_titlebar_drag: true,
+        window_min_size: Some(size),
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    }
+}
+
 fn panel_options(width: f64, height: f64) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -813,22 +928,22 @@ fn panel_options(width: f64, height: f64) -> WindowOptions {
     }
 }
 
-/// The Settings panel and the views in it.
+/// The Settings window and the views in it.
 struct SettingsWindow {
-    panel: Panel,
+    native: islandcast_mac::SettingsWindow,
     window: AnyWindowHandle,
-    morph: Entity<Morph>,
     view: Entity<Settings>,
     general: Entity<General>,
     applications: Entity<Items>,
     about: Entity<About>,
     emoji: Entity<islandcast_ui::settings::emoji::EmojiSettings>,
+    file_search: Entity<islandcast_ui::file_search::Settings>,
     window_management: Entity<islandcast_ui::settings::window_management::WindowManagement>,
     capture_page: Entity<islandcast_ui::settings::capture::CapturePage>,
     island: Entity<IslandSettings>,
 }
 
-/// The three panels, the views in them and what the app itself remembers.
+/// The two panels and the Settings window, the views in them and what the app itself remembers.
 struct Island {
     pill: Panel,
     launcher: Panel,
@@ -844,11 +959,13 @@ struct Island {
     capture: RefCell<Option<KeyCapture>>,
     display_sound: display_sound::Feature,
     emoji: emoji::Emoji,
+    file_search: file_search::Feature,
     app_hotkeys: app_hotkeys::AppHotkeys,
     window_management: window_management::WindowManagement,
     capture_feature: OnceCell<Rc<capture::Runtime>>,
     pill_view: Entity<Pill>,
     download_pill_width: Cell<f64>,
+    archive_pill_width: Cell<f64>,
     launcher_search_expires: Cell<Option<Instant>>,
     application_scan: RefCell<Option<Task<()>>>,
     previous_app_pid: Cell<Option<i32>>,
@@ -880,12 +997,10 @@ impl Island {
         island.place_now(cx);
     }
 
-    /// Puts whichever panel is showing where the displays now say it belongs.
+    /// Puts the launcher, if it is showing, where the displays now say it belongs.
     fn place_now(&self, cx: &AsyncApp) {
         let frame = Self::resting_frame();
-        if self.settings.panel.is_visible() {
-            self.settings.panel.place(frame.map(window_frame));
-        } else if self.launcher.is_visible() {
+        if self.launcher.is_visible() {
             self.launcher
                 .place(frame.map(|pill| self.launcher_frame(pill, cx)));
         }
@@ -909,31 +1024,21 @@ impl Island {
 
     /// Swaps the pill for the launcher's panel, drawn as the pill, and lets it grow.
     fn show(self: &Rc<Self>, cx: &mut AsyncApp) {
+        if cx.update(|cx| archives::has_pending_password_question(cx)) {
+            return;
+        }
         let Some(frame) = Self::resting_frame() else {
             return;
         };
-        if !self.launcher_is_open(cx) {
+        if !self.launcher_is_open(cx) && !self.settings.native.is_key() {
             self.previous_app_pid
                 .set(islandcast_mac::frontmost_application_pid());
         }
-        if !self.launcher.is_visible() && !self.settings.panel.is_visible() {
+        if !self.launcher.is_visible() && !self.settings.native.is_key() {
             self.emoji.capture_target();
+            self.file_search.capture_target();
         }
         window_management::remember_focus(self);
-        if self.settings.panel.is_visible() {
-            display_sound::stop_recording(self, cx);
-            app_hotkeys::stop_recording(self, cx);
-            // One surface grows out of the pill at a time: Settings makes way at once.
-            let settings = &self.settings;
-            let _ = settings.window.update(cx, |_, window, cx| {
-                settings
-                    .general
-                    .update(cx, |general, cx| general.stop_recording(cx));
-                window_management::leave_settings(settings, window, cx);
-                settings.morph.update(cx, |morph, cx| morph.close_now(cx));
-            });
-            settings.panel.place(None);
-        }
         if !self.launcher.is_visible() {
             cx.update(text_items::launcher_opening);
             cx.update(clipboard::launcher_opened);
@@ -943,10 +1048,12 @@ impl Island {
             .launcher_search_expires
             .take()
             .is_some_and(|expires| cx.background_executor().now() < expires);
+        let paste_target = self.file_search.paste_target();
         let presented = self.window.update(cx, |_, window, cx| {
             downloads_extras::update_calculator(cx);
             self.view.update(cx, |view, cx| {
                 view.set_running(running, cx);
+                view.palette_mut().set_file_paste_target(paste_target);
                 if preserve_search {
                     view.present_preserving_search(window, cx);
                 } else {
@@ -975,6 +1082,7 @@ impl Island {
         display_sound::place_feedback(self, cx);
         clipboard::place_notice();
         self.launcher.make_key();
+        cx.update(|cx| file_search::root_query(self, cx));
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
         let app = cx.clone();
@@ -982,7 +1090,9 @@ impl Island {
             let (island, mut app) = (island.clone(), app.clone());
             executor
                 .spawn(async move {
-                    if let Some(island) = island.upgrade() {
+                    if let Some(island) = island.upgrade()
+                        && !island.file_search.is_sharing()
+                    {
                         island.hide(&mut app);
                     }
                 })
@@ -1000,6 +1110,8 @@ impl Island {
             })
         });
         if matches!(closed, Ok(true)) {
+            self.file_search.close();
+            self.view.update(cx, |view, cx| view.clear_file_images(cx));
             self.remember_launcher_search(cx);
         }
     }
@@ -1023,10 +1135,18 @@ impl Island {
         clipboard::place_notice();
         cx.update(text_items::launcher_closed);
         // The next summon lists what is installed now.
+        Self::rescan(island, cx);
+    }
+
+    /// Reads the applications again, from the search scopes now in force.
+    fn rescan(island: &Rc<Self>, cx: &mut AsyncApp) {
         let weak = Rc::downgrade(island);
+        let scopes = island
+            .view
+            .update(cx, |view, _| view.palette().search_scopes.clone());
         let pending = cx.spawn(async move |cx| {
             // Only the applications are taken from the scan, so every feature's rows stay.
-            let index = cx.background_spawn(async { scan() }).await;
+            let index = cx.background_spawn(async move { scan(&scopes) }).await;
             let Some(island) = weak.upgrade() else { return };
             island.view.update(cx, |view, cx| {
                 view.palette_mut().index.replace_applications(index);
@@ -1034,67 +1154,56 @@ impl Island {
             });
             cx.update(|cx| app_hotkeys::remove_uninstalled(&island, cx));
         });
-        // A newer close supersedes the previous scan's result.
+        // A newer scan supersedes the previous result, including after a scope change.
         island.application_scan.replace(Some(pending));
     }
 }
 
 /// Settings: its window, and what its General page changes.
 impl Island {
-    /// Swaps whatever is showing for the Settings panel, drawn as the pill, and lets it grow.
-    /// A window already open only moves to `tab`.
-    fn show_settings(&self, tab: Option<Tab>, cx: &mut AsyncApp) {
-        let Some(frame) = Self::resting_frame() else {
-            return;
-        };
-        if !self.launcher.is_visible() && !self.settings.panel.is_visible() {
+    /// Brings the Settings window to the front. A window already open only moves to `tab`.
+    /// Settings is a window of its own: the launcher goes back into the pill, and neither
+    /// surface keeps the other from opening.
+    fn show_settings(self: &Rc<Self>, tab: Option<Tab>, cx: &mut AsyncApp) {
+        let settings = &self.settings;
+        if self.launcher.is_visible() {
+            self.hide(cx);
+        } else if !settings.native.is_key() {
             self.emoji.capture_target();
+            self.file_search.capture_target();
             cx.update(text_items::launcher_opening);
         }
-        window_management::remember_focus(self);
-        // The launcher makes way at once; its own shrink would end with the pill back.
-        let closed = self.window.update(cx, |_, _, cx| {
-            self.morph.update(cx, |morph, cx| {
-                let was_open = morph.is_opening_or_open();
-                morph.close_now(cx);
-                was_open
-            })
-        });
-        if matches!(closed, Ok(true)) {
-            self.remember_launcher_search(cx);
-        }
-        self.launcher.place(None);
         let values = self.general_values(cx);
-        let settings = &self.settings;
         self.hyper_key
             .refresh(settings.window, &settings.general, cx);
+        let is_open = settings.native.is_open();
         let presented = settings.window.update(cx, |_, window, cx| {
-            let is_open = settings.morph.read(cx).is_opening_or_open();
             settings
                 .view
                 .update(cx, |view, cx| view.present(tab, is_open, window, cx));
             settings
                 .general
                 .update(cx, |general, cx| general.set_values(values, window, cx));
-            settings.morph.update(cx, |morph, cx| morph.open(cx));
         });
         if presented.is_err() {
             return;
         }
-        if !settings.panel.is_visible() {
-            settings
-                .panel
-                .set_outline(pill_outline(WINDOW_WIDTH), PILL_HEIGHT / 2.0);
-            settings.panel.place(Some(window_frame(frame)));
-            self.pill.place(None);
-        }
-        settings.panel.make_key();
+        settings.native.raise();
         self.display_sound.recheck_tap();
         display_sound::place_feedback(self, cx);
         clipboard::place_notice();
+        // Activating the application is asynchronous, so the window is raised again on the
+        // next turn, unless it was closed in between.
+        let island = self.clone();
+        cx.spawn(async move |_| {
+            if island.settings.native.is_open() {
+                island.settings.native.raise();
+            }
+        })
+        .detach();
     }
 
-    /// Starts the shrink; `finish_hide_settings` swaps the panels back when it is done.
+    /// Puts the Settings window away and ends whatever its pages were recording.
     fn hide_settings(self: &Rc<Self>, cx: &mut AsyncApp) {
         display_sound::stop_recording(self, cx);
         app_hotkeys::stop_recording(self, cx);
@@ -1107,21 +1216,9 @@ impl Island {
             settings
                 .capture_page
                 .update(cx, |page, cx| page.stop_recording(cx));
-            settings.morph.update(cx, |morph, cx| morph.close(cx));
         });
-    }
-
-    fn finish_hide_settings(island: &Rc<Self>, cx: &mut AsyncApp) {
-        let settings = &island.settings;
-        let reopened = settings
-            .window
-            .update(cx, |_, _, cx| settings.morph.read(cx).is_opening_or_open())
-            .unwrap_or(false);
-        if reopened {
-            return;
-        }
-        settings.panel.place(None);
-        display_sound::place_feedback(island, cx);
+        settings.native.close();
+        display_sound::place_feedback(self, cx);
         clipboard::place_notice();
     }
 
@@ -1236,6 +1333,9 @@ impl Island {
                 }
             }
             Change::ResetRanking => self.edit_palette(cx, |palette| palette.ranking.reset_all()),
+            Change::ShowSuggestions(shows) => {
+                self.edit_palette(cx, |palette| palette.shows_suggestions = shows);
+            }
             Change::LaunchAtLogin(enabled) => {
                 let note = app_settings::set_launch_at_login(enabled)
                     .err()
@@ -1304,15 +1404,12 @@ impl Island {
     fn set_animations(&self, enabled: bool, cx: &mut App) {
         self.morph
             .update(cx, |morph, _| morph.set_animations_enabled(enabled));
-        self.settings
-            .morph
-            .update(cx, |morph, _| morph.set_animations_enabled(enabled));
     }
 
     fn set_shows_in_captures(&self, shows: bool) {
         self.pill.set_shows_in_captures(shows);
         self.launcher.set_shows_in_captures(shows);
-        self.settings.panel.set_shows_in_captures(shows);
+        self.settings.native.set_shows_in_captures(shows);
     }
 
     fn watch_number_format(self: &Rc<Self>, cx: &App) {

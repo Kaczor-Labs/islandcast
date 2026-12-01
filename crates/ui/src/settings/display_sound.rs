@@ -4,8 +4,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::base::slider::{SliderEvent, SliderState};
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{Sizable, slider::Slider};
+use gpui_kit::component::slider::Slider;
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, ScrollHandle, Subscription, Window, div, prelude::*,
     px,
@@ -216,7 +215,7 @@ impl DisplaySound {
         cx.notify();
     }
 
-    fn toggle(&mut self, toggle: Toggle, options: &Options) -> Vec<AnyElement> {
+    fn toggle(&self, toggle: Toggle, options: &Options) -> AnyElement {
         let label = toggle.label();
         let controls = self.controls.clone();
         let enabled = options.get(toggle).enabled();
@@ -245,33 +244,7 @@ impl DisplaySound {
         if !subtitle.is_empty() {
             row = row.subtitle(subtitle);
         }
-        let mut rows = vec![row.build()];
-        if enabled
-            && !matches!(toggle, Toggle::ExtraDimming | Toggle::ResumeLastPlayer)
-            && options.tap == TapAvailability::NeedsAccessibility
-        {
-            let controls = self.controls.clone();
-            rows.push(
-                Row::new("Needs Accessibility access")
-                    .icon(self.images.symbol(
-                        "exclamationmark.triangle.fill",
-                        font::MENU_SYMBOL,
-                        Weight::Regular,
-                        theme::text_secondary(),
-                        size::MENU_ICON,
-                    ))
-                    .trailing(
-                        Button::new(("display-sound-accessibility", toggle as usize))
-                            .small()
-                            .label("Grant Access…")
-                            .on_click(move |_, _, cx| {
-                                controls.update(cx, |_, cx| cx.emit(Change::OpenAccessibility))
-                            }),
-                    )
-                    .build(),
-            );
-        }
-        rows
+        row.build()
     }
 
     fn display(&mut self, row: &DisplayRow, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -317,10 +290,28 @@ impl Render for DisplaySound {
         let state = self.controls.read(cx);
         let options = state.options.clone();
         let rows = state.rows.clone();
-        let display = self.toggle(Toggle::DisplayBrightness, &options);
-        let mut sections = vec![form::section(Some("Display"), display)];
+        let mut sections = Vec::new();
+        // Extra dimming is the one switch that works without the event tap.
+        let waits = options.tap == TapAvailability::NeedsAccessibility
+            && [
+                Toggle::DisplayBrightness,
+                Toggle::StopMusicOpening,
+                Toggle::VolumeInIsland,
+            ]
+            .into_iter()
+            .any(|toggle| options.get(toggle).enabled());
+        if waits {
+            let controls = self.controls.clone();
+            sections.push(form::access_notice(
+                "display-sound-accessibility",
+                move |_, cx| controls.update(cx, |_, cx| cx.emit(Change::OpenAccessibility)),
+                cx,
+            ));
+        }
+        let display = vec![self.toggle(Toggle::DisplayBrightness, &options)];
+        sections.push(form::section(Some("Display"), display));
         if options.get(Toggle::DisplayBrightness).enabled() {
-            let mut brightness = self.toggle(Toggle::ExtraDimming, &options);
+            let mut brightness = vec![self.toggle(Toggle::ExtraDimming, &options)];
             if let Some(rows) = rows {
                 if rows.is_empty() {
                     brightness.push(Row::new("No display can be controlled.").build());
@@ -332,11 +323,11 @@ impl Render for DisplaySound {
                 brightness,
             ));
         }
-        let mut sound = self.toggle(Toggle::StopMusicOpening, &options);
+        let mut sound = vec![self.toggle(Toggle::StopMusicOpening, &options)];
         if options.get(Toggle::StopMusicOpening).enabled() {
-            sound.extend(self.toggle(Toggle::ResumeLastPlayer, &options));
+            sound.push(self.toggle(Toggle::ResumeLastPlayer, &options));
         }
-        sound.extend(self.toggle(Toggle::VolumeInIsland, &options));
+        sound.push(self.toggle(Toggle::VolumeInIsland, &options));
         sections.push(form::section(Some("Sound"), sound));
         form::page("display-sound-settings", &self.scroll, sections)
     }

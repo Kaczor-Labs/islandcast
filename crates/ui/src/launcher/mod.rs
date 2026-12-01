@@ -66,6 +66,9 @@ pub struct Launcher {
     menu_scroll: ScrollHandle,
     applied_menu_selection: Option<usize>,
     images: Images,
+    file_icons: Option<Entity<crate::file_search::FileIcons>>,
+    _file_icons_changed: Option<Subscription>,
+    file_drag: crate::file_search::DragGesture,
     running: HashSet<String>,
     /// How the Hyper Key is set, which decides how a hot key held with it is spelled.
     hyper_key: hyper_key::Preferences,
@@ -73,6 +76,7 @@ pub struct Launcher {
     clock: Box<dyn Fn() -> f64>,
     /// ⌘ is down, so favorites show their digit.
     command_held: bool,
+    sharing_file: bool,
     hovered_row: Option<usize>,
     dialog: Option<Dialog>,
     window: AnyWindowHandle,
@@ -173,9 +177,9 @@ impl Launcher {
             this.update(cx, |view, cx| view.keystroke(event, window, cx))
                 .ok();
         });
-        let resigned = cx.observe_window_activation(window, |_, window, cx| {
+        let resigned = cx.observe_window_activation(window, |view, window, cx| {
             // A click or a shortcut that takes the keyboard elsewhere puts the launcher away.
-            if !window.is_window_active() {
+            if !window.is_window_active() && !view.sharing_file {
                 cx.emit(Effect::Hide);
             }
         });
@@ -188,12 +192,16 @@ impl Launcher {
             applied_scroll: None,
             menu_scroll: ScrollHandle::new(),
             applied_menu_selection: None,
+            file_icons: None,
+            _file_icons_changed: None,
+            file_drag: crate::file_search::DragGesture::default(),
             images,
             running: HashSet::new(),
             hyper_key: hyper_key::Preferences::default(),
             version: version.into(),
             clock: Box::new(clock),
             command_held: false,
+            sharing_file: false,
             hovered_row: None,
             dialog: None,
             volume_picker: None,
@@ -255,6 +263,29 @@ impl Launcher {
         } else {
             0
         }
+    }
+
+    pub fn set_file_icons(
+        &mut self,
+        icons: Entity<crate::file_search::FileIcons>,
+        cx: &mut Context<Self>,
+    ) {
+        self._file_icons_changed = Some(cx.observe(&icons, |_, _, cx| cx.notify()));
+        self.file_icons = Some(icons);
+    }
+
+    pub fn set_sharing_file(&mut self, sharing: bool) {
+        self.sharing_file = sharing;
+    }
+
+    pub fn clear_file_images(&self, cx: &mut Context<Self>) {
+        if let Some(icons) = &self.file_icons {
+            icons.update(cx, |icons, cx| icons.clear(cx));
+        }
+    }
+
+    pub fn file_icons(&self) -> Option<Entity<crate::file_search::FileIcons>> {
+        self.file_icons.clone()
     }
 
     pub fn palette(&self) -> &Palette {
@@ -639,22 +670,26 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
             islandcast_core::IconTint::Blue,
         ),
         Kind::Snippet => ("text.quote", islandcast_core::IconTint::Orange),
-        Kind::Command => Command::for_entry_id(&entry.id)
-            .map(|command| (command.sf_symbol(), command.tint()))
-            .or_else(|| {
-                islandcast_core::capture::Command::from_id(&entry.id).map(|command| command.icon())
-            })
-            .or_else(|| {
-                islandcast_core::downloads_extras::commands::Builtin::for_entry(&entry.id)
-                    .map(|command| (command.symbol(), IconTint::Cyan))
-            })
-            .or_else(|| {
-                entry
-                    .symbol
-                    .as_deref()
-                    .map(|symbol| (symbol, IconTint::Cyan))
-            })
-            .unwrap_or(("command", IconTint::Graphite)),
+        Kind::Command => Command::for_entry_id(if entry.id == "fallback:search-files" {
+            Command::SearchFiles.id()
+        } else {
+            &entry.id
+        })
+        .map(|command| (command.sf_symbol(), command.tint()))
+        .or_else(|| {
+            islandcast_core::capture::Command::from_id(&entry.id).map(|command| command.icon())
+        })
+        .or_else(|| {
+            islandcast_core::downloads_extras::commands::Builtin::for_entry(&entry.id)
+                .map(|command| (command.symbol(), IconTint::Cyan))
+        })
+        .or_else(|| {
+            entry
+                .symbol
+                .as_deref()
+                .map(|symbol| (symbol, IconTint::Cyan))
+        })
+        .unwrap_or(("command", IconTint::Graphite)),
         Kind::WindowCommand => crate::window_management::launcher_icon(&entry.id),
     };
     images.tile(symbol, tint, side)
@@ -682,7 +717,7 @@ impl Launcher {
             .into_any_element()
     }
 
-    fn section_header(title: &'static str, is_first: bool, opacity: f32) -> AnyElement {
+    fn section_header(title: impl Into<SharedString>, is_first: bool, opacity: f32) -> AnyElement {
         let top = if is_first {
             spacing::XS
         } else {
@@ -1021,7 +1056,9 @@ impl Launcher {
                     )
                 }
                 ListItem::Card { row } => (0.0, CARD_HEIGHT, spacing::XS, Some(*row)),
-                ListItem::Entry { row, .. } => (0.0, ROW_HEIGHT, 0.0, Some(*row)),
+                ListItem::Entry { row, .. }
+                | ListItem::File { row, .. }
+                | ListItem::FileFallback { row } => (0.0, ROW_HEIGHT, 0.0, Some(*row)),
             };
             cursor += before;
             tops.push((cursor, height));
@@ -1084,7 +1121,9 @@ impl Launcher {
                         spacing::SECTION_HEADER_BOTTOM,
                     ),
                     ListItem::Card { .. } => (0.0, spacing::XS),
-                    ListItem::Entry { .. } => (0.0, 0.0),
+                    ListItem::Entry { .. }
+                    | ListItem::File { .. }
+                    | ListItem::FileFallback { .. } => (0.0, 0.0),
                 };
                 children.push(
                     div()
@@ -1097,6 +1136,21 @@ impl Launcher {
             let opacity = dissolve.opacity(middle) as f32;
             children.push(match item {
                 ListItem::Header { title, is_first } => {
+                    let title = if *title == "Use with…" {
+                        let query: Vec<_> = self.palette.query().chars().collect();
+                        let shown: String = if query.len() > 72 {
+                            query[..36]
+                                .iter()
+                                .chain(std::iter::once(&'…'))
+                                .chain(&query[query.len() - 35..])
+                                .collect()
+                        } else {
+                            query.into_iter().collect()
+                        };
+                        format!("Use “{shown}” with…")
+                    } else {
+                        (*title).to_owned()
+                    };
                     Self::section_header(title, *is_first, opacity)
                 }
                 ListItem::Card { row } => match screen.answer() {
@@ -1115,6 +1169,51 @@ impl Launcher {
                     }
                     None => div().into_any_element(),
                 },
+                ListItem::File { row, file, slot } => {
+                    let hit = screen.file(*file);
+                    let press_hit = hit.clone();
+                    let drag_hit = hit.clone();
+                    let row = *row;
+                    crate::file_search::file_row(
+                        crate::file_search::file_icon(self.file_icons.as_ref(), &hit.path, cx),
+                        hit,
+                        crate::file_search::RowStyle::Launcher(slot.filter(|_| self.command_held)),
+                        row == selection,
+                    )
+                    .opacity(opacity)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, event: &gpui_kit::MouseDownEvent, _, _| {
+                            view.file_drag.press(&press_hit, event.position);
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(move |view, event, _, cx| {
+                        if view.file_drag.moved(&drag_hit, event) {
+                            cx.emit(Effect::DragFile(drag_hit.clone()));
+                        }
+                    }))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.act(window, cx, |palette, environment| {
+                            palette.click_row(row, environment)
+                        });
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |view, _, window, cx| {
+                            view.act(window, cx, |palette, environment| {
+                                palette.open_row_actions(row, environment);
+                                Vec::new()
+                            });
+                        }),
+                    )
+                    .into_any_element()
+                }
+                ListItem::FileFallback { row } => {
+                    let command = Command::SearchFiles;
+                    let fallback =
+                        Entry::new("fallback:search-files", command.name(), Kind::Command);
+                    self.entry_row(*row, &fallback, None, *row == selection, opacity, cx)
+                }
                 ListItem::Entry { row, entry, slot } => self.entry_row(
                     *row,
                     &entries[*entry],

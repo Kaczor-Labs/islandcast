@@ -41,6 +41,9 @@ pub struct Pill {
     level_indicator: Option<gpui_kit::Entity<crate::display_sound::Indicator>>,
     download_activity: Option<crate::downloads_extras::IslandActivity>,
     reveal_download: Option<fn(&std::path::Path)>,
+    archive: Option<crate::archives::Notice>,
+    archive_images: Option<crate::images::Images>,
+    archive_action: Option<fn(&mut App)>,
 }
 
 impl Pill {
@@ -54,6 +57,9 @@ impl Pill {
             level_indicator: None,
             download_activity: None,
             reveal_download: None,
+            archive: None,
+            archive_images: None,
+            archive_action: None,
         }
     }
 
@@ -77,6 +83,21 @@ impl Pill {
         }
     }
 
+    pub fn set_archive_notice(
+        &mut self,
+        notice: Option<crate::archives::Notice>,
+        action: fn(&mut App),
+        images: crate::images::Images,
+        cx: &mut Context<Self>,
+    ) {
+        self.archive_action = Some(action);
+        if self.archive != notice {
+            self.archive_images.get_or_insert(images);
+            self.archive = notice;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -94,10 +115,16 @@ impl Render for Pill {
             .level_indicator
             .clone()
             .filter(|indicator| indicator.read(cx).is_showing(cx));
+        let archive = self
+            .archive
+            .as_ref()
+            .filter(|_| level.is_none())
+            .zip(self.archive_images.as_mut())
+            .map(|(notice, images)| crate::archives::activity(notice, images));
         let download = self
             .download_activity
             .as_ref()
-            .filter(|_| level.is_none())
+            .filter(|_| level.is_none() && archive.is_none())
             .map(crate::downloads_extras::island_activity);
         div()
             .size_full()
@@ -108,7 +135,15 @@ impl Render for Pill {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|pill, _, _, cx| {
-                    if let Some(path) = pill
+                    if pill.archive.is_some()
+                        && let Some(action) = pill.archive_action
+                        && pill
+                            .level_indicator
+                            .as_ref()
+                            .is_none_or(|level| !level.read(cx).is_showing(cx))
+                    {
+                        action(cx);
+                    } else if let Some(path) = pill
                         .download_activity
                         .as_ref()
                         .and_then(|item| item.reveal.as_deref())
@@ -126,6 +161,7 @@ impl Render for Pill {
             )
             // A level being shown takes the pill for as long as it shows.
             .children(level)
+            .children(archive)
             .children(download)
     }
 }

@@ -4,7 +4,7 @@
 //! The Hyper Key and its on-demand diagnostics in General.
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{ActiveTheme, IndexPath, Sizable};
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, Hsla, SharedString, Subscription, Window, div,
@@ -269,11 +269,12 @@ fn select(
     id: &'static str,
     label: &'static str,
 ) -> impl IntoElement {
-    Select::new(state)
-        .id(id)
-        .accessibility_label(label)
-        .small()
-        .w(px(metrics::FIELD_WIDTH + 2.0 * metrics::ROW_ICON))
+    form::popup(
+        state,
+        id,
+        label,
+        metrics::FIELD_WIDTH + 2.0 * metrics::ROW_ICON,
+    )
 }
 
 fn toggle(

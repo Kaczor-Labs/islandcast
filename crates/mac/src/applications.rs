@@ -6,8 +6,8 @@
 // Tinycast/Features/Launcher/Service/RunningAppsMonitor.swift. AGPL-3.0-or-later.
 //
 // Changed in the port: the folders are walked with the standard library and the property
-// lists are read directly instead of through `Bundle`. The scopes are the source's defaults;
-// they are not yet a setting. Running applications are followed through the workspace's
+// lists are read directly instead of through `Bundle`. The scopes' own rules are in the core's
+// `search_scopes`. Running applications are followed through the workspace's
 // launch and quit notifications rather than key-value observing. Restarting waits in the app,
 // which owns the clock, so this file only quits, asks and opens.
 
@@ -21,31 +21,21 @@ use block2::RcBlock;
 use islandcast_core::launcher::bundle_names;
 use islandcast_core::launcher::index::ScannedBundle;
 use islandcast_core::launcher::order::standard_compare;
-use objc2::AnyThread;
+use islandcast_core::launcher::search_scopes;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
+use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{
     NSApplicationActivationOptions, NSApplicationActivationPolicy, NSBitmapImageFileType,
-    NSBitmapImageRep, NSImage, NSRunningApplication, NSWorkspace,
+    NSBitmapImageRep, NSImage, NSModalResponseOK, NSOpenPanel, NSRunningApplication, NSWorkspace,
     NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
     NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{
     NSArray, NSDate, NSDictionary, NSError, NSLocale, NSNotification, NSPoint, NSRect, NSSize,
-    NSString, NSURL, NSURLAddedToDirectoryDateKey,
+    NSString, NSURL, NSURLAddedToDirectoryDateKey, ns_string,
 };
-
-/// Where applications are looked for.
-const SCOPES: [&str; 8] = [
-    "/Applications",
-    "/Applications/Utilities",
-    "/System/Applications",
-    "/System/Applications/Utilities",
-    "/System/Library/CoreServices/Applications",
-    "/System/Volumes/Preboot/Cryptexes/App/System/Applications",
-    "/System/Library/CoreServices/Finder.app",
-    "~/Applications",
-];
+use objc2_uniform_type_identifiers::{UTTypeApplicationBundle, UTTypeFolder};
 
 const EMBEDDED_APP_FOLDERS: [&str; 2] =
     ["Contents/Applications", "Contents/Developer/Applications"];
@@ -54,33 +44,65 @@ fn home() -> Option<String> {
     std::env::var("HOME").ok().filter(|home| !home.is_empty())
 }
 
-fn expand(path: &str) -> PathBuf {
-    match (path.strip_prefix('~'), home()) {
-        (Some(rest), Some(home)) => PathBuf::from(format!("{home}{rest}")),
-        _ => PathBuf::from(path),
-    }
+/// The path a search scope names on this Mac.
+pub fn expand_path(path: &str) -> String {
+    search_scopes::expand(path, home().as_deref())
 }
 
-/// A path with the home folder written as `~`, the way a subtitle shows it.
+/// A path with the home folder written as `~`, the way a subtitle and a search scope show it.
 pub fn abbreviate_path(path: &str) -> String {
-    let mut trimmed = path.trim_matches(' ');
-    while trimmed.len() > 1 && trimmed.ends_with('/') {
-        trimmed = &trimmed[..trimmed.len() - 1];
-    }
-    match home().and_then(|home| trimmed.strip_prefix(&home).map(str::to_owned)) {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
-        _ => trimmed.to_owned(),
-    }
+    search_scopes::abbreviate(path, home().as_deref())
+}
+
+/// Asks for folders and applications to look for applications in, and hands back the paths
+/// chosen: none if the panel was cancelled.
+pub fn choose_search_scopes(callback: impl FnOnce(Vec<String>) + 'static) {
+    let Some(main) = MainThreadMarker::new() else {
+        callback(Vec::new());
+        return;
+    };
+    let panel = NSOpenPanel::openPanel(main);
+    panel.setCanChooseDirectories(true);
+    panel.setCanChooseFiles(true);
+    // SAFETY: the two types are constants of the system's framework.
+    let kinds = unsafe { NSArray::from_slice(&[UTTypeFolder, UTTypeApplicationBundle]) };
+    panel.setAllowedContentTypes(&kinds);
+    // Otherwise an application is opened like a folder instead of chosen.
+    panel.setTreatsFilePackagesAsDirectories(false);
+    panel.setAllowsMultipleSelection(true);
+    panel.setPrompt(Some(ns_string!("Add")));
+    panel.setMessage(Some(ns_string!(
+        "Choose folders or applications to include in the launcher."
+    )));
+    let callback = std::cell::Cell::new(Some(callback));
+    let opened = panel.clone();
+    let block = RcBlock::new(move |response| {
+        let Some(callback) = callback.take() else {
+            return;
+        };
+        let chosen = if response == NSModalResponseOK {
+            opened
+                .URLs()
+                .iter()
+                .filter_map(|url| url.path())
+                .map(|path| path.to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        callback(chosen);
+    });
+    panel.beginWithCompletionHandler(&block);
 }
 
 fn is_app(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "app")
 }
 
-fn app_bundles() -> Vec<PathBuf> {
+fn app_bundles(scopes: &[String]) -> Vec<PathBuf> {
     let mut result = Vec::new();
-    for scope in SCOPES {
-        let url = expand(scope);
+    for scope in scopes {
+        let url = PathBuf::from(expand_path(scope));
         if is_app(&url) {
             if url.exists() {
                 result.extend(with_embedded(url, &HashSet::new()));
@@ -203,12 +225,12 @@ pub fn preferred_languages() -> Vec<String> {
         .collect()
 }
 
-/// Every installed application as the index reads it, in scan order.
-pub fn scan_applications() -> Vec<ScannedBundle> {
+/// Every application the search scopes point at, as the index reads it, in scan order.
+pub fn scan_applications(scopes: &[String]) -> Vec<ScannedBundle> {
     let languages = bundle_names::indexed_languages(&preferred_languages());
     let mut paths = HashSet::new();
     let mut result = Vec::new();
-    for url in app_bundles() {
+    for url in app_bundles(scopes) {
         let resolved = std::fs::canonicalize(&url).unwrap_or_else(|_| url.clone());
         let path = resolved.to_string_lossy().into_owned();
         if !paths.insert(path.clone()) {

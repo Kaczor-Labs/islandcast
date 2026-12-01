@@ -32,8 +32,8 @@ use islandcast_core::clipboard::{
     CopyTextResult, Details, Entry, EntryId, FinderKeys, FinderRoute, Frame, History,
     HistoryAction, HistoryDelivery, HistoryEffect, HistoryError, HistoryTarget, ImageCapture,
     ImageKeyRoute, ImageSaveError, ImageSaves, MAX_TEXT_LENGTH, OcrQueue, PREVIEW_PIXELS,
-    PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS, RenameFront,
-    Settings, Switch, TypeFilter, notice,
+    PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS,
+    RenameFront, Settings, Switch, TypeFilter, notice,
 };
 use islandcast_core::launcher::command::{self, Command as LauncherCommand};
 use islandcast_core::launcher::panel_frame;
@@ -121,6 +121,7 @@ struct Clipboard {
     finder: RefCell<FinderKeys>,
     saves: RefCell<ImageSaves>,
     plain: RefCell<PlainPaste>,
+    sequence: RefCell<Option<PasteSequence>>,
     plain_menu: RefCell<PlainPasteMenu>,
     copy_path: RefCell<CopyPath>,
     copy_text: RefCell<CopyText>,
@@ -132,6 +133,7 @@ struct Clipboard {
     /// The History screen was summoned by its shortcut, so Escape puts the launcher away.
     summoned: Cell<bool>,
     last_version: Cell<i64>,
+    secret_checkpoint: Cell<bool>,
     /// A switch is on that needs Accessibility access the app does not have yet.
     awaits_trust: Cell<bool>,
     /// Advances when work on another thread is no longer wanted.
@@ -145,6 +147,8 @@ struct Clipboard {
 pub(crate) fn panes(window: &mut Window, cx: &mut App) -> [(Tab, AnyView); 2] {
     let mut page = |kind| cx.new(|cx| Page::new(kind, Values::default(), images(), window, cx));
     let pages = [page(Kind::History), page(Kind::Files)];
+    let archive_settings = super::archives::section(window, cx);
+    pages[1].update(cx, |page, _| page.attach_archives(archive_settings));
     let panes = [
         (Tab::Clipboard, pages[0].clone().into()),
         (Tab::ClipboardFiles, pages[1].clone().into()),
@@ -186,6 +190,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         finder: RefCell::new(FinderKeys::default()),
         saves: RefCell::new(ImageSaves::default()),
         plain: RefCell::new(PlainPaste::default()),
+        sequence: RefCell::new(None),
         plain_menu: RefCell::new(PlainPasteMenu::default()),
         copy_path: RefCell::new(CopyPath::default()),
         copy_text: RefCell::new(CopyText::default()),
@@ -193,6 +198,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         applications: RefCell::new(HashMap::new()),
         target: Cell::new(HistoryTarget::Session),
         summoned: Cell::new(false),
+        secret_checkpoint: Cell::new(false),
         last_version: Cell::new(-1),
         awaits_trust: Cell::new(false),
         epoch: Arc::new(AtomicU64::new(0)),
@@ -234,13 +240,11 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
 
     // A recording ends when the Settings window is put away or its page is left, so its key
     // capture never outlives the recorder on show.
-    cx.observe(&island.settings.morph, {
+    cx.subscribe(&island.settings.view, {
         let pages = clipboard.pages.clone();
-        move |morph, cx| {
-            if !morph.read(cx).is_opening_or_open() {
-                for page in &pages {
-                    page.update(cx, |page, cx| page.stop_recording(cx));
-                }
+        move |_, _: &islandcast_ui::settings::Close, cx| {
+            for page in &pages {
+                page.update(cx, |page, cx| page.stop_recording(cx));
             }
         }
     })
@@ -330,6 +334,7 @@ fn track_transfer(event: ClipboardTransfer) {
 pub(crate) fn run(command: LauncherCommand) {
     let command = match command {
         LauncherCommand::ClipboardHistory => Command::History,
+        LauncherCommand::PasteSequentially => Command::PasteSequentially,
         LauncherCommand::PastePlainText => Command::PastePlainText,
         LauncherCommand::CopyPath => Command::CopyPath,
         LauncherCommand::RenameInFinder => Command::RenameInFinder,
@@ -681,9 +686,10 @@ impl Clipboard {
             }),
             Change::Exclude => self.exclude(cx),
             Change::Clear => {
-                if let Err(error) = self.history.borrow_mut().clear() {
+                if let Err(error) = self.history.borrow_mut().clear_all() {
                     self.report(&error, cx);
                 }
+                self.sequence.take();
             }
             Change::Switch(switch, is_on) => {
                 if is_on && switch.needs_accessibility() {
@@ -805,6 +811,34 @@ impl Clipboard {
     }
 }
 
+pub(crate) fn begin_secret_prompt() {
+    CLIPBOARD.with_borrow(|slot| {
+        if let Some(clipboard) = slot {
+            clipboard.history.borrow_mut().begin_secret_prompt();
+        }
+    });
+}
+
+pub(crate) fn end_secret_prompt(secret: Option<&str>, cx: &mut App) {
+    CLIPBOARD.with_borrow(|slot| {
+        let (Some(clipboard), Some(board)) = (slot.as_ref(), MacBoard::main_thread()) else {
+            return;
+        };
+        clipboard.last_version.set(board.version());
+        match clipboard
+            .history
+            .borrow_mut()
+            .end_secret_prompt(&board, secret)
+        {
+            Ok(truncated) => clipboard.secret_checkpoint.set(!truncated),
+            Err(_) => clipboard.secret_checkpoint.set(true),
+        }
+        if clipboard.screen_is_open(cx) {
+            clipboard.refresh(cx);
+        }
+    });
+}
+
 /// Capture: what the monitor's timer finds on the clipboard.
 impl Clipboard {
     fn captured(self: &Rc<Self>, event: CaptureEvent) {
@@ -818,6 +852,15 @@ impl Clipboard {
             }
             CaptureEvent::Stop => self.history.borrow_mut().capture().stop(),
             CaptureEvent::Poll => {
+                if self.secret_checkpoint.get()
+                    && self
+                        .history
+                        .borrow()
+                        .retry_secret_checkpoint()
+                        .is_ok_and(|done| done)
+                {
+                    self.secret_checkpoint.set(false);
+                }
                 let version = board.version();
                 let changed = self.last_version.replace(version) != version;
                 let indexes = self.history.borrow().settings().index_text;
@@ -1280,6 +1323,11 @@ impl Clipboard {
         }
         match command {
             Command::History => self.summon(origin, cx),
+            Command::PasteSequentially => {
+                if let Err(error) = self.paste_next(cx) {
+                    self.report(&error, cx);
+                }
+            }
             Command::PastePlainText => {
                 if origin == Origin::Launcher {
                     self.hide_now(cx);
@@ -1309,6 +1357,73 @@ impl Clipboard {
                 }
             }
         }
+    }
+
+    /// Pastes each retained copy once, without changing its position in history.
+    fn paste_next(self: &Rc<Self>, cx: &mut App) -> Result<(), HistoryError> {
+        let now = now_ms();
+        let mut sequence = self.sequence.borrow_mut();
+        if sequence
+            .as_ref()
+            .is_some_and(|sequence| sequence.is_settling(now))
+        {
+            return Ok(());
+        }
+        let Some(target) =
+            mac::front_app().filter(|app| u32::try_from(app.pid) != Ok(std::process::id()))
+        else {
+            return Ok(());
+        };
+        let Some(mut board) = MacBoard::main_thread() else {
+            return Ok(());
+        };
+        let mut history = self.history.borrow_mut();
+        history.prepare_write(&mut board, &self.environment, now)?;
+        let version = board.version();
+        if !sequence
+            .as_ref()
+            .is_some_and(|sequence| sequence.continues(version, now))
+        {
+            *sequence = Some(PasteSequence::new(history.newest_ids()?, version, now));
+        }
+        let sequence = sequence.as_mut().expect("a paste sequence is ready");
+        while let Some(id) = sequence.next_id() {
+            match history.run(
+                id,
+                HistoryAction::PasteKeepingOpen,
+                HistoryTarget::App(target.pid),
+                (&mut board, &self.environment),
+                now,
+            )? {
+                HistoryEffect::Paste(
+                    delivery @ HistoryDelivery::PasteWithoutActivation { delay, .. },
+                ) => {
+                    let version = board.version();
+                    sequence.record_paste(version, now);
+                    let clipboard = Rc::downgrade(self);
+                    drop(history);
+                    self.hide_now(cx);
+                    mac::after(delay, move || {
+                        if MacBoard::main_thread().is_some_and(|board| board.version() == version)
+                            && !mac::deliver_history_paste(delivery)
+                            && let Some(clipboard) = clipboard.upgrade()
+                        {
+                            clipboard.later(|clipboard, cx| {
+                                clipboard.notify(notice::PASTE_ACCESSIBILITY, Tone::Danger, cx);
+                            });
+                        }
+                    });
+                    return Ok(());
+                }
+                HistoryEffect::Clipboard(_) => {
+                    self.notify(notice::COPY_FAILED, Tone::Danger, cx);
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        self.notify("Nothing left to paste", Tone::Info, cx);
+        Ok(())
     }
 
     /// The History command: from a launcher row it opens in the launcher; its shortcut opens

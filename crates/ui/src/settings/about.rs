@@ -2,9 +2,8 @@
 // ea30b309809b1337a7716c4239a28a119d831fc5, Tinycast/Windows/About/AboutView.swift.
 // AGPL-3.0-or-later.
 //
-// Changed in the port: Islandcast's own name, description and link. It has no updater, no
-// support page and no application icon yet, so those sections and the icon are left out, and
-// the footer credits the project the launcher is ported from.
+// Changed in the port: Islandcast's own name, description and links. The footer credits the
+// project the launcher is ported from. The updater, support page and app icon are omitted.
 
 //! The About page: what Islandcast is, its version and where its source lives.
 
@@ -78,7 +77,7 @@ impl About {
                     .items_center()
                     .gap(px(spacing::SM))
                     .child(
-                        text("Islandcast", 28.0, theme::text_primary())
+                        text("Islandcast", 22.0, theme::text_primary())
                             .font_weight(FontWeight::BOLD),
                     )
                     .child(
@@ -141,6 +140,7 @@ impl About {
 impl Render for About {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let links = LINKS.iter().map(|link| self.link_row(link, cx)).collect();
+        let hero = self.hero();
         div()
             .size_full()
             .flex()
@@ -149,7 +149,7 @@ impl Render for About {
                 "settings-about",
                 &self.scroll,
                 vec![
-                    form::section(None, vec![self.hero()]),
+                    form::section(None, vec![hero]),
                     form::section(Some("Links"), links),
                 ],
             )))

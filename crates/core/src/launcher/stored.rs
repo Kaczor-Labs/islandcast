@@ -10,6 +10,7 @@ use super::aliases::Aliases;
 use super::app_hotkeys::AppHotkeys;
 use super::favorites::Favorites;
 use super::palette::Palette;
+use super::search_scopes;
 use super::search_text::SearchSensitivity;
 use super::visibility::Visibility;
 use crate::chord::Chord;
@@ -27,6 +28,8 @@ pub struct Stored {
     pub launcher_aliases: BTreeMap<String, String>,
     pub compact_mode: Option<bool>,
     pub launcher_shows_suggestions: Option<bool>,
+    /// Where applications are looked for. A missing key means the default places.
+    pub launcher_search_scopes: Option<Vec<String>>,
     pub root_search_sensitivity: Option<String>,
     /// The chord that summons the launcher. A missing key means the default one.
     #[serde(rename = "hotkey.togglePalette")]
@@ -34,6 +37,8 @@ pub struct Stored {
     /// The hot key each application was given, by bundle identifier.
     #[serde(rename = "hotkey.app")]
     pub application_hotkeys: BTreeMap<String, Chord>,
+    pub file_search: crate::file_search::Preferences,
+    pub file_search_shortcut: Option<Chord>,
     #[serde(flatten)]
     pub preferences: Preferences,
 }
@@ -83,8 +88,11 @@ impl Stored {
             application_hotkeys: palette.app_hotkeys.all().clone(),
             compact_mode: Some(palette.compact_mode),
             launcher_shows_suggestions: Some(palette.shows_suggestions),
+            launcher_search_scopes: Some(palette.search_scopes.clone()),
             root_search_sensitivity: Some(palette.sensitivity.id().to_owned()),
             preferences: palette.preferences.clone(),
+            file_search: palette.file_preferences.clone(),
+            file_search_shortcut: palette.file_shortcut,
         }
     }
 
@@ -96,12 +104,17 @@ impl Stored {
         palette.app_hotkeys = AppHotkeys::new(self.application_hotkeys);
         palette.compact_mode = self.compact_mode.unwrap_or(true);
         palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or(true);
+        palette.search_scopes = self
+            .launcher_search_scopes
+            .unwrap_or_else(search_scopes::defaults);
         palette.sensitivity = self
             .root_search_sensitivity
             .as_deref()
             .and_then(SearchSensitivity::from_id)
             .unwrap_or_default();
         palette.preferences = self.preferences;
+        palette.file_preferences = self.file_search;
+        palette.file_shortcut = self.file_search_shortcut.filter(|chord| chord.is_valid());
     }
 }
 
@@ -122,7 +135,8 @@ mod tests {
             .app_hotkeys
             .set("com.example.notes", Some(DEFAULT_SHORTCUT));
         palette.compact_mode = false;
-        palette.shows_suggestions = true;
+        palette.shows_suggestions = false;
+        palette.search_scopes = vec!["~/Applications".to_owned()];
         palette.sensitivity = SearchSensitivity::High;
         let chord = Chord {
             key_code: 40,
@@ -146,7 +160,22 @@ mod tests {
         Stored::from_json("not json").apply(&mut fresh);
         assert!(fresh.compact_mode);
         assert!(fresh.shows_suggestions);
+        assert_eq!(fresh.search_scopes, search_scopes::DEFAULTS);
         assert_eq!(fresh.sensitivity, SearchSensitivity::Medium);
+    }
+
+    #[test]
+    fn suggestions_default_on_when_missing_and_honor_saved_values() {
+        let mut palette = Palette::new(Index::default());
+        for (json, expected) in [
+            (r#"{"launcherShowsSuggestions":false}"#, false),
+            ("{}", true),
+            (r#"{"launcherShowsSuggestions":true}"#, true),
+        ] {
+            palette.shows_suggestions = !expected;
+            Stored::from_json(json).apply(&mut palette);
+            assert_eq!(palette.shows_suggestions, expected, "settings {json}");
+        }
     }
 
     #[test]

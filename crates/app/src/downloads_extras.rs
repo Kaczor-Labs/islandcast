@@ -41,12 +41,7 @@ use tools::Desktop;
 
 const ENTRY_PREFIX: &str = "downloads-extras:";
 const UPDATE_INTERVAL: Duration = Duration::from_millis(100);
-const PAGES: [Tab; 4] = [
-    Tab::Downloads,
-    Tab::SmallTools,
-    Tab::ScriptCommands,
-    Tab::Dictation,
-];
+const PAGES: [Tab; 3] = [Tab::Downloads, Tab::SmallTools, Tab::ScriptCommands];
 
 type OpenTorrent = Box<dyn Fn(Vec<torrent::Input>)>;
 
@@ -689,7 +684,6 @@ impl Runtime {
                 }
             }
             Intent::RemoveModel => self.remove_model(cx),
-            Intent::OpenSpeech => super::later_settings(&self.island, Some(Tab::Dictation), cx),
             Intent::RefreshRates => self.fetch_rates(true, cx),
             Intent::RequestBackup => self.apply_backup(backup::request(&self.store), cx),
             Intent::DismissBackup => {
@@ -1087,7 +1081,12 @@ impl Island {
         &self,
         mut frame: islandcast_core::Rect,
     ) -> islandcast_core::Rect {
-        let width = self.download_pill_width.get();
+        let archive = self.archive_pill_width.get();
+        let width = if archive > islandcast_core::island::PILL_WIDTH {
+            archive
+        } else {
+            self.download_pill_width.get()
+        };
         frame.x -= (width - frame.width) / 2.0;
         frame.width = width;
         frame

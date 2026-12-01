@@ -3,8 +3,8 @@
 // AGPL-3.0-or-later.
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{IndexPath, Sizable};
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
@@ -18,7 +18,7 @@ use islandcast_core::chord::{self, Capture, Chord};
 
 use crate::form::{self, Row, metrics};
 use crate::images::{Images, Weight};
-use crate::theme::{self, font, size};
+use crate::theme::{self, size};
 
 const DESTINATIONS: [Destination; 3] =
     [Destination::Clipboard, Destination::File, Destination::Both];
@@ -306,12 +306,12 @@ impl CapturePage {
                 ))
                 .build(),
             Row::new("Screenshot destination")
-                .trailing(
-                    Select::new(&self.destination)
-                        .id("screenshot-destination")
-                        .small()
-                        .w(px(metrics::FIELD_WIDTH + size::MENU_BUTTON)),
-                )
+                .trailing(form::popup(
+                    &self.destination,
+                    "screenshot-destination",
+                    "Screenshot destination",
+                    metrics::FIELD_WIDTH + size::MENU_BUTTON,
+                ))
                 .build(),
         ];
         if preferences.destination != Destination::Clipboard || preferences.edit_after_capture {
@@ -365,20 +365,20 @@ impl CapturePage {
                     .build(),
                 Row::new("Video codec")
                     .subtitle("HEVC files are smaller; H.264 plays everywhere.")
-                    .trailing(
-                        Select::new(&self.codec)
-                            .id("recording-codec")
-                            .small()
-                            .w(px(metrics::FIELD_WIDTH)),
-                    )
+                    .trailing(form::popup(
+                        &self.codec,
+                        "recording-codec",
+                        "Video codec",
+                        metrics::FIELD_WIDTH,
+                    ))
                     .build(),
                 Row::new("File format")
-                    .trailing(
-                        Select::new(&self.container)
-                            .id("recording-format")
-                            .small()
-                            .w(px(metrics::FIELD_WIDTH)),
-                    )
+                    .trailing(form::popup(
+                        &self.container,
+                        "recording-format",
+                        "File format",
+                        metrics::FIELD_WIDTH,
+                    ))
                     .build(),
                 Row::new("Recording folder")
                     .subtitle(path)
@@ -396,12 +396,12 @@ impl CapturePage {
     fn colors(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = vec![
             Row::new("Color format")
-                .trailing(
-                    Select::new(&self.format)
-                        .id("color-format")
-                        .small()
-                        .w(px(metrics::FIELD_WIDTH)),
-                )
+                .trailing(form::popup(
+                    &self.format,
+                    "color-format",
+                    "Color format",
+                    metrics::FIELD_WIDTH,
+                ))
                 .build(),
         ];
         if !self.values.recent.is_empty() {
@@ -443,17 +443,8 @@ impl CapturePage {
                 let (symbol, tint) = command.icon();
                 let listening = self.recording == Some(command);
                 let key = settings.hotkey.and_then(chord_from_hotkey);
-                let content = match key {
-                    _ if listening => form::text(
-                        "Waiting for a shortcut…",
-                        font::KEY_CAP,
-                        theme::text_secondary(),
-                    )
-                    .into_any_element(),
-                    Some(key) => form::recorder_key_caps(&key.keycaps()).into_any_element(),
-                    None => form::text("Record Hotkey", font::KEY_CAP, theme::text_secondary())
-                        .into_any_element(),
-                };
+                let caps = key.map(|key| key.keycaps());
+                let content = form::recorder_label(caps.as_deref(), listening);
                 let record = form::field_well(true)
                     .id(("record-capture", command as usize))
                     .group("capture-recorder")
@@ -504,24 +495,24 @@ impl CapturePage {
                     row = row.label_opacity(metrics::DISABLED_OPACITY);
                 }
                 if let Some((_, input)) = self.aliases.iter().find(|(key, _)| *key == command) {
-                    row = row.trailing(
-                        Input::new(input)
-                            .small()
-                            .cleanable(true)
-                            .w(px(metrics::FIELD_WIDTH)),
-                    );
+                    row = row.trailing(form::field_well(true).child(form::alias_editor(input)));
                 }
                 let view = cx.weak_entity();
                 row.trailing(record)
-                    .trailing(form::checkbox(
-                        ("show-capture", command as usize),
-                        "Show in launcher",
-                        settings.shown,
-                        move |shown, _, cx| {
-                            view.update(cx, |_, cx| cx.emit(Change::Visibility(command, shown)))
+                    .trailing(
+                        form::visibility_checkbox(
+                            ("show-capture", command as usize),
+                            "Show in launcher",
+                            settings.shown,
+                            move |shown, _, cx| {
+                                view.update(cx, |_, cx| {
+                                    cx.emit(Change::Visibility(command, shown))
+                                })
                                 .ok();
-                        },
-                    ))
+                            },
+                        )
+                        .label("Show in launcher"),
+                    )
                     .build()
             })
             .collect::<Vec<_>>();

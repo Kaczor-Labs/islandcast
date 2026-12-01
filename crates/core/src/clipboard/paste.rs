@@ -1,5 +1,6 @@
 // Ported from Tinycast ea30b309809b1337a7716c4239a28a119d831fc5 (AGPL-3.0-or-later).
-// Tinycast/Features/Clipboard/Service/Paster.swift and Tinycast/Features/Clipboard/UI/ClipboardCoordinator.swift.
+// Tinycast/Features/Clipboard/Service/Paster.swift, Tinycast/Features/Clipboard/UI/ClipboardCoordinator.swift
+// and Tinycast/Features/Clipboard/Model/PasteSequence.swift.
 // Plain text rules from Vorssaint Utils 89d2626 (GPL-3.0-or-later).
 // Sources/Vorssaint/Services/QuickTools/{PastePlainService,QuickToolsSupport}.swift.
 
@@ -35,6 +36,40 @@ pub enum HistoryAction {
     Open,
     CopyPath,
     Drag,
+}
+
+/// A walk from the newest copy to the oldest, frozen when it begins.
+pub struct PasteSequence {
+    remaining: std::vec::IntoIter<EntryId>,
+    version: i64,
+    last_paste: i64,
+}
+
+impl PasteSequence {
+    pub fn new(ids: Vec<EntryId>, version: i64, now: i64) -> Self {
+        Self {
+            remaining: ids.into_iter(),
+            version,
+            last_paste: now,
+        }
+    }
+
+    pub fn continues(&self, version: i64, now: i64) -> bool {
+        self.version == version && now - self.last_paste < 60_000
+    }
+
+    pub fn is_settling(&self, now: i64) -> bool {
+        now - self.last_paste < 250
+    }
+
+    pub fn next_id(&mut self) -> Option<EntryId> {
+        self.remaining.next()
+    }
+
+    pub fn record_paste(&mut self, version: i64, now: i64) {
+        self.version = version;
+        self.last_paste = now;
+    }
 }
 
 /// The launcher-supplied previous application, if any.

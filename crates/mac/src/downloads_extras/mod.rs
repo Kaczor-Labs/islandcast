@@ -23,9 +23,13 @@ use islandcast_core::downloads_extras::media::Tool;
 
 /// Finds an optional executable without installing tools or using a relative PATH entry.
 pub fn find_tool(tool: Tool) -> Option<PathBuf> {
+    locate_executable(tool.executable())
+}
+
+pub(crate) fn locate_executable(name: &str) -> Option<PathBuf> {
     search_paths()
         .into_iter()
-        .map(|dir| dir.join(tool.executable()))
+        .map(|dir| dir.join(name))
         .find(|file| executable(file))
 }
 

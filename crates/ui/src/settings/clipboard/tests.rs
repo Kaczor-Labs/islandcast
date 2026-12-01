@@ -113,16 +113,13 @@ fn a_shortcut_survives_the_trip_to_a_chord_and_back() {
 }
 
 #[gpui_kit::test]
-fn an_off_history_shows_its_switch_alone(cx: &mut TestAppContext) {
+fn an_off_history_still_offers_to_clear_its_saved_copies(cx: &mut TestAppContext) {
     let mut values = Values::default();
     values.settings.history_enabled = false;
     let scene = open(cx, Kind::History, values);
     assert!(scene.shows(cx, "enable-clipboard-history"));
-    for hidden in [
-        "clipboard-retention",
-        "exclude-application",
-        "clear-history",
-    ] {
+    assert!(scene.shows(cx, "clear-history"));
+    for hidden in ["clipboard-retention", "exclude-application"] {
         assert!(
             !scene.shows(cx, hidden),
             "{hidden} shows while history is off"
@@ -139,6 +136,7 @@ fn an_off_history_shows_its_switch_alone(cx: &mut TestAppContext) {
             page.set_values(Values::default(), window, cx);
         });
     });
+    assert!(scene.shows(cx, recorder(Command::PasteSequentially)));
     for shown in [
         "clipboard-retention",
         "exclude-application",
@@ -222,10 +220,10 @@ fn the_history_page_reports_its_switches_and_the_apps_it_lists(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn a_switch_that_is_on_brings_its_command_and_its_grant_row(cx: &mut TestAppContext) {
+fn a_switch_that_is_on_brings_its_command_and_the_pages_one_grant_notice(cx: &mut TestAppContext) {
     let scene = open(cx, Kind::Files, Values::default());
     assert!(!scene.shows(cx, recorder(Command::PastePlainText)));
-    assert!(!scene.shows(cx, ("grant-access", 0usize)));
+    assert!(!scene.shows(cx, "grant-access"));
 
     scene.click(cx, ("Clipboard", 0usize));
     assert_eq!(
@@ -243,7 +241,7 @@ fn a_switch_that_is_on_brings_its_command_and_its_grant_row(cx: &mut TestAppCont
     assert!(scene.shows(cx, recorder(Command::PastePlainText)));
     assert!(!scene.shows(cx, recorder(Command::CopyPath)));
 
-    scene.click(cx, ("grant-access", 0usize));
+    scene.click(cx, "grant-access");
     assert_eq!(scene.take_changes(), [Change::GrantAccess]);
 
     // With access granted the row goes.
@@ -257,7 +255,7 @@ fn a_switch_that_is_on_brings_its_command_and_its_grant_row(cx: &mut TestAppCont
             page.set_values(values, window, cx);
         });
     });
-    assert!(!scene.shows(cx, ("grant-access", 0usize)));
+    assert!(!scene.shows(cx, "grant-access"));
 }
 
 #[gpui_kit::test]

@@ -22,9 +22,11 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 - The shortcut is registered with `RegisterEventHotKey`, which needs no permission. It is recorded on the General page of [Settings](settings.md) and stored with the other settings.
 - The launcher's own commands include Islandcast Settings, About Islandcast and Quit Islandcast. Choosing one emits `Effect::RunCommand` and the app carries it out. Command–comma opens Settings. The launcher omits the footer's app menu.
 - Nothing runs on a timer. Frames are drawn for the 0.18 s grow and the 0.12 s shrink and then stop. The search field's caret is steady. Applications are scanned again after each hide, off the main thread. A newer close supersedes a scan already in flight. Running applications come from the workspace's launch and quit notifications.
+- When enabled, [File Search](file-search.md) supplies a compact shortcut and a fallback row. It can also include file hits and favourites in the expanded results.
+- The application scan uses the Search Scopes configured on the Applications page in Settings. Scopes can be folders or individual app bundles. Changing them rescans applications, and a saved empty list leaves no locations to scan.
 - Rows are told apart by bundle path. Two installed bundles with the same name are both listed, each with its version and folder.
 - Application icons come from `NSWorkspace`, so they follow the system's icon style, tinted and clear styles included.
-- A row spells the hot key of its entry after the alias, and an entry with a hot key is never suggested. An application's hot key lives in the palette (`app_hotkeys`). Every other feature keeps its own and reports the key caps with `Palette::replace_hotkey_caps` whenever they change; a window command's ride on its entry.
+- A row spells the hot key of its entry after the alias, and an entry with a hot key is never suggested. Show suggestions defaults to on and honors the value saved in General. An application's hot key lives in the palette (`app_hotkeys`). Every other feature keeps its own and reports the key caps with `Palette::replace_hotkey_caps` whenever they change; a window command's ride on its entry.
 - Favourites, hidden entries, aliases, the applications' hot keys, the launcher settings and the shortcut are kept in `settings.json`, and what ranking learned in `launcher-ranking.json`, both in `~/Library/Application Support/Islandcast`. Each save replaces its JSON file atomically. The keys are Tinycast's.
 - The calculator reads and writes numbers in the Mac’s Language & Region format by default. Choose English in General to use a decimal dot and comma grouping.
 - After a visible change, render the states offscreen and look at them: `cargo run -p islandcast --example shots -- <folder>`.
@@ -34,6 +36,6 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 - A menu and a confirmation are drawn inside the launcher's window. Tinycast gives each a window of its own.
 - The panel's blur is `NSVisualEffectView`. The bar's buttons, key caps and menus are tinted fills where Tinycast uses glass.
 - The caret in the search field does not blink, so an open launcher does no periodic work.
-- The compact shortcuts include only commands Islandcast supplies and the user has enabled. File Search and its fallback are unavailable.
+- The compact shortcuts include only commands Islandcast supplies and the user has enabled.
 - Calculator History shows recorded expressions and answers. It uses the existing history records, which have no timestamps.
-- File favourites, uninstalling and the search folders setting remain outside the launcher.
+- The calculator's units, currency, dates and worded phrases and the app uninstaller remain outside the launcher.

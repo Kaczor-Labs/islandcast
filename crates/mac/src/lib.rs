@@ -1,10 +1,12 @@
 //! Everything that touches macOS. AppKit is called on the main thread.
 
 mod applications;
+pub mod archives;
 pub mod backup;
 pub mod capture;
 pub mod clipboard;
 pub mod downloads_extras;
+mod settings_window;
 mod shortcut;
 mod symbols;
 mod system_actions;
@@ -13,10 +15,13 @@ pub mod taildrop;
 use clipboard::taildrop_finder_selection;
 
 pub use applications::{
-    abbreviate_path, file_icon_png, is_application_installed, is_application_running,
-    on_running_applications_changed, open_application, quit_all_target_count, quit_application,
-    running_applications, scan_applications, show_in_finder, toggle_application,
+    abbreviate_path, choose_search_scopes, expand_path, file_icon_png, is_application_installed,
+    is_application_running, on_running_applications_changed, open_application,
+    quit_all_target_count, quit_application, running_applications, scan_applications,
+    show_in_finder, toggle_application,
 };
+pub(crate) use downloads_extras::{desktop::finder_selection as finder_paths, locate_executable};
+pub use settings_window::SettingsWindow;
 pub use shortcut::{
     ActionShortcut, KeyCapture, ShortcutError, on_launcher_shortcut, set_launcher_shortcut,
 };
@@ -59,6 +64,7 @@ pub mod text_items;
 pub mod window_management;
 
 pub mod emoji;
+pub mod file_search;
 pub use shortcut::{on_command_shortcut, set_command_shortcut};
 /// Above the menu bar (24) and its status items (25), below pop-up menus (101).
 const ISLAND_LEVEL: NSWindowLevel = NSMainMenuWindowLevel + 2;
@@ -158,15 +164,6 @@ impl Panel {
     pub fn adopt_launcher(window: &impl HasWindowHandle) -> Option<Self> {
         let mut panel = Self::adopt(window)?;
         panel.blur = Some(Blur::new(add_blur(&*panel.window.contentView()?)));
-        Some(panel)
-    }
-
-    /// Turns an existing panel into the Settings window's. It grows out of the pill like the
-    /// launcher's, and a click anywhere in it gives it the keyboard back, so its fields can be
-    /// typed in after the user has been to another application.
-    pub fn adopt_settings(window: &impl HasWindowHandle) -> Option<Self> {
-        let panel = Self::adopt_launcher(window)?;
-        panel.window.setBecomesKeyOnlyIfNeeded(false);
         Some(panel)
     }
 
