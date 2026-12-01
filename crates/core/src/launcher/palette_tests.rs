@@ -16,7 +16,10 @@ fn palette() -> Palette {
     let applications = ["Calendar", "Mail", "Notes", "Safari"]
         .map(application)
         .to_vec();
-    Palette::new(Index::new(applications, Vec::new()))
+    let mut palette = Palette::new(Index::new(applications, Vec::new()));
+    palette.compact_mode = false;
+    palette.shows_suggestions = true;
+    palette
 }
 
 fn environment(running: &HashSet<String>) -> Environment<'_> {
@@ -105,6 +108,61 @@ fn an_empty_query_lists_one_section_per_kind() {
     assert_eq!(
         screen.primary_action_title(&palette.index, 0),
         "Open Application"
+    );
+}
+
+#[test]
+fn compact_root_expands_selects_shortcuts_and_collapses_in_stock_order() {
+    let nothing = HashSet::new();
+    let mut palette = Palette::new(Index::new(
+        vec![application("Calendar")],
+        vec![Entry::new(
+            Command::SearchEmoji.id(),
+            Command::SearchEmoji.name(),
+            Kind::Command,
+        )],
+    ));
+    assert!(palette.is_compact());
+    assert!(palette.shows_suggestions);
+    assert_eq!(
+        palette.compact_commands().collect::<Vec<_>>(),
+        [Command::SearchEmoji]
+    );
+    palette.set_file_search(Some(Path::new("/Users/example")));
+    assert_eq!(
+        palette.compact_commands().collect::<Vec<_>>(),
+        [Command::SearchEmoji, Command::SearchFiles]
+    );
+    palette.set_file_search(None);
+    assert!(
+        press(&mut palette, Key::Return, BARE, &nothing)
+            .effects
+            .is_empty()
+    );
+    press(&mut palette, Key::Right, BARE, &nothing);
+    assert_eq!(palette.compact_selection(), Some(Command::SearchEmoji));
+    assert_eq!(
+        press(&mut palette, Key::Down, BARE, &nothing).effects,
+        [Effect::RunCommand(Command::SearchEmoji.id().to_owned())]
+    );
+    press(&mut palette, Key::Left, BARE, &nothing);
+    press(&mut palette, Key::Down, BARE, &nothing);
+    assert!(!palette.is_compact());
+    assert_eq!(selected(&palette, &nothing), Command::SearchEmoji.name());
+    palette.set_query("nothing matches");
+    assert!(!palette.is_compact());
+    press(&mut palette, Key::Escape, BARE, &nothing);
+    assert!(palette.query().is_empty());
+    assert!(!palette.is_compact());
+    assert!(
+        press(&mut palette, Key::Escape, BARE, &nothing)
+            .effects
+            .is_empty()
+    );
+    assert!(palette.is_compact());
+    assert_eq!(
+        press(&mut palette, Key::Escape, BARE, &nothing).effects,
+        [Effect::Hide]
     );
 }
 

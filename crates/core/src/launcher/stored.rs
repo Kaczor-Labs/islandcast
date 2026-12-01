@@ -26,6 +26,7 @@ pub struct Stored {
     pub hidden_launcher_items: Vec<String>,
     pub hidden_launcher_kinds: Vec<String>,
     pub launcher_aliases: BTreeMap<String, String>,
+    pub compact_mode: Option<bool>,
     pub launcher_shows_suggestions: Option<bool>,
     /// Where applications are looked for. A missing key means the default places.
     pub launcher_search_scopes: Option<Vec<String>>,
@@ -85,6 +86,7 @@ impl Stored {
                 .collect(),
             launcher_aliases: palette.aliases.all().clone(),
             application_hotkeys: palette.app_hotkeys.all().clone(),
+            compact_mode: Some(palette.compact_mode),
             launcher_shows_suggestions: Some(palette.shows_suggestions),
             launcher_search_scopes: Some(palette.search_scopes.clone()),
             root_search_sensitivity: Some(palette.sensitivity.id().to_owned()),
@@ -100,6 +102,7 @@ impl Stored {
             Visibility::new(self.hidden_launcher_items, self.hidden_launcher_kinds);
         palette.aliases = Aliases::new(self.launcher_aliases);
         palette.app_hotkeys = AppHotkeys::new(self.application_hotkeys);
+        palette.compact_mode = self.compact_mode.unwrap_or(true);
         palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or(true);
         palette.search_scopes = self
             .launcher_search_scopes
@@ -131,6 +134,7 @@ mod tests {
         palette
             .app_hotkeys
             .set("com.example.notes", Some(DEFAULT_SHORTCUT));
+        palette.compact_mode = false;
         palette.shows_suggestions = false;
         palette.search_scopes = vec!["~/Applications".to_owned()];
         palette.sensitivity = SearchSensitivity::High;
@@ -154,6 +158,7 @@ mod tests {
 
         let mut fresh = Palette::new(Index::new(Vec::new(), Vec::new()));
         Stored::from_json("not json").apply(&mut fresh);
+        assert!(fresh.compact_mode);
         assert!(fresh.shows_suggestions);
         assert_eq!(fresh.search_scopes, search_scopes::DEFAULTS);
         assert_eq!(fresh.sensitivity, SearchSensitivity::Medium);

@@ -139,6 +139,7 @@ fn details(entry: &Entry) -> Inspection {
     }
     Inspection {
         details,
+        source_icon: None,
         is_missing,
     }
 }

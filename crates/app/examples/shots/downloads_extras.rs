@@ -114,7 +114,7 @@ pub fn screen(
         ),
     ] {
         cx.update_window(window, |_, window, cx| {
-            let panel = cx.new(|cx| Panel::new(screen, window, cx));
+            let panel = cx.new(|cx| Panel::new(screen, islandcast::images(), window, cx));
             view.update(cx, |view, cx| {
                 view.show_page_closed_by_escape(panel.into(), cx)
             });

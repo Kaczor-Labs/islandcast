@@ -7,7 +7,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
 use islandcast_core::text_items::placeholders::{Argument, Arguments};
 
-use super::{Dispatch, Library, Request, Screen, TextItems};
+use super::{Dispatch, Library, Page, Request, Screen, TextItems, editor::Editor};
 use crate::images::Images;
 
 fn open(
@@ -70,8 +70,15 @@ fn a_quicklink_editor_keeps_its_draft_after_a_failed_save(cx: &mut TestAppContex
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.input("https://example.com", cx);
+        let Page::Edit(Editor::Link { name, .. }) = &view.read(cx).page else {
+            panic!("the quicklink editor is open");
+        };
+        let name = name.clone();
+        name.update(cx, |input, cx| input.focus(window, cx));
+        window.input("Example", cx);
+        window.render_frame(cx);
         window.click("save-text-item", cx);
-        view.update(cx, |view, cx| view.set_error("Enter a name.".into(), cx));
+        view.update(cx, |view, cx| view.set_error("Could not save.".into(), cx));
         window.render_frame(cx);
         window.click("save-text-item", cx);
     })
@@ -85,6 +92,7 @@ fn a_quicklink_editor_keeps_its_draft_after_a_failed_save(cx: &mut TestAppContex
         panic!("each save should send a new-link draft");
     };
     assert_eq!(before.link, "https://example.com");
+    assert_eq!(before.name, "Example");
     assert_eq!(before, after);
 }
 

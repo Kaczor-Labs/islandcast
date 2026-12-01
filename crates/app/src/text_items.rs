@@ -159,12 +159,6 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
         }
     })
     .detach();
-    let initial = runtime.clone();
-    cx.defer(move |cx| {
-        initial.open_snippets();
-        initial.sync_listener(cx);
-        initial.publish(cx);
-    });
     cx.spawn(async move |cx| {
         while let Ok(event) = receiver.recv().await {
             cx.update(|cx| match event {
@@ -186,6 +180,16 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Publish the libraries once the launcher and its index are both available.
+pub(super) fn launcher_ready(cx: &mut App) {
+    if let Some(feature) = cx.try_global::<Feature>() {
+        let runtime = feature.0.clone();
+        runtime.open_snippets();
+        runtime.sync_listener(cx);
+        runtime.publish(cx);
+    }
 }
 
 pub(super) fn panes(window: &mut Window, cx: &mut App) -> Vec<(Tab, AnyView)> {
@@ -279,7 +283,13 @@ pub(super) fn command(id: &str, cx: &mut App) {
     }
 }
 
-pub(super) fn root_item(id: &str, action: ItemAction, query: String, cx: &mut App) {
+pub(super) fn root_item(
+    id: &str,
+    action: ItemAction,
+    query: String,
+    arguments: islandcast_core::text_items::placeholders::Arguments,
+    cx: &mut App,
+) {
     let Some(feature) = cx.try_global::<Feature>() else {
         return;
     };
@@ -303,10 +313,11 @@ pub(super) fn root_item(id: &str, action: ItemAction, query: String, cx: &mut Ap
                     } else {
                         quicklinks::Handler::SystemDefault
                     };
-                    runtime.start_link(
+                    runtime.start_link_with_arguments(
                         row.id.clone(),
                         activation::LinkSource::Root(query),
                         handler,
+                        arguments,
                         cx,
                     );
                 }
@@ -660,6 +671,7 @@ impl Runtime {
                             {
                                 let mut entry = entry(row, Kind::Quicklink, false);
                                 entry.symbol = Some(link.icon().into());
+                                entry.arguments = link.template().arguments();
                                 palette.aliases.set_alias(
                                     link.bindings.alias.as_deref().unwrap_or_default(),
                                     &entry.id,
@@ -824,7 +836,6 @@ impl Runtime {
 
 fn entry(item: &Item, kind: Kind, copy_by_default: bool) -> Entry {
     let mut entry = Entry::new(item.key(), item.name(), kind);
-    entry.subtitle = item.detail().map(str::to_owned);
     entry.text_item_menu = Some(item.menu(copy_by_default));
     entry
 }

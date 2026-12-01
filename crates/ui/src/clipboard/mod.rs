@@ -29,6 +29,7 @@ use islandcast_core::clipboard::{
 };
 
 use crate::images::{Images, Weight};
+use crate::launcher::{back_button, page_header, page_search};
 use crate::theme::{self, font, radius, size, spacing};
 
 pub mod notice;
@@ -88,6 +89,7 @@ pub struct Presented {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inspection {
     pub details: Details,
+    pub source_icon: Option<Arc<Image>>,
     /// A referenced file that is no longer where it was copied from.
     pub is_missing: bool,
 }
@@ -1019,6 +1021,13 @@ impl History {
                         .py(px(spacing::SM))
                         .child(text(label, INFO_FONT, theme::text_secondary()).flex_none())
                         .child(div().flex_1())
+                        .children(
+                            inspection
+                                .source_icon
+                                .clone()
+                                .filter(|_| label == "Source")
+                                .map(|icon| img(icon).size(px(16.0)).flex_none()),
+                        )
                         .child(
                             text(value, INFO_FONT, theme::text_primary())
                                 .min_w_0()
@@ -1062,13 +1071,6 @@ impl History {
     }
 
     fn header(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let back = self.images.symbol(
-            "chevron.left",
-            font::HEADER_ICON - 3.0,
-            Weight::Medium,
-            theme::text_secondary(),
-            size::HEADER_ICON_SLOT,
-        );
         let glyph = self.images.symbol(
             self.filter.symbol(),
             font::MENU_SYMBOL - 2.0,
@@ -1083,7 +1085,7 @@ impl History {
             theme::text_tertiary(),
             10.0,
         );
-        let filter = frosted(div())
+        let filter = div()
             .id("clipboard-filter")
             .flex()
             .flex_none()
@@ -1091,7 +1093,7 @@ impl History {
             .gap(px(spacing::SM))
             .h(px(size::BAR_BUTTON_HEIGHT))
             .px(px(spacing::LG))
-            .rounded_full()
+            .rounded(px(radius::ROW))
             .hover(|this| this.bg(theme::white(0.15)))
             .child(glyph)
             .child(
@@ -1102,36 +1104,20 @@ impl History {
             .on_click(cx.listener(|view, _, window, cx| {
                 view.toggle_menu(MenuKind::Filter, window, cx);
             }));
-        div()
+        page_header()
             .absolute()
-            .top(px(size::HEADER_PADDING))
+            .top_0()
             .left_0()
             .right_0()
-            .h(px(size::HEADER_HEIGHT))
-            .flex()
-            .items_center()
-            .pl(px(size::HEADER_GUTTER))
-            .pr(px(size::HEADER_GUTTER))
-            .gap(px(spacing::XL))
             .child(
-                div()
-                    .id("clipboard-back")
-                    .flex_none()
-                    .rounded_full()
-                    .hover(|this| this.bg(theme::row_hover()))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Request::Leave)))
-                    .child(back),
+                back_button(&mut self.images, "clipboard-back")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Request::Leave))),
             )
-            .child(
-                Input::new(&self.input)
-                    .id("clipboard-search")
-                    .aria_label("Type to filter entries")
-                    .appearance(false)
-                    .flex_1()
-                    .h(px(size::HEADER_HEIGHT))
-                    .px(px(0.0))
-                    .text_size(px(font::SEARCH_FIELD)),
-            )
+            .child(page_search(
+                &self.input,
+                "clipboard-search",
+                "Type to filter entries",
+            ))
             .child(filter)
             .into_any_element()
     }

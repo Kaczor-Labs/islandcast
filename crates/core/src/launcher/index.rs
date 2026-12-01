@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::aliases::Aliases;
 use super::app_hotkeys::AppHotkeys;
+use super::command::Command;
 use super::favorites::Favorites;
 use super::naming::{self, SearchProfile, Sources};
 use super::order::{self, CategoryQuery, Query, Signals};
@@ -54,6 +55,18 @@ pub struct KindDescriptor {
 }
 
 impl Kind {
+    // Publication order of supported kinds in Tinycast v0.17.0, Launcher/UI/LauncherList.swift:138.
+    fn publication_order(self) -> u8 {
+        match self {
+            Self::Application => 0,
+            Self::Quicklink => 1,
+            Self::Snippet => 2,
+            Self::SystemAction => 3,
+            Self::WindowCommand => 4,
+            Self::Command => 5,
+        }
+    }
+
     pub const ALL: [Self; 6] = [
         Self::Application,
         Self::SystemAction,
@@ -180,6 +193,8 @@ pub struct Entry {
     /// A per-item SF Symbol where the kind supports authored icons.
     pub symbol: Option<String>,
     pub text_item_menu: Option<crate::text_items::launcher::TextItemMenu>,
+    /// Ordered argument fields for a quicklink selected in root search.
+    pub arguments: Vec<crate::text_items::placeholders::Argument>,
     /// Ranked like the name: a translation, a rename, `CFBundleAlternateNames`.
     pub alternate_titles: Vec<String>,
     /// Found by, never ranked by: a declared name.
@@ -423,7 +438,10 @@ impl Index {
     /// Replaces one feature's slice without disturbing the other kinds.
     pub fn replace_kind(&mut self, kind: Kind, entries: Vec<Entry>) {
         self.search_entries.retain(|entry| entry.kind != kind);
-        self.search_entries.extend(named(entries));
+        let start = self
+            .search_entries
+            .partition_point(|entry| entry.kind.publication_order() < kind.publication_order());
+        self.search_entries.splice(start..start, named(entries));
     }
 
     /// Replaces the commands one feature owns, and keeps the commands sorted by name.
@@ -436,7 +454,7 @@ impl Index {
             .retain(|entry| entry.kind != Kind::Command || !owns(&entry.id));
         let start = self
             .search_entries
-            .partition_point(|entry| matches!(entry.kind, Kind::Application | Kind::SystemAction));
+            .partition_point(|entry| entry.kind != Kind::Command);
         self.search_entries
             .splice(start..start, named(entries.into_iter().collect()));
         let end = start
@@ -629,7 +647,8 @@ impl Index {
             signals: self.signals(index, stores),
             installed_at: self.search_entries[index].installed_at,
             has_hot_key: self.has_hot_key(index, stores),
-            priority: None,
+            priority: Command::for_entry_id(&self.search_entries[index].id)
+                .and_then(Command::suggestion_priority),
         })
     }
 

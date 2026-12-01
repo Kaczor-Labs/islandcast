@@ -1,6 +1,6 @@
 # Settings
 
-Choose "Islandcast Settings" or "About Islandcast" in the launcher, pick Settings or About in the launcher's menu at the bottom left, or press Command–comma while the launcher is open. The launcher returns to the pill and Settings opens as a regular window. Close it with the red button or Command–W.
+Choose "Islandcast Settings" or "About Islandcast" in the launcher, or press Command–comma while the launcher is open. The launcher returns to the pill and Settings opens as a regular window. Close it with the red button or Command–W.
 
 Settings opens at 900 by 700 points and can grow from that size. The sidebar is 232 points wide and groups pages below a search field. The toolbar places Back and Forward beside the page title. The forms stay centred at wide window sizes. Backup and About belong to Advanced at the bottom of the sidebar.
 
@@ -56,5 +56,4 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - The search field is GPUI Kit's and always shown, where Tinycast's is the system's. The jump to a result is made in one frame, not animated. A breadcrumb too long for its row is cut at its end, not in its middle. The pill is the theme's primary colour, where Tinycast's is the system accent.
 - Each feature registers its own hot keys, where Tinycast has one manager. So a recorder names the holder of a taken chord only for the launcher, the window commands and the applications, and the other features' recorders say only that macOS refused it.
 - A hot key is a chord. Tinycast's double-tapped and single-modifier hot keys are not ported.
-- Islandcast Settings, About Islandcast and Quit Islandcast remain available in the launcher menu.
 - iCloud sync is outside the release scope. Search Scopes uses a native file picker and shows the resulting applications list after the scan.

@@ -509,7 +509,7 @@ impl Runtime {
                 island.show(cx);
             }
             let _ = island.window.update(cx, |_, window, cx| {
-                let panel = cx.new(|cx| Panel::new(screen, window, cx));
+                let panel = cx.new(|cx| Panel::new(screen, islandcast::images(), window, cx));
                 cx.subscribe(&panel, |_, intent: &Intent, cx| forward(intent.clone(), cx))
                     .detach();
                 island.view.update(cx, |view, cx| {

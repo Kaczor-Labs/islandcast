@@ -9,7 +9,10 @@ use gpui_kit::{
 };
 use islandcast_core::emoji::{Action, Paste};
 
-use super::super::{HEADER_ZONE, Input, Launcher, PANEL, frosted, key_caps, text};
+use super::super::{
+    HEADER_ZONE, Input, Launcher, PANEL, back_button, frosted, key_caps, page_header, page_search,
+    text,
+};
 use crate::emoji::{Choice, Row, Surface, filter_icon};
 use crate::images::Weight;
 use crate::theme::{self, font, radius, size, spacing};
@@ -25,13 +28,6 @@ impl Launcher {
     ) -> Option<AnyElement> {
         let session = self.emoji.session.as_ref()?;
         let filter = session.filter;
-        let icon = self.images.symbol(
-            "face.smiling",
-            font::HEADER_ICON,
-            Weight::Medium,
-            theme::text_secondary(),
-            size::HEADER_ICON_SLOT,
-        );
         let category_icon = self.images.symbol(
             filter_icon(filter),
             font::MENU_SYMBOL,
@@ -51,27 +47,20 @@ impl Launcher {
             .as_ref()
             .is_some_and(|menu| menu.surface == Surface::Categories);
         Some(
-            div()
+            page_header()
                 .absolute()
-                .top(px(size::HEADER_PADDING))
+                .top_0()
                 .left_0()
                 .right_0()
-                .h(px(size::HEADER_HEIGHT))
-                .flex()
-                .items_center()
-                .px(px(size::HEADER_GUTTER))
-                .gap(px(spacing::XL))
-                .child(icon)
                 .child(
-                    Input::new(&self.input)
-                        .id("emoji-search")
-                        .aria_label("Search emoji and symbols")
-                        .appearance(false)
-                        .flex_1()
-                        .h(px(size::HEADER_HEIGHT))
-                        .px(px(0.0))
-                        .text_size(px(font::SEARCH_FIELD)),
+                    back_button(&mut self.images, "emoji-back")
+                        .on_click(cx.listener(|view, _, window, cx| view.leave_emoji(window, cx))),
                 )
+                .child(page_search(
+                    &self.input,
+                    "emoji-search",
+                    "Search emoji and symbols",
+                ))
                 .child(
                     Button::new("emoji-categories")
                         .ghost()

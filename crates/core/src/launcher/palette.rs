@@ -79,6 +79,8 @@ pub enum Effect {
 pub enum Key {
     Down,
     Up,
+    Left,
+    Right,
     Return,
     Escape,
     Tab,
@@ -370,6 +372,7 @@ pub struct Palette {
     /// entry's row spells, and why it leaves the suggestions. Each feature keeps and registers
     /// its own hot keys and reports them with [`Palette::replace_hotkey_caps`].
     hotkey_caps: HashMap<String, Vec<String>>,
+    pub compact_mode: bool,
     pub shows_suggestions: bool,
     /// Where applications are looked for, as `search_scopes` stores them.
     pub search_scopes: Vec<String>,
@@ -378,6 +381,8 @@ pub struct Palette {
     selection: usize,
     scroll: ScrollIntent,
     menu: Option<OpenMenu>,
+    force_expanded: bool,
+    compact_selection: Option<Command>,
     calculator: inline::Environment,
     rates: Option<Rates>,
     pub preferences: Preferences,
@@ -398,6 +403,7 @@ impl Palette {
             aliases: Aliases::default(),
             app_hotkeys: AppHotkeys::default(),
             hotkey_caps: HashMap::new(),
+            compact_mode: true,
             shows_suggestions: true,
             search_scopes: super::search_scopes::defaults(),
             sensitivity: SearchSensitivity::default(),
@@ -408,6 +414,8 @@ impl Palette {
                 token: 0,
             },
             menu: None,
+            force_expanded: false,
+            compact_selection: None,
             calculator: inline::Environment {
                 unix_seconds: 0,
                 time_zone: "UTC".into(),
@@ -432,6 +440,37 @@ impl Palette {
         &self.query
     }
 
+    /// A blank root opens as the compact bar unless Down or Escape kept the list open.
+    pub fn is_compact(&self) -> bool {
+        self.compact_mode && !self.force_expanded && self.query.trim().is_empty()
+    }
+
+    /// The supported stock shortcuts whose commands are currently enabled.
+    pub fn compact_commands(&self) -> impl Iterator<Item = Command> + '_ {
+        [
+            Command::ClipboardHistory,
+            Command::SearchEmoji,
+            Command::SearchFiles,
+            Command::SearchQuicklinks,
+        ]
+        .into_iter()
+        .filter(|command| self.index.entry(command.id()).is_some())
+    }
+
+    pub fn compact_selection(&self) -> Option<Command> {
+        self.compact_selection
+            .filter(|selected| self.compact_commands().any(|command| command == *selected))
+    }
+
+    pub fn clear_compact_selection(&mut self) {
+        self.compact_selection = None;
+    }
+
+    pub fn run_compact_command(&self, command: Command) -> Option<Effect> {
+        (self.is_compact() && self.compact_commands().any(|entry| entry == command))
+            .then(|| Effect::RunCommand(command.id().to_owned()))
+    }
+
     pub fn scroll(&self) -> ScrollIntent {
         self.scroll
     }
@@ -450,6 +489,14 @@ impl Palette {
             0 => 0,
             count => self.selection.min(count - 1),
         }
+    }
+
+    /// The entry highlighted in root search, when the selection is a regular row.
+    pub fn selected_entry(&self, environment: Environment<'_>) -> Option<&Entry> {
+        let screen = self.screen(environment);
+        screen
+            .entry(self.selection(&screen))
+            .and_then(|index| self.index.entries().get(index))
     }
 
     /// Replaces the hot keys of the entries one feature owns.
@@ -610,7 +657,7 @@ impl Palette {
 
     /// The launcher was summoned: an empty field, the first row, no menu.
     pub fn opened(&mut self) {
-        self.menu = None;
+        self.reopened();
         self.query.clear();
         self.file_results.clear();
         self.land();
@@ -619,12 +666,15 @@ impl Palette {
     /// The launcher reopened before the pop-to-root delay elapsed.
     pub fn reopened(&mut self) {
         self.menu = None;
+        self.force_expanded = false;
+        self.clear_compact_selection();
     }
 
     /// The search field's text changed.
     pub fn set_query(&mut self, query: &str) {
         if self.query != query {
             query.clone_into(&mut self.query);
+            self.clear_compact_selection();
             self.file_results.clear();
             self.land();
         }
@@ -953,6 +1003,11 @@ impl Palette {
             ..
         } = modifiers;
         let menu_open = self.menu.is_some();
+        if self.is_compact()
+            && let Some(handled) = self.compact_key(key, modifiers, effects)
+        {
+            return handled;
+        }
         match key {
             Key::Down | Key::Up => {
                 let delta = if key == Key::Down { 1 } else { -1 };
@@ -987,8 +1042,15 @@ impl Palette {
             Key::Escape => {
                 match EscapeAction::resolve(self.menu_query(), &self.query) {
                     EscapeAction::ClearMenuQuery | EscapeAction::CloseMenu => self.escape_menu(),
-                    EscapeAction::ClearQuery => self.set_query(""),
+                    EscapeAction::ClearQuery => {
+                        self.force_expanded = self.compact_mode;
+                        self.set_query("");
+                    }
                     EscapeAction::HidePalette => {
+                        if self.compact_mode && self.force_expanded {
+                            self.force_expanded = false;
+                            return true;
+                        }
                         effects.push(match self.preferences.escape_key_behavior {
                             EscapeKeyBehavior::NavigateBackOrClose => Effect::Hide,
                             EscapeKeyBehavior::CloseAndPopToRoot => Effect::HideAndPopToRoot,
@@ -998,6 +1060,7 @@ impl Palette {
                 true
             }
             Key::Tab => true,
+            Key::Left | Key::Right => menu_open,
             Key::Character(character) => {
                 let character = character.to_ascii_lowercase();
                 if command && character == 'k' {
@@ -1033,6 +1096,9 @@ impl Palette {
                 else {
                     return false;
                 };
+                if self.is_compact() {
+                    return false;
+                }
                 if !self.perform(shortcut, environment, effects) {
                     return false;
                 }
@@ -1041,6 +1107,44 @@ impl Palette {
                 }
                 true
             }
+        }
+    }
+
+    // Tinycast v0.17.0, Launcher/Model/CompactBarSelection.swift and RootPaletteView.swift.
+    fn compact_key(
+        &mut self,
+        key: Key,
+        modifiers: Modifiers,
+        effects: &mut Vec<Effect>,
+    ) -> Option<bool> {
+        let bare = modifiers == Modifiers::default();
+        match key {
+            Key::Left | Key::Right if bare => {
+                let commands: Vec<_> = self.compact_commands().collect();
+                let position = self
+                    .compact_selection()
+                    .and_then(|current| commands.iter().position(|&command| command == current))
+                    .map_or(0, |index| index + 1);
+                let next = if key == Key::Right {
+                    (position + 1).min(commands.len())
+                } else {
+                    position.saturating_sub(1)
+                };
+                self.compact_selection = next.checked_sub(1).map(|index| commands[index]);
+                Some(true)
+            }
+            Key::Down | Key::Return if bare => {
+                if let Some(command) = self.compact_selection() {
+                    effects.extend(self.run_compact_command(command));
+                } else if key == Key::Down {
+                    self.force_expanded = true;
+                    self.land();
+                }
+                Some(true)
+            }
+            Key::Down | Key::Up | Key::Return => Some(false),
+            Key::Character('k' | 'K') if modifiers.command => Some(true),
+            _ => None,
         }
     }
 
@@ -1245,8 +1349,11 @@ impl Palette {
             }
             Some(Row::Entry(entry)) => {
                 let app = &self.index.entries()[entry];
-                if let Some(action) = app.text_item_menu.and_then(|menu| menu.secondary()) {
-                    effects.push(Effect::TextItem(app.id.clone(), action));
+                if app.kind == Kind::Snippet {
+                    effects.push(Effect::TextItem(
+                        app.id.clone(),
+                        crate::text_items::launcher::ItemAction::Reveal,
+                    ));
                     return true;
                 }
                 if !app.kind.descriptor().can_reveal_in_finder {
@@ -1276,10 +1383,13 @@ impl Palette {
         let selection = self.selection(&screen);
         if let Some(ix) = screen.entry(selection) {
             let entry = &self.index.entries()[ix];
-            if let Some(action) = entry
-                .text_item_menu
-                .and_then(|menu| menu.shortcut(shortcut))
-            {
+            use crate::text_items::launcher::ItemAction;
+            let action = match (entry.kind, shortcut) {
+                (Kind::Quicklink | Kind::Snippet, PaletteShortcut::Edit) => Some(ItemAction::Edit),
+                (Kind::Quicklink, PaletteShortcut::CopyPath) => Some(ItemAction::Copy),
+                _ => None,
+            };
+            if let Some(action) = action {
                 effects.push(Effect::TextItem(entry.id.clone(), action));
                 return true;
             }
@@ -1443,6 +1553,14 @@ impl Palette {
             return false;
         };
         let app = &self.index.entries()[entry];
+        if app.kind == Kind::Quicklink {
+            effects.push(Effect::TextItem(
+                app.id.clone(),
+                crate::text_items::launcher::ItemAction::HideFromRoot,
+            ));
+            self.scroll_to(ScrollKind::Follow);
+            return true;
+        }
         if !app.can_hide_from_search() {
             return false;
         }
@@ -1468,15 +1586,7 @@ impl Palette {
         let key = self.index.entries()[entry].preference_key().to_owned();
         self.ranking.reset(&key);
         effects.push(Effect::Save);
-        // Reset can move the item; keep the highlight on the item whose action ran.
-        let reordered = self.screen(environment);
-        if let Some(row) = reordered
-            .rows
-            .iter()
-            .position(|&row| row == Row::Entry(entry))
-        {
-            self.selection = row;
-        }
+        self.follow(Row::Entry(entry), environment);
     }
 
     /// The list reordered under an action; keep the highlight and the scroll on the row that moved.

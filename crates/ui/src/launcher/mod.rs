@@ -16,17 +16,18 @@
 
 use std::collections::HashSet;
 
+use gpui_kit::component::Selectable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, FontWeight,
     HighlightStyle, Hsla, KeystrokeEvent, MouseButton, ScrollHandle, SharedString, StyledText,
-    Subscription, Window, div, point, prelude::*, px,
+    Subscription, TextRun, Window, div, point, prelude::*, px,
 };
 use islandcast_core::IconTint;
 use islandcast_core::downloads_extras::{
     card_syntax as syntax,
-    inline::{Answer as InlineAnswer, Calculation, Swatch, Value},
+    inline::{Answer as InlineAnswer, Calculation, Value},
 };
 use islandcast_core::hyper_key;
 use islandcast_core::launcher::command::Command;
@@ -42,8 +43,10 @@ use islandcast_core::launcher::system_action::SystemAction;
 use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
 
 use crate::images::{Images, Weight};
+use crate::island::{COMPACT_BUTTON, COMPACT_HEIGHT};
 use crate::theme::{self, font, radius, size, spacing};
 
+mod arguments;
 pub mod settings;
 
 #[path = "../emoji/launcher.rs"]
@@ -57,8 +60,11 @@ pub struct Launcher {
     palette: Palette,
     input: Entity<InputState>,
     menu_input: Entity<InputState>,
+    root_arguments: arguments::RootArguments,
     scroll: ScrollHandle,
     applied_scroll: Option<u64>,
+    menu_scroll: ScrollHandle,
+    applied_menu_selection: Option<usize>,
     images: Images,
     file_icons: Option<Entity<crate::file_search::FileIcons>>,
     _file_icons_changed: Option<Subscription>,
@@ -112,7 +118,7 @@ pub enum Answer {
 impl EventEmitter<Answer> for Launcher {}
 
 const HEADER_ZONE: f32 = size::HEADER_PADDING + size::HEADER_HEIGHT;
-const LIST_TOP_PADDING: f32 = 4.0;
+const LIST_TOP_PADDING: f32 = spacing::XS;
 const LIST_BOTTOM_PADDING: f32 = 8.0;
 const SECTION_TITLE_HEIGHT: f32 = 14.0;
 const ROW_HEIGHT: f32 = size::RESULT_ROW_ICON + spacing::SM * 2.0;
@@ -133,7 +139,7 @@ impl Launcher {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search for apps and commands…"));
         let menu_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search for actions…"));
-        let typed = cx.subscribe(&input, |view, input, event, cx| {
+        let typed = cx.subscribe_in(&input, window, |view, input, event, window, cx| {
             if matches!(event, InputEvent::Change) {
                 let query = input.read(cx).value();
                 if view.emoji_query(&query) {
@@ -141,6 +147,7 @@ impl Launcher {
                     return;
                 }
                 view.palette.set_query(&query);
+                view.sync_root_arguments(window, cx);
                 view.hovered_row = None;
                 cx.notify();
             }
@@ -158,6 +165,8 @@ impl Launcher {
                     running: &view.running,
                     version: &view.version,
                 };
+                view.applied_menu_selection = None;
+                view.menu_scroll.set_offset(point(px(0.0), px(0.0)));
                 view.palette.set_menu_query(&query, environment);
                 cx.notify();
             }
@@ -178,8 +187,11 @@ impl Launcher {
             palette,
             input,
             menu_input,
+            root_arguments: Default::default(),
             scroll: ScrollHandle::new(),
             applied_scroll: None,
+            menu_scroll: ScrollHandle::new(),
+            applied_menu_selection: None,
             file_icons: None,
             _file_icons_changed: None,
             file_drag: crate::file_search::DragGesture::default(),
@@ -226,6 +238,31 @@ impl Launcher {
 
     pub fn has_page(&self) -> bool {
         self.page.is_some()
+    }
+
+    fn shows_compact_bar(&self) -> bool {
+        self.page.is_none()
+            && !self.emoji_is_open()
+            && self.dialog.is_none()
+            && self.palette.is_compact()
+    }
+
+    /// Height in points of the current launcher surface.
+    pub fn panel_height(&self) -> f32 {
+        if self.shows_compact_bar() {
+            COMPACT_HEIGHT
+        } else {
+            PANEL.1
+        }
+    }
+
+    /// The compact surface separates each available shortcut from the search capsule.
+    pub fn compact_shortcut_count(&self) -> usize {
+        if self.shows_compact_bar() {
+            self.palette.compact_commands().count()
+        } else {
+            0
+        }
     }
 
     pub fn set_file_icons(
@@ -308,6 +345,9 @@ impl Launcher {
         self.volume_picker = None;
         self.command_held = false;
         self.hovered_row = None;
+        if !preserve {
+            self.root_arguments = Default::default();
+        }
         self.sync(window, cx);
     }
 
@@ -373,6 +413,10 @@ impl Launcher {
             .emoji_menu_text()
             .or_else(|| self.palette.menu_query())
             .map(str::to_owned);
+        if menu_query.is_none() {
+            self.applied_menu_selection = None;
+            self.menu_scroll.set_offset(point(px(0.0), px(0.0)));
+        }
         self.menu_input.update(cx, |input, cx| {
             let wanted = menu_query.clone().unwrap_or_default();
             if input.value() != wanted.as_str() {
@@ -385,6 +429,9 @@ impl Launcher {
             &self.input
         };
         field.update(cx, |input, cx| input.focus(window, cx));
+        if !self.emoji_is_open() {
+            self.sync_root_arguments(window, cx);
+        }
         cx.notify();
     }
 
@@ -431,9 +478,19 @@ impl Launcher {
         if self.emoji_is_open() && !self.palette.is_menu_open() {
             return;
         }
+        if !self.palette.is_menu_open()
+            && let Some(handled) = self.root_argument_key(stroke, window, cx)
+        {
+            if handled {
+                cx.stop_propagation();
+            }
+            return;
+        }
         let key = match stroke.key.as_str() {
             "down" => Key::Down,
             "up" => Key::Up,
+            "left" => Key::Left,
+            "right" => Key::Right,
             "enter" => Key::Return,
             "escape" => Key::Escape,
             "tab" => Key::Tab,
@@ -491,8 +548,77 @@ fn text(value: impl Into<SharedString>, size: f32, color: Hsla) -> gpui_kit::Div
         .child(value.into())
 }
 
+/// One header layout for the screens inside the launcher.
+pub(crate) fn page_header() -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(HEADER_ZONE))
+        .pt(px(size::HEADER_PADDING))
+        .px(px(size::HEADER_GUTTER))
+        .gap(px(spacing::XL))
+}
+
+pub(crate) fn back_button(images: &mut Images, id: &'static str) -> Button {
+    Button::new(id)
+        .ghost()
+        .flex_none()
+        .w(px(size::HEADER_ICON_SLOT))
+        .h(px(size::HEADER_HEIGHT))
+        .p_0()
+        .tooltip("Back")
+        .accessibility_label("Back")
+        .child(images.symbol(
+            "chevron.left",
+            font::HEADER_ICON,
+            Weight::Medium,
+            theme::text_secondary(),
+            size::HEADER_ICON_SLOT,
+        ))
+}
+
+pub(crate) fn page_search(
+    input: &Entity<InputState>,
+    id: &'static str,
+    label: &'static str,
+) -> Input {
+    Input::new(input)
+        .id(id)
+        .aria_label(label)
+        .appearance(false)
+        .flex_1()
+        .min_w_0()
+        .h(px(size::HEADER_HEIGHT))
+        .px(px(0.0))
+        .text_size(px(font::SEARCH_FIELD))
+}
+
+/// Leave enough space for the text and caret before an inline header accessory.
+pub(crate) fn accessory_query_width(value: &str, window: &Window) -> gpui_kit::Pixels {
+    let style = window.text_style();
+    let run = TextRun {
+        len: value.len(),
+        font: style.font(),
+        color: style.color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let width = window
+        .text_system()
+        .shape_line(
+            value.to_owned().into(),
+            px(font::SEARCH_FIELD),
+            &[run],
+            None,
+        )
+        .width;
+    (width + px(10.0)).clamp(px(18.0), px(320.0))
+}
+
 /// A key drawn as an outlined cap.
-fn key_cap(glyph: &str) -> gpui_kit::Div {
+pub(crate) fn key_cap(glyph: &str) -> gpui_kit::Div {
     div()
         .flex()
         .flex_none()
@@ -506,11 +632,16 @@ fn key_cap(glyph: &str) -> gpui_kit::Div {
         .border_color(theme::border())
         .text_size(px(font::KEY_CAP))
         .text_color(theme::text_secondary())
-        .child(SharedString::from(glyph.to_owned()))
+        .child(
+            div()
+                .relative()
+                .when(glyph == "↵", |glyph| glyph.top(px(1.0)))
+                .child(SharedString::from(glyph.to_owned())),
+        )
 }
 
 /// One cap per glyph, the way a menu row states its chord.
-fn key_caps(chord: &str) -> gpui_kit::Div {
+pub(crate) fn key_caps(chord: &str) -> gpui_kit::Div {
     div()
         .flex()
         .flex_none()
@@ -519,7 +650,7 @@ fn key_caps(chord: &str) -> gpui_kit::Div {
 }
 
 /// The control surface of the floating bar: glass in the source, a tinted fill here.
-fn frosted(element: gpui_kit::Div) -> gpui_kit::Div {
+pub(crate) fn frosted(element: gpui_kit::Div) -> gpui_kit::Div {
     element
         .bg(theme::control_surface())
         .border_1()
@@ -538,7 +669,7 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
             entry.symbol.as_deref().unwrap_or("link"),
             islandcast_core::IconTint::Blue,
         ),
-        Kind::Snippet => ("curlybraces", islandcast_core::IconTint::Orange),
+        Kind::Snippet => ("text.quote", islandcast_core::IconTint::Orange),
         Kind::Command => Command::for_entry_id(if entry.id == "fallback:search-files" {
             Command::SearchFiles.id()
         } else {
@@ -652,11 +783,12 @@ impl Launcher {
             .when(selected, |this| this.bg(theme::selection()))
             .when(!selected && hovered, |this| this.bg(theme::row_hover()))
             .child(icon)
-            .child(text(
-                entry.name.clone(),
-                font::ROW_TITLE,
-                theme::text_primary(),
-            ))
+            .child(
+                text(entry.name.clone(), font::ROW_TITLE, theme::text_primary())
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis(),
+            )
             .children(entry.subtitle.clone().map(|subtitle| {
                 text(subtitle, font::ROW_TRAILING, theme::text_secondary())
                     .min_w_0()
@@ -749,37 +881,62 @@ impl Launcher {
                         .bg(theme::control_surface())
                 }))
         };
+        let arrow = |images: &mut Images| {
+            images.symbol(
+                "arrow.right",
+                font::CALC_ARROW,
+                Weight::Semibold,
+                theme::text_tertiary(),
+                24.0,
+            )
+        };
         let content = match result {
-            InlineAnswer::Swatch(swatch) => color_card(swatch),
+            InlineAnswer::Swatch(swatch) => {
+                let rgba = swatch.rgba();
+                let badge = if rgba[3] == u8::MAX {
+                    "Hex"
+                } else {
+                    "Hex with Alpha"
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .child(column(
+                        swatch.primary(),
+                        FontWeight::MEDIUM,
+                        Some(badge.to_owned()),
+                    ))
+                    .child(arrow(&mut self.images))
+                    .child(
+                        div().flex().flex_1().justify_center().child(
+                            div()
+                                .w(px(108.0))
+                                .h(px(50.0))
+                                .rounded(px(radius::CARD))
+                                .bg(gpui_kit::rgba(u32::from_be_bytes(rgba))),
+                        ),
+                    )
+            }
             InlineAnswer::Calculator(Calculation {
                 value: Value::Answer { display, .. },
                 expression,
                 source_badge,
                 target_badge,
                 ..
-            }) => {
-                let arrow = self.images.symbol(
-                    "arrow.right",
-                    font::CALC_ARROW,
-                    Weight::Semibold,
-                    theme::text_tertiary(),
-                    24.0,
-                );
-                div()
-                    .flex()
-                    .items_center()
-                    .child(column(
-                        expression.clone(),
-                        FontWeight::MEDIUM,
-                        source_badge.clone(),
-                    ))
-                    .child(arrow)
-                    .child(column(
-                        display.clone(),
-                        FontWeight::SEMIBOLD,
-                        target_badge.clone(),
-                    ))
-            }
+            }) => div()
+                .flex()
+                .items_center()
+                .child(column(
+                    expression.clone(),
+                    FontWeight::MEDIUM,
+                    source_badge.clone(),
+                ))
+                .child(arrow(&mut self.images))
+                .child(column(
+                    display.clone(),
+                    FontWeight::SEMIBOLD,
+                    target_badge.clone(),
+                )),
             InlineAnswer::Calculator(Calculation {
                 value: Value::Error(message),
                 ..
@@ -854,7 +1011,10 @@ impl Launcher {
         );
         div()
             .absolute()
-            .inset_0()
+            .left_0()
+            .right_0()
+            .top(px(HEADER_ZONE))
+            .bottom(px(size::BOTTOM_BAR_HEIGHT))
             .flex()
             .flex_col()
             .items_center()
@@ -1067,7 +1227,10 @@ impl Launcher {
         div()
             .id("launcher-list")
             .absolute()
-            .inset_0()
+            .left_0()
+            .right_0()
+            .top(px(HEADER_ZONE))
+            .bottom(px(size::BOTTOM_BAR_HEIGHT))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
@@ -1076,14 +1239,14 @@ impl Launcher {
                     .flex()
                     .flex_col()
                     .px(px(spacing::MD))
-                    .pt(px(HEADER_ZONE + LIST_TOP_PADDING))
-                    .pb(px(LIST_BOTTOM_PADDING + size::BOTTOM_BAR_HEIGHT))
+                    .pt(px(LIST_TOP_PADDING))
+                    .pb(px(LIST_BOTTOM_PADDING))
                     .children(children),
             )
             .into_any_element()
     }
 
-    fn header(&mut self) -> AnyElement {
+    fn header(&mut self, compact: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let glass = self.images.symbol(
             "magnifyingglass",
             font::HEADER_ICON,
@@ -1091,28 +1254,93 @@ impl Launcher {
             theme::text_secondary(),
             size::HEADER_ICON_SLOT,
         );
+        let shortcuts: Vec<_> = if compact {
+            self.palette.compact_commands().collect()
+        } else {
+            Vec::new()
+        };
+        let selected = self.palette.compact_selection();
+        let arguments = (!compact).then(|| self.argument_strip()).flatten();
+        let shortcuts = shortcuts
+            .into_iter()
+            .map(|command| {
+                let glyph = self.images.symbol(
+                    command.sf_symbol(),
+                    font::HEADER_ICON,
+                    Weight::Medium,
+                    theme::text_secondary(),
+                    size::HEADER_ICON_SLOT,
+                );
+                Button::new(command.id())
+                    .ghost()
+                    .flex_none()
+                    .size(px(COMPACT_BUTTON))
+                    .rounded_full()
+                    .selected(selected == Some(command))
+                    .tooltip(command.name())
+                    .accessibility_label(command.name())
+                    .child(glyph)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(effect) = view.palette.run_compact_command(command) {
+                            cx.emit(effect);
+                        }
+                    }))
+            })
+            .collect::<Vec<_>>();
         div()
             .absolute()
-            .top(px(size::HEADER_PADDING))
+            .top_0()
             .left_0()
             .right_0()
-            .h(px(size::HEADER_HEIGHT))
+            .h(px(if compact { COMPACT_HEIGHT } else { HEADER_ZONE }))
+            .when(!compact, |bar| bar.pt(px(size::HEADER_PADDING)))
             .flex()
             .items_center()
             .pl(px(size::HEADER_GUTTER))
-            .pr(px(size::HEADER_GUTTER))
-            .gap(px(spacing::XL))
-            .child(glass)
+            .pr(px(if compact && !shortcuts.is_empty() {
+                0.0
+            } else {
+                size::HEADER_GUTTER
+            }))
             .child(
-                Input::new(&self.input)
-                    .id("launcher-search")
-                    .aria_label("Search for apps and commands")
-                    .appearance(false)
+                div()
+                    .flex()
                     .flex_1()
-                    .h(px(size::HEADER_HEIGHT))
-                    .px(px(0.0))
-                    .text_size(px(font::SEARCH_FIELD)),
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(spacing::XL))
+                    .child(glass)
+                    .child(
+                        page_search(
+                            &self.input,
+                            "launcher-search",
+                            "Search for apps and commands",
+                        )
+                        .when(arguments.is_some(), |field| {
+                            field
+                                .flex_none()
+                                .w(accessory_query_width(self.palette.query(), window))
+                        }),
+                    )
+                    .children(arguments)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, _, _, cx| {
+                            view.palette.clear_compact_selection();
+                            cx.notify();
+                        }),
+                    ),
             )
+            .when(!shortcuts.is_empty(), |bar| {
+                bar.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(spacing::LG))
+                        .children(shortcuts),
+                )
+            })
             .into_any_element()
     }
 
@@ -1137,38 +1365,6 @@ impl Launcher {
                     .child(text(label, font::BAR, color).font_weight(FontWeight::MEDIUM))
                     .child(caps)
             };
-        let menu_button = frosted(div())
-            .id("launcher-menu-button")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .justify_center()
-            .gap(px(3.0))
-            .pl(px(11.0))
-            .size(px(size::MENU_BUTTON))
-            .rounded_full()
-            .hover(|this| this.bg(theme::white(0.15)))
-            .child(
-                div()
-                    .w(px(14.0))
-                    .h(px(1.5))
-                    .rounded_full()
-                    .bg(theme::text_secondary()),
-            )
-            .child(
-                div()
-                    .w(px(8.0))
-                    .h(px(1.5))
-                    .rounded_full()
-                    .bg(theme::text_secondary()),
-            )
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.close_emoji_menu();
-                view.act(window, cx, |palette, _| {
-                    palette.toggle_app_menu();
-                    Vec::new()
-                });
-            }));
         let shows_group = !screen.rows().is_empty() && screen.has_primary_action(selection);
         let group = shows_group.then(|| {
             let title = screen.primary_action_title(&self.palette.index, selection);
@@ -1219,9 +1415,8 @@ impl Launcher {
             .h(px(size::BOTTOM_BAR_HEIGHT))
             .flex()
             .items_center()
-            .justify_between()
+            .justify_end()
             .px(px(spacing::MD))
-            .child(menu_button)
             .children(group)
             .into_any_element()
     }
@@ -1281,7 +1476,9 @@ impl Launcher {
     fn menu(&mut self, menu: &MenuView, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let inset = menu::LIST_INSET as f32;
         let hairline = 1.0 / window.scale_factor();
-        let (_, viewport) = menu.content.list_extent(f64::from(hairline));
+        let (content_height, viewport) = menu.content.list_extent(f64::from(hairline));
+        let mut row_top = menu.content.header_extent() as f32;
+        let mut selected_top = 0.0;
         let mut rows = Vec::new();
         if let Some(header) = &menu.content.header {
             rows.push(
@@ -1318,6 +1515,11 @@ impl Launcher {
         }
         for (row, item) in menu.content.items.iter().enumerate() {
             if row > 0 {
+                row_top += if item.starts_section {
+                    2.0 * inset + hairline
+                } else {
+                    size::MENU_ROW_SPACING
+                };
                 rows.push(if item.starts_section {
                     div()
                         .flex_none()
@@ -1333,7 +1535,21 @@ impl Launcher {
                         .into_any_element()
                 });
             }
+            if row == menu.selection && row > 0 {
+                selected_top = row_top;
+            }
+            row_top += size::MENU_ROW_HEIGHT;
             rows.push(self.menu_row(row, item, row == menu.selection, cx));
+        }
+        if self.applied_menu_selection != Some(menu.selection) {
+            self.applied_menu_selection = Some(menu.selection);
+            let current = -f32::from(self.menu_scroll.offset().y);
+            let bottom = row_top.min(selected_top + size::MENU_ROW_HEIGHT);
+            let viewport = viewport as f32;
+            let target = current.max(bottom - viewport).min(selected_top);
+            let max_scroll = (content_height as f32 - viewport).max(0.0);
+            self.menu_scroll
+                .set_offset(point(px(0.0), px(-target.clamp(0.0, max_scroll))));
         }
         let list_height = if menu.content.items.is_empty() {
             menu.content.header_extent() as f32 + size::MENU_ROW_HEIGHT
@@ -1369,6 +1585,7 @@ impl Launcher {
                     .px(px(inset))
                     .py(px(inset))
                     .overflow_y_scroll()
+                    .track_scroll(&self.menu_scroll)
                     .children(rows),
             )
             .child(div().flex_none().h(px(hairline)).bg(theme::separator()))
@@ -1377,7 +1594,7 @@ impl Launcher {
                     .id("launcher-menu-search")
                     .aria_label("Search for actions")
                     .appearance(false)
-                    .h(px(size::MENU_ROW_HEIGHT))
+                    .h(px(size::MENU_ROW_HEIGHT + spacing::XXS))
                     .px(px(18.0))
                     .text_size(px(font::MENU_ROW)),
             )
@@ -1480,6 +1697,16 @@ impl Render for Launcher {
                 .children(self.dialog.clone().map(|dialog| self.dialog(&dialog, cx)))
                 .into_any_element();
         }
+        if self.shows_compact_bar() {
+            return div()
+                .id("launcher")
+                .relative()
+                .w(px(PANEL.0))
+                .h(px(COMPACT_HEIGHT))
+                .text_color(theme::text_primary())
+                .child(self.header(true, window, cx))
+                .into_any_element();
+        }
         let now = (self.clock)();
         let running = self.running.clone();
         let version = self.version.clone();
@@ -1496,7 +1723,9 @@ impl Render for Launcher {
         let list = self
             .emoji_list(cx)
             .unwrap_or_else(|| self.list(&screen, selection, cx));
-        let header = self.emoji_header(cx).unwrap_or_else(|| self.header());
+        let header = self
+            .emoji_header(cx)
+            .unwrap_or_else(|| self.header(false, window, cx));
         let bar = self.bottom_bar(&screen, selection, has_actions, cx);
         let menu = self
             .emoji_menu(window, cx)
@@ -1523,23 +1752,4 @@ impl Render for Launcher {
             .children(dialog)
             .into_any_element()
     }
-}
-
-fn color_card(swatch: &Swatch) -> gpui_kit::Div {
-    let color = gpui_kit::rgba(u32::from_be_bytes(swatch.rgba()));
-    div()
-        .flex()
-        .items_center()
-        .gap(px(spacing::XL))
-        .child(
-            div()
-                .size(px(size::RESULT_ROW_ICON))
-                .rounded(px(radius::CARD))
-                .bg(color),
-        )
-        .child(text(
-            swatch.primary(),
-            font::CALC_RESULT,
-            theme::text_primary(),
-        ))
 }

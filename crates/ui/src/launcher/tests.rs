@@ -33,7 +33,8 @@ fn open(cx: &mut TestAppContext) -> Scene {
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| {
                     let applications = ["Calendar", "Mail", "Notes", "Safari"].map(application);
-                    let palette = Palette::new(Index::new(applications.to_vec(), Vec::new()));
+                    let mut palette = Palette::new(Index::new(applications.to_vec(), Vec::new()));
+                    palette.compact_mode = false;
                     Launcher::new(
                         palette,
                         Images::none(),
@@ -117,6 +118,44 @@ fn typing_a_name_and_return_opens_the_application(cx: &mut TestAppContext) {
             Effect::Hide,
             Effect::Launch("/Applications/Safari.app".to_owned())
         ]
+    );
+}
+
+#[gpui_kit::test]
+fn tab_edits_the_selected_quicklinks_argument_in_root_search(cx: &mut TestAppContext) {
+    use islandcast_core::text_items::launcher::ItemAction;
+    use islandcast_core::text_items::placeholders::Argument;
+
+    let scene = open(cx);
+    let id = "quicklink:example";
+    scene.update(cx, |view, _, _| {
+        let mut link = Entry::new(id, "Example Search", Kind::Quicklink);
+        link.arguments.push(Argument {
+            name: "Query".to_owned(),
+            options: Vec::new(),
+            default: None,
+            required: true,
+        });
+        view.palette_mut()
+            .index
+            .replace_kind(Kind::Quicklink, vec![link]);
+    });
+    scene.input(cx, "example");
+    scene.press(cx, "tab");
+    scene.input(cx, "coast");
+    assert_eq!(scene.query(cx), "example");
+    assert_eq!(
+        cx.update(|cx| scene
+            .view
+            .read(cx)
+            .quicklink_arguments(id, cx)
+            .remove("Query")),
+        Some("coast".to_owned())
+    );
+    scene.press(cx, "enter");
+    assert_eq!(
+        scene.effects.borrow().last(),
+        Some(&Effect::TextItem(id.to_owned(), ItemAction::Open))
     );
 }
 

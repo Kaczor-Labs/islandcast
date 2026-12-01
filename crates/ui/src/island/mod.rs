@@ -176,6 +176,33 @@ pub struct Outline {
     pub radius: f32,
 }
 
+/// Stock compact bar measurements in points.
+pub const COMPACT_HEIGHT: f32 = theme::size::HEADER_HEIGHT + 2.0 * theme::size::HEADER_PADDING;
+pub const COMPACT_BUTTON: f32 = COMPACT_HEIGHT - 2.0;
+
+impl Outline {
+    /// The open bar's capsule and shortcut circles. An in-flight morph uses a single outline.
+    pub fn compact_parts(self, shortcuts: usize) -> impl Iterator<Item = Self> {
+        let shortcuts = if self.x == 0.0 && self.height == COMPACT_HEIGHT {
+            shortcuts
+        } else {
+            0
+        };
+        let stride = COMPACT_BUTTON + theme::spacing::LG;
+        let capsule = Self {
+            width: self.width - shortcuts as f32 * stride,
+            ..self
+        };
+        std::iter::once(capsule).chain((0..shortcuts).map(move |index| Self {
+            x: capsule.width + theme::spacing::LG + index as f32 * stride,
+            y: 1.0,
+            width: COMPACT_BUTTON,
+            height: COMPACT_BUTTON,
+            radius: COMPACT_BUTTON / 2.0,
+        }))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Phase {
     Closed,
@@ -194,6 +221,7 @@ pub struct Morph {
     panel: (f32, f32),
     phase: Phase,
     reported: Option<Outline>,
+    compact_shortcuts: usize,
     on_outline: Rc<OutlineHandler>,
     on_closed: Rc<dyn Fn(&mut App)>,
     animations_enabled: bool,
@@ -215,6 +243,7 @@ impl Morph {
             panel,
             phase: Phase::Closed,
             reported: None,
+            compact_shortcuts: 0,
             on_outline: Rc::new(on_outline),
             on_closed: Rc::new(on_closed),
             animations_enabled: true,
@@ -234,6 +263,26 @@ impl Morph {
     /// Applies the app-wide motion preference alongside macOS Reduce Motion.
     pub fn set_animations_enabled(&mut self, enabled: bool) {
         self.animations_enabled = enabled;
+    }
+
+    /// Height and shortcut count of the surface at the end of the morph.
+    pub fn panel_geometry(&self) -> (f32, usize) {
+        (self.panel.1, self.compact_shortcuts)
+    }
+
+    /// Sets the height and shortcut count of the surface at the end of the morph.
+    pub fn set_panel_geometry(
+        &mut self,
+        height: f32,
+        compact_shortcuts: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panel.1 != height || self.compact_shortcuts != compact_shortcuts {
+            self.panel.1 = height;
+            self.compact_shortcuts = compact_shortcuts;
+            self.reported = None;
+            cx.notify();
+        }
     }
 
     /// Starts growing out of the pill.
@@ -321,7 +370,14 @@ impl Morph {
             y: 0.0,
             width,
             height: blend(self.pill.1, self.panel.1),
-            radius: blend(self.pill.1 / 2.0, theme::radius::PANEL),
+            radius: blend(
+                self.pill.1 / 2.0,
+                if self.panel.1 == COMPACT_HEIGHT {
+                    self.panel.1 / 2.0
+                } else {
+                    theme::radius::PANEL
+                },
+            ),
         }
     }
 }
@@ -359,6 +415,18 @@ impl Render for Morph {
             cx.defer(move |cx| on_outline(outline, cx));
         }
         let blend = |from: f32, to: f32| from + (to - from) * progress;
+        let paint = |part: Outline| {
+            div()
+                .absolute()
+                .left(px(part.x - outline.x))
+                .top(px(part.y - outline.y))
+                .w(px(part.width))
+                .h(px(part.height))
+                .rounded(px(part.radius))
+                .bg(theme::black(blend(PILL_TINT, theme::panel_scrim().a)))
+                .border(px(blend(0.5, 1.0)))
+                .border_color(theme::white(blend(PILL_EDGE, PANEL_EDGE)))
+        };
         div().size_full().child(
             div()
                 .absolute()
@@ -368,9 +436,7 @@ impl Render for Morph {
                 .h(px(outline.height))
                 .rounded(px(outline.radius))
                 .overflow_hidden()
-                .bg(theme::black(blend(PILL_TINT, theme::panel_scrim().a)))
-                .border(px(blend(0.5, 1.0)))
-                .border_color(theme::white(blend(PILL_EDGE, PANEL_EDGE)))
+                .children(outline.compact_parts(self.compact_shortcuts).map(paint))
                 .child(
                     // Laid out at full size from the first frame, so nothing reflows as it grows.
                     div()

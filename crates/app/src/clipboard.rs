@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, AppContext, AsyncApp, Entity, ForegroundExecutor,
-    PathPromptOptions, Window,
+    AnyView, AnyWindowHandle, App, AppContext, AsyncApp, Entity, ForegroundExecutor, Image,
+    ImageFormat, PathPromptOptions, Window,
 };
 use islandcast::{images, now};
 use islandcast_core::Rect;
@@ -35,7 +35,7 @@ use islandcast_core::clipboard::{
     PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS,
     RenameFront, Settings, Switch, TypeFilter, notice,
 };
-use islandcast_core::launcher::command::Command as LauncherCommand;
+use islandcast_core::launcher::command::{self, Command as LauncherCommand};
 use islandcast_core::launcher::panel_frame;
 use islandcast_core::settings::tab::Tab;
 use islandcast_mac::clipboard::{
@@ -569,6 +569,13 @@ impl Clipboard {
         );
         self.island.view.update(cx, |launcher, cx| {
             let palette = launcher.palette_mut();
+            let owned = |id: &str| Command::ALL.iter().any(|command| command.id() == id);
+            let available = command::entries().into_iter().filter(|entry| {
+                Command::ALL
+                    .into_iter()
+                    .any(|command| command.id() == entry.id && settings.command_enabled(command))
+            });
+            palette.index.replace_commands(owned, available);
             for command in Command::ALL {
                 palette
                     .visibility
@@ -580,7 +587,7 @@ impl Clipboard {
                 palette.aliases.set_alias(alias, command.id());
             }
             palette.replace_hotkey_caps(
-                |id| Command::ALL.iter().any(|command| command.id() == id),
+                owned,
                 Command::ALL.into_iter().filter_map(|command| {
                     let shortcut = settings.shortcut(command)?;
                     Some((command.id().to_owned(), chord_of(shortcut).keycaps()))
@@ -1268,15 +1275,22 @@ impl Clipboard {
 
 /// What the preview's Information block needs, read from the disk and the system.
 fn inspection(entry: &Entry, home: String) -> Inspection {
-    let source = entry
-        .source
-        .as_deref()
-        .and_then(mac::application_info)
-        .map(|application| application.name);
+    let application = entry.source.as_deref().and_then(mac::application_info);
+    let source = application.as_ref().map(|application| {
+        application
+            .name
+            .strip_suffix(".app")
+            .unwrap_or(&application.name)
+            .to_owned()
+    });
+    let source_icon = application
+        .and_then(|application| application.icon)
+        .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Tiff, bytes)));
     let mut details = Details {
         source,
         home,
         copied: mac::copied_label(entry.copied_at),
+        numbers: islandcast_mac::downloads_extras::calculator::environment(None).numbers,
         ..Details::default()
     };
     let mut is_missing = false;
@@ -1296,6 +1310,7 @@ fn inspection(entry: &Entry, home: String) -> Inspection {
     }
     Inspection {
         details,
+        source_icon,
         is_missing,
     }
 }

@@ -290,6 +290,14 @@ impl Runtime {
                     self.publish(cx);
                 }
             }
+            ItemAction::HideFromRoot => {
+                if let Item::Link(row) = item {
+                    let mut draft = row.draft;
+                    draft.show_in_root = false;
+                    self.edit_links(|links| links.edit(&row.id, &draft, epoch()))?;
+                    self.publish(cx);
+                }
+            }
             ItemAction::Duplicate => {
                 if let Item::Link(row) = item {
                     self.edit_links(|links| links.duplicate(&row.id, epoch()))?;

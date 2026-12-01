@@ -30,6 +30,7 @@
 
 - One owner in `crates/app/src/clipboard.rs` holds the history. The History screen and the Settings pages hold none of it: the app pushes what they show and they report requests and changes.
 - The History screen is a page inside the launcher's window. While it shows, the launcher's own keys do nothing; when the launcher is summoned again or the page is closed, the screen stops taking keys. Escape closes a menu, then clears the query, then leaves: back to the launcher's list from a launcher row, away with the launcher when the screen was summoned by its shortcut.
+- The History header shares the launcher's back chevron and search field metrics. The preview formats character and word counts with the macOS region's separators.
 - The target of a paste is the application in front when the screen opens. A paste that activates the target puts the launcher away at once, without its shrink, so the posted keys reach the target; a paste that keeps the window open leaves the launcher where it is.
 - Delete All Entries and an edit ask in a dialog that owns the keyboard. An edit is saved with ⌘↵ and dropped with Escape.
 - The five commands are launcher rows and may each have a global shortcut. A command whose switch is off, or either History command while history is off, has neither. A shortcut macOS refuses is said under the command's row in Settings. While a recorder records, every clipboard shortcut and the launcher's are out of macOS.

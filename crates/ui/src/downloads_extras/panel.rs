@@ -6,8 +6,8 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, EventEmitter, ScrollHandle, Subscription, Window,
-    div, prelude::*, px,
+    AnyElement, ClipboardItem, Context, Entity, EventEmitter, FontWeight, ScrollHandle,
+    Subscription, Window, div, prelude::*, px,
 };
 use islandcast_core::downloads_extras::{
     inline::HistoryEntry,
@@ -16,7 +16,9 @@ use islandcast_core::downloads_extras::{
 
 use super::{Intent, Snapshot};
 use crate::form::{self, Row, text};
-use crate::theme::{self, font, spacing};
+use crate::images::Images;
+use crate::launcher::{back_button, frosted, key_caps, page_header, page_search};
+use crate::theme::{self, font, radius, size, spacing};
 
 /// A surface that replaces root search within the launcher panel.
 #[derive(Clone, Debug)]
@@ -43,8 +45,11 @@ struct Editor {
 /// A launcher child with its own inputs and scroll position.
 pub struct Panel {
     screen: Screen,
+    images: Images,
     scroll: ScrollHandle,
     search: Option<Entity<InputState>>,
+    history_selection: usize,
+    _history_keys: Option<Subscription>,
     editor: Option<Editor>,
     arguments: Vec<Entity<InputState>>,
     _state: Subscription,
@@ -56,7 +61,12 @@ impl EventEmitter<Intent> for Panel {}
 
 impl Panel {
     /// Creates controls once per presentation.
-    pub fn new(screen: Screen, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        screen: Screen,
+        images: Images,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let editor = match &screen {
             Screen::Editor(row) => {
                 let draft = row
@@ -104,21 +114,27 @@ impl Panel {
             first.update(cx, |field, cx| field.focus(window, cx));
         }
         let search = matches!(screen, Screen::History).then(|| {
-            let search =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Search Calculator History…"));
+            let search = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Do math, convert units, or search your past calculations…")
+            });
             search.update(cx, |field, cx| field.focus(window, cx));
             search
         });
         let changed = search.as_ref().map(|search| {
             cx.subscribe(search, |view, _, event, cx| match event {
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {
+                    view.history_selection = 0;
+                    view.scroll.scroll_to_item(0);
+                    cx.notify();
+                }
                 InputEvent::PressEnter { .. } => {
                     let Some(state) = cx.try_global::<Snapshot>() else {
                         return;
                     };
                     let query = view.search.as_ref().map(|field| field.read(cx).value());
                     let value = history_rows(state, query.as_deref().unwrap_or_default())
-                        .next()
+                        .nth(view.history_selection)
                         .map(|row| state.number_format.localized(&row.result));
                     if let Some(value) = value {
                         cx.write_to_clipboard(ClipboardItem::new_string(value));
@@ -126,6 +142,37 @@ impl Panel {
                     }
                 }
                 _ => {}
+            })
+        });
+        let history_keys = search.as_ref().map(|search| {
+            let this = cx.weak_entity();
+            let search = search.clone();
+            let panel = window.window_handle();
+            cx.intercept_keystrokes(move |event, window, cx| {
+                if window.window_handle() != panel
+                    || event.keystroke.modifiers != Default::default()
+                    || search.read(cx).is_composing()
+                {
+                    return;
+                }
+                let delta = match event.keystroke.key.as_str() {
+                    "up" => -1,
+                    "down" => 1,
+                    _ => return,
+                };
+                let _ = this.update(cx, |view, cx| {
+                    let Some(state) = cx.try_global::<Snapshot>() else {
+                        return;
+                    };
+                    let count = history_rows(state, &search.read(cx).value()).count();
+                    view.history_selection = view
+                        .history_selection
+                        .saturating_add_signed(delta)
+                        .min(count.saturating_sub(1));
+                    view.scroll.scroll_to_item(view.history_selection);
+                    cx.stop_propagation();
+                    cx.notify();
+                });
             })
         });
         let argument_changes = arguments
@@ -140,17 +187,33 @@ impl Panel {
             .collect();
         Self {
             screen,
+            images,
             scroll: ScrollHandle::new(),
             editor,
             arguments,
             search,
+            history_selection: 0,
+            _history_keys: history_keys,
             _state: cx.observe_global::<Snapshot>(|_, cx| cx.notify()),
             _search: changed,
             _argument_changes: argument_changes,
         }
     }
 
-    fn header(&self, title: &str, cx: &Context<Self>) -> AnyElement {
+    fn header(&mut self, title: &str, cx: &Context<Self>) -> AnyElement {
+        if let Some(search) = &self.search {
+            return page_header()
+                .child(
+                    back_button(&mut self.images, "extras-back")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(Intent::ClosePanel))),
+                )
+                .child(page_search(
+                    search,
+                    "calculator-history-search",
+                    "Search past calculations",
+                ))
+                .into_any_element();
+        }
         div()
             .flex()
             .flex_none()
@@ -171,45 +234,117 @@ impl Panel {
                 font::ROW_TITLE,
                 theme::text_primary(),
             ))
-            .children(self.search.as_ref().map(|field| Input::new(field).flex_1()))
             .into_any_element()
     }
 
-    fn history(&self, state: &Snapshot, cx: &Context<Self>) -> AnyElement {
+    fn history(&mut self, state: &Snapshot, cx: &Context<Self>) -> AnyElement {
         let query = self
             .search
             .as_ref()
             .map(|field| field.read(cx).value())
             .unwrap_or_default();
         let format = state.number_format;
-        let mut rows: Vec<_> = history_rows(state, &query)
+        let mut selected_answer = None;
+        let rows: Vec<_> = history_rows(state, &query)
             .enumerate()
             .map(|(index, row)| {
                 let expression = format.localized_expression(&row.expression);
                 let result = format.localized(&row.result);
                 let copy = result.clone();
-                Row::new(expression)
-                    .trailing(text(result, font::ROW_TITLE, theme::text_primary()))
-                    .trailing(
-                        Button::new(("copy-history", index))
-                            .label("Copy Answer")
-                            .small()
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                                cx.emit(Intent::ClosePanel);
-                            })),
+                let selected = self.history_selection == index;
+                if selected {
+                    selected_answer = Some(copy.clone());
+                }
+                div()
+                    .id(("calculation", index))
+                    .flex()
+                    .items_center()
+                    .h(px(38.0))
+                    .px(px(spacing::MD))
+                    .gap(px(spacing::LG))
+                    .rounded(px(radius::ROW))
+                    .when(selected, |row| row.bg(theme::selection()))
+                    .child(
+                        self.images.tile(
+                            islandcast_core::downloads_extras::commands::Builtin::CalculatorHistory
+                                .symbol(),
+                            islandcast_core::IconTint::Cyan,
+                            size::RESULT_ROW_ICON,
+                        ),
                     )
-                    .build()
+                    .child(
+                        text(expression, font::ROW_TITLE, theme::text_secondary())
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis(),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        text(result, font::ROW_TITLE, theme::text_primary())
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .on_click(
+                        cx.listener(move |view, event: &gpui_kit::ClickEvent, _, cx| {
+                            view.history_selection = index;
+                            if event.click_count() > 1 {
+                                copy_history_answer(copy.clone(), cx);
+                            }
+                            cx.notify();
+                        }),
+                    )
             })
             .collect();
-        if rows.is_empty() {
-            rows.push(Row::new("No Results").build());
-        }
-        form::page(
-            "calculator-history",
-            &self.scroll,
-            vec![form::section(None, rows)],
-        )
+        let body = if rows.is_empty() {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(text(
+                    "No calculations found",
+                    font::ROW_TITLE,
+                    theme::text_secondary(),
+                ))
+                .into_any_element()
+        } else {
+            div()
+                .id("calculator-history")
+                .flex_1()
+                .min_h_0()
+                .px(px(spacing::MD))
+                .pt(px(spacing::XS))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .children(rows)
+                .into_any_element()
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(body)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_end()
+                    .px(px(spacing::MD))
+                    .h(px(size::BOTTOM_BAR_HEIGHT))
+                    .children(selected_answer.map(|answer| {
+                        frosted(div()).rounded_full().p(px(spacing::XS)).child(
+                            Button::new("copy-history-answer")
+                                .ghost()
+                                .small()
+                                .label("Copy Answer")
+                                .child(key_caps("↵"))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    copy_history_answer(answer.clone(), cx)
+                                })),
+                        )
+                    })),
+            )
+            .into_any_element()
     }
 
     fn edit(&self, editor: &Editor, cx: &Context<Self>) -> AnyElement {
@@ -535,6 +670,11 @@ fn history_rows<'a>(state: &'a Snapshot, query: &str) -> impl Iterator<Item = &'
     })
 }
 
+fn copy_history_answer(answer: String, cx: &mut Context<Panel>) {
+    cx.write_to_clipboard(ClipboardItem::new_string(answer));
+    cx.emit(Intent::ClosePanel);
+}
+
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fallback = Snapshot::default();
@@ -556,11 +696,12 @@ impl Render for Panel {
             ),
             Screen::Output(id, title) => (title.as_str(), self.output(*id, state, cx)),
         };
+        let title = title.to_owned();
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(self.header(title, cx))
+            .child(self.header(&title, cx))
             .child(div().flex_1().min_h_0().child(body))
     }
 }

@@ -123,8 +123,22 @@ pub fn on_displays_changed(callback: impl Fn() + 'static) {
 pub struct Panel {
     window: Retained<NSPanel>,
     view: Retained<NSView>,
-    blur: Option<Retained<NSVisualEffectView>>,
+    blur: Option<Box<Blur>>,
     outside_click: RefCell<Option<OutsideClick>>,
+}
+
+struct Blur {
+    main: Retained<NSVisualEffectView>,
+    accessories: RefCell<Vec<Retained<NSVisualEffectView>>>,
+}
+
+impl Blur {
+    fn new(main: Retained<NSVisualEffectView>) -> Box<Self> {
+        Box::new(Self {
+            main,
+            accessories: RefCell::new(Vec::new()),
+        })
+    }
 }
 
 impl Panel {
@@ -141,7 +155,7 @@ impl Panel {
         if let Some(layer) = blur.layer() {
             layer.setCornerRadius(height / 2.0);
         }
-        panel.blur = Some(blur);
+        panel.blur = Some(Blur::new(blur));
         Some(panel)
     }
 
@@ -149,31 +163,51 @@ impl Panel {
     /// puts it, so it can grow out of the pill.
     pub fn adopt_launcher(window: &impl HasWindowHandle) -> Option<Self> {
         let mut panel = Self::adopt(window)?;
-        panel.blur = Some(add_blur(&*panel.window.contentView()?));
+        panel.blur = Some(Blur::new(add_blur(&*panel.window.contentView()?)));
         Some(panel)
     }
 
     /// Clips the painted content to `outline`, in window points from the top left.
     /// The backdrop, when present, moves with it. The window's shadow follows.
     pub fn set_outline(&self, outline: Rect, radius: f64) {
+        self.set_outlines(&[(outline, radius)]);
+    }
+
+    /// Clips to the main region and any compact shortcut circles, with a blur behind each.
+    pub fn set_outlines(&self, outlines: &[(Rect, f64)]) {
         let Some(content) = self.window.contentView() else {
             return;
         };
-        let frame = NSRect::new(
-            NSPoint::new(
-                outline.x,
-                content.bounds().size.height - outline.y - outline.height,
-            ),
-            NSSize::new(outline.width, outline.height),
-        );
+        let height = content.bounds().size.height;
+        let frame = |outline: Rect| {
+            NSRect::new(
+                NSPoint::new(outline.x, height - outline.y - outline.height),
+                NSSize::new(outline.width, outline.height),
+            )
+        };
 
         // GPUI supplies each animation frame. Core Animation must use that geometry immediately.
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if let Some(blur) = &self.blur {
-            blur.setFrame(frame);
-            if let Some(layer) = blur.layer() {
-                layer.setCornerRadius(radius);
+            let mut accessories = blur.accessories.borrow_mut();
+            let count = outlines.len().saturating_sub(1);
+            while accessories.len() < count {
+                accessories.push(add_blur(&content));
+            }
+            for (index, view) in std::iter::once(&blur.main)
+                .chain(accessories.iter())
+                .enumerate()
+            {
+                let Some(&(outline, radius)) = outlines.get(index) else {
+                    view.setHidden(true);
+                    continue;
+                };
+                view.setFrame(frame(outline));
+                if let Some(layer) = view.layer() {
+                    layer.setCornerRadius(radius);
+                }
+                view.setHidden(false);
             }
         }
         // GPUI composites its children and window overlays into this layer. The native blur is
@@ -181,13 +215,35 @@ impl Panel {
         if let Some(layer) = self.view.layer() {
             let mask = layer.mask().unwrap_or_else(|| {
                 let mask = CALayer::new();
-                mask.setBackgroundColor(Some(&NSColor::whiteColor().CGColor()));
                 // SAFETY: The new mask has no superlayer, and Core Animation retains it.
                 unsafe { layer.setMask(Some(&mask)) };
                 mask
             });
-            mask.setFrame(self.view.convertRect_fromView(frame, Some(&content)));
-            mask.setCornerRadius(radius);
+            mask.setFrame(layer.bounds());
+            // SAFETY: All layer access is on the main thread.
+            let mut parts =
+                unsafe { mask.sublayers() }.map_or_else(Vec::new, |parts| parts.to_vec());
+            if outlines.len() != parts.len() {
+                parts.truncate(outlines.len());
+                parts.resize_with(outlines.len(), || {
+                    let part = CALayer::new();
+                    part.setBackgroundColor(Some(&NSColor::whiteColor().CGColor()));
+                    part
+                });
+                // SAFETY: The parts are either already attached here or new unparented layers.
+                unsafe {
+                    mask.setSublayers(Some(&objc2_foundation::NSArray::from_retained_slice(
+                        &parts,
+                    )))
+                };
+            }
+            for (part, &(outline, radius)) in parts.iter().zip(outlines) {
+                part.setFrame(
+                    self.view
+                        .convertRect_fromView(frame(outline), Some(&content)),
+                );
+                part.setCornerRadius(radius);
+            }
         }
         CATransaction::commit();
         self.window.invalidateShadow();
@@ -233,6 +289,16 @@ impl Panel {
     /// Gives the visible launcher keyboard focus without making the app active.
     pub fn make_key(&self) {
         self.window.makeKeyWindow();
+    }
+
+    /// Changes the panel height without moving its top edge or changing keyboard focus.
+    pub fn resize_from_top(&self, height: f64) {
+        let mut frame = self.window.frame();
+        if frame.size.height != height {
+            frame.origin.y += frame.size.height - height;
+            frame.size.height = height;
+            self.window.setFrame_display(frame, true);
+        }
     }
 
     /// Detects mouse clicks in other apps until the launcher panel is hidden.
