@@ -8,16 +8,16 @@
 
 //! The Clipboard page and the Clipboard & Files page.
 
-use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
+use std::collections::BTreeSet;
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{IndexPath, Sizable, WindowExt};
 use gpui_kit::{
-    AnyElement, Context, Entity, EventEmitter, Image, ImageFormat, MouseButton, ScrollHandle,
-    SharedString, Subscription, Window, div, img, prelude::*, px,
+    AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use islandcast_core::IconTint;
 use islandcast_core::chord::{self, Capture, Chord, Modifiers};
@@ -46,8 +46,8 @@ pub enum Kind {
 pub struct Excluded {
     pub bundle_id: String,
     pub name: String,
-    /// The application's icon as TIFF bytes.
-    pub icon: Option<Vec<u8>>,
+    /// Where the application is, for its icon.
+    pub path: Option<String>,
 }
 
 /// What the pages show. The app owns every value.
@@ -140,7 +140,6 @@ pub struct Page {
     /// The command whose recorder is listening.
     recording: Option<Command>,
     rules: [Entity<InputState>; 3],
-    icons: HashMap<String, Arc<Image>>,
     scroll: ScrollHandle,
     images: Images,
     _subscriptions: Vec<Subscription>,
@@ -242,7 +241,6 @@ impl Page {
             editing: None,
             recording: None,
             rules,
-            icons: HashMap::new(),
             scroll: ScrollHandle::new(),
             images,
             _subscriptions: subscriptions,
@@ -284,15 +282,6 @@ impl Page {
                     input.set_value(wanted.clone(), window, cx);
                 }
             });
-        }
-        self.icons
-            .retain(|id, _| values.excluded.iter().any(|app| app.bundle_id == *id));
-        for app in &values.excluded {
-            if let Some(icon) = &app.icon {
-                self.icons.entry(app.bundle_id.clone()).or_insert_with(|| {
-                    Arc::new(Image::from_bytes(ImageFormat::Tiff, icon.clone()))
-                });
-            }
         }
         self.values = values;
         cx.notify();
@@ -387,6 +376,7 @@ impl Page {
                         .px(px(0.0))
                         .text_size(px(font::KEY_CAP)),
                 )
+                .test_support()
                 .into_any_element();
         }
         let alias = self.stored_alias(command);
@@ -404,29 +394,20 @@ impl Page {
                 }),
             )
             .child(label.flex_1().min_w_0().overflow_hidden().text_ellipsis())
+            .test_support()
             .into_any_element()
     }
 
     fn recorder(&mut self, command: Command, cx: &mut Context<Self>) -> AnyElement {
-        let shortcut = self.values.settings.shortcut(command);
-        let content: AnyElement = match shortcut {
-            _ if self.recording == Some(command) => text(
-                "Waiting for a shortcut…",
-                font::KEY_CAP,
-                theme::text_secondary(),
-            )
-            .into_any_element(),
+        let is_recording = self.recording == Some(command);
+        let content: AnyElement = match self.values.settings.shortcut(command) {
             Some(shortcut) => {
-                let caps = chord_of(shortcut)
-                    .keycaps()
-                    .into_iter()
-                    .map(|cap| form::recorder_key_cap(&cap));
                 let clear = self.images.symbol(
                     "xmark.circle.fill",
                     11.0,
                     Weight::Regular,
                     theme::text_tertiary(),
-                    14.0,
+                    metrics::RECORDER_KEY_CAP,
                 );
                 div()
                     .relative()
@@ -434,13 +415,14 @@ impl Page {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .gap(px(spacing::XS))
-                    .children(caps)
+                    .child(form::recorder_key_caps(&chord_of(shortcut).keycaps()))
                     .child(
                         div()
                             .id(("clear-shortcut", command as usize))
                             .absolute()
                             .right_0()
+                            .rounded_full()
+                            .bg(theme::menu_surface())
                             .invisible()
                             .group_hover("recorder", |style| style.visible())
                             .on_mouse_down(
@@ -450,18 +432,28 @@ impl Page {
                                     cx.emit(Change::Shortcut(command, None));
                                 }),
                             )
-                            .child(clear),
+                            .child(clear)
+                            .test_support(),
                     )
                     .into_any_element()
             }
-            None => {
-                text("Record Hotkey", font::KEY_CAP, theme::text_secondary()).into_any_element()
-            }
+            None => text(
+                if is_recording {
+                    "Waiting for a shortcut…"
+                } else {
+                    "Record Hotkey"
+                },
+                font::KEY_CAP,
+                theme::text_secondary(),
+            )
+            .into_any_element(),
         };
         form::field_well(true)
             .id(("record-shortcut", command as usize))
             .group("recorder")
             .cursor_pointer()
+            // As on the General page: the field's own edge says it is waiting.
+            .when(is_recording, |this| this.border_color(theme::white(0.45)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, _, _, cx| {
@@ -472,6 +464,7 @@ impl Page {
                 }),
             )
             .child(content)
+            .test_support()
             .into_any_element()
     }
 
@@ -569,15 +562,13 @@ impl Page {
                     theme::text_tertiary(),
                     18.0,
                 );
-                let icon = div()
-                    .flex_none()
-                    .size(px(metrics::LIST_ICON))
-                    .children(
-                        self.icons
-                            .get(&app.bundle_id)
-                            .map(|icon| img(icon.clone()).size(px(metrics::LIST_ICON))),
-                    )
-                    .into_any_element();
+                let icon = match &app.path {
+                    Some(path) => self.images.file_icon(path, metrics::LIST_ICON),
+                    None => div()
+                        .flex_none()
+                        .size(px(metrics::LIST_ICON))
+                        .into_any_element(),
+                };
                 let bundle_id = app.bundle_id.clone();
                 Row::new(app.name.clone())
                     .icon(icon)
@@ -588,7 +579,8 @@ impl Page {
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.emit(Change::Include(bundle_id.clone()));
                             }))
-                            .child(remove),
+                            .child(remove)
+                            .test_support(),
                     )
                     .build()
             })

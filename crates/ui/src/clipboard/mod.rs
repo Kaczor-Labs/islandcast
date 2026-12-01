@@ -418,7 +418,12 @@ impl History {
                 .unwrap_or_default(),
         };
         self.menu = Some((kind, selection));
+        let placeholder = match kind {
+            MenuKind::Actions => "Search for actions…",
+            MenuKind::Filter => "Search…",
+        };
         self.menu_input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
             input.set_value("", window, cx);
             input.focus(window, cx);
         });

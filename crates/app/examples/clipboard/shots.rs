@@ -310,17 +310,25 @@ fn values() -> Values {
             show_in_launcher: true,
         },
     );
-    let excluded = ["com.apple.Passwords", "com.apple.keychainaccess"]
-        .into_iter()
-        .filter_map(|bundle_id| {
-            let application = mac::application_info(bundle_id)?;
-            Some(Excluded {
-                bundle_id: bundle_id.to_owned(),
-                name: application.name,
-                icon: application.icon,
-            })
-        })
-        .collect::<Vec<_>>();
+    let excluded: Vec<Excluded> = [
+        (
+            "com.apple.Passwords",
+            "Passwords",
+            "/System/Applications/Passwords.app",
+        ),
+        (
+            "com.apple.Terminal",
+            "Terminal",
+            "/System/Applications/Utilities/Terminal.app",
+        ),
+    ]
+    .into_iter()
+    .map(|(bundle_id, name, path)| Excluded {
+        bundle_id: bundle_id.to_owned(),
+        name: name.to_owned(),
+        path: Some(path.to_owned()),
+    })
+    .collect();
     settings
         .excluded_apps
         .extend(excluded.iter().map(|app| app.bundle_id.clone()));

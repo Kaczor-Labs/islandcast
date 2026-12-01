@@ -393,25 +393,35 @@ impl Clipboard {
 
 /// Settings: what is stored, and everything that follows from it.
 impl Clipboard {
-    fn excluded(&self, settings: &Settings) -> Vec<Excluded> {
+    /// What the Disabled Applications list shows: the launcher's own name and place for an
+    /// application it lists, else what the system says about the bundle.
+    fn excluded(&self, settings: &Settings, cx: &App) -> Vec<Excluded> {
         let mut known = self.applications.borrow_mut();
+        let index = &self.island.view.read(cx).palette().index;
         settings
             .excluded_apps
             .iter()
             .map(|bundle_id| {
                 known
                     .entry(bundle_id.clone())
-                    .or_insert_with(|| match mac::application_info(bundle_id) {
-                        Some(info) => Excluded {
+                    .or_insert_with(|| {
+                        let listed = index
+                            .entries()
+                            .iter()
+                            .find(|entry| entry.bundle_id.as_deref() == Some(bundle_id.as_str()));
+                        let (name, path) = match listed {
+                            Some(entry) => (entry.name.clone(), Some(entry.id.clone())),
+                            None => {
+                                let name = mac::application_info(bundle_id)
+                                    .map_or_else(|| bundle_id.clone(), |info| info.name);
+                                (name.trim_end_matches(".app").to_owned(), None)
+                            }
+                        };
+                        Excluded {
                             bundle_id: bundle_id.clone(),
-                            name: info.name,
-                            icon: info.icon,
-                        },
-                        None => Excluded {
-                            bundle_id: bundle_id.clone(),
-                            name: bundle_id.clone(),
-                            icon: None,
-                        },
+                            name,
+                            path,
+                        }
                     })
                     .clone()
             })
@@ -460,7 +470,7 @@ impl Clipboard {
             cx.notify();
         });
         let values = Values {
-            excluded: self.excluded(&settings),
+            excluded: self.excluded(&settings, cx),
             settings,
             refused: self.refused.borrow().clone(),
             is_trusted,
