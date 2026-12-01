@@ -83,24 +83,44 @@ fn the_surface_grows_out_of_the_pill_and_shrinks_back_into_it(cx: &mut TestAppCo
         radius: theme::radius::PANEL,
     };
 
-    assert_eq!(frame_after(&mut cx, 0), None, "a closed surface has no outline");
+    assert_eq!(
+        frame_after(&mut cx, 0),
+        None,
+        "a closed surface has no outline"
+    );
 
-    window.update(&mut cx, |morph, _, cx| morph.open(cx)).unwrap();
-    assert_eq!(frame_after(&mut cx, 0), Some(resting), "the grow starts at the pill");
+    window
+        .update(&mut cx, |morph, _, cx| morph.open(cx))
+        .unwrap();
+    assert_eq!(
+        frame_after(&mut cx, 0),
+        Some(resting),
+        "the grow starts at the pill"
+    );
     let growing = frame_after(&mut cx, 60).expect("the surface is shown");
     assert!(growing.width > PILL.0 && growing.width < PANEL.0);
     assert!(growing.height > PILL.1 && growing.height < PANEL.1);
-    assert_eq!(growing.x, (PANEL.0 - growing.width) / 2.0, "it stays centred");
+    assert_eq!(
+        growing.x,
+        (PANEL.0 - growing.width) / 2.0,
+        "it stays centred"
+    );
     assert_eq!(growing.y, 0.0, "it stays under the top edge");
     assert_eq!(frame_after(&mut cx, 180), Some(open));
 
-    window.update(&mut cx, |morph, _, cx| morph.close(cx)).unwrap();
+    window
+        .update(&mut cx, |morph, _, cx| morph.close(cx))
+        .unwrap();
     let shrinking = frame_after(&mut cx, 60).expect("the surface is shown");
     assert!(shrinking.width > PILL.0 && shrinking.width < PANEL.0);
     assert_eq!(closed.get(), 0, "the shrink ended early");
     frame_after(&mut cx, 120);
     assert_eq!(closed.get(), 1, "the shrink ends once");
-    assert!(!window.update(&mut cx, |morph, _, _| morph.is_shown()).unwrap());
+    assert!(
+        !window
+            .update(&mut cx, |morph, _, _| morph.is_shown())
+            .unwrap()
+    );
 }
 
 #[gpui_kit::test]
@@ -124,12 +144,21 @@ fn a_shrink_turned_around_keeps_growing_from_where_it_was(cx: &mut TestAppContex
         outline.get().map_or(0.0, |outline: Outline| outline.width)
     };
 
-    window.update(&mut cx, |morph, _, cx| morph.open(cx)).unwrap();
+    window
+        .update(&mut cx, |morph, _, cx| morph.open(cx))
+        .unwrap();
     width_after(&mut cx, 200);
-    window.update(&mut cx, |morph, _, cx| morph.close(cx)).unwrap();
+    window
+        .update(&mut cx, |morph, _, cx| morph.close(cx))
+        .unwrap();
     let before = width_after(&mut cx, 60);
-    window.update(&mut cx, |morph, _, cx| morph.open(cx)).unwrap();
+    window
+        .update(&mut cx, |morph, _, cx| morph.open(cx))
+        .unwrap();
     let after = width_after(&mut cx, 0);
-    assert!((after - before).abs() < 1.0, "the turn jumped from {before} to {after}");
+    assert!(
+        (after - before).abs() < 1.0,
+        "the turn jumped from {before} to {after}"
+    );
     assert_eq!(width_after(&mut cx, 180), PANEL.0);
 }

@@ -46,7 +46,8 @@ const SCOPES: [&str; 8] = [
     "~/Applications",
 ];
 
-const EMBEDDED_APP_FOLDERS: [&str; 2] = ["Contents/Applications", "Contents/Developer/Applications"];
+const EMBEDDED_APP_FOLDERS: [&str; 2] =
+    ["Contents/Applications", "Contents/Developer/Applications"];
 
 fn home() -> Option<String> {
     std::env::var("HOME").ok().filter(|home| !home.is_empty())
@@ -93,7 +94,11 @@ fn app_bundles() -> Vec<PathBuf> {
 }
 
 /// An application is never descended into, except for the two folders that hold its own apps.
-fn app_bundles_under(url: &Path, subfolder_depth: usize, ancestors: &HashSet<PathBuf>) -> Vec<PathBuf> {
+fn app_bundles_under(
+    url: &Path,
+    subfolder_depth: usize,
+    ancestors: &HashSet<PathBuf>,
+) -> Vec<PathBuf> {
     if !url.is_dir() {
         return Vec::new();
     }
@@ -167,7 +172,10 @@ fn plist(path: &Path) -> Option<Plist> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     // SAFETY: the file is read as a property list; a file that is not one gives `None`, and
     // every value is checked for its type before it is used.
-    #[expect(deprecated, reason = "the replacement reports an error nobody would read")]
+    #[expect(
+        deprecated,
+        reason = "the replacement reports an error nobody would read"
+    )]
     unsafe {
         NSDictionary::<NSString, AnyObject>::dictionaryWithContentsOfURL(&url)
     }
@@ -242,7 +250,9 @@ pub fn scan_applications() -> Vec<ScannedBundle> {
             .unwrap_or_default();
         result.push(ScannedBundle {
             path,
-            bundle_id: info.as_deref().and_then(|info| string(info, "CFBundleIdentifier")),
+            bundle_id: info
+                .as_deref()
+                .and_then(|info| string(info, "CFBundleIdentifier")),
             names,
             alternate_names,
             declared_name: info.as_deref().and_then(display_name),
@@ -260,7 +270,9 @@ fn installed_at(path: &Path) -> Option<f64> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     // SAFETY: reading a Foundation constant.
     let key = unsafe { NSURLAddedToDirectoryDateKey };
-    let values = url.resourceValuesForKeys_error(&NSArray::from_slice(&[key])).ok()?;
+    let values = url
+        .resourceValuesForKeys_error(&NSArray::from_slice(&[key]))
+        .ok()?;
     let date = values.objectForKey(key)?.downcast::<NSDate>().ok()?;
     Some(date.timeIntervalSince1970())
 }
@@ -338,7 +350,8 @@ pub fn open_application(path: &str) {
 
 pub fn show_in_finder(path: &str) {
     let url = NSURL::fileURLWithPath(&NSString::from_str(path));
-    NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
+    NSWorkspace::sharedWorkspace()
+        .activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
 }
 
 fn instances(bundle_id: &str, path: &str) -> Vec<Retained<NSRunningApplication>> {
@@ -362,7 +375,9 @@ pub fn quit_application(bundle_id: &str, path: &str, force: bool) -> bool {
 }
 
 pub fn is_application_running(bundle_id: &str, path: &str) -> bool {
-    instances(bundle_id, path).iter().any(|app| !app.isTerminated())
+    instances(bundle_id, path)
+        .iter()
+        .any(|app| !app.isTerminated())
 }
 
 /// What Quit All Applications would quit: every regular application but Finder and Islandcast.
@@ -374,7 +389,9 @@ fn quit_all_targets() -> Vec<Retained<NSRunningApplication>> {
         .filter(|app| {
             app.activationPolicy() == NSApplicationActivationPolicy::Regular
                 && u32::try_from(app.processIdentifier()).ok() != Some(own)
-                && app.bundleIdentifier().is_none_or(|id| id.to_string() != "com.apple.finder")
+                && app
+                    .bundleIdentifier()
+                    .is_none_or(|id| id.to_string() != "com.apple.finder")
         })
         .collect()
 }

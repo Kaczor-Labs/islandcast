@@ -5,4 +5,4 @@ Decided, so do not propose or build these.
 - A clear-glass or refraction look. The island's surface is the system's frosted blur.
 - Anything that needs Xcode to build. Apple's Command Line Tools are enough.
 - A crate, trait, config layer, async runtime or plugin system before real code needs it twice.
-- Custom components, a theme of our own or a design system, until the owner decides the design. Surfaces use GPUI Kit's stock components and its default dark theme.
+- A look of our own. The launcher and Settings follow Tinycast's look. A GPUI Kit component is used where its theme or options can match it, and the smallest custom view is written where none can.

@@ -34,8 +34,10 @@ pub fn symbol_image(
     rgba: [f64; 4],
     scale: f64,
 ) -> Option<SymbolImage> {
-    let symbol =
-        NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?;
+    let symbol = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(name),
+        None,
+    )?;
     // SAFETY: reading AppKit constants.
     let weight: NSFontWeight = unsafe {
         match weight {
@@ -47,13 +49,19 @@ pub fn symbol_image(
     };
     let [red, green, blue, alpha] = rgba;
     let color = NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, alpha);
-    let configuration = NSImageSymbolConfiguration::configurationWithPointSize_weight(point_size, weight)
-        .configurationByApplyingConfiguration(&NSImageSymbolConfiguration::configurationWithPaletteColors(
-            &NSArray::from_retained_slice(&[color]),
-        ));
+    let configuration =
+        NSImageSymbolConfiguration::configurationWithPointSize_weight(point_size, weight)
+            .configurationByApplyingConfiguration(
+                &NSImageSymbolConfiguration::configurationWithPaletteColors(
+                    &NSArray::from_retained_slice(&[color]),
+                ),
+            );
     let symbol = symbol.imageWithSymbolConfiguration(&configuration)?;
     let size = symbol.size();
-    let png = image_png(&symbol, NSSize::new(size.width * scale, size.height * scale))?;
+    let png = image_png(
+        &symbol,
+        NSSize::new(size.width * scale, size.height * scale),
+    )?;
     Some(SymbolImage {
         png,
         width: size.width,

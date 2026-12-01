@@ -1,7 +1,7 @@
 //! Everything that touches macOS, through public Apple APIs.
 
-pub mod capture;
 mod applications;
+pub mod capture;
 mod shortcut;
 mod symbols;
 mod system_actions;
@@ -20,6 +20,7 @@ pub use system_actions::{
 use std::{cell::RefCell, ptr::NonNull};
 
 use block2::RcBlock;
+use islandcast_core::launcher::romanization::{self, Transform};
 use islandcast_core::{Display, Rect};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -32,7 +33,6 @@ use objc2_app_kit::{
     NSWindowCollectionBehavior, NSWindowLevel, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_core_graphics::CGDisplayIsBuiltin;
-use islandcast_core::launcher::romanization::{self, Transform};
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, NSString,
     NSStringTransformMandarinToLatin, NSStringTransformToLatin, ns_string,

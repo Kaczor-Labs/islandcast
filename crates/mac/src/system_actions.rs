@@ -64,10 +64,14 @@ pub fn run_system_action(action: SystemAction) -> Result<Option<Feedback>, Failu
     match action {
         SystemAction::LockScreen => lock_screen()?,
         SystemAction::Restart => {
-            run_apple_script("tell application \"System Events\" to restart with state saving preference")?;
+            run_apple_script(
+                "tell application \"System Events\" to restart with state saving preference",
+            )?;
         }
         SystemAction::ShutDown => {
-            run_apple_script("tell application \"System Events\" to shut down with state saving preference")?;
+            run_apple_script(
+                "tell application \"System Events\" to shut down with state saving preference",
+            )?;
         }
         SystemAction::ToggleMute => toggle_mute()?,
         SystemAction::OpenTrash => {
@@ -127,7 +131,8 @@ pub fn open_settings_url(url: &str) {
 }
 
 fn run_apple_script(source: &str) -> Result<i32, Failure> {
-    let Some(script) = NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(source))
+    let Some(script) =
+        NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(source))
     else {
         return Err(failure("The system automation could not be prepared."));
     };
@@ -151,7 +156,10 @@ fn run_apple_script(source: &str) -> Result<i32, Failure> {
     let detail = error
         .objectForKey(&NSString::from_str("NSAppleScriptErrorMessage"))
         .and_then(|message| message.downcast::<NSString>().ok())
-        .map_or_else(|| "Unknown automation error.".to_owned(), |message| message.to_string());
+        .map_or_else(
+            || "Unknown automation error.".to_owned(),
+            |message| message.to_string(),
+        );
     Err(failure(detail))
 }
 
@@ -172,7 +180,9 @@ fn lock_screen() -> Result<(), Failure> {
     // SAFETY: as above.
     let symbol = unsafe { dlsym(handle, c"SACLockScreenImmediate".as_ptr()) };
     let result = if symbol.is_null() {
-        Err(failure("This macOS version does not expose screen locking."))
+        Err(failure(
+            "This macOS version does not expose screen locking.",
+        ))
     } else {
         // SAFETY: the system's lock function takes no arguments and returns an `int`.
         let lock: extern "C" fn() -> i32 = unsafe { std::mem::transmute(symbol) };
@@ -207,7 +217,11 @@ const PREFERRED_STEREO_CHANNELS: u32 = four(b"dch2");
 #[link(name = "CoreAudio", kind = "framework")]
 unsafe extern "C" {
     fn AudioObjectHasProperty(object: u32, address: *const AudioAddress) -> u8;
-    fn AudioObjectIsPropertySettable(object: u32, address: *const AudioAddress, settable: *mut u8) -> i32;
+    fn AudioObjectIsPropertySettable(
+        object: u32,
+        address: *const AudioAddress,
+        settable: *mut u8,
+    ) -> i32;
     fn AudioObjectGetPropertyData(
         object: u32,
         address: *const AudioAddress,
@@ -236,7 +250,14 @@ fn read<Value: Copy>(device: u32, address: &AudioAddress, mut value: Value) -> O
     let mut size = u32::try_from(size_of::<Value>()).ok()?;
     // SAFETY: `value` is `size` bytes of plain data and outlives the call.
     let status = unsafe {
-        AudioObjectGetPropertyData(device, address, 0, std::ptr::null(), &mut size, (&raw mut value).cast())
+        AudioObjectGetPropertyData(
+            device,
+            address,
+            0,
+            std::ptr::null(),
+            &mut size,
+            (&raw mut value).cast(),
+        )
     };
     (status == 0).then_some(value)
 }
@@ -244,7 +265,16 @@ fn read<Value: Copy>(device: u32, address: &AudioAddress, mut value: Value) -> O
 fn write<Value: Copy>(device: u32, address: &AudioAddress, value: Value) -> i32 {
     let size = u32::try_from(size_of::<Value>()).unwrap_or(0);
     // SAFETY: `value` is `size` bytes of plain data and outlives the call.
-    unsafe { AudioObjectSetPropertyData(device, address, 0, std::ptr::null(), size, (&raw const value).cast()) }
+    unsafe {
+        AudioObjectSetPropertyData(
+            device,
+            address,
+            0,
+            std::ptr::null(),
+            size,
+            (&raw const value).cast(),
+        )
+    }
 }
 
 fn volume_address(element: u32) -> AudioAddress {
@@ -300,9 +330,13 @@ fn current_volume(device: u32) -> Result<f32, Failure> {
     let elements = volume_elements(device)?;
     let mut total = 0.0;
     for &element in &elements {
-        total += read(device, &volume_address(element), 0.0_f32).ok_or_else(|| failure(NO_SOFTWARE_VOLUME))?;
+        total += read(device, &volume_address(element), 0.0_f32)
+            .ok_or_else(|| failure(NO_SOFTWARE_VOLUME))?;
     }
-    #[expect(clippy::cast_precision_loss, reason = "a device has one or two volume elements")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a device has one or two volume elements"
+    )]
     Ok(total / elements.len() as f32)
 }
 
@@ -313,13 +347,18 @@ fn set_volume(requested: f32) -> Result<(), Failure> {
         let address = volume_address(element);
         let mut settable = 0_u8;
         // SAFETY: both pointers outlive the call.
-        let status = unsafe { AudioObjectIsPropertySettable(device, &raw const address, &raw mut settable) };
+        let status =
+            unsafe { AudioObjectIsPropertySettable(device, &raw const address, &raw mut settable) };
         if status != 0 || settable == 0 {
-            return Err(failure("The current audio output volume is controlled externally."));
+            return Err(failure(
+                "The current audio output volume is controlled externally.",
+            ));
         }
         let status = write(device, &address, value);
         if status != 0 {
-            return Err(failure(format!("macOS could not change the output volume (error {status}).")));
+            return Err(failure(format!(
+                "macOS could not change the output volume (error {status})."
+            )));
         }
     }
     if value > 0.0 {
@@ -366,14 +405,19 @@ fn set_muted(muted: bool, device: u32) -> Result<(), Failure> {
     }
     let status = write(device, &MUTE_ADDRESS, u32::from(muted));
     if status != 0 {
-        return Err(failure(format!("macOS could not change mute state (error {status}).")));
+        return Err(failure(format!(
+            "macOS could not change mute state (error {status})."
+        )));
     }
     Ok(())
 }
 
 fn mounted_volumes() -> Vec<Retained<NSURL>> {
     NSFileManager::defaultManager()
-        .mountedVolumeURLsIncludingResourceValuesForKeys_options(None, NSVolumeEnumerationOptions::SkipHiddenVolumes)
+        .mountedVolumeURLsIncludingResourceValuesForKeys_options(
+            None,
+            NSVolumeEnumerationOptions::SkipHiddenVolumes,
+        )
         .map(|volumes| volumes.to_vec())
         .unwrap_or_default()
 }
@@ -424,7 +468,10 @@ fn eject_all_disks() -> Result<usize, Failure> {
             // An eject that errors yet leaves no mount behind still took the volume offline.
             Err(_) if !mounted_volume_exists(&url) => ejected += 1,
             Err(error) => {
-                let name = url.lastPathComponent().map(|name| name.to_string()).unwrap_or_default();
+                let name = url
+                    .lastPathComponent()
+                    .map(|name| name.to_string())
+                    .unwrap_or_default();
                 failures.push(format!("{name}: {}", error.localizedDescription()));
             }
         }
@@ -432,7 +479,10 @@ fn eject_all_disks() -> Result<usize, Failure> {
     if failures.is_empty() {
         Ok(ejected)
     } else {
-        Err(failure(format!("Some disks could not be ejected:\n\n{}", failures.join("\n"))))
+        Err(failure(format!(
+            "Some disks could not be ejected:\n\n{}",
+            failures.join("\n")
+        )))
     }
 }
 
@@ -440,7 +490,11 @@ fn eject_all_disks() -> Result<usize, Failure> {
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> u8;
     fn AXUIElementCreateApplication(pid: i32) -> *mut AnyObject;
-    fn AXUIElementCopyAttributeValue(element: &AnyObject, attribute: &NSString, value: *mut *mut AnyObject) -> i32;
+    fn AXUIElementCopyAttributeValue(
+        element: &AnyObject,
+        attribute: &NSString,
+        value: *mut *mut AnyObject,
+    ) -> i32;
     fn AXUIElementCopyActionNames(element: &AnyObject, names: *mut *mut AnyObject) -> i32;
     fn AXUIElementPerformAction(element: &AnyObject, action: &NSString) -> i32;
 }
@@ -453,7 +507,9 @@ const AX_INVALID_UI_ELEMENT: i32 = -25202;
 fn ax_attribute(element: &AnyObject, attribute: &str) -> Option<Retained<AnyObject>> {
     let mut value = std::ptr::null_mut();
     // SAFETY: `element` is a live accessibility element and `value` receives an owned object.
-    let status = unsafe { AXUIElementCopyAttributeValue(element, &NSString::from_str(attribute), &raw mut value) };
+    let status = unsafe {
+        AXUIElementCopyAttributeValue(element, &NSString::from_str(attribute), &raw mut value)
+    };
     if status != AX_SUCCESS {
         return None;
     }
@@ -471,8 +527,12 @@ fn first_notification(element: &Retained<AnyObject>, depth: usize) -> Option<Ret
     if subrole.is_some_and(|subrole| subrole.contains("notificationcenter")) {
         return Some(element.clone());
     }
-    let children = ax_attribute(element, "AXChildren")?.downcast::<NSArray>().ok()?;
-    children.iter().find_map(|child| first_notification(&child, depth + 1))
+    let children = ax_attribute(element, "AXChildren")?
+        .downcast::<NSArray>()
+        .ok()?;
+    children
+        .iter()
+        .find_map(|child| first_notification(&child, depth + 1))
 }
 
 fn dismiss_action(notification: &AnyObject) -> Option<Retained<NSString>> {
@@ -483,7 +543,9 @@ fn dismiss_action(notification: &AnyObject) -> Option<Retained<NSString>> {
         return None;
     }
     // SAFETY: as in `ax_attribute`.
-    let names = unsafe { Retained::from_raw(names) }?.downcast::<NSArray>().ok()?;
+    let names = unsafe { Retained::from_raw(names) }?
+        .downcast::<NSArray>()
+        .ok()?;
     names
         .iter()
         .filter_map(|name| name.downcast::<NSString>().ok())
@@ -497,20 +559,25 @@ fn dismiss_notifications() -> Result<usize, Failure> {
     // SAFETY: the call takes no arguments and only reads this process's trust.
     if unsafe { AXIsProcessTrusted() } == 0 {
         return Err(Failure {
-            message: "Allow Islandcast to control your Mac in Accessibility settings, then try again.".to_owned(),
+            message:
+                "Allow Islandcast to control your Mac in Accessibility settings, then try again."
+                    .to_owned(),
             settings_url: Some(ACCESSIBILITY_SETTINGS),
         });
     }
     let center = NSString::from_str("com.apple.notificationcenterui");
-    let Some(app) = NSRunningApplication::runningApplicationsWithBundleIdentifier(&center).firstObject() else {
+    let Some(app) =
+        NSRunningApplication::runningApplicationsWithBundleIdentifier(&center).firstObject()
+    else {
         return Ok(0);
     };
     // SAFETY: a "create" function hands over one retain on a valid object, or null.
-    let Some(root) = (unsafe { Retained::from_raw(AXUIElementCreateApplication(app.processIdentifier())) }) else {
+    let Some(root) =
+        (unsafe { Retained::from_raw(AXUIElementCreateApplication(app.processIdentifier())) })
+    else {
         return Ok(0);
     };
-    let mut dismissed = 0;
-    for _ in 0..100 {
+    for dismissed in 0..100 {
         // The tree is rebuilt every pass: dismissing one notification invalidates its siblings.
         let Some(notification) = first_notification(&root, 0) else {
             return Ok(dismissed);
@@ -523,10 +590,13 @@ fn dismiss_notifications() -> Result<usize, Failure> {
         // SAFETY: both arguments are live objects of the types the call expects.
         let result = unsafe { AXUIElementPerformAction(&notification, &action) };
         if result != AX_SUCCESS && result != AX_INVALID_UI_ELEMENT {
-            return Err(failure("Notification Center did not allow a notification to be dismissed."));
+            return Err(failure(
+                "Notification Center did not allow a notification to be dismissed.",
+            ));
         }
-        dismissed += 1;
         std::thread::sleep(Duration::from_millis(150));
     }
-    Err(failure("Some notifications remain after the safety limit was reached."))
+    Err(failure(
+        "Some notifications remain after the safety limit was reached.",
+    ))
 }

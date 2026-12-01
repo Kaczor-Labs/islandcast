@@ -69,14 +69,26 @@ impl Images {
     }
 
     /// An SF Symbol centred in a square `slot` points wide.
-    pub fn symbol(&mut self, name: &str, size: f32, weight: Weight, color: Hsla, slot: f32) -> AnyElement {
+    pub fn symbol(
+        &mut self,
+        name: &str,
+        size: f32,
+        weight: Weight,
+        color: Hsla,
+        slot: f32,
+    ) -> AnyElement {
         let rgba = color.to_rgb();
         let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
         let request = Request::Symbol {
             name: name.to_owned(),
             size: (size * 10.0).round() as u32,
             weight,
-            color: [channel(rgba.r), channel(rgba.g), channel(rgba.b), channel(rgba.a)],
+            color: [
+                channel(rgba.r),
+                channel(rgba.g),
+                channel(rgba.b),
+                channel(rgba.a),
+            ],
         };
         let picture = self.get(request);
         div()

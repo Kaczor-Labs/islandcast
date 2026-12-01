@@ -15,7 +15,10 @@ pub fn now() -> f64 {
 
 /// Reads the installed applications into a fresh index.
 pub fn scan() -> Index {
-    let applications = index::scan(islandcast_mac::scan_applications(), islandcast_mac::abbreviate_path);
+    let applications = index::scan(
+        islandcast_mac::scan_applications(),
+        islandcast_mac::abbreviate_path,
+    );
     Index::new(applications, Vec::new())
 }
 
@@ -58,4 +61,3 @@ pub fn images() -> Images {
         }
     })
 }
-

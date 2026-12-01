@@ -1,8 +1,8 @@
 # Island
 
-A small frosted pill at the top centre of the first external display. Its bottom edge sits on the menu bar's bottom edge. It stays there on every Space, has no Dock icon and never takes the keyboard. Right-click it to quit. With no external display connected it is hidden.
+A small frosted pill at the top centre of the first external display. Its bottom edge sits on the menu bar's bottom edge. It stays there on every Space, has no Dock icon and never takes the keyboard. Click it and it grows into the [launcher](launcher.md); right-click it to quit. With no external display connected it is hidden.
 
-Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (the pill view), the panel in `crates/mac`.
+Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (the pill and the surface that grows out of it), the panels in `crates/mac`.
 
 ## Invariants
 
@@ -11,3 +11,6 @@ Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (th
 - The blur is the system's (`NSVisualEffectView` behind the window). Use public AppKit API only, and nothing that needs a privacy permission, such as screen capture.
 - A placement rule covers every display layout: none, one, several, built-in only. Test it in `crates/core/src/island`.
 - Move the panel from a task of its own, never while gpui's app state is borrowed: gpui drops the scale update that a move to another display causes.
+- A surface that opens from the island grows out of the pill and shrinks back into it: 0.18 s out, 0.12 s back, or at once when the system reduces motion. A shrink that is turned around keeps growing from where it was.
+- The pill and the open surface are two panels. The open one is the surface's full size from the first frame, and only its outline moves, so its content never reflows while it grows. The pill hides while the surface shows and returns when the shrink ends.
+- The open surface's blur follows the outline frame by frame (`Panel::set_outline`). Frames are requested only while the outline moves.

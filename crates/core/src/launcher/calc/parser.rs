@@ -284,8 +284,8 @@ impl<'tokens> Parser<'tokens> {
 
     fn argument_end(&self) -> Option<usize> {
         let mut depth = 0;
-        for index in self.position..self.tokens.len() {
-            match &self.tokens[index] {
+        for (index, token) in self.tokens.iter().enumerate().skip(self.position) {
+            match token {
                 Token::Op(Operator::Open) => depth += 1,
                 Token::Op(Operator::Close) => {
                     if depth == 0 {
@@ -302,8 +302,8 @@ impl<'tokens> Parser<'tokens> {
 
     fn matching_parenthesis(&self) -> Option<usize> {
         let mut depth = 0;
-        for index in self.position..self.tokens.len() {
-            match &self.tokens[index] {
+        for (index, token) in self.tokens.iter().enumerate().skip(self.position) {
+            match token {
                 Token::Op(Operator::Open) => depth += 1,
                 Token::Op(Operator::Close) => {
                     depth -= 1;

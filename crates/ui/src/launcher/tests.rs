@@ -34,7 +34,14 @@ fn open(cx: &mut TestAppContext) -> Scene {
                 cx.new(|cx| {
                     let applications = ["Calendar", "Mail", "Notes", "Safari"].map(application);
                     let palette = Palette::new(Index::new(applications.to_vec(), Vec::new()));
-                    Launcher::new(palette, Images::none(), "1.0", || 1_800_000_000.0, window, cx)
+                    Launcher::new(
+                        palette,
+                        Images::none(),
+                        "1.0",
+                        || 1_800_000_000.0,
+                        window,
+                        cx,
+                    )
                 })
             })
         })
@@ -47,7 +54,7 @@ fn open(cx: &mut TestAppContext) -> Scene {
         .detach();
         let seen = answers.clone();
         cx.subscribe(&view, move |_, answer: &Answer, _| {
-            seen.borrow_mut().push(answer.clone());
+            seen.borrow_mut().push(*answer);
         })
         .detach();
     });
@@ -68,8 +75,7 @@ impl Scene {
         change: impl FnOnce(&mut Launcher, &mut gpui_kit::Window, &mut gpui_kit::Context<Launcher>),
     ) {
         cx.update_window(self.window, |_, window, cx| {
-            self.view
-                .update(cx, |view, cx| change(view, window, cx));
+            self.view.update(cx, |view, cx| change(view, window, cx));
             window.render_frame(cx);
         })
         .expect("the window is open");
@@ -170,8 +176,14 @@ fn a_question_owns_the_keyboard_until_it_is_answered(cx: &mut TestAppContext) {
 
     scene.update(cx, |view, _, cx| view.ask(restart(), cx));
     scene.press(cx, "escape");
-    assert!(scene.answers.borrow().is_empty(), "declining ran the action");
-    assert!(scene.effects.borrow().is_empty(), "declining hid the launcher");
+    assert!(
+        scene.answers.borrow().is_empty(),
+        "declining ran the action"
+    );
+    assert!(
+        scene.effects.borrow().is_empty(),
+        "declining hid the launcher"
+    );
 
     scene.update(cx, |view, _, cx| view.ask(restart(), cx));
     scene.press(cx, "enter");

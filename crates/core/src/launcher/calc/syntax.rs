@@ -54,7 +54,7 @@ mod tests {
     #[test]
     fn operators_and_brackets_are_dimmed_and_values_are_not() {
         assert_eq!(dimmed("2 × (3 + 4)"), [2..4, 5..6, 8..9, 11..12]);
-        assert_eq!(dimmed("10 in in cm"), [6..8]);
+        assert_eq!(dimmed("10 in in cm"), vec![6..8]);
         assert_eq!(dimmed("min(1, 2)"), [3..4, 8..9]);
     }
 }

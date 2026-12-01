@@ -70,6 +70,8 @@ enum Phase {
     Closing(Instant),
 }
 
+type OutlineHandler = dyn Fn(Outline, &mut App);
+
 /// A surface that grows out of the pill into a panel and shrinks back into it. The window is
 /// the panel's size the whole time; only the outline moves, and the content is clipped to it.
 pub struct Morph {
@@ -78,7 +80,7 @@ pub struct Morph {
     panel: (f32, f32),
     phase: Phase,
     reported: Option<Outline>,
-    on_outline: Rc<dyn Fn(Outline, &mut App)>,
+    on_outline: Rc<OutlineHandler>,
     on_closed: Rc<dyn Fn(&mut App)>,
 }
 
@@ -122,7 +124,10 @@ impl Morph {
             // A shrink that is under way turns around from where it is.
             Phase::Closing(started) => {
                 let left = 1.0 - fraction(now, started, theme::duration::EXIT);
-                Phase::Opening(now - theme::duration::ENTER.mul_f32(ease_out_inverse(1.0 - ease_in(1.0 - left))))
+                Phase::Opening(
+                    now - theme::duration::ENTER
+                        .mul_f32(ease_out_inverse(1.0 - ease_in(1.0 - left))),
+                )
             }
             Phase::Closed => Phase::Opening(now),
         };

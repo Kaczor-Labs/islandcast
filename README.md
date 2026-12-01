@@ -14,17 +14,19 @@ cargo run --release
 
 The pill sits at the top centre of the first external display, its bottom edge on the menu bar's bottom edge, on every Space. The app has no Dock icon and does not take keyboard focus. With no external display connected the pill is hidden.
 
-To quit, right-click the pill and choose Quit Islandcast, or run `pkill -x islandcast`.
+Click the pill or press Control–Option–Command–Shift–Space to open the launcher. To quit, right-click the pill and choose Quit Islandcast, or run `pkill -x islandcast`.
 
 ## Map
 
 - `crates/core`: pure logic with no OS calls, one folder per feature (`island`: where the pill goes).
+- `crates/core/src/launcher`: the launcher's rules, ported from Tinycast: search, ranking, sections, keys, menus, system actions and the calculator.
 - `crates/core/src/text_items`: quicklink and snippet libraries, search, activation rules and shared placeholders.
 - `crates/core/src/emoji`: the offline emoji and symbols catalog, picker rules, and storage.
 - `capture`: command preferences, selection, editing and output in core, with native services in mac.
 - `crates/ui`: the gpui views, one folder per feature.
 - `crates/mac`: everything that touches macOS, through objc2.
 - `crates/app`: the `islandcast` binary, which wires the three together.
+- `crates/app/examples/shots.rs`: renders the launcher's states offscreen, for looking at a visible change.
 - `docs/features`: one document per feature, with the rules that must not break.
 - `crates/core/src/window_management` and `crates/mac/src/window_management`: [window placement and shortcuts](docs/features/window-management.md).
 - `docs/not-planned.md`: what this project has decided not to build.
@@ -37,6 +39,12 @@ To quit, right-click the pill and choose Quit Islandcast, or run `pkill -x islan
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+```
+
+After a visible change, render the launcher's states and look at them:
+
+```sh
+cargo run -p islandcast --example shots -- target/shots
 ```
 
 `AGENTS.md` holds the rules for changes.

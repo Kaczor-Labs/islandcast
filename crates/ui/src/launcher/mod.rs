@@ -19,10 +19,9 @@ use std::collections::HashSet;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, FontWeight, Hsla,
-    HighlightStyle, KeystrokeEvent, MouseButton, ScrollHandle, SharedString, StyledText,
-    Subscription, Window, div,
-    linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
+    AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, FontWeight,
+    HighlightStyle, Hsla, KeystrokeEvent, MouseButton, ScrollHandle, SharedString, StyledText,
+    Subscription, Window, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
 };
 use islandcast_core::IconTint;
 use islandcast_core::launcher::calc::{CalcResult, Payload, syntax};
@@ -106,9 +105,8 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search for apps and commands…")
-        });
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search for apps and commands…"));
         let menu_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search for actions…"));
         let typed = cx.subscribe(&input, |view, input, event, cx| {
@@ -431,7 +429,6 @@ impl Launcher {
             .into_any_element()
     }
 
-    #[expect(clippy::too_many_arguments, reason = "one row's facts, read once from the screen")]
     fn entry_row(
         &mut self,
         row: usize,
@@ -445,12 +442,20 @@ impl Launcher {
             && entry.bundle_id.is_some()
             && self.running.contains(&entry.id);
         let icon = self.entry_icon(entry, is_running);
-        let alias = self.palette.aliases.alias(entry.preference_key()).map(str::to_owned);
+        let alias = self
+            .palette
+            .aliases
+            .alias(entry.preference_key())
+            .map(str::to_owned);
         let hovered = self.hovered_row == Some(row);
         let trailing = match slot.filter(|_| self.command_held) {
             Some(slot) => key_caps(&format!("⌘{slot}")).into_any_element(),
-            None => text(entry.kind_label(), font::ROW_TRAILING, theme::text_secondary())
-                .into_any_element(),
+            None => text(
+                entry.kind_label(),
+                font::ROW_TRAILING,
+                theme::text_secondary(),
+            )
+            .into_any_element(),
         };
         div()
             .id(SharedString::from(entry.id.clone()))
@@ -465,7 +470,11 @@ impl Launcher {
             .when(selected, |this| this.bg(theme::selection()))
             .when(!selected && hovered, |this| this.bg(theme::row_hover()))
             .child(icon)
-            .child(text(entry.name.clone(), font::ROW_TITLE, theme::text_primary()))
+            .child(text(
+                entry.name.clone(),
+                font::ROW_TITLE,
+                theme::text_primary(),
+            ))
             .children(entry.subtitle.clone().map(|subtitle| {
                 text(subtitle, font::ROW_TRAILING, theme::text_secondary())
                     .min_w_0()
@@ -490,7 +499,9 @@ impl Launcher {
                 }
             }))
             .on_click(cx.listener(move |view, _, window, cx| {
-                view.act(window, cx, |palette, environment| palette.click_row(row, environment));
+                view.act(window, cx, |palette, environment| {
+                    palette.click_row(row, environment)
+                });
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -585,7 +596,11 @@ impl Launcher {
                     .justify_center()
                     .gap(px(spacing::MD))
                     .child(warning)
-                    .child(text(message.clone(), font::ROW_TITLE, theme::text_secondary()))
+                    .child(text(
+                        message.clone(),
+                        font::ROW_TITLE,
+                        theme::text_secondary(),
+                    ))
             }
         };
         let hovered = self.hovered_row == Some(row);
@@ -612,7 +627,9 @@ impl Launcher {
                 }
             }))
             .on_click(cx.listener(move |view, _, window, cx| {
-                view.act(window, cx, |palette, environment| palette.click_row(row, environment));
+                view.act(window, cx, |palette, environment| {
+                    palette.click_row(row, environment)
+                });
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -643,7 +660,11 @@ impl Launcher {
             .justify_center()
             .gap(px(spacing::MD))
             .child(glass)
-            .child(text("No apps found", font::ROW_TITLE, theme::text_secondary()))
+            .child(text(
+                "No apps found",
+                font::ROW_TITLE,
+                theme::text_secondary(),
+            ))
             .into_any_element()
     }
 
@@ -661,8 +682,17 @@ impl Launcher {
         for item in &items {
             let (before, height, after, row) = match item {
                 ListItem::Header { is_first, .. } => {
-                    let top = if *is_first { spacing::XS } else { spacing::SECTION_SPACING };
-                    (top, SECTION_TITLE_HEIGHT, spacing::SECTION_HEADER_BOTTOM, None)
+                    let top = if *is_first {
+                        spacing::XS
+                    } else {
+                        spacing::SECTION_SPACING
+                    };
+                    (
+                        top,
+                        SECTION_TITLE_HEIGHT,
+                        spacing::SECTION_HEADER_BOTTOM,
+                        None,
+                    )
                 }
                 ListItem::Card { row } => (0.0, CARD_HEIGHT, spacing::XS, Some(*row)),
                 ListItem::Entry { row, .. } => (0.0, ROW_HEIGHT, 0.0, Some(*row)),
@@ -720,25 +750,41 @@ impl Launcher {
             if !(-60.0..=f64::from(PANEL.1) + 60.0).contains(&middle) {
                 let (before, after) = match item {
                     ListItem::Header { is_first, .. } => (
-                        if *is_first { spacing::XS } else { spacing::SECTION_SPACING },
+                        if *is_first {
+                            spacing::XS
+                        } else {
+                            spacing::SECTION_SPACING
+                        },
                         spacing::SECTION_HEADER_BOTTOM,
                     ),
                     ListItem::Card { .. } => (0.0, spacing::XS),
                     ListItem::Entry { .. } => (0.0, 0.0),
                 };
-                children.push(div().flex_none().h(px(before + height + after)).into_any_element());
+                children.push(
+                    div()
+                        .flex_none()
+                        .h(px(before + height + after))
+                        .into_any_element(),
+                );
                 continue;
             }
             let opacity = dissolve.opacity(middle) as f32;
             children.push(match item {
-                ListItem::Header { title, is_first } => Self::section_header(title, *is_first, opacity),
+                ListItem::Header { title, is_first } => {
+                    Self::section_header(title, *is_first, opacity)
+                }
                 ListItem::Card { row } => match screen.calc() {
                     Some(result) => self.calc_card(*row, result, *row == selection, opacity, cx),
                     None => div().into_any_element(),
                 },
-                ListItem::Entry { row, entry, slot } => {
-                    self.entry_row(*row, &entries[*entry], *slot, *row == selection, opacity, cx)
-                }
+                ListItem::Entry { row, entry, slot } => self.entry_row(
+                    *row,
+                    &entries[*entry],
+                    *slot,
+                    *row == selection,
+                    opacity,
+                    cx,
+                ),
             });
         }
         div()
@@ -800,19 +846,20 @@ impl Launcher {
         has_actions: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let bar_button = |id: &'static str, label: &'static str, color: Hsla, caps: gpui_kit::Div| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap(px(spacing::SM))
-                .h(px(size::BAR_BUTTON_HEIGHT))
-                .px(px(spacing::MD))
-                .rounded_full()
-                .hover(|this| this.bg(theme::row_hover()))
-                .child(text(label, font::BAR, color).font_weight(FontWeight::MEDIUM))
-                .child(caps)
-        };
+        let bar_button =
+            |id: &'static str, label: &'static str, color: Hsla, caps: gpui_kit::Div| {
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .h(px(size::BAR_BUTTON_HEIGHT))
+                    .px(px(spacing::MD))
+                    .rounded_full()
+                    .hover(|this| this.bg(theme::row_hover()))
+                    .child(text(label, font::BAR, color).font_weight(FontWeight::MEDIUM))
+                    .child(caps)
+            };
         let menu_button = frosted(div())
             .id("launcher-menu-button")
             .flex()
@@ -824,8 +871,20 @@ impl Launcher {
             .size(px(size::MENU_BUTTON))
             .rounded_full()
             .hover(|this| this.bg(theme::white(0.15)))
-            .child(div().w(px(14.0)).h(px(1.5)).rounded_full().bg(theme::text_secondary()))
-            .child(div().w(px(8.0)).h(px(1.5)).rounded_full().bg(theme::text_secondary()))
+            .child(
+                div()
+                    .w(px(14.0))
+                    .h(px(1.5))
+                    .rounded_full()
+                    .bg(theme::text_secondary()),
+            )
+            .child(
+                div()
+                    .w(px(8.0))
+                    .h(px(1.5))
+                    .rounded_full()
+                    .bg(theme::text_secondary()),
+            )
             .on_click(cx.listener(|view, _, window, cx| {
                 view.act(window, cx, |palette, _| {
                     palette.toggle_app_menu();
@@ -842,21 +901,30 @@ impl Launcher {
                 .p(px(spacing::XS))
                 .rounded_full()
                 .child(
-                    bar_button("launcher-primary", title, theme::text_primary(), key_caps("↵")).on_click(
-                        cx.listener(|view, _, window, cx| {
-                            view.act(window, cx, Palette::activate_selection);
-                        }),
-                    ),
+                    bar_button(
+                        "launcher-primary",
+                        title,
+                        theme::text_primary(),
+                        key_caps("↵"),
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.act(window, cx, Palette::activate_selection);
+                    })),
                 )
                 .when(has_actions, |this| {
                     this.child(
-                        bar_button("launcher-actions", "Actions", theme::text_secondary(), key_caps("⌘K"))
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.act(window, cx, |palette, environment| {
-                                    palette.toggle_actions(environment);
-                                    Vec::new()
-                                });
-                            })),
+                        bar_button(
+                            "launcher-actions",
+                            "Actions",
+                            theme::text_secondary(),
+                            key_caps("⌘K"),
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.act(window, cx, |palette, environment| {
+                                palette.toggle_actions(environment);
+                                Vec::new()
+                            });
+                        })),
                     )
                 })
         });
@@ -875,7 +943,13 @@ impl Launcher {
             .into_any_element()
     }
 
-    fn menu_row(&mut self, row: usize, item: &MenuItem, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn menu_row(
+        &mut self,
+        row: usize,
+        item: &MenuItem,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let color = if item.is_destructive {
             theme::destructive()
         } else {
@@ -937,8 +1011,12 @@ impl Launcher {
                     .mt(px(spacing::XS))
                     .mb(px(spacing::XXS + size::MENU_ROW_SPACING))
                     .child(
-                        text(header.clone(), font::SECTION_HEADER, theme::text_secondary())
-                            .font_weight(FontWeight::MEDIUM),
+                        text(
+                            header.clone(),
+                            font::SECTION_HEADER,
+                            theme::text_secondary(),
+                        )
+                        .font_weight(FontWeight::MEDIUM),
                     )
                     .into_any_element(),
             );
@@ -966,7 +1044,10 @@ impl Launcher {
                         .bg(theme::separator())
                         .into_any_element()
                 } else {
-                    div().flex_none().h(px(size::MENU_ROW_SPACING)).into_any_element()
+                    div()
+                        .flex_none()
+                        .h(px(size::MENU_ROW_SPACING))
+                        .into_any_element()
                 });
             }
             rows.push(self.menu_row(row, item, row == menu.selection, cx));
@@ -1023,8 +1104,18 @@ impl Launcher {
 
 impl Launcher {
     fn dialog(&mut self, dialog: &Dialog, cx: &mut Context<Self>) -> AnyElement {
-        let symbol = self.images.symbol(dialog.symbol, 28.0, Weight::Medium, theme::text_secondary(), 40.0);
-        let cancel_title = if dialog.confirm_title.is_some() { "Cancel" } else { "OK" };
+        let symbol = self.images.symbol(
+            dialog.symbol,
+            28.0,
+            Weight::Medium,
+            theme::text_secondary(),
+            40.0,
+        );
+        let cancel_title = if dialog.confirm_title.is_some() {
+            "Cancel"
+        } else {
+            "OK"
+        };
         div()
             .id("launcher-dialog-dimming")
             .occlude()
@@ -1056,18 +1147,24 @@ impl Launcher {
                             .text_center(),
                     )
                     .child(
-                        text(dialog.message.clone(), font::ROW_TRAILING, theme::text_secondary())
-                            .whitespace_normal()
-                            .text_center(),
+                        text(
+                            dialog.message.clone(),
+                            font::ROW_TRAILING,
+                            theme::text_secondary(),
+                        )
+                        .whitespace_normal()
+                        .text_center(),
                     )
                     .child(
                         div()
                             .flex()
                             .gap(px(spacing::MD))
                             .pt(px(spacing::MD))
-                            .child(Button::new("launcher-dialog-cancel").label(cancel_title).on_click(
-                                cx.listener(|view, _, _, cx| view.answer(false, cx)),
-                            ))
+                            .child(
+                                Button::new("launcher-dialog-cancel")
+                                    .label(cancel_title)
+                                    .on_click(cx.listener(|view, _, _, cx| view.answer(false, cx))),
+                            )
                             .children(dialog.confirm_title.clone().map(|title| {
                                 Button::new("launcher-dialog-confirm")
                                     .primary()
@@ -1106,12 +1203,14 @@ impl Render for Launcher {
             .w(px(PANEL.0))
             .h(px(PANEL.1))
             .text_color(theme::text_primary())
-            .on_modifiers_changed(cx.listener(|view, event: &gpui_kit::ModifiersChangedEvent, _, cx| {
-                if view.command_held != event.modifiers.platform {
-                    view.command_held = event.modifiers.platform;
-                    cx.notify();
-                }
-            }))
+            .on_modifiers_changed(cx.listener(
+                |view, event: &gpui_kit::ModifiersChangedEvent, _, cx| {
+                    if view.command_held != event.modifiers.platform {
+                        view.command_held = event.modifiers.platform;
+                        cx.notify();
+                    }
+                },
+            ))
             .child(list)
             .child(header)
             .child(bar)

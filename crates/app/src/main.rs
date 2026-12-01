@@ -10,6 +10,7 @@ use gpui_kit::{
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, WindowingRequest, point,
     px, size,
 };
+use islandcast::{images, now, scan};
 use islandcast_core::Rect;
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
 use islandcast_core::launcher::palette::{Effect, Palette};
@@ -17,7 +18,6 @@ use islandcast_core::launcher::ranking::{self, RankingStore};
 use islandcast_core::launcher::stored::{self, Stored};
 use islandcast_core::launcher::system_action::{self, Confirmation, SystemAction};
 use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH, panel_frame};
-use islandcast::{images, now, scan};
 use islandcast_mac::{Panel, displays, on_displays_changed, register_launcher_shortcut};
 use islandcast_ui::island::{Morph, Outline, Pill};
 use islandcast_ui::launcher::{Answer, Dialog, Launcher};
@@ -42,7 +42,8 @@ fn read(file: &str) -> Option<String> {
 
 fn write(file: &str, text: &str) {
     let Some(folder) = data_folder() else { return };
-    if std::fs::create_dir_all(&folder).is_err() || std::fs::write(folder.join(file), text).is_err() {
+    if std::fs::create_dir_all(&folder).is_err() || std::fs::write(folder.join(file), text).is_err()
+    {
         eprintln!("Islandcast could not save {file}");
     }
 }
@@ -102,7 +103,14 @@ fn start(cx: &mut App) {
         let closed = later(Island::finish_hide);
         move |window, cx| {
             let view = cx.new(|cx| {
-                Launcher::new(palette, images(), env!("CARGO_PKG_VERSION"), now, window, cx)
+                Launcher::new(
+                    palette,
+                    images(),
+                    env!("CARGO_PKG_VERSION"),
+                    now,
+                    window,
+                    cx,
+                )
             });
             let _ = view_slot.set(view.clone());
             cx.new(|_| {
@@ -112,7 +120,9 @@ fn start(cx: &mut App) {
                     (PANEL_WIDTH as f32, PANEL_HEIGHT as f32),
                     move |outline, _| {
                         if let Some(island) = outline_island.get() {
-                            island.launcher.set_outline(outline_rect(outline), f64::from(outline.radius));
+                            island
+                                .launcher
+                                .set_outline(outline_rect(outline), f64::from(outline.radius));
                         }
                     },
                     closed,
@@ -125,7 +135,10 @@ fn start(cx: &mut App) {
         .update(cx, |_, window, _| Panel::adopt_launcher(window))
         .expect("the launcher window remains open")
         .expect("the launcher window is an AppKit panel");
-    let view: Entity<Launcher> = view_slot.get().expect("the launcher view was built").clone();
+    let view: Entity<Launcher> = view_slot
+        .get()
+        .expect("the launcher view was built")
+        .clone();
     let bound = Rc::new(Island {
         pill,
         launcher,
@@ -154,7 +167,7 @@ fn start(cx: &mut App) {
             executor
                 .spawn(async move {
                     let running = islandcast_mac::running_applications();
-                    let _ = view.update(&mut app, |view, cx| view.set_running(running, cx));
+                    view.update(&mut app, |view, cx| view.set_running(running, cx));
                 })
                 .detach();
         });
@@ -229,7 +242,9 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             cx.spawn(async move |cx| {
                 // Up to five seconds for the app to leave; one that refuses is left running.
                 for _ in 0..100 {
-                    cx.background_executor().timer(Duration::from_millis(50)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(50))
+                        .await;
                     if !islandcast_mac::is_application_running(&bundle_id, &path) {
                         islandcast_mac::open_application(&path);
                         return;
@@ -288,11 +303,15 @@ fn run_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App) {
             symbol: "exclamationmark.triangle",
             title: format!("“{}” Failed", action.name()),
             message: failure.message,
-            confirm_title: failure.settings_url.map(|_| "Open System Settings…".to_owned()),
-            answer: failure.settings_url.map_or(Answer::Nothing, Answer::OpenSettings),
+            confirm_title: failure
+                .settings_url
+                .map(|_| "Open System Settings…".to_owned()),
+            answer: failure
+                .settings_url
+                .map_or(Answer::Nothing, Answer::OpenSettings),
         };
         island.show(cx);
-        let _ = island.view.update(cx, |view, cx| view.ask(dialog, cx));
+        island.view.update(cx, |view, cx| view.ask(dialog, cx));
     })
     .detach();
 }
@@ -400,9 +419,9 @@ impl Island {
 
     /// Starts the shrink; `finish_hide` swaps the panels back when it is done.
     fn hide(&self, cx: &mut AsyncApp) {
-        let _ = self
-            .window
-            .update(cx, |_, _, cx| self.morph.update(cx, |morph, cx| morph.close(cx)));
+        let _ = self.window.update(cx, |_, _, cx| {
+            self.morph.update(cx, |morph, cx| morph.close(cx))
+        });
     }
 
     fn finish_hide(island: &Rc<Self>, cx: &mut AsyncApp) {
@@ -412,7 +431,7 @@ impl Island {
         let view = island.view.clone();
         cx.spawn(async move |cx| {
             let index = cx.background_spawn(async { scan() }).await;
-            let _ = view.update(cx, |view, cx| {
+            view.update(cx, |view, cx| {
                 view.palette_mut().index = index;
                 cx.notify();
             });

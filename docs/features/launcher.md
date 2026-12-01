@@ -1,14 +1,31 @@
 # Launcher
 
-Press Control–Option–Command–Shift–Space to open the launcher. The search field takes keyboard focus. Type to filter installed apps, use Up and Down to select a result, and press Return or click a row to open the app. Press Escape, click outside, or press the shortcut again to return to the pill.
+Click the pill or press Control–Option–Command–Shift–Space and the pill grows into the launcher. Type to search installed applications and system actions, or to calculate. Up and Down select, Return opens, Command–K lists the actions for the selected row, Command–1 to Command–0 open the favourites. Escape closes the menu, then clears the field, then shrinks the launcher back into the pill, as does a click outside or the shortcut.
+
+The launcher is a port of [Tinycast](https://github.com/abue-ammar/tinycast)'s. Its look and its rules are Tinycast's, with one difference: Tinycast's panel fades in at the centre of the screen, and this one grows out of the island pill and shrinks back into it.
+
+Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the matcher every search shares), `crates/ui/src/launcher` (the view), `crates/ui/src/island` (the grow and shrink), `crates/ui/src/theme.rs` (Tinycast's sizes and colours), `crates/mac/src/applications.rs`, `symbols.rs`, `system_actions.rs` and `shortcut.rs` (macOS), `crates/app` (wiring and stored settings).
 
 ## Invariants
 
-- The expanded panel shares the pill’s horizontal centre and top edge on the first external display. Both surfaces stay hidden when there is no external display.
-- The launcher is a non-activating panel. It becomes key while open and relinquishes the keyboard when dismissed. Islandcast stays out of the Dock.
-- The outside-click monitor observes mouse clicks only and is removed whenever the launcher is hidden.
-- The macOS shortcut uses the public `RegisterEventHotKey` registration API. It requires no Accessibility or Input Monitoring permission. Catalog discovery and launch use public Apple APIs and read application bundles in standard Applications directories.
-- Bundle paths identify rows across searches. Case-insensitive exact, prefix and substring matches rank ahead of matches with gaps. Names and paths break ties, including for an empty query. The first result is selected after every search. An empty result list cannot launch an app.
-- Return and row clicks both use the stock list’s confirm event. The panel closes before the selected bundle opens.
-- Search runs synchronously on the in-memory catalog. The stock input uses a steady caret so that waiting with the launcher open adds no periodic work. Opening, closing, display changes and input drive all updates. Measure idle with the launcher both closed and open.
-- The resting pill keeps its transparent GPUI window and system blur. The launcher uses GPUI Kit’s root and stock components with the default dark theme.
+- The rules are ports. Each file names its Tinycast source and what the port changed. Change a rule by porting the source's change, and keep the source's tests passing.
+- `core` never performs anything. `Palette` answers a key or a click with `Effect`s and the app performs them, so every rule is tested without a screen and without touching the Mac.
+- No test runs a system action, opens an application or quits one. Tests read the `Effect` instead. `islandcast_mac::run_system_action` is called only by the app.
+- Restart, Shut Down, Empty Trash and Quit All Applications ask first, by the source's rules. A failure is shown in the launcher with the reason, and with a button to the System Settings page when a permission is missing.
+- The launcher asks for no permission itself. Restart, Shut Down and Empty Trash send an Apple event, so macOS asks for Automation once. Dismiss Notifications needs Accessibility and reports that it is missing instead of prompting.
+- The panel is 750 by 475 points, centred on the pill with its top edge on the pill's top edge. It is a non-activating panel: it takes the keyboard while open and gives it back when it hides. Islandcast stays out of the Dock and never becomes the active application.
+- The shortcut is registered with `RegisterEventHotKey`, which needs no permission.
+- Nothing runs on a timer. Frames are drawn for the 0.18 s grow and the 0.12 s shrink and then stop. The search field's caret is steady. Applications are scanned again after each hide, off the main thread. Running applications come from the workspace's launch and quit notifications.
+- Rows are told apart by bundle path. Two installed bundles with the same name are both listed, each with its version and folder.
+- Application icons come from `NSWorkspace`, so they follow the system's icon style, tinted and clear styles included.
+- Favourites, hidden entries, aliases and the two launcher settings are kept in `settings.json`, and what ranking learned in `launcher-ranking.json`, both in `~/Library/Application Support/Islandcast`. The keys are Tinycast's.
+- The calculator answers arithmetic, in English number format.
+- After a visible change, render the states offscreen and look at them: `cargo run -p islandcast --example shots -- <folder>`.
+
+## Differences from Tinycast
+
+- A menu and a confirmation are drawn inside the launcher's window. Tinycast gives each a window of its own.
+- The panel's blur is `NSVisualEffectView`. The bar's buttons, key caps and menus are tinted fills where Tinycast uses glass.
+- The caret in the search field does not blink, so an open launcher does no periodic work.
+- Fourteen system actions are listed: lock, restart, shut down, mute, five volume levels, open and empty the Trash, eject all disks, quit all applications and dismiss notifications.
+- Not ported: the calculator's units, currency, dates and worded phrases, its history and its number format setting; file search and file favourites; per-entry shortcuts; uninstalling; the volume overlay and the message shown after an action; the search folders setting.

@@ -43,7 +43,11 @@ impl Render for Stage {
         let outline = self.outline.get();
         let left = (STAGE.0 - self.surface_size.0) / 2.0;
         let bands = (0..5).map(|band| {
-            let (from, to) = if band % 2 == 0 { (0x0005_0505, 0x00C8_C8C8) } else { (0x00C8_C8C8, 0x0005_0505) };
+            let (from, to) = if band % 2 == 0 {
+                (0x0005_0505, 0x00C8_C8C8)
+            } else {
+                (0x00C8_C8C8, 0x0005_0505)
+            };
             div().flex_1().h_full().bg(linear_gradient(
                 115.0,
                 linear_color_stop(rgb(from), 0.0),
@@ -110,8 +114,12 @@ fn capture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, folder: &Path, 
     }
     cx.update_window(window, |_, window, cx| window.render_frame(cx))
         .expect("the window is open");
-    let image = cx.capture_screenshot(window).expect("offscreen rendering is available");
-    image.save(folder.join(name)).expect("the folder is writable");
+    let image = cx
+        .capture_screenshot(window)
+        .expect("offscreen rendering is available");
+    image
+        .save(folder.join(name))
+        .expect("the folder is writable");
     println!("{name}");
 }
 
@@ -125,10 +133,19 @@ fn palette() -> (Palette, HashSet<String>) {
         .cloned()
         .collect();
     let mut palette = Palette::new(Index::new(applications, Vec::new()));
-    for key in ["com.apple.Safari", "com.apple.Notes", "com.apple.mail", "com.apple.iCal"] {
+    for key in [
+        "com.apple.Safari",
+        "com.apple.Notes",
+        "com.apple.mail",
+        "com.apple.iCal",
+    ] {
         palette.favorites.toggle(key);
     }
-    for (key, visits) in [("com.apple.Maps", 4), ("com.apple.Music", 3), ("com.apple.Terminal", 2)] {
+    for (key, visits) in [
+        ("com.apple.Maps", 4),
+        ("com.apple.Music", 3),
+        ("com.apple.Terminal", 2),
+    ] {
         for _ in 0..visits {
             palette.ranking.visit(key, None, now());
         }
@@ -194,7 +211,13 @@ fn launcher(cx: &mut HeadlessAppContext) -> Scene {
                 });
                 let report = outline.clone();
                 let morph = cx.new(|_| {
-                    Morph::new(view.clone().into(), PILL, PANEL, move |outline, _: &mut App| report.set(outline), |_| {})
+                    Morph::new(
+                        view.clone().into(),
+                        PILL,
+                        PANEL,
+                        move |outline, _: &mut App| report.set(outline),
+                        |_| {},
+                    )
                 });
                 slot.set(Some((morph.clone(), view)));
                 cx.new(|_| Stage {
@@ -207,11 +230,17 @@ fn launcher(cx: &mut HeadlessAppContext) -> Scene {
         .expect("the stage opens");
     cx.simulate_window_scale_factor_change(window, 2.0);
     let (morph, view) = slot.take().expect("the views were built");
-    Scene { window, morph, view }
+    Scene {
+        window,
+        morph,
+        view,
+    }
 }
 
 fn main() {
-    let folder = std::env::args().nth(1).map_or_else(|| PathBuf::from("target/shots"), PathBuf::from);
+    let folder = std::env::args()
+        .nth(1)
+        .map_or_else(|| PathBuf::from("target/shots"), PathBuf::from);
     std::fs::create_dir_all(folder.join("motion")).expect("the folder can be made");
     let mut cx = context();
     pill(&mut cx, &folder);
@@ -229,7 +258,12 @@ fn main() {
     let mut motion = 0;
     let mut record = |cx: &mut HeadlessAppContext, frames: usize| {
         for _ in 0..frames {
-            capture(cx, window, &folder.join("motion"), &format!("{motion:03}.png"));
+            capture(
+                cx,
+                window,
+                &folder.join("motion"),
+                &format!("{motion:03}.png"),
+            );
             motion += 1;
             cx.advance_clock(frame);
         }
@@ -257,7 +291,9 @@ fn main() {
     type_query(&mut cx, "", "08-open-again.png");
 
     // The shrink.
-    cx.update_window(window, |_, _, cx| morph.update(cx, |morph, cx| morph.close(cx)))
-        .expect("the window is open");
+    cx.update_window(window, |_, _, cx| {
+        morph.update(cx, |morph, cx| morph.close(cx))
+    })
+    .expect("the window is open");
     record(&mut cx, 12);
 }
