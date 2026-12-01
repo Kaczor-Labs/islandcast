@@ -464,7 +464,7 @@ impl Launcher {
             .children(entry.subtitle.clone().map(|subtitle| {
                 text(subtitle, font::ROW_TRAILING, theme::text_secondary())
                     .min_w_0()
-                    .flex_shrink()
+                    .flex_shrink(1.0)
                     .overflow_hidden()
                     .text_ellipsis()
             }))
