@@ -23,7 +23,6 @@ use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
 use islandcast_core::launcher::command::Command;
-use islandcast_core::launcher::compact_bar;
 use islandcast_core::launcher::index::{Index, Kind};
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::launcher::ranking::{self, RankingStore};
@@ -144,22 +143,11 @@ fn general_values(
             .unwrap_or_default(),
         ranking_is_empty: palette.ranking.is_empty(),
         shows_suggestions: palette.shows_suggestions,
-        compact_mode: palette.compact_mode(),
-        compact_bar: palette.compact_bar().clone(),
-        off_commands: off_commands(palette),
         preferences: palette.preferences.clone(),
         launch_at_login: app_settings::launch_at_login(),
         login_note: None,
         system_number_format: palette.system_number_format(),
     }
-}
-
-/// The Compact Shortcuts whose feature is off, which General marks Off.
-fn off_commands(palette: &Palette) -> Vec<Command> {
-    compact_bar::OPTIONS
-        .into_iter()
-        .filter(|&command| !palette.is_command_enabled(command))
-        .collect()
 }
 
 fn start(cx: &mut App) {
@@ -245,14 +233,11 @@ fn start(cx: &mut App) {
                     view.into(),
                     (PILL_WIDTH as f32, PILL_HEIGHT as f32),
                     (PANEL_WIDTH as f32, PANEL_HEIGHT as f32),
-                    move |outline, cx| {
+                    move |outline, _| {
                         if let Some(island) = outline_island.get() {
-                            let shortcuts = island.view.read(cx).compact_shortcut_count();
-                            let regions: Vec<_> = outline
-                                .compact_parts(shortcuts)
-                                .map(|part| (outline_rect(part), f64::from(part.radius)))
-                                .collect();
-                            island.launcher.set_outlines(&regions);
+                            island
+                                .launcher
+                                .set_outline(outline_rect(outline), f64::from(outline.radius));
                         }
                     },
                     closed,
@@ -319,28 +304,17 @@ fn start(cx: &mut App) {
             let Some(island) = island.upgrade() else {
                 return;
             };
-            // A feature went on or off: General's Compact Shortcuts say so while it is open.
-            let off = off_commands(view.read(cx).palette());
-            if island.settings.general.read(cx).values().off_commands != off {
-                let island = island.clone();
-                cx.spawn(async move |cx| island.refresh_general(cx))
-                    .detach();
-            }
             if !island.morph.read(cx).is_opening_or_open() {
                 return;
             }
-            let launcher = view.read(cx);
-            let geometry = (launcher.panel_height(), launcher.compact_shortcut_count());
-            if island.morph.read(cx).panel_geometry() != geometry {
+            if island.morph.read(cx).panel_height() != view.read(cx).panel_height() {
                 // AppKit calls GPUI's bounds callback synchronously during a native resize.
                 cx.spawn(async move |cx| {
                     if island.launcher.is_visible() && island.launcher_is_open(cx) {
-                        let (height, shortcuts) = cx.read_entity(&island.view, |view, _| {
-                            (view.panel_height(), view.compact_shortcut_count())
-                        });
+                        let height = cx.read_entity(&island.view, |view, _| view.panel_height());
                         island.launcher.resize_from_top(f64::from(height));
                         island.morph.update(cx, |morph, cx| {
-                            morph.set_panel_geometry(height, shortcuts, cx);
+                            morph.set_panel_height(height, cx);
                         });
                         // Notices hang from the launcher's lower edge, which just moved.
                         display_sound::place_feedback(&island, cx);
@@ -1103,10 +1077,9 @@ impl Island {
                     view.present(window, cx);
                 }
             });
-            let launcher = self.view.read(cx);
-            let (height, shortcuts) = (launcher.panel_height(), launcher.compact_shortcut_count());
+            let height = self.view.read(cx).panel_height();
             self.morph.update(cx, |morph, cx| {
-                morph.set_panel_geometry(height, shortcuts, cx);
+                morph.set_panel_height(height, cx);
                 morph.open(cx);
             });
             height
@@ -1417,12 +1390,6 @@ impl Island {
             Change::ResetRanking => self.edit_palette(cx, |palette| palette.ranking.reset_all()),
             Change::ShowSuggestions(shows) => {
                 self.edit_palette(cx, |palette| palette.shows_suggestions = shows);
-            }
-            Change::CompactMode(compact) => {
-                self.edit_palette(cx, |palette| palette.set_compact_mode(compact));
-            }
-            Change::CompactShortcut(edit) => {
-                self.edit_palette(cx, |palette| palette.edit_compact_bar(edit));
             }
             Change::LaunchAtLogin(enabled) => {
                 let note = app_settings::set_launch_at_login(enabled)

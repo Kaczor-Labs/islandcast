@@ -376,7 +376,7 @@ fn a_settings_file_with_one_bad_value_still_exports() {
     let bundle = tempdir().unwrap();
     fs::write(
         source.path().join("settings.json"),
-        r#"{"favoriteApps":["a"],"compactMode":"yes"}"#,
+        r#"{"favoriteApps":["a"],"launcherShowsSuggestions":"yes"}"#,
     )
     .unwrap();
     fs::write(
