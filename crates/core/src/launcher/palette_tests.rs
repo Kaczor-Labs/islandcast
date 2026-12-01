@@ -63,6 +63,11 @@ fn names(palette: &Palette, running: &HashSet<String>) -> Vec<String> {
         .map(|item| match item {
             ListItem::Header { title, .. } => format!("# {title}"),
             ListItem::Card { .. } => "card".to_owned(),
+            ListItem::File { file, slot, .. } => {
+                let name = &screen.file(file).name;
+                slot.map_or_else(|| name.clone(), |slot| format!("{name} ⌘{slot}"))
+            }
+            ListItem::FileFallback { .. } => "Search Files".into(),
             ListItem::Entry { entry, slot, .. } => {
                 let name = &palette.index.entries()[entry].name;
                 slot.map_or_else(|| name.clone(), |slot| format!("{name} ⌘{slot}"))
@@ -76,6 +81,8 @@ fn selected(palette: &Palette, running: &HashSet<String>) -> String {
     match screen.rows()[palette.selection(&screen)] {
         Row::Entry(entry) => palette.index.entries()[entry].name.clone(),
         Row::Calc => "card".to_owned(),
+        Row::File(file) => screen.file(file).name.clone(),
+        Row::FileFallback => "Search Files".into(),
     }
 }
 
@@ -523,4 +530,67 @@ fn an_application_with_a_hot_key_leaves_the_suggestions() {
     assert!(suggested(&palette).is_empty());
     palette.replace_hotkey_caps(|id| id == mail.id, []);
     assert_eq!(suggested(&palette), ["Mail"]);
+}
+
+#[test]
+fn file_favorites_share_slots_and_stay_searchable_without_indexed_hits() {
+    let nothing = HashSet::new();
+    let home = Path::new("/Users/example");
+    let hit = Hit::new(home.join("Documents/Notes.pdf"), false, home);
+    let mut palette = palette();
+    assert!(Command::for_entry_id("command:search-files").is_some());
+    assert!(
+        !palette
+            .index
+            .entries()
+            .iter()
+            .any(|entry| entry.id == Command::SearchFiles.id())
+    );
+    palette.set_file_search(Some(home));
+    palette.favorites.toggle(&hit.favorite_key().unwrap());
+    palette.favorites.toggle("com.example.notes");
+    assert_eq!(
+        &names(&palette, &nothing)[..3],
+        ["# Favorites", "Notes.pdf ⌘1", "Notes ⌘2"]
+    );
+    assert_eq!(
+        press(&mut palette, Key::Character('1'), COMMAND, &nothing).effects,
+        [Effect::File(hit.clone(), FileAction::Open)]
+    );
+    palette.set_query("note");
+    let rows = names(&palette, &nothing);
+    let app = rows.iter().position(|row| row == "Notes").unwrap();
+    let file = rows.iter().position(|row| row == "Notes.pdf").unwrap();
+    let fallback = rows.iter().rposition(|row| row == "Search Files").unwrap();
+    assert!(app < file && file < fallback);
+    palette.set_file_search(None);
+    assert!(
+        !names(&palette, &nothing)
+            .iter()
+            .any(|row| row == "Notes.pdf")
+    );
+    assert_eq!(
+        palette.favorites.keys().len(),
+        2,
+        "disabling preserves the favorite"
+    );
+}
+
+#[test]
+fn fallback_passes_the_query_to_file_search() {
+    let mut palette = palette();
+    let nothing = HashSet::new();
+    palette.set_file_search(Some(Path::new("/Users/example")));
+    palette.set_query("unmatchable notes draft");
+    let screen = palette.screen(environment(&nothing));
+    let fallback = screen
+        .rows()
+        .iter()
+        .position(|row| *row == Row::FileFallback)
+        .unwrap();
+    let effects = palette.click_row(fallback, environment(&nothing));
+    assert_eq!(
+        effects,
+        [Effect::SearchFiles("unmatchable notes draft".into())]
+    );
 }

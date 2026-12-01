@@ -20,6 +20,7 @@ core-foundation = "0.10"
 security-framework = "3"
 dispatch2 = "0.3"
 libc = "0.2"
+memmap2 = "0.9"
 log = "0.4"
 objc2 = "0.6"
 objc2-application-services = { version = "0.3", default-features = false, features = [
@@ -53,6 +54,9 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
     "NSAccessibility",
+    "NSDragging",
+    "NSDraggingItem",
+    "NSDraggingSession",
     "NSAppearance",
     "libc",
     "NSApplication",
@@ -103,6 +107,9 @@ objc2-core-services = { version = "0.3", default-features = false, features = [
     "AE",
     "AEDataModel",
     "AppleEvents",
+    "FSEvents",
+    "dispatch2",
+    "std",
 ] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
@@ -143,6 +150,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSGeometry",
     "NSKeyValueObserving",
     "NSLocale",
+    "NSItemProvider",
     "NSNotification",
     "NSOperation",
     "NSProcessInfo",
@@ -234,7 +242,7 @@ objc2-image-io = { version = "0.3", default-features = false, features = [
 ] }
 objc2-pdf-kit = { version = "0.3", default-features = false, features = [
     "std",
-    "PDFDocument",
+    "PDFDocument", "PDFView",
     "PDFPage",
     "objc2-app-kit",
     "objc2-core-graphics",
@@ -256,10 +264,11 @@ objc2-core-ml = { version = "0.3", default-features = false, features = [
 ] }
 mach2 = "0.6"
 objc2-av-foundation = { version = "0.3", default-features = false, features = [
-    "std", "AVAsset", "AVAssetExportSession", "AVAssetImageGenerator", "AVMediaFormat",
+    "std", "AVAnimation", "AVAsset", "AVAssetExportSession", "AVAssetImageGenerator", "AVMediaFormat",
     "AVVideoSettings", "AVCaptureDevice", "AVPlayer", "AVPlayerItem", "block2", "objc2-core-media", "objc2-core-graphics", "objc2-core-foundation",
 ] }
 objc2-av-kit = { version = "0.3", default-features = false, features = ["std", "AVPlayerView", "objc2-app-kit", "objc2-av-foundation"] }
 objc2-core-media = { version = "0.3", default-features = false, features = [
     "std", "CMTime", "CMTimeRange",
 ] }
+objc2-quick-look-ui = { version = "0.3", default-features = false, features = ["std", "QLPreviewItem", "QLPreviewView", "objc2-app-kit", "objc2-core-foundation"] }

@@ -23,6 +23,7 @@
 - Clean Copied Links rewrites one eligible URL during capture. It preserves surviving query bytes, order, fragments and the native URL title. Explicit keep rules win over built-in, per-site and extra removals.
 - Finder cut saves only the version created by Finder Copy. A matching later Finder paste becomes Move Item Here and consumes the cut. Native controls own rename, conflict handling and file moves. Text focus, stale versions and uncertain focus preserve or replay native input according to the action.
 - [Taildrop](taildrop.md) sends Finder's current selection through the local Tailscale client.
+- [Archives](archives.md) has its own section for extracting and compressing files.
 - Finder image paste yields to file URLs and checks foreground and focused element before reading pixels. Both input and encoded PNG have a 64 MiB limit. It saves the first image frame without overwriting existing names and leaves the clipboard intact. Selection failure leaves the PNG in place.
 
 ## In the app
@@ -40,4 +41,4 @@
 ## Scope
 
 - The backend exposes timers, commands, preview data and result states; the app wires them to the launcher, Settings, the shortcuts and the notice. Dragging a row out, playing audio or video in the preview and Quick Look thumbnails in file rows are not wired.
-- Cloud sync, standalone archive commands and removed Finder launcher commands are excluded. Retained rows and owned paths are available for the app's backup integration.
+- Cloud sync and removed Finder launcher commands are excluded. Retained rows and owned paths are available for the app's backup integration.

@@ -1,0 +1,134 @@
+// Ported from Tinycast v0.17.0 (c2690533874e22df6bef89e8288b2e4e246bc258), AGPL-3.0-or-later.
+// Tinycast/Features/FileSearch/Service/FileSystemWatcher.swift.
+
+use std::collections::BTreeMap;
+use std::ffi::{CStr, c_void};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
+
+use dispatch2::{DispatchQueue, DispatchQueueAttr};
+use objc2_core_foundation::{CFArray, CFString};
+use objc2_core_services::{
+    ConstFSEventStreamRef, FSEventStreamContext, FSEventStreamCreate, FSEventStreamEventFlags,
+    FSEventStreamEventId, FSEventStreamInvalidate, FSEventStreamRef, FSEventStreamRelease,
+    FSEventStreamSetDispatchQueue, FSEventStreamStart, FSEventStreamStop,
+    kFSEventStreamCreateFlagNoDefer, kFSEventStreamCreateFlagWatchRoot,
+    kFSEventStreamEventFlagEventIdsWrapped, kFSEventStreamEventFlagHistoryDone,
+    kFSEventStreamEventFlagMustScanSubDirs, kFSEventStreamEventFlagRootChanged,
+};
+
+pub(super) enum Events {
+    Folders(BTreeMap<PathBuf, bool>),
+    Rebuild,
+}
+
+type Handler = Box<dyn Fn(Events) + Send + Sync>;
+
+pub struct Watcher(FSEventStreamRef);
+
+impl Watcher {
+    pub(super) fn start(roots: &[PathBuf], event: u64, handler: Handler) -> Option<Self> {
+        let paths: Vec<_> = roots
+            .iter()
+            .map(|path| CFString::from_str(&path.to_string_lossy()))
+            .collect();
+        let paths = CFArray::from_objects(&paths.iter().map(|path| &**path).collect::<Vec<_>>());
+        let info = Box::into_raw(Box::new(handler));
+        let mut context = FSEventStreamContext {
+            version: 0,
+            info: info.cast(),
+            retain: None,
+            release: Some(release),
+            copyDescription: None,
+        };
+        let queue = DispatchQueue::new(
+            "com.islandcast.file-search.events",
+            DispatchQueueAttr::SERIAL,
+        );
+        // SAFETY: The stream uses a CFString array and owns the handler after successful creation.
+        // The default callback receives the documented array of NUL-terminated paths.
+        unsafe {
+            let stream = FSEventStreamCreate(
+                None,
+                Some(receive),
+                &mut context,
+                paths.as_opaque(),
+                event,
+                1.0,
+                kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagWatchRoot,
+            );
+            if stream.is_null() {
+                drop(Box::from_raw(info));
+                return None;
+            }
+            FSEventStreamSetDispatchQueue(stream, Some(&queue));
+            if !FSEventStreamStart(stream) {
+                FSEventStreamInvalidate(stream);
+                FSEventStreamRelease(stream);
+                return None;
+            }
+            Some(Self(stream))
+        }
+    }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        // SAFETY: This object uniquely owns its started stream. Invalidation also stops callbacks.
+        unsafe {
+            FSEventStreamStop(self.0);
+            FSEventStreamInvalidate(self.0);
+            FSEventStreamRelease(self.0);
+        }
+    }
+}
+
+unsafe extern "C-unwind" fn release(info: *const c_void) {
+    // SAFETY: The stream releases the Box transferred to it by start exactly once.
+    unsafe { drop(Box::from_raw(info.cast::<Handler>().cast_mut())) };
+}
+
+unsafe extern "C-unwind" fn receive(
+    _: ConstFSEventStreamRef,
+    info: *mut c_void,
+    count: usize,
+    paths: NonNull<c_void>,
+    flags: NonNull<FSEventStreamEventFlags>,
+    _: NonNull<FSEventStreamEventId>,
+) {
+    // SAFETY: FSEvents supplies count valid paths and flags for this callback. The context
+    // remains retained until after invalidation and the dispatch queue serializes its calls.
+    let (handler, paths, flags) = unsafe {
+        (
+            &*info.cast::<Handler>(),
+            std::slice::from_raw_parts(paths.cast::<*const libc::c_char>().as_ptr(), count),
+            std::slice::from_raw_parts(flags.as_ptr(), count),
+        )
+    };
+    let mut folders = BTreeMap::new();
+    for (&path, &flags) in paths.iter().zip(flags) {
+        if flags & kFSEventStreamEventFlagHistoryDone != 0 {
+            continue;
+        }
+        if flags & (kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagEventIdsWrapped)
+            != 0
+        {
+            handler(Events::Rebuild);
+            return;
+        }
+        // SAFETY: Each path in the default callback array is a NUL-terminated C string.
+        let path = unsafe { CStr::from_ptr(path) };
+        let path = Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()))
+            .components()
+            .collect();
+        let recursive = flags & kFSEventStreamEventFlagMustScanSubDirs != 0;
+        folders
+            .entry(path)
+            .and_modify(|earlier| *earlier |= recursive)
+            .or_insert(recursive);
+    }
+    if !folders.is_empty() {
+        handler(Events::Folders(folders));
+    }
+}

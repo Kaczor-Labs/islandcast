@@ -215,7 +215,10 @@ impl Entry {
     /// Entries with a Settings visibility control can also be hidden from the launcher.
     pub fn can_hide_from_search(&self) -> bool {
         self.kind.descriptor().can_hide_from_search
-            || self.id == super::command::Command::SearchEmoji.id()
+            || matches!(
+                super::command::Command::for_entry_id(&self.id),
+                Some(super::command::Command::SearchEmoji | super::command::Command::SearchFiles)
+            )
     }
 
     pub fn kind_label(&self) -> &'static str {

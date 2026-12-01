@@ -158,6 +158,7 @@ impl RowCommand {
 }
 
 pub struct Page {
+    archives: Option<gpui_kit::AnyView>,
     kind: Kind,
     values: Values,
     retention: Choices,
@@ -178,6 +179,10 @@ pub struct Page {
 impl EventEmitter<Change> for Page {}
 
 impl Page {
+    pub fn attach_archives(&mut self, view: gpui_kit::AnyView) {
+        self.archives = Some(view);
+    }
+
     pub fn new(
         kind: Kind,
         values: Values,
@@ -263,6 +268,7 @@ impl Page {
             }));
         }
         let mut page = Self {
+            archives: None,
             kind,
             values: Values::default(),
             retention,
@@ -919,6 +925,7 @@ impl Render for Page {
                 if !devices.is_empty() {
                     sections.push(form::section(Some(taildrop::TITLE), devices));
                 }
+                sections.extend(self.archives.clone().map(IntoElement::into_any_element));
                 ("settings-clipboard-files", sections)
             }
         };

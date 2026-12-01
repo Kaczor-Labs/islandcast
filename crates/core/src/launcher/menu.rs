@@ -40,6 +40,7 @@ pub enum MenuAction {
     RunCommand(Command),
     QuitIslandcast,
     TextItem(crate::text_items::launcher::ItemAction),
+    File(crate::file_search::Action),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,17 +69,17 @@ impl MenuItem {
         }
     }
 
-    fn shortcut(mut self, shortcut: &'static str) -> Self {
+    pub(crate) fn shortcut(mut self, shortcut: &'static str) -> Self {
         self.shortcut = Some(shortcut);
         self
     }
 
-    fn section(mut self) -> Self {
+    pub(crate) fn section(mut self) -> Self {
         self.starts_section = true;
         self
     }
 
-    fn destructive(mut self) -> Self {
+    pub(crate) fn destructive(mut self) -> Self {
         self.is_destructive = true;
         self
     }
@@ -207,7 +208,7 @@ pub struct FavoriteActions {
 }
 
 impl FavoriteActions {
-    fn items(self) -> Vec<MenuItem> {
+    pub(crate) fn items(self) -> Vec<MenuItem> {
         let (title, symbol) = if self.is_favorite {
             ("Remove from Favorites", "star.slash")
         } else {

@@ -17,6 +17,7 @@
 //! The launcher's state: what is listed, what is highlighted, and what each key does.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use super::aliases::Aliases;
 use super::app_hotkeys::AppHotkeys;
@@ -35,6 +36,7 @@ use super::visibility::Visibility;
 use crate::downloads_extras::inline::{
     self, Action, Answer, Calculation, NumberFormat, Rates, Value,
 };
+use crate::file_search::{self, Action as FileAction, Hit};
 use crate::settings::general::{CalcNumberStyle, EscapeKeyBehavior, Preferences};
 
 /// What the app must do after the launcher handled an input.
@@ -49,6 +51,9 @@ pub enum Effect {
     /// Run the built-in command with this entry id.
     RunCommand(String),
     TextItem(String, crate::text_items::launcher::ItemAction),
+    File(Hit, FileAction),
+    SearchFiles(String),
+    DragFile(Hit),
     ShowInFinder(String),
     /// Quit the application; the launcher hides only when something was running.
     Quit {
@@ -147,6 +152,8 @@ pub enum Row {
     Calc,
     /// An index into the launcher index's entries.
     Entry(usize),
+    File(usize),
+    FileFallback,
 }
 
 /// One line of the list, in the order it is drawn.
@@ -165,6 +172,14 @@ pub enum ListItem {
         /// The digit of this favorite's ⌘ chord.
         slot: Option<char>,
     },
+    File {
+        row: usize,
+        file: usize,
+        slot: Option<char>,
+    },
+    FileFallback {
+        row: usize,
+    },
 }
 
 /// The list for one query: favorites, suggestions, then one section per kind, led by any card.
@@ -173,7 +188,9 @@ pub struct Screen {
     answer: Option<Answer>,
     /// Only the empty query pins favorites.
     pins_favorites: bool,
-    pinned: Vec<usize>,
+    pinned: Vec<Row>,
+    files: Vec<Hit>,
+    file_fallback: bool,
     /// What follows the favorites.
     results: Vec<usize>,
     suggestion_count: usize,
@@ -201,13 +218,23 @@ impl Screen {
     fn entry(&self, selection: usize) -> Option<usize> {
         match self.row(selection)? {
             Row::Entry(entry) => Some(entry),
-            Row::Calc => None,
+            Row::Calc | Row::File(_) | Row::FileFallback => None,
         }
     }
 
     fn favorite_index(&self, row: Row) -> Option<usize> {
-        let Row::Entry(entry) = row else { return None };
-        self.pinned.iter().position(|&pinned| pinned == entry)
+        self.pinned.iter().position(|&pinned| pinned == row)
+    }
+
+    pub fn file(&self, index: usize) -> &Hit {
+        &self.files[index]
+    }
+
+    fn selected_file(&self, selection: usize) -> Option<&Hit> {
+        let Row::File(index) = self.row(selection)? else {
+            return None;
+        };
+        self.files.get(index)
     }
 
     /// The pinned favorites followed by the rest, without the card.
@@ -241,6 +268,9 @@ impl Screen {
                         menu.primary_title()
                     })
             }
+            Some(Row::File(file)) if self.file(file).directory => "Open Folder",
+            Some(Row::File(_)) => "Open File",
+            Some(Row::FileFallback) => "Search Files",
             None => "Open Application",
         }
     }
@@ -264,32 +294,38 @@ impl Screen {
             items.push(ListItem::Card { row });
             row += 1;
         }
-        let mut section = |items: &mut Vec<ListItem>, title, entries: &[usize], slots: bool| {
+        if !self.pinned.is_empty() {
+            header(&mut items, "Favorites");
+            for (position, pinned) in self.pinned.iter().enumerate() {
+                let slot = favorites::slot_digit(position);
+                match *pinned {
+                    Row::Entry(entry) => items.push(ListItem::Entry { row, entry, slot }),
+                    Row::File(file) => items.push(ListItem::File { row, file, slot }),
+                    Row::Calc | Row::FileFallback => {
+                        unreachable!("only files and entries can be pinned")
+                    }
+                }
+                row += 1;
+            }
+        }
+        let mut section = |items: &mut Vec<ListItem>, title, entries: &[usize]| {
             if entries.is_empty() {
                 return;
             }
             header(items, title);
-            for (position, &entry) in entries.iter().enumerate() {
-                let slot = slots.then(|| favorites::slot_digit(position)).flatten();
-                items.push(ListItem::Entry { row, entry, slot });
+            for &entry in entries {
+                items.push(ListItem::Entry {
+                    row,
+                    entry,
+                    slot: None,
+                });
                 row += 1;
             }
         };
-        section(&mut items, "Favorites", &self.pinned, true);
         let suggestions = self.suggestion_count.min(self.results.len());
         let matches = (suggestions + self.match_count).min(self.results.len());
-        section(
-            &mut items,
-            "Suggestions",
-            &self.results[..suggestions],
-            false,
-        );
-        section(
-            &mut items,
-            "Results",
-            &self.results[suggestions..matches],
-            false,
-        );
+        section(&mut items, "Suggestions", &self.results[..suggestions]);
+        section(&mut items, "Results", &self.results[suggestions..matches]);
         let rest = &self.results[matches..];
         let mut start = 0;
         while start < rest.len() {
@@ -299,8 +335,23 @@ impl Screen {
                 .take_while(|&&entry| index.entries()[entry].kind == kind)
                 .count();
             let title = kind.descriptor().section_title;
-            section(&mut items, title, &rest[start..start + run], false);
+            section(&mut items, title, &rest[start..start + run]);
             start += run;
+        }
+        if !self.pins_favorites && !self.files.is_empty() {
+            header(&mut items, "Files");
+            for file in 0..self.files.len() {
+                items.push(ListItem::File {
+                    row,
+                    file,
+                    slot: None,
+                });
+                row += 1;
+            }
+        }
+        if self.file_fallback {
+            header(&mut items, "Use with…");
+            items.push(ListItem::FileFallback { row });
         }
         items
     }
@@ -330,6 +381,11 @@ pub struct Palette {
     calculator: inline::Environment,
     rates: Option<Rates>,
     pub preferences: Preferences,
+    pub file_preferences: file_search::Preferences,
+    pub file_shortcut: Option<crate::chord::Chord>,
+    file_home: Option<PathBuf>,
+    file_results: Vec<Hit>,
+    file_paste_target: Option<String>,
 }
 
 impl Palette {
@@ -364,6 +420,11 @@ impl Palette {
             },
             rates: None,
             preferences: Preferences::default(),
+            file_preferences: file_search::Preferences::default(),
+            file_shortcut: None,
+            file_home: None,
+            file_results: Vec::new(),
+            file_paste_target: None,
         }
     }
 
@@ -464,21 +525,49 @@ impl Palette {
         let pins_favorites = self.query.trim().is_empty();
         let favorite_count = ordered.favorite_count.min(results.len());
         let entries = self.index.entries();
-        let (pinned, _) = self.favorites.ordered(&results[..favorite_count], |entry| {
-            entries[entry].preference_key()
-        });
-        results.drain(..favorite_count);
-        let mut rows: Vec<Row> = answer.iter().map(|_| Row::Calc).collect();
-        rows.extend(
-            pinned
+        let favorites = self.file_home.as_deref().into_iter().flat_map(|home| {
+            self.favorites
+                .keys()
                 .iter()
-                .chain(&results)
-                .map(|&entry| Row::Entry(entry)),
-        );
+                .filter_map(move |key| Hit::from_favorite(key, home))
+        });
+        let files: Vec<_> = if pins_favorites {
+            favorites.collect()
+        } else if self.file_home.is_some() {
+            file_search::launcher_results(&self.query, favorites, &self.file_results)
+        } else {
+            Vec::new()
+        };
+        let mut pinned: Vec<Row> = results.drain(..favorite_count).map(Row::Entry).collect();
+        if pins_favorites {
+            pinned.extend((0..files.len()).map(Row::File));
+        }
+        let file_keys: Vec<_> = if pins_favorites {
+            files.iter().map(Hit::favorite_key).collect()
+        } else {
+            Vec::new()
+        };
+        let (pinned, _) = self.favorites.ordered(&pinned, |row| match row {
+            Row::Entry(entry) => entries[entry].preference_key(),
+            Row::File(file) => file_keys[file].as_deref().unwrap_or_default(),
+            Row::Calc | Row::FileFallback => "",
+        });
+        let file_fallback = self.file_home.is_some() && !pins_favorites;
+        let mut rows: Vec<Row> = answer.iter().map(|_| Row::Calc).collect();
+        rows.extend(pinned.iter().copied());
+        rows.extend(results.iter().map(|&entry| Row::Entry(entry)));
+        if !pins_favorites {
+            rows.extend((0..files.len()).map(Row::File));
+        }
+        if file_fallback {
+            rows.push(Row::FileFallback);
+        }
         Screen {
             answer,
             pins_favorites,
             pinned,
+            files,
+            file_fallback,
             results,
             suggestion_count: if pins_favorites {
                 ordered.suggestion_count
@@ -490,10 +579,40 @@ impl Palette {
         }
     }
 
+    /// Projects the feature's command when it is enabled.
+    pub fn set_file_search(&mut self, home: Option<&Path>) {
+        let command = Command::SearchFiles;
+        self.file_home = home.map(Path::to_owned);
+        self.index.replace_commands(
+            |id| id == command.id(),
+            home.map(|_| Entry::new(command.id(), command.name(), Kind::Command)),
+        );
+        if home.is_none() {
+            self.file_results.clear();
+        }
+    }
+
+    pub fn set_file_results(&mut self, results: Vec<Hit>) {
+        self.file_results = results;
+    }
+
+    pub fn set_file_paste_target(&mut self, name: Option<String>) {
+        self.file_paste_target = name;
+    }
+
+    fn favorite_key(&self, screen: &Screen, row: Row) -> Option<String> {
+        match row {
+            Row::Entry(entry) => Some(self.index.entries()[entry].preference_key().to_owned()),
+            Row::File(file) => screen.file(file).favorite_key(),
+            Row::Calc | Row::FileFallback => None,
+        }
+    }
+
     /// The launcher was summoned: an empty field, the first row, no menu.
     pub fn opened(&mut self) {
         self.menu = None;
         self.query.clear();
+        self.file_results.clear();
         self.land();
     }
 
@@ -506,6 +625,7 @@ impl Palette {
     pub fn set_query(&mut self, query: &str) {
         if self.query != query {
             query.clone_into(&mut self.query);
+            self.file_results.clear();
             self.land();
         }
     }
@@ -689,6 +809,24 @@ impl Palette {
                 Answer::Swatch(swatch) => Some(menu::color_actions(swatch)),
                 Answer::Calculator(_) => None,
             },
+            Row::File(file) => {
+                let hit = screen.file(file);
+                let position = screen.favorite_index(Row::File(file));
+                let favorites = FavoriteActions {
+                    is_favorite: hit
+                        .favorite_key()
+                        .is_some_and(|key| self.favorites.is_favorite(&key)),
+                    can_move_up: position.is_some_and(|position| position > 0),
+                    can_move_down: position
+                        .is_some_and(|position| position + 1 < screen.pinned.len()),
+                };
+                Some(file_search::actions(
+                    hit,
+                    favorites,
+                    self.file_paste_target.as_deref(),
+                ))
+            }
+            Row::FileFallback => None,
             Row::Entry(entry) => {
                 let app = &self.index.entries()[entry];
                 let position = screen.favorite_index(Row::Entry(entry));
@@ -1014,6 +1152,11 @@ impl Palette {
                     ));
                 }
             }
+            MenuAction::File(action) => {
+                if let Some(hit) = screen.selected_file(selection) {
+                    effects.push(Effect::File(hit.clone(), action));
+                }
+            }
             MenuAction::QuitIslandcast => effects.push(Effect::QuitIslandcast),
         }
     }
@@ -1042,6 +1185,10 @@ impl Palette {
                 _ => {}
             },
             Some(Row::Entry(entry)) => self.launch(entry, environment, effects),
+            Some(Row::File(file)) => {
+                effects.push(Effect::File(screen.file(file).clone(), FileAction::Open))
+            }
+            Some(Row::FileFallback) => effects.push(Effect::SearchFiles(self.query.clone())),
             None => {}
         }
     }
@@ -1109,6 +1256,11 @@ impl Palette {
                 effects.push(Effect::ShowInFinder(app.id.clone()));
                 true
             }
+            Some(Row::File(file)) => {
+                effects.push(Effect::File(screen.file(file).clone(), FileAction::Reveal));
+                true
+            }
+            Some(Row::FileFallback) => false,
             None => false,
         }
     }
@@ -1131,6 +1283,13 @@ impl Palette {
                 effects.push(Effect::TextItem(entry.id.clone(), action));
                 return true;
             }
+        }
+        if let Some(hit) = screen.selected_file(selection)
+            && let Some(action) = FileAction::shortcut(shortcut)
+            && action != FileAction::Favorite
+        {
+            effects.push(Effect::File(hit.clone(), action));
+            return true;
         }
         match shortcut {
             PaletteShortcut::ToggleFavorite => {
@@ -1218,11 +1377,13 @@ impl Palette {
         environment: Environment<'_>,
         effects: &mut Vec<Effect>,
     ) -> bool {
-        let Some(row @ Row::Entry(entry)) = screen.row(selection) else {
+        let Some(row) = screen.row(selection) else {
+            return false;
+        };
+        let Some(key) = self.favorite_key(screen, row) else {
             return false;
         };
         let removed = screen.favorite_index(row);
-        let key = self.index.entries()[entry].preference_key().to_owned();
         self.favorites.toggle(&key);
         effects.push(Effect::Save);
         // A typed query pins no favorites, so nothing moved and the highlight stays.
@@ -1258,9 +1419,12 @@ impl Palette {
         else {
             return false;
         };
-        let entries = self.index.entries();
-        let first = entries[screen.pinned[index]].preference_key().to_owned();
-        let second = entries[target].preference_key().to_owned();
+        let Some(first) = self.favorite_key(&screen, row) else {
+            return false;
+        };
+        let Some(second) = self.favorite_key(&screen, target) else {
+            return false;
+        };
         self.favorites.exchange(&first, &second);
         effects.push(Effect::Save);
         self.follow(row, environment);

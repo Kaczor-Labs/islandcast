@@ -1,6 +1,7 @@
 //! Everything that touches macOS. AppKit is called on the main thread.
 
 mod applications;
+pub mod archives;
 pub mod backup;
 pub mod capture;
 pub mod clipboard;
@@ -19,6 +20,7 @@ pub use applications::{
     quit_all_target_count, quit_application, running_applications, scan_applications,
     show_in_finder, toggle_application,
 };
+pub(crate) use downloads_extras::{desktop::finder_selection as finder_paths, locate_executable};
 pub use settings_window::SettingsWindow;
 pub use shortcut::{
     ActionShortcut, KeyCapture, ShortcutError, on_launcher_shortcut, set_launcher_shortcut,
@@ -62,6 +64,7 @@ pub mod text_items;
 pub mod window_management;
 
 pub mod emoji;
+pub mod file_search;
 pub use shortcut::{on_command_shortcut, set_command_shortcut};
 /// Above the menu bar (24) and its status items (25), below pop-up menus (101).
 const ISLAND_LEVEL: NSWindowLevel = NSMainMenuWindowLevel + 2;

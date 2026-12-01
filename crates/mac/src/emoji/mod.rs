@@ -178,6 +178,16 @@ pub fn deliver(
     Ok(())
 }
 
+/// Pastes a file selection using the same saved process identity and clipboard checks.
+pub fn paste_file(hit: &islandcast_core::file_search::Hit, target: Option<&PasteTarget>) {
+    main_thread();
+    if let Some(generation) = crate::file_search::copy_file(hit)
+        && let Some(target) = target
+    {
+        schedule_paste(Paste::Close, target.process, generation);
+    }
+}
+
 fn write_marked(text: &str) -> Result<isize, ClipboardError> {
     // SAFETY: this is AppKit's constant type for plain-text data.
     let text_type = unsafe { NSPasteboardTypeString };

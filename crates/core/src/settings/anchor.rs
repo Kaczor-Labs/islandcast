@@ -54,6 +54,13 @@ impl Anchor {
     pub const WINDOW_MANAGEMENT_CUSTOM_SIZES: Self =
         Self::new(Tab::WindowManagement, "Custom Sizes");
 
+    pub const FILE_SEARCH: Self = Self::new(Tab::FileSearch, "File Search");
+    pub const FILE_SEARCH_ACCESS: Self = Self::new(Tab::FileSearch, "Full Disk Access");
+    pub const FILE_SEARCH_INDEX: Self = Self::new(Tab::FileSearch, "Index");
+    pub const FILE_SEARCH_COMMANDS: Self = Self::new(Tab::FileSearch, "Commands");
+    pub const FILE_SEARCH_SCOPES: Self = Self::new(Tab::FileSearch, "Search Scopes");
+    pub const FILE_SEARCH_IGNORES: Self = Self::new(Tab::FileSearch, "Ignore Patterns");
+
     pub const EMOJI_COMMANDS: Self = Self::new(Tab::Emoji, "Commands");
     pub const EMOJI_APPEARANCE: Self = Self::new(Tab::Emoji, "Appearance");
 
@@ -71,6 +78,9 @@ impl Anchor {
     pub const CAPTURE: Self = Self::new(Tab::Capture, "Capture");
     pub const CLIPBOARD_FILES_CLIPBOARD: Self = Self::new(Tab::ClipboardFiles, "Clipboard");
     pub const CLIPBOARD_FILES_FINDER: Self = Self::new(Tab::ClipboardFiles, "Finder");
+    pub const CLIPBOARD_FILES_ARCHIVES: Self = Self::new(Tab::ClipboardFiles, "Archives");
+    pub const CLIPBOARD_FILES_ARCHIVE_COMMANDS: Self =
+        Self::new(Tab::ClipboardFiles, "Archive Commands");
     pub const DOWNLOADS: Self = Self::new(Tab::Downloads, "Downloads");
     pub const SMALL_TOOLS: Self = Self::new(Tab::SmallTools, "Small Tools");
     pub const SMALL_TOOLS_CALCULATOR: Self = Self::new(Tab::SmallTools, "Calculator");

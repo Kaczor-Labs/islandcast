@@ -133,6 +133,7 @@ struct Clipboard {
     /// The History screen was summoned by its shortcut, so Escape puts the launcher away.
     summoned: Cell<bool>,
     last_version: Cell<i64>,
+    secret_checkpoint: Cell<bool>,
     /// A switch is on that needs Accessibility access the app does not have yet.
     awaits_trust: Cell<bool>,
     /// Advances when work on another thread is no longer wanted.
@@ -146,6 +147,8 @@ struct Clipboard {
 pub(crate) fn panes(window: &mut Window, cx: &mut App) -> [(Tab, AnyView); 2] {
     let mut page = |kind| cx.new(|cx| Page::new(kind, Values::default(), images(), window, cx));
     let pages = [page(Kind::History), page(Kind::Files)];
+    let archive_settings = super::archives::section(window, cx);
+    pages[1].update(cx, |page, _| page.attach_archives(archive_settings));
     let panes = [
         (Tab::Clipboard, pages[0].clone().into()),
         (Tab::ClipboardFiles, pages[1].clone().into()),
@@ -195,6 +198,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         applications: RefCell::new(HashMap::new()),
         target: Cell::new(HistoryTarget::Session),
         summoned: Cell::new(false),
+        secret_checkpoint: Cell::new(false),
         last_version: Cell::new(-1),
         awaits_trust: Cell::new(false),
         epoch: Arc::new(AtomicU64::new(0)),
@@ -800,6 +804,34 @@ impl Clipboard {
     }
 }
 
+pub(crate) fn begin_secret_prompt() {
+    CLIPBOARD.with_borrow(|slot| {
+        if let Some(clipboard) = slot {
+            clipboard.history.borrow_mut().begin_secret_prompt();
+        }
+    });
+}
+
+pub(crate) fn end_secret_prompt(secret: Option<&str>, cx: &mut App) {
+    CLIPBOARD.with_borrow(|slot| {
+        let (Some(clipboard), Some(board)) = (slot.as_ref(), MacBoard::main_thread()) else {
+            return;
+        };
+        clipboard.last_version.set(board.version());
+        match clipboard
+            .history
+            .borrow_mut()
+            .end_secret_prompt(&board, secret)
+        {
+            Ok(truncated) => clipboard.secret_checkpoint.set(!truncated),
+            Err(_) => clipboard.secret_checkpoint.set(true),
+        }
+        if clipboard.screen_is_open(cx) {
+            clipboard.refresh(cx);
+        }
+    });
+}
+
 /// Capture: what the monitor's timer finds on the clipboard.
 impl Clipboard {
     fn captured(self: &Rc<Self>, event: CaptureEvent) {
@@ -813,6 +845,15 @@ impl Clipboard {
             }
             CaptureEvent::Stop => self.history.borrow_mut().capture().stop(),
             CaptureEvent::Poll => {
+                if self.secret_checkpoint.get()
+                    && self
+                        .history
+                        .borrow()
+                        .retry_secret_checkpoint()
+                        .is_ok_and(|done| done)
+                {
+                    self.secret_checkpoint.set(false);
+                }
                 let version = board.version();
                 let changed = self.last_version.replace(version) != version;
                 let indexes = self.history.borrow().settings().index_text;

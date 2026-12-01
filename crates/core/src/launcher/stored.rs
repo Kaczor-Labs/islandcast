@@ -36,6 +36,8 @@ pub struct Stored {
     /// The hot key each application was given, by bundle identifier.
     #[serde(rename = "hotkey.app")]
     pub application_hotkeys: BTreeMap<String, Chord>,
+    pub file_search: crate::file_search::Preferences,
+    pub file_search_shortcut: Option<Chord>,
     #[serde(flatten)]
     pub preferences: Preferences,
 }
@@ -87,6 +89,8 @@ impl Stored {
             launcher_search_scopes: Some(palette.search_scopes.clone()),
             root_search_sensitivity: Some(palette.sensitivity.id().to_owned()),
             preferences: palette.preferences.clone(),
+            file_search: palette.file_preferences.clone(),
+            file_search_shortcut: palette.file_shortcut,
         }
     }
 
@@ -106,6 +110,8 @@ impl Stored {
             .and_then(SearchSensitivity::from_id)
             .unwrap_or_default();
         palette.preferences = self.preferences;
+        palette.file_preferences = self.file_search;
+        palette.file_shortcut = self.file_search_shortcut.filter(|chord| chord.is_valid());
     }
 }
 
