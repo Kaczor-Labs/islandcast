@@ -947,7 +947,7 @@ impl Parser<'_> {
     }
 }
 
-fn reciprocal(from: &Unit, to: &Unit) -> bool {
+pub(super) fn reciprocal(from: &Unit, to: &Unit) -> bool {
     let inverse = from
         .dimension
         .zip(to.dimension)

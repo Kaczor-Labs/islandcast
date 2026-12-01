@@ -369,6 +369,14 @@ fn follows_source_rules_the_port_once_missed() {
         // CalcTimeZone.swift:372 parses the minute as a number.
         (FRIDAY, "5:5 pm london in tokyo", Some("1:05 AM (tomorrow)")),
         (FRIDAY, "5:60 pm london in tokyo", None),
+        // CalcUnits.swift:84 rejects named units of different categories, apart from :77 and :80.
+        (
+            FRIDAY,
+            "1 L/100km to cm2",
+            Some("Cannot convert Fuel Consumption to Area."),
+        ),
+        (FRIDAY, "30 mpg to l/100km", Some("7.840486111 L/100km")),
+        (FRIDAY, "10 km/h to min/km", Some("6 min/km")),
     ] {
         let env = Environment {
             unix_seconds: now,
@@ -381,12 +389,9 @@ fn follows_source_rules_the_port_once_missed() {
             numbers: NumberFormat::ENGLISH,
         };
         let card = calculate(query, &env, Some(&rates));
-        assert_eq!(
-            card.as_ref()
-                .and_then(|card| field_value(card, "display"))
-                .as_deref(),
-            expected,
-            "{query}: {card:?}"
-        );
+        let shown = card
+            .as_ref()
+            .and_then(|card| field_value(card, "display").or_else(|| field_value(card, "error")));
+        assert_eq!(shown.as_deref(), expected, "{query}: {card:?}");
     }
 }

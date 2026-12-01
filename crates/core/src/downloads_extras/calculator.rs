@@ -495,15 +495,15 @@ fn conversion(
     simple: bool,
 ) -> Option<Calculation> {
     let from = quantity.unit.as_ref()?.clone();
+    // Named units convert only within their category, apart from reciprocal and arc pairs
+    // (Tinycast/Features/Calculator/Model/CalcUnits.swift:77-84).
     if simple
         && from.category != to.category
-        && !matches!(
-            (from.category, to.category),
-            ("fuelEconomy", "fuelConsumption") | ("fuelConsumption", "fuelEconomy")
-        )
+        && from.category != "compound"
+        && to.category != "compound"
+        && !expression::reciprocal(&from, &to)
         && !(from.category == "angle" && to.symbol == "nmi"
             || from.symbol == "nmi" && to.category == "angle")
-        && (from.category == "torque" || to.category == "torque")
     {
         let message = format!(
             "Cannot convert {} to {}.",
