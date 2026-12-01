@@ -680,7 +680,12 @@ impl Clipboard {
         }
         self.settle(cx);
         if self.screen_is_open(cx) {
-            self.refresh(cx);
+            if self.settings().history_enabled {
+                self.refresh(cx);
+            } else {
+                // History switched off: its screen has nothing left to show.
+                self.close_screen(cx);
+            }
         }
     }
 
@@ -706,6 +711,9 @@ impl Clipboard {
                     self.report(&error, cx);
                 }
                 self.sequence.take();
+                if self.screen_is_open(cx) {
+                    self.refresh(cx);
+                }
             }
             Change::Switch(switch, is_on) => {
                 if is_on && switch.needs_accessibility() {
