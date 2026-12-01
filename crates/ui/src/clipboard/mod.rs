@@ -17,8 +17,8 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, FontWeight, Hsla,
-    Image, ImageFormat, KeystrokeEvent, MouseButton, ObjectFit, Rgba, ScrollHandle, SharedString,
-    Subscription, Window, div, img, point, prelude::*, px,
+    Image, ImageFormat, KeystrokeEvent, MouseButton, ObjectFit, RenderImage, Rgba, ScrollHandle,
+    SharedString, Subscription, SvgRenderer, Window, div, img, point, prelude::*, px,
 };
 use islandcast_core::IconTint;
 use islandcast_core::clipboard::{
@@ -49,6 +49,22 @@ const EDIT_HEIGHT: f32 = 180.0;
 const PREVIEW_FONT: f32 = 11.0;
 const INFO_FONT: f32 = 12.0;
 const STAGE_GLYPH: f32 = 34.0;
+/// The row pictures kept while the screen shows, `ImageThumbnail`'s row budget in the source.
+const ROW_PICTURE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Decodes a picture for the screen. Run it off the main thread: the screen is handed pixels
+/// it owns, so it can let go of them, which gpui's image cache never does by itself.
+pub fn decode(png: Vec<u8>, renderer: SvgRenderer) -> Option<Arc<RenderImage>> {
+    Image::from_bytes(ImageFormat::Png, png)
+        .to_image_data(renderer)
+        .ok()
+}
+
+/// Gives a picture's pixels back, with its copy in every window's atlas.
+fn release(picture: Arc<RenderImage>, cx: &mut gpui_kit::App) {
+    // Deferred: a window being drawn is not among those the atlas copy is dropped from.
+    cx.defer(move |cx| cx.drop_image(picture, None));
+}
 
 /// What the screen asks of the app; the view itself never reads or writes the history.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,9 +134,18 @@ pub struct History {
     selected: Option<EntryId>,
     presented: Presented,
     inspection: Option<(EntryId, Inspection)>,
-    preview: Option<(EntryId, Arc<Image>)>,
-    thumbnails: HashMap<EntryId, Arc<Image>>,
+    preview: Option<(EntryId, Arc<RenderImage>)>,
+    /// The selected text as the preview draws it, made once rather than on every frame.
+    preview_text: Option<(EntryId, SharedString)>,
+    thumbnails: HashMap<EntryId, Arc<RenderImage>>,
     asked: HashSet<EntryId>,
+    /// The image rows the last frame drew, whose pictures stay when the budget is spent.
+    drawn: HashSet<EntryId>,
+    /// A new query or filter was asked for: its results land afresh instead of keeping the
+    /// highlight where it was.
+    relands: bool,
+    /// The open menu's rows, scrolled to keep the keyboard's highlight in view.
+    menu_scroll: ScrollHandle,
     menu: Option<(MenuKind, usize)>,
     dialog: Option<Dialog>,
     scroll: ScrollHandle,
@@ -160,7 +185,10 @@ impl History {
             if matches!(event, InputEvent::Change)
                 && let Some((kind, _)) = view.menu
             {
-                view.menu = Some((kind, 0));
+                // The highlight goes to the best match, wherever it sits in the menu.
+                let (_, best) = view.menu_matches(kind, cx);
+                view.menu = Some((kind, best));
+                view.reveal_menu_row(kind, best);
                 cx.notify();
             }
         });
@@ -182,8 +210,12 @@ impl History {
             presented: Presented::default(),
             inspection: None,
             preview: None,
+            preview_text: None,
             thumbnails: HashMap::new(),
             asked: HashSet::new(),
+            drawn: HashSet::new(),
+            relands: false,
+            menu_scroll: ScrollHandle::new(),
             menu: None,
             dialog: None,
             scroll: ScrollHandle::new(),
@@ -216,11 +248,25 @@ impl History {
         self.search(cx);
     }
 
-    /// The screen was put away: its keys go back to whatever is shown now.
+    /// The screen was put away: its keys go back to whatever is shown now, and it lets go of the
+    /// entries and pictures it held until it is opened again.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         self.is_shown = false;
         self.menu = None;
         self.dialog = None;
+        self.entries = Vec::new();
+        self.rows = Vec::new();
+        self.landing = None;
+        self.inspection = None;
+        self.preview_text = None;
+        self.asked = HashSet::new();
+        self.drawn = HashSet::new();
+        for (_, picture) in std::mem::take(&mut self.thumbnails) {
+            release(picture, cx);
+        }
+        if let Some((_, picture)) = self.preview.take() {
+            release(picture, cx);
+        }
         cx.notify();
     }
 
@@ -250,11 +296,15 @@ impl History {
         calendar: Calendar,
         cx: &mut Context<Self>,
     ) {
-        let place = self.selected_index();
+        let place = self.selected_index().filter(|_| !self.relands);
+        if std::mem::take(&mut self.relands) {
+            self.selected = None;
+        }
         let moved = self.landing.is_some() && self.landing != landing;
         self.rows = list_rows(&entries, calendar);
         self.entries = entries;
         self.landing = landing;
+        self.preview_text = None;
         let listed = |id: &EntryId| self.entries.iter().any(|entry| entry.id == *id);
         let follows_newest = moved && self.input.read(cx).value().trim().is_empty();
         let kept = self.selected.filter(|id| !follows_newest && listed(id));
@@ -271,7 +321,13 @@ impl History {
             .or(landing.filter(listed))
             .or_else(|| self.entries.first().map(|entry| entry.id));
         let live: HashSet<EntryId> = self.entries.iter().map(|entry| entry.id).collect();
-        self.thumbnails.retain(|id, _| live.contains(id));
+        for id in self.thumbnails.keys().copied().collect::<Vec<_>>() {
+            if !live.contains(&id)
+                && let Some(picture) = self.thumbnails.remove(&id)
+            {
+                release(picture, cx);
+            }
+        }
         self.asked.retain(|id| live.contains(id));
         if wanted == self.selected {
             // The entry itself may have changed: an edit, a pin.
@@ -299,22 +355,49 @@ impl History {
         }
     }
 
-    /// The selected entry's picture, as PNG bytes.
-    pub fn set_preview(&mut self, id: EntryId, png: Vec<u8>, cx: &mut Context<Self>) {
+    /// The selected entry's picture, from [`decode`].
+    pub fn set_preview(&mut self, id: EntryId, picture: Arc<RenderImage>, cx: &mut Context<Self>) {
         if self.selected == Some(id) {
-            let image = Arc::new(Image::from_bytes(ImageFormat::Png, png));
-            self.preview = Some((id, image));
+            if let Some((_, old)) = self.preview.replace((id, picture)) {
+                release(old, cx);
+            }
             cx.notify();
         }
     }
 
-    /// An image row's picture, as PNG bytes.
-    pub fn set_thumbnail(&mut self, id: EntryId, png: Vec<u8>, cx: &mut Context<Self>) {
-        if self.entries.iter().any(|entry| entry.id == id) {
-            let image = Arc::new(Image::from_bytes(ImageFormat::Png, png));
-            self.thumbnails.insert(id, image);
-            cx.notify();
+    /// An image row's picture, from [`decode`]. Past the budget, the pictures of rows out of
+    /// view go, to be asked for again when their rows come back.
+    pub fn set_thumbnail(
+        &mut self,
+        id: EntryId,
+        picture: Arc<RenderImage>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.entries.iter().any(|entry| entry.id == id) {
+            return;
         }
+        if let Some(old) = self.thumbnails.insert(id, picture) {
+            release(old, cx);
+        }
+        let bytes = |picture: &RenderImage| picture.as_bytes(0).map_or(0, <[u8]>::len);
+        let mut held: usize = self.thumbnails.values().map(|picture| bytes(picture)).sum();
+        let unseen: Vec<EntryId> = self
+            .thumbnails
+            .keys()
+            .filter(|shown| **shown != id && !self.drawn.contains(shown))
+            .copied()
+            .collect();
+        for unseen in unseen {
+            if held <= ROW_PICTURE_BYTES {
+                break;
+            }
+            if let Some(picture) = self.thumbnails.remove(&unseen) {
+                held -= bytes(&picture);
+                self.asked.remove(&unseen);
+                release(picture, cx);
+            }
+        }
+        cx.notify();
     }
 
     /// Opens the editor on a text entry.
@@ -334,6 +417,7 @@ impl History {
     fn search(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().to_string();
         self.hovered = None;
+        self.relands = true;
         cx.emit(Request::Search {
             query,
             filter: self.filter,
@@ -360,8 +444,13 @@ impl History {
         if self.inspection.as_ref().map(|(shown, _)| *shown) != id {
             self.inspection = None;
         }
-        if self.preview.as_ref().map(|(shown, _)| *shown) != id {
-            self.preview = None;
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|(shown, _)| Some(*shown) != id)
+            && let Some((_, picture)) = self.preview.take()
+        {
+            release(picture, cx);
         }
         if let Some(id) = id {
             cx.emit(Request::Inspect(id));
@@ -395,8 +484,9 @@ impl History {
         })
     }
 
-    /// The open menu's rows that its query keeps, as indices into the menu's rows.
-    fn menu_matches(&self, kind: MenuKind, cx: &gpui_kit::App) -> Vec<usize> {
+    /// The open menu's rows that its query keeps, as indices into the menu's rows, and the
+    /// place among them of the best match.
+    fn menu_matches(&self, kind: MenuKind, cx: &gpui_kit::App) -> (Vec<usize>, usize) {
         let query = self.menu_input.read(cx).value();
         match kind {
             MenuKind::Actions => matching(&self.action_rows(), &query),
@@ -420,6 +510,8 @@ impl History {
                 .unwrap_or_default(),
         };
         self.menu = Some((kind, selection));
+        self.menu_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.reveal_menu_row(kind, selection);
         let placeholder = match kind {
             MenuKind::Actions => "Search for actions…",
             MenuKind::Filter => "Search…",
@@ -444,7 +536,7 @@ impl History {
         let Some((kind, selection)) = self.menu else {
             return;
         };
-        let Some(&row) = self.menu_matches(kind, cx).get(selection) else {
+        let Some(&row) = self.menu_matches(kind, cx).0.get(selection) else {
             return;
         };
         self.close_menu(window, cx);
@@ -464,11 +556,10 @@ impl History {
     /// Carries out an action on the selected entry, or asks the app to.
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         if action == Action::DeleteAll {
-            if !self.entries.is_empty() {
-                self.menu = None;
-                self.dialog = Some(Dialog::DeleteAll);
-                cx.notify();
-            }
+            // History beyond the current query or filter is asked about too.
+            self.menu = None;
+            self.dialog = Some(Dialog::DeleteAll);
+            cx.notify();
             return;
         }
         let Some(entry) = self.selected_entry() else {
@@ -586,18 +677,21 @@ impl History {
         if let Some((kind, selection)) = self.menu {
             match chord {
                 Chord::Move(step) => {
-                    let count = self.menu_matches(kind, cx).len();
+                    let count = self.menu_matches(kind, cx).0.len();
                     if let Some(last) = count.checked_sub(1) {
                         let moved = selection.saturating_add_signed(step).min(last);
                         self.menu = Some((kind, moved));
+                        self.reveal_menu_row(kind, moved);
                         cx.notify();
                     }
                     return;
                 }
-                Chord::Activate(_) | Chord::PasteKeepingOpen => {
+                Chord::Activate(ReturnKey::Default) => {
                     self.activate_menu(window, cx);
                     return;
                 }
+                // A modified Return is the clip's own, as with no menu up.
+                Chord::Activate(_) | Chord::PasteKeepingOpen => self.close_menu(window, cx),
                 Chord::Pinned(_) => return,
                 chord if chord.closes_menu() => self.close_menu(window, cx),
                 _ => {}
@@ -625,8 +719,14 @@ impl History {
                     .map(|entry| entry.id);
                 if let Some(id) = pin {
                     self.select(Some(id), cx);
-                    let action = self.presented.default_action;
-                    self.act(Action::Reuse(action), window, cx);
+                    // The same activation as Return, so an image pastes under a plain-text default.
+                    if let Some(entry) = self.selected_entry() {
+                        let action = self
+                            .presented
+                            .default_action
+                            .resolve(ReturnKey::Default, entry);
+                        self.act(Action::Reuse(action), window, cx);
+                    }
                 }
             }
         }
@@ -814,12 +914,13 @@ impl History {
     }
 
     fn list(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let rows = self.rows.clone();
-        let entries = self.entries.clone();
+        let selected = self.selected_index();
+        // Lent out while the rows are drawn, so a frame never copies the history's text.
+        let rows = std::mem::take(&mut self.rows);
+        let entries = std::mem::take(&mut self.entries);
         let layout = layout(&rows);
         let max_scroll = (layout.height - BODY_HEIGHT).max(0.0);
         if std::mem::take(&mut self.follows) {
-            let selected = self.selected_index();
             let span = rows.iter().zip(&layout.spans).find_map(|(row, span)| {
                 matches!(row, ListRow::Item { index, .. } if Some(*index) == selected)
                     .then_some(*span)
@@ -838,6 +939,7 @@ impl History {
                 .set_offset(point(px(0.0), px(-target.clamp(0.0, max_scroll))));
         }
         let scrolled = (-f32::from(self.scroll.offset().y)).clamp(0.0, max_scroll);
+        self.drawn.clear();
         let mut wanted = Vec::new();
         let mut children = Vec::with_capacity(rows.len());
         for (row, (top, height)) in rows.iter().zip(&layout.spans) {
@@ -863,16 +965,18 @@ impl History {
                     .into_any_element(),
                 ListRow::Item { index: entry, slot } => {
                     let entry = &entries[*entry];
-                    if matches!(entry.content, Content::Image(_))
-                        && !self.thumbnails.contains_key(&entry.id)
-                        && self.asked.insert(entry.id)
-                    {
-                        wanted.push(entry.id);
+                    if matches!(entry.content, Content::Image(_)) {
+                        self.drawn.insert(entry.id);
+                        if !self.thumbnails.contains_key(&entry.id) && self.asked.insert(entry.id) {
+                            wanted.push(entry.id);
+                        }
                     }
                     placed.child(self.row(entry, *slot, cx)).into_any_element()
                 }
             });
         }
+        self.rows = rows;
+        self.entries = entries;
         if !wanted.is_empty() {
             let this = cx.weak_entity();
             cx.defer(move |cx| {
@@ -915,7 +1019,7 @@ impl History {
             .into_any_element()
     }
 
-    fn picture(image: Arc<Image>) -> AnyElement {
+    fn picture(image: Arc<RenderImage>) -> AnyElement {
         div()
             .flex()
             .size_full()
@@ -970,20 +1074,30 @@ impl History {
                             .text_ellipsis(),
                     )
                     .into_any_element(),
-                None => div()
-                    .id("clipboard-preview-text")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .w_full()
-                            .text_size(px(PREVIEW_FONT))
-                            .line_height(px(15.0))
-                            .text_color(theme::text_primary())
-                            .font_family("Menlo")
-                            .child(SharedString::from(value.clone())),
-                    )
-                    .into_any_element(),
+                None => {
+                    let shown = match &self.preview_text {
+                        Some((id, shown)) if *id == entry.id => shown.clone(),
+                        _ => {
+                            let shown = SharedString::from(value.clone());
+                            self.preview_text = Some((entry.id, shown.clone()));
+                            shown
+                        }
+                    };
+                    div()
+                        .id("clipboard-preview-text")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .w_full()
+                                .text_size(px(PREVIEW_FONT))
+                                .line_height(px(15.0))
+                                .text_color(theme::text_primary())
+                                .font_family("Menlo")
+                                .child(shown),
+                        )
+                        .into_any_element()
+                }
             },
             Content::Image(_) => match picture {
                 Some(image) => Self::picture(image),
@@ -1053,11 +1167,14 @@ impl History {
     }
 
     fn preview(&mut self) -> AnyElement {
-        let Some(entry) = self.selected_entry().cloned() else {
+        let Some(index) = self.selected_index() else {
             return div().flex_1().into_any_element();
         };
-        let content = self.preview_content(&entry);
-        let information = self.information(&entry);
+        // Lent out like the list's, so the selected text is not copied for each frame.
+        let entries = std::mem::take(&mut self.entries);
+        let content = self.preview_content(&entries[index]);
+        let information = self.information(&entries[index]);
+        self.entries = entries;
         div()
             .flex()
             .flex_col()
@@ -1282,6 +1399,14 @@ impl History {
         built
     }
 
+    /// Scrolls the menu to a row: past the Actions header, each row after the first has a gap
+    /// or a rule before it.
+    fn reveal_menu_row(&self, kind: MenuKind, place: usize) {
+        let header = kind == MenuKind::Actions && self.selected_entry().is_some();
+        self.menu_scroll
+            .scroll_to_item(usize::from(header) + 2 * place);
+    }
+
     /// The open menu: Actions grows up from the bar, the filter down from its button.
     fn menu(
         &mut self,
@@ -1291,7 +1416,7 @@ impl History {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hairline = 1.0 / window.scale_factor();
-        let kept = self.menu_matches(kind, cx);
+        let (kept, _) = self.menu_matches(kind, cx);
         let (rows, header) = match kind {
             MenuKind::Actions => {
                 let rows = self.action_rows();
@@ -1329,6 +1454,7 @@ impl History {
             .max_h(px(300.0))
             .p(px(spacing::SM))
             .overflow_y_scroll()
+            .track_scroll(&self.menu_scroll)
             .children(header)
             .children(rows);
         let field = Input::new(&self.menu_input)

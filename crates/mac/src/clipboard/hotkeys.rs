@@ -75,11 +75,12 @@ thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
 
-const COMMANDS: [Command; 4] = [
+const COMMANDS: [Command; 5] = [
     Command::History,
     Command::PastePlainText,
     Command::CopyPath,
     Command::RenameInFinder,
+    Command::PasteSequentially,
 ];
 
 /// The global shortcuts of the clipboard commands, registered until dropped or replaced.
@@ -239,5 +240,12 @@ mod tests {
         assert_eq!(dispatch(copy_path), 0);
         assert_eq!(pressed.get(), Some(Command::CopyPath));
         PRESS.with(|slot| slot.take());
+    }
+
+    #[test]
+    fn every_clipboard_command_can_take_a_shortcut() {
+        for command in Command::ALL {
+            assert!(COMMANDS.contains(&command), "{command:?} has no hot key");
+        }
     }
 }

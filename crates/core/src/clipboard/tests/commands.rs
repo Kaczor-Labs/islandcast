@@ -201,6 +201,25 @@ fn plain_paste_waits_for_release_and_a_second_press_waits_for_the_receiver() {
 }
 
 #[test]
+fn stopping_a_lent_paste_gives_the_board_back_and_pastes_nothing() {
+    let settings = settings_with(Switch::PastePlainText);
+    let mut host = PlainHost::default();
+    host.board
+        .copy(&[(Format::PlainText, "plain"), (Format::Rtf, "format")]);
+    let mut paste = PlainPaste::default();
+    paste.run(&settings, &mut host, 0);
+    paste.advance(&mut host, 80);
+    assert_eq!(host.board.writes.len(), 1, "the board is lent");
+    paste.stop(&mut host);
+    assert!(matches!(
+        host.board.writes.last(),
+        Some((BoardWrite::Restore(_), _))
+    ));
+    assert_eq!(paste.advance(&mut host, 1_000), PlainPasteEffect::Idle);
+    assert_eq!(host.posts, 0);
+}
+
+#[test]
 fn newer_user_writes_win_over_lent_paste_and_restore() {
     let settings = settings_with(Switch::PastePlainText);
     let mut host = PlainHost::default();
