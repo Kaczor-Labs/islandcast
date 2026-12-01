@@ -19,7 +19,8 @@ pub use shortcut::{
 };
 pub use symbols::{SymbolImage, SymbolWeight, symbol_image};
 pub use system_actions::{
-    Failure, finder_warns_before_emptying_trash, open_url, run_system_action,
+    Failure, finder_warns_before_emptying_trash, frontmost_application_pid, open_url,
+    run_system_action,
 };
 pub use window_management::shortcuts::{ChordRegistration, ShortcutRegistrationError};
 

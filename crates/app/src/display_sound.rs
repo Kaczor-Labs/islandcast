@@ -34,7 +34,7 @@ use islandcast_mac::{
     },
 };
 use islandcast_ui::{
-    display_sound::{Feedback, Indicator, NOTICE_WIDTH},
+    display_sound::{Feedback, Indicator, MessageTone, NOTICE_WIDTH},
     settings::display_sound::{Change, Controls, DisplayRow, Options},
     theme,
 };
@@ -126,6 +126,7 @@ pub(crate) struct Feature {
     pub(crate) feedback: Entity<Feedback>,
     bindings: shortcuts::Bindings,
     width: Cell<Option<f32>>,
+    message_expiry: RefCell<Option<Task<()>>>,
     band: Panel,
     sender: Sender<Request>,
 }
@@ -270,9 +271,32 @@ impl Feature {
             feedback,
             bindings,
             width: Cell::new(None),
+            message_expiry: RefCell::new(None),
             band,
             sender,
         }
+    }
+
+    pub(crate) fn show_message(
+        &self,
+        message: islandcast_core::launcher::system_action::Feedback,
+        cx: &mut AsyncApp,
+    ) {
+        // Tinycast's message HUD dwells for 2.4 seconds. A new one replaces it and resets the timer.
+        let feedback = self.feedback.clone();
+        let tone = if message.is_no_op {
+            MessageTone::Info
+        } else {
+            MessageTone::Success
+        };
+        feedback.update(cx, |view, cx| {
+            view.message(Some((message.title.into(), tone)), cx)
+        });
+        let wait = cx.background_executor().timer(Duration::from_millis(2400));
+        *self.message_expiry.borrow_mut() = Some(cx.spawn(async move |cx| {
+            wait.await;
+            feedback.update(cx, |view, cx| view.message(None, cx));
+        }));
     }
 
     pub(crate) fn recheck_tap(&self) {

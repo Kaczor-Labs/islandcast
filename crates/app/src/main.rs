@@ -262,6 +262,7 @@ fn start(cx: &mut App) {
         pill_view,
         download_pill_width: Cell::new(PILL_WIDTH),
         launcher_search_expires: Cell::new(None),
+        previous_app_pid: Cell::new(None),
         login_note: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
@@ -695,21 +696,39 @@ fn request_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App
     }
 }
 
-/// Puts the launcher away, runs the action off the main thread, and brings the launcher back
-/// only to say why an action failed.
+/// Puts the launcher away, runs the action off the main thread, and reports the result.
 fn run_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App) {
     if display_sound::dispatch(island, action, cx) {
         return;
     }
     let island = island.clone();
     cx.spawn(async move |cx| {
+        let previous_app_pid = if action == SystemAction::HideOtherApps {
+            if island.launcher.is_visible() {
+                island.previous_app_pid.get()
+            } else {
+                islandcast_mac::frontmost_application_pid()
+            }
+        } else {
+            None
+        };
         island.hide(cx);
         let outcome = cx
-            .background_spawn(async move { islandcast_mac::run_system_action(action) })
+            .background_spawn(
+                async move { islandcast_mac::run_system_action(action, previous_app_pid) },
+            )
             .await;
-        let Err(failure) = outcome else { return };
+        let failure = match outcome {
+            Err(failure) => failure,
+            Ok(feedback) => {
+                if let Some(feedback) = feedback {
+                    island.display_sound.show_message(feedback, cx);
+                }
+                return;
+            }
+        };
         let dialog = Dialog {
-            symbol: "exclamationmark.triangle",
+            symbol: action.sf_symbol(),
             title: format!("“{}” Failed", action.name()),
             message: failure.message,
             confirm_title: failure
@@ -780,6 +799,7 @@ struct Island {
     pill_view: Entity<Pill>,
     download_pill_width: Cell<f64>,
     launcher_search_expires: Cell<Option<Instant>>,
+    previous_app_pid: Cell<Option<i32>>,
     login_note: RefCell<Option<SharedString>>,
     hyper_key: hyper_key::HyperKey,
 }
@@ -850,6 +870,8 @@ impl Island {
             settings.panel.place(None);
         }
         if !self.launcher.is_visible() {
+            self.previous_app_pid
+                .set(islandcast_mac::frontmost_application_pid());
             cx.update(text_items::launcher_opening);
         }
         let running = islandcast_mac::running_applications();
