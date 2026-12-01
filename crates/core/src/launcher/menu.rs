@@ -15,7 +15,7 @@
 //! What the launcher's menus hold, how typing filters them and how tall they open.
 
 use super::calc::CalcResult;
-use super::fuzzy;
+use crate::fuzzy;
 use super::index::{Entry, Kind};
 
 /// What choosing a menu row does.

@@ -10,7 +10,7 @@
 
 use std::sync::OnceLock;
 
-use super::fuzzy;
+use crate::fuzzy;
 
 /// The scripts worth their own rule; everything else ICU's generic transform handles well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +137,7 @@ fn cyrillic_latin(character: char) -> Option<&'static str> {
 
 fn transform(value: &str, transform: Transform) -> Option<String> {
     let apply = TRANSFORM.get()?;
-    apply(value, transform).map(|reading| fuzzy::fold(&reading))
+    apply(value, transform).map(|reading| fuzzy::normalized(&reading))
 }
 
 fn dropping(value: &str, ranges: &[(u32, u32)]) -> String {

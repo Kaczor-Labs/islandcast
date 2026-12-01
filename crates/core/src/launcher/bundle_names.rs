@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 
-use super::fuzzy;
+use crate::fuzzy;
 
 /// A name from a bundle's keys; blank counts as absent.
 pub fn named(value: Option<&str>) -> Option<String> {

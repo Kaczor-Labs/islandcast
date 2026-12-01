@@ -19,10 +19,14 @@ To quit, right-click the pill and choose Quit Islandcast, or run `pkill -x islan
 ## Map
 
 - `crates/core`: pure logic with no OS calls, one folder per feature (`island`: where the pill goes).
+- `crates/core/src/text_items`: quicklink and snippet libraries, search, activation rules and shared placeholders.
+- `crates/core/src/emoji`: the offline emoji and symbols catalog, picker rules, and storage.
+- `capture`: command preferences, selection, editing and output in core, with native services in mac.
 - `crates/ui`: the gpui views, one folder per feature.
 - `crates/mac`: everything that touches macOS, through objc2.
 - `crates/app`: the `islandcast` binary, which wires the three together.
 - `docs/features`: one document per feature, with the rules that must not break.
+- `crates/core/src/window_management` and `crates/mac/src/window_management`: [window placement and shortcuts](docs/features/window-management.md).
 - `docs/not-planned.md`: what this project has decided not to build.
 - `.agents/skills`: guidance that coding agents load, with its sources and licences.
 - `.github/workflows/ci.yml`: the checks.

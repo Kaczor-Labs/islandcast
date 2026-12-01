@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use super::fuzzy;
+use crate::fuzzy;
 use super::naming::{self, SearchProfile, Sources};
 use super::order::{self, CategoryQuery, Query, Signals};
 use super::ranking::{self, LauncherUsage, LauncherVisit};

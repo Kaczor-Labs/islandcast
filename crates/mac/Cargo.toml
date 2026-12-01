@@ -9,15 +9,39 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-islandcast-core.workspace = true
+islandcast-core = { workspace = true }
 block2 = "0.6"
+dispatch2 = "0.3"
+libc = "0.2"
 objc2 = "0.6"
+objc2-application-services = { version = "0.3", default-features = false, features = [
+    "std",
+    "libc",
+    "HIServices",
+    "AXError",
+    "AXUIElement",
+    "AXValue",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFDictionary",
+    "CFMachPort",
+    "CFNumber",
+    "CFString",
+    "CFAttributedString",
+    "CFData",
+    "CFBase",
+    "CFRunLoop",
+    "CFUUID",
+] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
+    "NSAccessibility",
     "NSAppearance",
+    "libc",
     "NSApplication",
     "NSBitmapImageRep",
-    "NSColor",
     "NSFontDescriptor",
     "NSEvent",
     "NSGraphics",
@@ -27,6 +51,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSMenu",
     "NSMenuItem",
     "NSPanel",
+    "NSPasteboard",
+    "NSPasteboardItem",
     "NSResponder",
     "NSRunningApplication",
     "NSScreen",
@@ -34,20 +60,47 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSVisualEffectView",
     "NSWindow",
     "NSWorkspace",
-    "block2",
-    "libc",
     "objc2-core-foundation",
     "objc2-core-graphics",
     "objc2-quartz-core",
+    "block2",
+    "NSColor",
+    "NSColorSampler",
+    "NSColorSpace",
+    "NSOpenPanel",
+    "NSSavePanel",
+    "objc2-uniform-type-identifiers",
+    "objc2-core-foundation",
 ] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration"] }
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "block2", "dispatch2", "objc2", "objc2-core-audio-types"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "libc",
+    "CGDirectDisplay",
+    "CGDisplayConfiguration",
+    "CGError",
+    "CGEvent",
+    "CGEventSource",
+    "CGEventTypes",
+    "CGRemoteOperation",
+    "bitflags",
+    "CGBitmapContext",
+    "CGColor",
+    "CGColorSpace",
+    "CGDataProvider",
+    "CGContext",
+    "CGGeometry",
+    "CGImage",
+    "CGWindow",
+    "CGSession",
+    "objc2",
+] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "NSAppleEventDescriptor",
     "NSAppleScript",
     "NSArray",
     "NSBundle",
-    "NSData",
     "NSDate",
     "NSDictionary",
     "NSEnumerator",
@@ -57,12 +110,53 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSLocale",
     "NSNotification",
     "NSOperation",
-    "NSPathUtilities",
+    "NSProcessInfo",
     "NSString",
     "NSURL",
     "NSUserDefaults",
     "NSValue",
     "block2",
+    "NSData",
+    "NSError",
+    "NSFileManager",
+    "NSPathUtilities",
+    "NSURL",
+    "NSCalendar",
+    "NSDateFormatter",
+    "NSFormatter",
+    "NSTimeZone",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
 raw-window-handle = "0.6"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+getrandom = "0.4"
+objc2-core-text = { version = "0.3", default-features = false, features = [
+    "std",
+    "CTFont",
+    "CTLine",
+    "CTStringAttributes",
+    "objc2-core-graphics",
+] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "SCShareableContent",
+    "SCScreenshotManager",
+    "SCStream",
+    "block2",
+    "libc",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+objc2-vision = { version = "0.3", default-features = false, features = [
+    "std",
+    "VNRecognizeTextRequest",
+    "VNRequest",
+    "VNRequestHandler",
+    "VNObservation",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
+notify-debouncer-mini = "0.8"
+uuid = { version = "1", features = ["v4"] }
+unicode-segmentation = "1"

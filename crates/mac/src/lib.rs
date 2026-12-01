@@ -1,5 +1,6 @@
 //! Everything that touches macOS, through public Apple APIs.
 
+pub mod capture;
 mod applications;
 mod shortcut;
 mod symbols;
@@ -38,7 +39,11 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::kCACornerCurveContinuous;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+pub mod display_sound;
+pub mod text_items;
+pub mod window_management;
 
+pub mod emoji;
 /// Above the menu bar (24) and its status items (25), below pop-up menus (101).
 const ISLAND_LEVEL: NSWindowLevel = NSMainMenuWindowLevel + 2;
 

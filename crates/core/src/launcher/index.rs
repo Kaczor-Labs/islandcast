@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::aliases::Aliases;
 use super::favorites::Favorites;
-use super::fuzzy;
+use crate::fuzzy;
 use super::naming::{self, SearchProfile, Sources};
 use super::order::{self, CategoryQuery, Query, Signals};
 use super::ranking::RankingStore;

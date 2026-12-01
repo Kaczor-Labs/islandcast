@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use super::fuzzy;
+use crate::fuzzy;
 use super::search_text::SearchText;
 
 /// Every name an entry carries before folding.

@@ -9,7 +9,6 @@ pub mod calc;
 pub mod edge_dissolve;
 pub mod escape;
 pub mod favorites;
-pub mod fuzzy;
 pub mod index;
 pub mod menu;
 pub mod naming;

@@ -4,7 +4,8 @@
 
 //! A name folded for search, and the best alignment of a query over it.
 
-use super::{fuzzy, romanization};
+use super::romanization;
+use crate::fuzzy;
 
 /// Folded once per index change, never per keystroke.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]

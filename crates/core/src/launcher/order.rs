@@ -12,7 +12,7 @@ use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use super::fuzzy;
+use crate::fuzzy;
 use super::naming::SearchProfile;
 use super::ranking::LauncherUsage;
 use super::search_text::{Outcome, SearchSensitivity, SearchText, match_in};

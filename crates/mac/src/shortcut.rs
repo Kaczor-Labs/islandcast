@@ -1,10 +1,10 @@
 //! Carbon's registered hot keys, delivered by the application's event loop.
 
 use std::cell::RefCell;
-use std::ffi::c_void;
+use std::ffi::{c_ulong, c_void};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::ptr::{from_mut, null_mut};
+use std::ptr::{NonNull, from_mut, null_mut};
 use std::rc::Rc;
 
 const SPACE: u32 = 0x31; // kVK_Space
@@ -36,7 +36,7 @@ struct EventType {
     kind: u32,
 }
 
-type EventHandler = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
+type EventHandler = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
@@ -44,12 +44,12 @@ unsafe extern "C" {
     fn InstallEventHandler(
         target: *mut c_void,
         callback: EventHandler,
-        count: usize,
+        count: c_ulong,
         events: *const EventType,
         data: *mut c_void,
         handler: *mut *mut c_void,
     ) -> i32;
-    fn RemoveEventHandler(handler: *mut c_void) -> i32;
+    fn RemoveEventHandler(handler: NonNull<c_void>) -> i32;
     fn RegisterEventHotKey(
         key: u32,
         modifiers: u32,
@@ -63,8 +63,8 @@ unsafe extern "C" {
         name: u32,
         desired_type: u32,
         actual_type: *mut u32,
-        capacity: usize,
-        actual_size: *mut usize,
+        capacity: c_ulong,
+        actual_size: *mut c_ulong,
         value: *mut c_void,
     ) -> i32;
 }
@@ -113,7 +113,9 @@ pub fn register_launcher_shortcut(callback: impl Fn() + 'static) -> Result<(), S
         }
         let status = RegisterEventHotKey(SPACE, HYPER, LAUNCHER, target, 0, &mut hot_key);
         if status != 0 {
-            RemoveEventHandler(handler);
+            if let Some(handler) = NonNull::new(handler) {
+                RemoveEventHandler(handler);
+            }
             return Err(ShortcutError {
                 operation: "RegisterEventHotKey",
                 status,
@@ -124,7 +126,7 @@ pub fn register_launcher_shortcut(callback: impl Fn() + 'static) -> Result<(), S
     Ok(())
 }
 
-extern "C" fn hot_key_pressed(_: *mut c_void, event: *mut c_void, _: *mut c_void) -> i32 {
+unsafe extern "C" fn hot_key_pressed(_: *mut c_void, event: *mut c_void, _: *mut c_void) -> i32 {
     let mut id = HotKeyId {
         signature: 0,
         id: 0,
@@ -136,7 +138,7 @@ extern "C" fn hot_key_pressed(_: *mut c_void, event: *mut c_void, _: *mut c_void
             DIRECT_OBJECT,
             HOT_KEY_ID_TYPE,
             null_mut(),
-            size_of::<HotKeyId>(),
+            size_of::<HotKeyId>() as c_ulong,
             null_mut(),
             from_mut(&mut id).cast(),
         )

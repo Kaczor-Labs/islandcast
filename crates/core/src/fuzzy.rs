@@ -2,16 +2,19 @@
 // ea30b309809b1337a7716c4239a28a119d831fc5,
 // Tinycast/Features/Launcher/Model/SearchRelevance.swift (`FuzzyMatch`). AGPL-3.0-or-later.
 //
-// Changed in the port: Foundation's `folding(options:locale:)` has no Rust counterpart, so `fold`
-// applies CoreFoundation's rules for the same three options itself, and a Swift `Character` is a
-// Unicode scalar here. `SearchAlias`, `SearchFields` and `SearchRelevance` rank menu items and
-// windows, which Islandcast does not search, and are not ported.
+// Changed in the port: Foundation's `folding(options:locale:)` has no Rust counterpart, so
+// `normalized` applies the same three options itself: marks are stripped from Latin, Greek and
+// Cyrillic and kept on every other script. `SearchAlias`, `SearchFields` and `SearchRelevance` rank
+// menu items and windows, which Islandcast does not search, and are not ported.
 
 //! The fold every search shares, and the tier a query hits one name at.
 
+use caseless::Caseless;
 use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::char::{decompose_canonical, decompose_compatible, is_combining_mark};
+use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+use unicode_script::{Script, UnicodeScript};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// How a query hits a candidate, strongest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,15 +56,23 @@ impl Match {
 #[derive(Clone, Debug)]
 pub struct Query {
     text: String,
-    /// Folded once too: the subsequence pass needs random access on every candidate.
-    characters: Vec<char>,
+    /// Split once too: the subsequence pass compares one character at a time.
+    characters: Vec<Box<str>>,
 }
 
 impl Query {
     pub fn new(raw: &str) -> Self {
-        let text = normalized(raw);
-        let characters = text.chars().collect();
+        Self::folded(normalized(raw))
+    }
+
+    /// For text that already went through [`normalized`].
+    pub fn folded(text: String) -> Self {
+        let characters = text.graphemes(true).map(Box::from).collect();
         Self { text, characters }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     pub fn is_empty(&self) -> bool {
@@ -79,7 +90,7 @@ pub struct Candidate {
 impl Candidate {
     pub fn new(raw: &str) -> Self {
         let text = normalized(raw);
-        let length = text.chars().count();
+        let length = text.graphemes(true).count();
         Self { text, length }
     }
 
@@ -106,13 +117,12 @@ pub fn matching(query: &Query, candidate: &Candidate) -> Option<Match> {
         return Some(hit(Tier::Prefix, 0, 0));
     }
     if let Some(index) = c.find(q) {
-        let before = &c[..index];
-        let tier = if is_word_start(before) {
+        let tier = if is_word_start(c, index) {
             Tier::WordStart
         } else {
             Tier::Substring
         };
-        return Some(hit(tier, before.chars().count(), 0));
+        return Some(hit(tier, c[..index].graphemes(true).count(), 0));
     }
     let spread = subsequence_score(&query.characters, c)?;
     Some(hit(Tier::Subsequence, 0, spread))
@@ -124,80 +134,73 @@ pub fn score(query: &Query, candidate: &str) -> Option<i64> {
 }
 
 /// The one fold every search shares: matching, learned-ranking keys and dedup all call it.
+/// Case-, diacritic- and width-insensitive, and locale-independent: a Turkish fold maps "I" to
+/// "ı" and orphans every stored key.
 pub fn normalized(value: &str) -> String {
     if !value.chars().any(|scalar| u32::from(scalar) >= 0xAD) {
         return value.to_lowercase();
     }
     // Composed first, so a Korean or Vietnamese IME's decomposed input folds like typed text.
-    let visible: String = value
-        .nfc()
-        .filter(|scalar| scalar.general_category() != GeneralCategory::Format)
-        .collect();
-    fold(&visible)
-}
-
-/// Roman, Greek and Cyrillic lose their diacritics; other scripts keep theirs.
-const DIACRITIC_FOLD_CEILING: u32 = 0x0510;
-
-/// Case-, diacritic- and width-insensitive, and locale-independent: a Turkish fold maps "I" to
-/// "ı" and orphans every stored key.
-pub fn fold(text: &str) -> String {
-    let mut folded = String::with_capacity(text.len());
-    let mut scalars = text.chars().peekable();
-    while let Some(scalar) = scalars.next() {
-        let mut base = scalar;
-        if !base.is_ascii() {
-            if ('\u{FF00}'..='\u{FFEF}').contains(&base) {
-                let mut narrow = None;
-                decompose_compatible(base, |part| {
-                    narrow.get_or_insert(part);
-                });
-                base = narrow.unwrap_or(base);
-            }
-            let mut stripped = None;
-            decompose_canonical(base, |part| {
-                stripped.get_or_insert(part);
-            });
-            let stripped = stripped.unwrap_or(base);
-            if u32::from(stripped) < DIACRITIC_FOLD_CEILING {
-                base = stripped;
-            }
+    let mut narrow = String::with_capacity(value.len());
+    for scalar in value.nfc() {
+        if scalar.general_category() == GeneralCategory::Format {
+            continue;
         }
-        if base.is_ascii() {
-            folded.push(base.to_ascii_lowercase());
-        } else {
-            folded.push_str(&caseless::default_case_fold_str(
-                base.encode_utf8(&mut [0; 4]),
-            ));
-        }
-        let strips_marks = u32::from(base) < DIACRITIC_FOLD_CEILING;
-        while let Some(&mark) = scalars.peek()
-            && is_combining_mark(mark)
-        {
-            scalars.next();
-            if !strips_marks {
-                folded.push(mark);
+        match scalar {
+            '\u{ff01}'..='\u{ff9d}' | '\u{ffa0}'..='\u{ffef}' => {
+                decompose_compatible(scalar, |part| narrow.push(part));
             }
+            _ => narrow.push(scalar),
         }
     }
-    folded
+    fold(&narrow)
 }
 
-fn is_word_start(before: &str) -> bool {
-    before
-        .chars()
+/// The case and diacritic part of [`normalized`], for text that is already composed and narrow.
+pub fn fold(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+    for character in text.graphemes(true) {
+        // Foundation's diacritic fold keeps marks that carry meaning in every other script.
+        let strips_marks = character.chars().next().is_some_and(|first| {
+            matches!(
+                first.script(),
+                Script::Latin | Script::Greek | Script::Cyrillic
+            )
+        });
+        if strips_marks {
+            folded.extend(
+                character
+                    .nfd()
+                    .filter(|&part| !is_combining_mark(part))
+                    .default_case_fold(),
+            );
+        } else {
+            folded.extend(character.chars().default_case_fold());
+        }
+    }
+    folded.nfc().collect()
+}
+
+/// Whether `text` begins a word at byte `index`: at the start, or after a non-alphanumeric.
+pub fn is_word_start(text: &str, index: usize) -> bool {
+    text[..index]
+        .graphemes(true)
         .next_back()
-        .is_none_or(|previous| !previous.is_alphabetic() && !previous.is_numeric())
+        .is_none_or(|previous| !is_word_character(previous))
 }
 
-fn subsequence_score(q: &[char], c: &str) -> Option<i64> {
+fn is_word_character(character: &str) -> bool {
+    character.chars().next().is_some_and(char::is_alphanumeric)
+}
+
+fn subsequence_score(q: &[Box<str>], c: &str) -> Option<i64> {
     let mut qi = 0;
     let mut score = 0;
     let mut run = 0;
     let mut matched_at: Option<usize> = None;
-    let mut previous: Option<char> = None;
-    for (ci, ch) in c.chars().enumerate() {
-        if qi < q.len() && ch == q[qi] {
+    let mut previous: Option<&str> = None;
+    for (ci, ch) in c.graphemes(true).enumerate() {
+        if qi < q.len() && ch == &*q[qi] {
             let mut bonus = 1;
             if ci > 0 && matched_at == Some(ci - 1) {
                 run += 1;
@@ -207,10 +210,7 @@ fn subsequence_score(q: &[char], c: &str) -> Option<i64> {
             }
             if ci == 0 {
                 bonus += 12;
-            } else if let Some(previous) = previous
-                && !previous.is_alphabetic()
-                && !previous.is_numeric()
-            {
+            } else if previous.is_some_and(|previous| !is_word_character(previous)) {
                 bonus += 8;
             }
             score += bonus;
