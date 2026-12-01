@@ -27,6 +27,12 @@ pub(super) enum Pending {
     Snippet(SnippetRun),
 }
 
+impl Pending {
+    pub(super) fn is_link(&self, id: &quicklinks::Id) -> bool {
+        matches!(self, Self::Link(run) if run.id == *id)
+    }
+}
+
 pub(super) struct LinkRun {
     generation: u64,
     id: quicklinks::Id,

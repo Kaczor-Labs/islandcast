@@ -326,6 +326,14 @@ impl TextItems {
         }
     }
 
+    /// The library this page is browsing, so a second press of its shortcut can close it.
+    pub fn browsing(&self) -> Option<LibraryKind> {
+        match &self.page {
+            Page::Browse(browser) => Some(browser.kind()),
+            _ => None,
+        }
+    }
+
     pub fn set_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.error = Some(error);
         cx.notify();

@@ -9,7 +9,7 @@ use islandcast_core::chord::{self, Capture};
 use islandcast_core::launcher::command::Command;
 use islandcast_core::text_items::{quicklinks, snippets};
 use islandcast_mac::text_items::{ShortcutRegistration, TextTarget};
-use islandcast_ui::text_items::{Item, ItemAction, Screen};
+use islandcast_ui::text_items::{Item, ItemAction, Request, Screen};
 
 use super::{Event, LINKS, ReturnTo, Runtime, SNIPPETS, activation::LinkSource};
 
@@ -38,11 +38,38 @@ impl HotKey {
 }
 
 impl Runtime {
+    fn shows(&self, binding: &HotKey, cx: &App) -> bool {
+        match binding {
+            HotKey::Link(id) => self
+                .pending
+                .borrow()
+                .as_ref()
+                .is_some_and(|pending| pending.is_link(id)),
+            HotKey::Command(command) => {
+                let Some(Request::Browse(kind)) = super::command_request(*command) else {
+                    return false;
+                };
+                self.page
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|page| page.read(cx).browsing() == Some(kind))
+            }
+            HotKey::Snippet(_) => false,
+        }
+    }
+
     pub(super) fn fire(self: &Rc<Self>, binding: HotKey, cx: &mut App) {
-        self.cancel();
         let visible = self
             .island()
             .is_some_and(|island| island.launcher.is_visible());
+        // A second press closes what the first opened: a Quicklink's argument prompt
+        // (Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:85) or a library search
+        // (Tinycast/Palette/PaletteCoordinator.swift:65-68).
+        if visible && self.shows(&binding, cx) {
+            self.cancel();
+            return self.hide(cx);
+        }
+        self.cancel();
         self.return_to.set(if visible {
             ReturnTo::Root
         } else {

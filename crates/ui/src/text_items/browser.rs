@@ -36,6 +36,10 @@ pub(super) struct Browser {
 }
 
 impl Browser {
+    pub fn kind(&self) -> LibraryKind {
+        self.kind
+    }
+
     pub fn new(
         kind: LibraryKind,
         query: Entity<InputState>,
