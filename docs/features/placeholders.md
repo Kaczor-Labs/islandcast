@@ -1,0 +1,8 @@
+# Placeholders
+
+- Parse the template separately from supplied values. Insert clipboard, selection and arguments literally. Preserve unknown or malformed tokens.
+- Capture the current clipboard and up to 20 newest history entries. Add current plain text at the front only when it differs from the first record. An absent history position expands to empty.
+- Capture local time, calendar, locale and zone once. Apply date offsets in written order. A token can override the format or locale. Generate a fresh UUID for each occurrence.
+- Share argument fields by exact name in first occurrence order. Quicklink blank fields use their occurrence defaults. An explicit empty snippet argument is a value.
+- Resolve enabled snippet references by folded name first, then keyword, breaking ties by path. Keep cyclic, missing and over-depth references literal. Limit nesting to five beyond the root.
+- Remove valid cursor tokens and use the first position in expanded graphemes. Apply modifiers left to right. Quicklinks also percent-encode substituted values unless the template is an absolute or tilde path, or the token already requested raw or explicit URL encoding.

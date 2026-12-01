@@ -1,0 +1,140 @@
+// Ported from Tinycast ea30b309809b1337a7716c4239a28a119d831fc5 (AGPL-3.0-or-later).
+// Tinycast/Features/Clipboard/Service/{ClipboardTextIndexer,ClipboardTextWorker,ClipboardTextExtractor}.swift.
+// Tinycast/Features/Clipboard/UI/ClipboardCoordinator.swift.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use rusqlite::params;
+
+use super::{COLUMNS, History, HistoryError};
+use crate::clipboard::ocr::{OCR_TIMEOUT_MS, bounded_text};
+use crate::clipboard::{EntryId, FileKind, OcrJob, OcrResult, OcrSource};
+
+const BACKGROUND_INTERVAL: i64 = 250;
+const IDLE_BEFORE_WORK: Duration = Duration::from_secs(2);
+const RETRY_DELAY: i64 = 30_000;
+const MAX_ATTEMPTS: u8 = 3;
+
+/// Schedules a single recognition job at a time using caller-provided idle time and clock.
+#[derive(Debug, Default)]
+pub struct OcrQueue {
+    generation: u64,
+    in_flight: Option<(EntryId, i64)>,
+    retry: HashMap<EntryId, (u8, i64)>,
+    earliest: Option<i64>,
+}
+
+impl OcrQueue {
+    /// Invalidates the outstanding job when history or indexing closes.
+    pub fn cancel(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.in_flight = None;
+        self.earliest = None;
+        self.retry.clear();
+    }
+
+    /// Claims the newest eligible job if the system has been idle for two seconds.
+    pub fn next(
+        &mut self,
+        history: &History,
+        now: i64,
+        idle: Duration,
+        kind: impl Fn(&std::path::Path) -> FileKind,
+    ) -> Result<Option<OcrJob>, HistoryError> {
+        if !history.settings.index_text || !history.settings.history_enabled {
+            self.cancel();
+            return Ok(None);
+        }
+        if let Some((id, due)) = self.in_flight {
+            if now < due {
+                return Ok(None);
+            }
+            self.in_flight = None;
+            self.failed(id, now);
+        }
+        if self.earliest.is_some_and(|due| now < due) {
+            return Ok(None);
+        }
+        if idle < IDLE_BEFORE_WORK {
+            self.earliest = Some(now.saturating_add(2_000 + BACKGROUND_INTERVAL));
+            return Ok(None);
+        }
+        let store = history.store_ref()?;
+        let mut statement = store.db.prepare(&format!(
+            "SELECT {COLUMNS} FROM items i JOIN recency r USING(id) LEFT JOIN text_extractions t USING(id)
+             WHERE i.kind IN (1, 2) AND t.id IS NULL ORDER BY r.rank DESC"
+        ))?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let entry = super::read_entry(row, &store.images)?;
+            if self
+                .retry
+                .get(&entry.id)
+                .is_some_and(|(attempts, due)| *attempts >= MAX_ATTEMPTS || now < *due)
+            {
+                continue;
+            }
+            if let Some(source) = OcrSource::from_entry(&entry, &kind) {
+                self.generation = self.generation.wrapping_add(1);
+                let deadline = now.saturating_add(OCR_TIMEOUT_MS);
+                self.in_flight = Some((entry.id, deadline));
+                return Ok(Some(OcrJob {
+                    entry: entry.id,
+                    source,
+                    deadline,
+                    generation: self.generation,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Saves recognized text from the current job or places a failed item on its retry delay.
+    pub fn finish(
+        &mut self,
+        history: &mut History,
+        job: OcrJob,
+        result: OcrResult,
+        now: i64,
+    ) -> Result<(), HistoryError> {
+        if job.generation != self.generation || self.in_flight != Some((job.entry, job.deadline)) {
+            return Ok(());
+        }
+        self.in_flight = None;
+        self.earliest = Some(now.saturating_add(BACKGROUND_INTERVAL));
+        if !history.settings.index_text || !history.settings.history_enabled {
+            self.cancel();
+            return Ok(());
+        }
+        let store = history.store_mut()?;
+        if store.entry(job.entry)?.is_none() {
+            self.retry.remove(&job.entry);
+            return Ok(());
+        }
+        let result = if now >= job.deadline {
+            OcrResult::Failed
+        } else {
+            result
+        };
+        let text = match result {
+            OcrResult::Text(text) => bounded_text(&text).to_owned(),
+            OcrResult::NoText => String::new(),
+            OcrResult::Unavailable | OcrResult::Failed => {
+                self.failed(job.entry, now);
+                return Ok(());
+            }
+        };
+        self.retry.remove(&job.entry);
+        store.db.execute(
+            "INSERT INTO text_extractions VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+            params![job.entry.0, text],
+        )?;
+        Ok(())
+    }
+    fn failed(&mut self, id: EntryId, now: i64) {
+        let failure = self.retry.entry(id).or_default();
+        failure.0 += 1;
+        failure.1 = now.saturating_add(RETRY_DELAY);
+    }
+}

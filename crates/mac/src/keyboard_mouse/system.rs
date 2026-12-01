@@ -4,7 +4,7 @@
 // The rest of this file is the glue the features share: the main queue, observers and the clock.
 
 use std::any::Any;
-use std::ffi::{c_ulong, c_void};
+use std::ffi::c_ulong;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
@@ -29,12 +29,16 @@ unsafe extern "C" {
 }
 
 #[link(name = "Carbon", kind = "framework")]
-unsafe extern "C" {
+unsafe extern "C-unwind" {
     fn TISCopyCurrentASCIICapableKeyboardLayoutInputSource() -> Option<NonNull<CFType>>;
-    fn TISGetInputSourceProperty(source: &CFType, key: &CFString) -> *const c_void;
+    fn TISGetInputSourceProperty(source: &CFType, key: &CFString) -> *const CFType;
     static kTISPropertyUnicodeKeyLayoutData: &'static CFString;
     static kTISNotifySelectedKeyboardInputSourceChanged: &'static CFString;
     fn LMGetKbdType() -> u8;
+    #[expect(
+        clashing_extern_declarations,
+        reason = "the two counts are `UniCharCount`, an unsigned long; the crate's other declaration has them 32-bit"
+    )]
     fn UCKeyTranslate(
         layout: *const u8,
         code: u16,
@@ -42,9 +46,9 @@ unsafe extern "C" {
         modifiers: u32,
         keyboard_type: u32,
         options: u32,
-        dead_keys: &mut u32,
+        dead_keys: *mut u32,
         capacity: c_ulong,
-        length: &mut c_ulong,
+        length: *mut c_ulong,
         output: *mut u16,
     ) -> i32;
 }
@@ -88,6 +92,7 @@ pub(super) fn command_character(key_code: u16) -> Option<String> {
     }
     let mut output = [0_u16; 4];
     let mut length: c_ulong = 0;
+    let mut dead_keys = 0_u32;
     // SAFETY: `layout` points at the system's keyboard layout and the capacity matches `output`.
     let status = unsafe {
         UCKeyTranslate(
@@ -97,9 +102,9 @@ pub(super) fn command_character(key_code: u16) -> Option<String> {
             COMMAND_MODIFIER,
             u32::from(LMGetKbdType()),
             NO_DEAD_KEYS,
-            &mut 0,
+            &raw mut dead_keys,
             output.len() as c_ulong,
-            &mut length,
+            &raw mut length,
             output.as_mut_ptr(),
         )
     };

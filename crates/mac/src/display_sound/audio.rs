@@ -1,0 +1,286 @@
+use std::{
+    ffi::c_void,
+    mem::size_of,
+    ptr::{self, NonNull},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use block2::RcBlock;
+use dispatch2::DispatchQueue;
+use islandcast_core::display_sound::{AudioOutput, Fraction, OutputId, Switch, VolumeControl};
+use objc2_core_audio::{
+    AudioObjectAddPropertyListenerBlock, AudioObjectGetPropertyData, AudioObjectHasProperty,
+    AudioObjectIsPropertySettable, AudioObjectPropertyAddress,
+    AudioObjectRemovePropertyListenerBlock, AudioObjectSetPropertyData, kAudioDevicePropertyMute,
+    kAudioDevicePropertyPreferredChannelsForStereo, kAudioDevicePropertyTransportType,
+    kAudioDevicePropertyVolumeScalar, kAudioDeviceTransportTypeDisplayPort,
+    kAudioDeviceTransportTypeHDMI, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioObjectPropertyElementWildcard, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
+    kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
+};
+use objc2_core_foundation::{CFRetained, CFString};
+
+// kAudioHardwareServiceDeviceProperty_VirtualMainVolume in AudioToolbox.
+const VIRTUAL_MAIN: u32 = u32::from_be_bytes(*b"vmvc");
+const SYSTEM: u32 = kAudioObjectSystemObject as u32;
+const DEFAULT_OUTPUT: AudioObjectPropertyAddress = AudioObjectPropertyAddress {
+    mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: 0,
+};
+
+fn address(selector: u32, element: u32) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress {
+        mSelector: selector,
+        mScope: kAudioObjectPropertyScopeOutput,
+        mElement: element,
+    }
+}
+
+fn volume_address(control: VolumeControl) -> AudioObjectPropertyAddress {
+    match control {
+        VolumeControl::VirtualMain => address(VIRTUAL_MAIN, 0),
+        VolumeControl::Main => address(kAudioDevicePropertyVolumeScalar, 0),
+        VolumeControl::Channel(channel) => address(kAudioDevicePropertyVolumeScalar, channel),
+    }
+}
+
+// Callers select a property whose SDK value is exactly T; T is initialized even on failure.
+fn read<T: Copy + Default>(device: u32, mut property: AudioObjectPropertyAddress) -> Option<T> {
+    let mut value = T::default();
+    let mut size = u32::try_from(size_of::<T>()).ok()?;
+    // SAFETY: Every call uses an SDK integer, float, fixed-size integer array, or nullable CF reference for the
+    // selected address. CoreAudio may write up to size bytes into this initialized value.
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            device,
+            NonNull::from(&mut property),
+            0,
+            ptr::null(),
+            NonNull::from(&mut size),
+            NonNull::from(&mut value).cast(),
+        )
+    };
+    (status == 0 && size as usize == size_of::<T>()).then_some(value)
+}
+
+fn is_settable(device: u32, mut property: AudioObjectPropertyAddress) -> bool {
+    let mut settable = 0;
+    // SAFETY: Both pointers are valid for the duration of the call and settable is an SDK Boolean.
+    let result = unsafe {
+        AudioObjectIsPropertySettable(
+            device,
+            NonNull::from(&mut property),
+            NonNull::from(&mut settable),
+        )
+    };
+    result == 0 && settable != 0
+}
+
+fn write<T>(device: u32, mut property: AudioObjectPropertyAddress, value: T) -> bool {
+    let address = NonNull::from(&mut property);
+    let Ok(size) = u32::try_from(size_of::<T>()) else {
+        return false;
+    };
+    // SAFETY: The selected property expects the type of value, whose storage contains size bytes.
+    unsafe {
+        AudioObjectSetPropertyData(
+            device,
+            address,
+            0,
+            ptr::null(),
+            size,
+            NonNull::from(&value).cast::<c_void>(),
+        ) == 0
+    }
+}
+
+/// CoreAudio access for the current default output. Run level writes on a worker.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CoreAudio;
+
+impl AudioOutput for CoreAudio {
+    fn display_audio_name(&self) -> Option<String> {
+        let device = self.default_output()?;
+        let property = |m_selector| AudioObjectPropertyAddress {
+            mSelector: m_selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: 0,
+        };
+        let transport = read::<u32>(device.0, property(kAudioDevicePropertyTransportType))?;
+        if transport != kAudioDeviceTransportTypeHDMI
+            && transport != kAudioDeviceTransportTypeDisplayPort
+        {
+            return None;
+        }
+        let name = read::<Option<NonNull<CFString>>>(device.0, property(kAudioObjectPropertyName))
+            .flatten()
+            .map(|name| {
+                // SAFETY: CoreAudio returns an owned CFString for kAudioObjectPropertyName.
+                unsafe { CFRetained::from_raw(name) }.to_string()
+            })
+            .unwrap_or_default();
+        (self.default_output() == Some(device)).then_some(name)
+    }
+
+    fn default_output(&self) -> Option<OutputId> {
+        read::<u32>(SYSTEM, DEFAULT_OUTPUT)
+            .filter(|&id| id != 0)
+            .map(OutputId)
+    }
+
+    fn stereo_channels(&self, output: OutputId) -> Vec<u32> {
+        read::<[u32; 2]>(
+            output.0,
+            address(kAudioDevicePropertyPreferredChannelsForStereo, 0),
+        )
+        .map_or_else(Vec::new, Vec::from)
+    }
+
+    fn has_volume(&self, output: OutputId, control: VolumeControl) -> bool {
+        let mut property = volume_address(control);
+        // SAFETY: CoreAudio reads a valid address during the call.
+        unsafe { AudioObjectHasProperty(output.0, NonNull::from(&mut property)) }
+    }
+
+    fn can_set_volume(&self, output: OutputId, control: VolumeControl) -> bool {
+        is_settable(output.0, volume_address(control))
+    }
+
+    fn volume(&self, output: OutputId, control: VolumeControl) -> Option<Fraction> {
+        let volume = read::<f32>(output.0, volume_address(control))?;
+        (0.0..=1.0)
+            .contains(&volume)
+            .then(|| Fraction::new(volume))
+            .flatten()
+    }
+
+    fn set_volume(&mut self, output: OutputId, control: VolumeControl, volume: Fraction) -> bool {
+        write(output.0, volume_address(control), volume.get())
+    }
+
+    fn muted(&self, output: OutputId) -> Option<bool> {
+        read::<u32>(output.0, address(kAudioDevicePropertyMute, 0)).map(|value| value != 0)
+    }
+
+    fn set_muted(&mut self, output: OutputId, muted: Switch) -> bool {
+        let property = address(kAudioDevicePropertyMute, 0);
+        is_settable(output.0, property) && write(output.0, property, u32::from(muted.enabled()))
+    }
+
+    fn wait_for_readback(&self, interval: Duration) {
+        std::thread::sleep(interval);
+    }
+}
+
+type Listener = RcBlock<dyn Fn(u32, NonNull<AudioObjectPropertyAddress>)>;
+
+/// Event-driven CoreAudio observations, delivered on the main queue.
+pub struct AudioChanges {
+    block: Listener,
+    active: Arc<AtomicBool>,
+    registrations: Vec<(u32, AudioObjectPropertyAddress)>,
+    output: Option<OutputId>,
+}
+
+impl std::fmt::Debug for AudioChanges {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioChanges")
+            .field("output", &self.output)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AudioChanges {
+    /// Watches the default device and its volume and mute controls while this guard is alive.
+    pub fn watch(callback: impl Fn() + Send + Sync + 'static) -> Option<Self> {
+        let active = Arc::new(AtomicBool::new(true));
+        let block_active = active.clone();
+        let block = RcBlock::new(move |_: u32, _: NonNull<AudioObjectPropertyAddress>| {
+            if block_active.load(Ordering::Acquire) {
+                callback();
+            }
+        });
+        let mut watch = Self {
+            block,
+            active,
+            registrations: Vec::new(),
+            output: None,
+        };
+        if !watch.add(SYSTEM, DEFAULT_OUTPUT) {
+            return None;
+        }
+        watch.refresh();
+        Some(watch)
+    }
+
+    /// Rebinds the device listeners after a default-output notification.
+    pub fn refresh(&mut self) {
+        let output = CoreAudio.default_output();
+        if self.output == output {
+            return;
+        }
+        for (device, property) in self.registrations.drain(1..) {
+            remove(&self.block, device, property);
+        }
+        self.output = output;
+        if let Some(output) = output {
+            for property in [
+                address(VIRTUAL_MAIN, 0),
+                address(
+                    kAudioDevicePropertyVolumeScalar,
+                    kAudioObjectPropertyElementWildcard,
+                ),
+                address(kAudioDevicePropertyMute, 0),
+                address(kAudioDevicePropertyPreferredChannelsForStereo, 0),
+            ] {
+                self.add(output.0, property);
+            }
+        }
+    }
+
+    fn add(&mut self, device: u32, mut property: AudioObjectPropertyAddress) -> bool {
+        let address = NonNull::from(&mut property);
+        // SAFETY: core audio takes a copy of the block and the callback is thread-safe.
+        // The property address stays valid for both synchronous registration calls.
+        let added = unsafe {
+            (property.mElement == kAudioObjectPropertyElementWildcard
+                || AudioObjectHasProperty(device, address))
+                && AudioObjectAddPropertyListenerBlock(
+                    device,
+                    address,
+                    Some(DispatchQueue::main()),
+                    RcBlock::as_ptr(&self.block),
+                ) == 0
+        };
+        if added {
+            self.registrations.push((device, property));
+        }
+        added
+    }
+}
+
+fn remove(block: &Listener, device: u32, mut property: AudioObjectPropertyAddress) {
+    // SAFETY: The address is live and the queue and block are the ones used for registration.
+    unsafe {
+        AudioObjectRemovePropertyListenerBlock(
+            device,
+            NonNull::from(&mut property),
+            Some(DispatchQueue::main()),
+            RcBlock::as_ptr(block),
+        );
+    }
+}
+
+impl Drop for AudioChanges {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+        for (device, property) in self.registrations.drain(..) {
+            remove(&self.block, device, property);
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! Everything that touches macOS. AppKit is called on the main thread.
-pub mod keyboard_mouse;
 
+pub mod capture;
+pub mod clipboard;
 use std::ptr::NonNull;
 
 use block2::RcBlock;
@@ -19,7 +20,12 @@ use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, ns_string,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+pub mod display_sound;
+pub mod keyboard_mouse;
+pub mod text_items;
+pub mod window_management;
 
+pub mod emoji;
 /// Above the menu bar (24) and its status items (25), below pop-up menus (101).
 const ISLAND_LEVEL: NSWindowLevel = NSMainMenuWindowLevel + 2;
 
