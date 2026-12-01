@@ -65,6 +65,7 @@ pub struct Launcher {
     dialog: Option<Dialog>,
     window: AnyWindowHandle,
     _subscriptions: [Subscription; 4],
+    extra_view: Option<gpui_kit::AnyView>,
 }
 
 /// What the app must do; the view itself never launches, quits or copies.
@@ -163,6 +164,7 @@ impl Launcher {
             dialog: None,
             window: window.window_handle(),
             _subscriptions: [typed, menu_typed, keys, resigned],
+            extra_view: None,
         }
     }
 
@@ -188,10 +190,25 @@ impl Launcher {
     /// The launcher was summoned: an empty field with the caret in it.
     pub fn present(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette.opened();
+        self.extra_view = None;
         self.dialog = None;
         self.command_held = false;
         self.hovered_row = None;
         self.sync(window, cx);
+    }
+
+    /// Presents a feature's screen inside the open launcher.
+    pub fn set_extra_view(
+        &mut self,
+        view: Option<gpui_kit::AnyView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.extra_view = view;
+        if self.extra_view.is_none() {
+            self.sync(window, cx);
+        }
+        cx.notify();
     }
 
     /// Shows a question or a failure over the list.
@@ -242,6 +259,13 @@ impl Launcher {
 
     fn keystroke(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
         if window.window_handle() != self.window {
+            return;
+        }
+        if self.extra_view.is_some() {
+            if event.keystroke.key == "escape" {
+                cx.stop_propagation();
+                self.set_extra_view(None, window, cx);
+            }
             return;
         }
         let stroke = &event.keystroke;
@@ -359,9 +383,12 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
                 (action.sf_symbol(), action.tint())
             }),
         Kind::Command => Command::for_entry_id(&entry.id)
-            .map_or(("command", IconTint::Graphite), |command| {
-                (command.sf_symbol(), command.tint())
-            }),
+            .map(|command| (command.sf_symbol(), command.tint()))
+            .or_else(|| {
+                islandcast_core::downloads_extras::commands::Builtin::for_entry(&entry.id)
+                    .map(|command| (command.symbol(), IconTint::Cyan))
+            })
+            .unwrap_or(("command", IconTint::Graphite)),
     };
     images.tile(symbol, tint, side)
 }
@@ -1182,6 +1209,13 @@ impl Launcher {
 
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(view) = &self.extra_view {
+            return div()
+                .id("launcher-extra")
+                .w(px(PANEL.0))
+                .h(px(PANEL.1))
+                .child(view.clone());
+        }
         let now = (self.clock)();
         let running = self.running.clone();
         let version = self.version.clone();

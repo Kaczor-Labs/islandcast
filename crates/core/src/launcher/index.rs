@@ -362,6 +362,13 @@ impl Index {
         Self { search_entries }
     }
 
+    /// Replaces the dynamic commands owned by one feature without rescanning applications.
+    pub fn replace_commands(&mut self, prefix: &str, entries: Vec<Entry>) {
+        self.search_entries
+            .retain(|entry| !entry.id.starts_with(prefix));
+        self.search_entries.extend(named(entries));
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.search_entries
     }

@@ -1,6 +1,7 @@
 //! Carbon's registered hot keys, delivered by the application's event loop.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ffi::{c_ulong, c_void};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -24,6 +25,8 @@ const LAUNCHER: HotKeyId = HotKeyId {
 };
 
 thread_local! {
+    static FEATURE_CALLBACKS: RefCell<BTreeMap<u32, Rc<dyn Fn()>>> = const { RefCell::new(BTreeMap::new()) };
+    static NEXT_FEATURE_ID: Cell<u32> = const { Cell::new(2) };
     static CALLBACK: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
     static HANDLER_INSTALLED: Cell<bool> = const { Cell::new(false) };
     static REGISTERED: Cell<Option<NonNull<c_void>>> = const { Cell::new(None) };
@@ -101,6 +104,10 @@ impl std::error::Error for ShortcutError {}
 pub fn on_launcher_shortcut(callback: impl Fn() + 'static) -> Result<(), ShortcutError> {
     crate::main_thread();
     CALLBACK.with(|slot| slot.replace(Some(Rc::new(callback))));
+    install_handler()
+}
+
+fn install_handler() -> Result<(), ShortcutError> {
     if HANDLER_INSTALLED.get() {
         return Ok(());
     }
@@ -167,6 +174,67 @@ pub fn set_launcher_shortcut(chord: Option<Chord>) -> Result<(), ShortcutError> 
     }
     REGISTERED.set(NonNull::new(hot_key));
     Ok(())
+}
+
+/// A registered feature shortcut. Dropping it releases its chord on the main thread.
+pub struct FeatureShortcut {
+    id: u32,
+    registration: NonNull<c_void>,
+    _main_thread: std::marker::PhantomData<Rc<()>>,
+}
+
+impl FeatureShortcut {
+    /// Registers one chord with the app's Carbon handler.
+    ///
+    /// # Errors
+    /// Returns macOS's status if registration fails.
+    pub fn register(chord: Chord, callback: impl Fn() + 'static) -> Result<Self, ShortcutError> {
+        crate::main_thread();
+        install_handler()?;
+        let id = NEXT_FEATURE_ID.get();
+        let Some(next) = id.checked_add(1) else {
+            return Err(ShortcutError {
+                operation: "Allocate hot key ID",
+                status: NOT_HANDLED,
+            });
+        };
+        let mut hot_key = null_mut();
+        // SAFETY: Carbon runs on the main thread and hot_key is a valid output slot.
+        let status = unsafe {
+            RegisterEventHotKey(
+                u32::from(chord.key_code),
+                chord.modifiers.carbon(),
+                HotKeyId {
+                    signature: LAUNCHER.signature,
+                    id,
+                },
+                GetApplicationEventTarget(),
+                0,
+                &mut hot_key,
+            )
+        };
+        let Some(registration) = NonNull::new(hot_key).filter(|_| status == 0) else {
+            return Err(ShortcutError {
+                operation: "RegisterEventHotKey",
+                status,
+            });
+        };
+        NEXT_FEATURE_ID.set(next);
+        FEATURE_CALLBACKS.with_borrow_mut(|callbacks| callbacks.insert(id, Rc::new(callback)));
+        Ok(Self {
+            id,
+            registration,
+            _main_thread: std::marker::PhantomData,
+        })
+    }
+}
+
+impl Drop for FeatureShortcut {
+    fn drop(&mut self) {
+        FEATURE_CALLBACKS.with_borrow_mut(|callbacks| callbacks.remove(&self.id));
+        // SAFETY: this main-thread-only token owns one live Carbon registration.
+        unsafe { UnregisterEventHotKey(self.registration) };
+    }
 }
 
 /// Hears every key pressed in Islandcast's own windows while a shortcut is being recorded.
@@ -239,10 +307,14 @@ unsafe extern "C" fn hot_key_pressed(_: *mut c_void, event: *mut c_void, _: *mut
             from_mut(&mut id).cast(),
         )
     };
-    if status != 0 || id != LAUNCHER {
+    if status != 0 || id.signature != LAUNCHER.signature {
         return NOT_HANDLED;
     }
-    let callback = CALLBACK.with(|slot| slot.borrow().clone());
+    let callback = if id == LAUNCHER {
+        CALLBACK.with_borrow(Clone::clone)
+    } else {
+        FEATURE_CALLBACKS.with_borrow(|callbacks| callbacks.get(&id.id).cloned())
+    };
     let Some(callback) = callback else {
         return NOT_HANDLED;
     };

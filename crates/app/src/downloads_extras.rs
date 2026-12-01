@@ -1,80 +1,156 @@
-//! Startup and launcher effects for the calculator and download extras.
+//! Starts the download runtime and connects the Settings, launcher and island.
 
-use gpui_kit::{App, AppContext, ClipboardItem, Global};
+mod tools;
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::mpsc::{self, TryRecvError};
+use std::time::Duration;
+
+use gpui_kit::{AnyView, App, AppContext, ClipboardItem, Context, Entity, Global, Task, Window};
 use islandcast_core::downloads_extras::{
-    Cancellation, Store,
-    commands::Settings,
-    inline::{Action, Calculation, NumberFormat, RateSchedule, Rates},
+    Cancellation, Notice, NoticeStack, Store, StoreError, backup,
+    commands::{Builtin, CommandPreferences, Settings},
+    inline::{self, Action, Calculation, NumberFormat, RateSchedule, Rates},
+    media,
+    queue::{self, Queue, QueueKind},
+    scripts::Scripts,
+    speech::ModelProgress,
+    speech_use::SpeechUse,
 };
-use islandcast_mac::downloads_extras::calculator;
+use islandcast_core::{
+    launcher::{
+        index::{Entry, Index, Kind},
+        palette::Effect,
+    },
+    settings::tab::Tab,
+};
+use islandcast_mac::downloads_extras::{
+    backup::FinderPreferences, calculator, desktop, downloads::Downloads,
+    parakeet::ManagedParakeet, torrents,
+};
+use islandcast_ui::downloads_extras::{
+    Binding, Intent, IslandActivity, Panel, Screen, Snapshot, Toggle,
+};
+use islandcast_ui::settings::downloads_extras::Page;
 
-struct Database(Store);
-impl Global for Database {}
+use super::Island;
+use tools::Desktop;
 
-pub(super) fn setup(island: &std::rc::Rc<super::Island>, cx: &mut App) {
-    let store = super::data_folder().and_then(|folder| match Store::open(&folder) {
-        Ok(store) => Some(store),
+const ENTRY_PREFIX: &str = "downloads-extras:";
+const UPDATE_INTERVAL: Duration = Duration::from_millis(100);
+const PAGES: [Tab; 4] = [
+    Tab::Downloads,
+    Tab::SmallTools,
+    Tab::ScriptCommands,
+    Tab::Dictation,
+];
+
+struct Active(Entity<Runtime>);
+impl Global for Active {}
+
+struct Runtime {
+    island: Rc<Island>,
+    store: Store,
+    settings: Settings,
+    regular: Queue,
+    distill: Queue,
+    directories: media::Directories,
+    model: PathBuf,
+    speech: SpeechUse,
+    model_jobs: Vec<(queue::Run, ModelProgress)>,
+    manual_model: Option<Cancellation>,
+    manual_progress: Option<ModelProgress>,
+    rates: Option<Rates>,
+    schedule: RateSchedule,
+    rate_timer: Option<Task<()>>,
+    rates_running: bool,
+    rate_cancellation: Cancellation,
+    notices: NoticeStack,
+    notice_clock: bool,
+    desktop: Desktop,
+    finder_status: Option<backup::Status>,
+    torrent_tool: Option<PathBuf>,
+    handlers: Vec<String>,
+}
+
+pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
+    let folders = super::data_folder().zip(std::env::var_os("HOME"));
+    let Some((folder, home)) = folders else {
+        return;
+    };
+    let runtime = Runtime::open(island.clone(), &folder, PathBuf::from(home));
+    let runtime = match runtime {
+        Ok(runtime) => runtime,
         Err(error) => {
             eprintln!("Islandcast could not open downloads storage: {error}");
-            None
+            return;
         }
-    });
-    let rates = store
-        .as_ref()
-        .and_then(|store| Rates::load(store).ok().flatten());
-    let mut schedule = RateSchedule::from_cache(rates.as_ref());
-    let english = store
-        .as_ref()
-        .and_then(|store| Settings::load(store).ok())
-        .is_some_and(|settings| settings.english_numbers);
-    let view = island.view.clone();
-    view.update(cx, |view, cx| {
-        let numbers = english.then_some(NumberFormat::ENGLISH);
-        view.palette_mut()
-            .set_calculator(calculator::environment(numbers), rates);
-        cx.notify();
-    });
-    if let Some(store) = store {
-        cx.set_global(Database(store));
-    }
-    cx.spawn(async move |cx| {
-        loop {
-            let delay = schedule.delay(islandcast::now() as i64);
-            cx.background_executor().timer(delay).await;
-            let response = cx
-                .background_executor()
-                .spawn(async { calculator::refresh(&Cancellation::default()) })
-                .await;
-            if let Ok((rates, complete)) = response {
-                if complete {
-                    schedule.completed(&rates);
-                }
-                let _ = cx.update(|cx| {
-                    let english = cx
-                        .try_global::<Database>()
-                        .and_then(|db| Settings::load(&db.0).ok())
-                        .is_some_and(|settings| settings.english_numbers);
-                    if complete
-                        && let Some(db) = cx.try_global::<Database>()
-                        && let Err(error) = rates.save(&db.0)
-                    {
-                        eprintln!("Islandcast could not save exchange rates: {error}");
-                    }
-                    view.update(cx, |view, cx| {
-                        let numbers = english.then_some(NumberFormat::ENGLISH);
-                        view.palette_mut()
-                            .set_calculator(calculator::environment(numbers), Some(rates));
-                        cx.notify();
-                    });
-                });
-                if complete {
-                    continue;
-                }
+    };
+    let runtime = cx.new(|_| runtime);
+    cx.set_global(Active(runtime.clone()));
+    cx.subscribe(&island.view, {
+        let runtime = runtime.clone();
+        move |_, effect: &Effect, cx| {
+            if let Effect::RunCommand(id) = effect
+                && id.starts_with(ENTRY_PREFIX)
+            {
+                runtime.update(cx, |runtime, cx| runtime.dispatch(id, cx));
             }
-            schedule.retry_after_attempt(islandcast::now() as i64);
         }
     })
     .detach();
+    cx.subscribe(&island.settings.view, {
+        let runtime = runtime.clone();
+        move |_, _: &islandcast_ui::settings::Close, cx| {
+            runtime.update(cx, |runtime, cx| {
+                runtime.desktop.stop_recording(cx);
+                runtime.publish(cx);
+            });
+        }
+    })
+    .detach();
+    runtime.update(cx, |runtime, cx| {
+        runtime.calculator(cx);
+        runtime.update_commands(cx);
+        runtime.update_shortcuts(cx);
+        runtime.pump(cx);
+        runtime.toggle_torrents(runtime.settings.torrents, cx);
+        runtime.arm_rates(cx);
+        runtime.ensure_notice_clock(cx);
+        runtime.publish(cx);
+        cx.on_app_quit(|runtime, _| {
+            runtime.shutdown();
+            async {}
+        })
+        .detach();
+    });
+}
+
+pub(super) fn panes(window: &mut Window, cx: &mut App) -> Vec<(Tab, AnyView)> {
+    PAGES
+        .into_iter()
+        .map(|tab| {
+            let entity = cx.new(|cx| Page::new(tab, window, cx));
+            cx.subscribe(&entity, |_, intent: &Intent, cx| {
+                forward(intent.clone(), cx)
+            })
+            .detach();
+            (tab, entity.into())
+        })
+        .collect()
+}
+
+fn forward(intent: Intent, cx: &mut App) {
+    if let Some(runtime) = cx.try_global::<Active>().map(|active| active.0.clone()) {
+        runtime.update(cx, |runtime, cx| runtime.intent(intent, cx));
+    }
+}
+
+pub(super) fn refresh_index(index: &mut Index, cx: &App) {
+    if let Some(active) = cx.try_global::<Active>() {
+        index.replace_commands(ENTRY_PREFIX, active.0.read(cx).entries());
+    }
 }
 
 pub(super) fn accept(
@@ -83,15 +159,797 @@ pub(super) fn accept(
     format: NumberFormat,
     cx: &mut App,
 ) {
-    if cx.has_global::<Database>() {
-        let db = cx.global_mut::<Database>();
-        if let Err(error) = calculation.accept_with_format(&mut db.0, action, format) {
-            eprintln!("Islandcast could not save calculator history: {error}");
-        }
+    if let Some(runtime) = cx.try_global::<Active>().map(|active| active.0.clone()) {
+        runtime.update(cx, |runtime, cx| {
+            if let Err(error) = calculation.accept_with_format(&mut runtime.store, action, format) {
+                runtime.error(error, cx);
+            }
+            runtime.publish(cx);
+        });
     }
     if action != Action::Chain
         && let Some(text) = calculation.action_text(action, format)
     {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+}
+
+impl Runtime {
+    fn open(island: Rc<Island>, folder: &Path, home: PathBuf) -> Result<Self, StoreError> {
+        let mut store = Store::open(folder)?;
+        let settings = Settings::load(&store)?;
+        let mut regular = Queue::open(&mut store, QueueKind::Downloads, now())?;
+        let mut distill = Queue::open(&mut store, QueueKind::Distill, now())?;
+        let rates = Rates::load(&store)?;
+        let directories = media::Directories {
+            downloads: home.join("Downloads"),
+            scratch: folder.join("Download Work"),
+        };
+        let model = home.join("Library/Caches/Islandcast/Speech");
+        let desktop = Desktop::new(torrents::Directories {
+            downloads: directories.downloads.clone(),
+            state: folder.join("Torrents"),
+        });
+        let mut notices = NoticeStack::default();
+        for notice in [
+            regular.take_recovery_notice(),
+            distill.take_recovery_notice(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            notices.push(notice);
+        }
+        if let Err(error) = backup::reconcile(&store, &mut FinderPreferences) {
+            notices.push(Notice {
+                text: error.to_string(),
+                failure: true,
+            });
+        }
+        let finder_status = backup::status(&store, &mut FinderPreferences).ok();
+        Ok(Self {
+            island,
+            store,
+            settings,
+            regular,
+            distill,
+            directories,
+            model,
+            desktop,
+            speech: SpeechUse::default(),
+            model_jobs: Vec::new(),
+            manual_model: None,
+            manual_progress: None,
+            schedule: RateSchedule::from_cache(rates.as_ref()),
+            rates,
+            rate_timer: None,
+            rates_running: false,
+            rate_cancellation: Cancellation::default(),
+            notices,
+            notice_clock: false,
+            finder_status,
+            torrent_tool: None,
+            handlers: Vec::new(),
+        })
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        let mut entries: Vec<_> = self
+            .settings
+            .search("")
+            .map(|command| {
+                let (title, terms) = command.metadata();
+                let prefs = self.settings.command(command);
+                let mut entry = Entry::new(command.entry_id(), title, Kind::Command);
+                for alias in terms.iter().copied().chain([prefs.alias.as_str()]) {
+                    entry.add_alternate_title(alias);
+                }
+                entry
+            })
+            .collect();
+        if let Ok(rows) = Scripts::search(&self.store, &self.settings, "") {
+            entries.extend(rows.into_iter().filter_map(|row| {
+                let mut entry = Entry::new(row.id.entry_id(), row.title()?, Kind::Command);
+                entry.add_alternate_title(&row.draft.command.alias);
+                Some(entry)
+            }));
+        }
+        entries
+    }
+
+    fn update_commands(&self, cx: &mut Context<Self>) {
+        let entries = self.entries();
+        self.island.view.update(cx, |view, cx| {
+            view.palette_mut()
+                .index
+                .replace_commands(ENTRY_PREFIX, entries);
+            cx.notify();
+        });
+    }
+
+    fn calculator(&self, cx: &mut Context<Self>) {
+        let format = self
+            .settings
+            .english_numbers
+            .then_some(NumberFormat::ENGLISH);
+        let environment = calculator::environment(format);
+        let rates = self.rates.clone();
+        self.island.view.update(cx, |view, cx| {
+            view.palette_mut().set_calculator(environment, rates);
+            cx.notify();
+        });
+    }
+
+    fn arm_rates(&mut self, cx: &mut Context<Self>) {
+        let delay = self.schedule.delay(now());
+        self.rate_timer = Some(cx.spawn(async move |runtime, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = runtime.update(cx, |runtime, cx| {
+                if let Some(task) = runtime.rate_timer.take() {
+                    task.detach();
+                }
+                runtime.fetch_rates(false, cx);
+            });
+        }));
+    }
+
+    fn fetch_rates(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if self.rates_running {
+            return;
+        }
+        self.rates_running = true;
+        self.rate_timer = None;
+        let cancellation = self.rate_cancellation.clone();
+        cx.spawn(async move |runtime, cx| {
+            let result = cx
+                .background_spawn(async move { calculator::refresh(&cancellation) })
+                .await;
+            let _ = runtime.update(cx, |runtime, cx| {
+                runtime.rates_running = false;
+                match result {
+                    Ok((rates, complete)) => {
+                        if complete {
+                            runtime.schedule.completed(&rates);
+                            if let Err(error) = rates.save(&runtime.store) {
+                                runtime.error(error, cx);
+                            }
+                        } else {
+                            runtime.schedule.retry_after_attempt(now());
+                        }
+                        runtime.rates = Some(rates);
+                        runtime.calculator(cx);
+                        if manual {
+                            runtime.notice("Exchange Rates Refreshed", cx);
+                        }
+                    }
+                    Err(error) => {
+                        runtime.schedule.retry_after_attempt(now());
+                        if manual {
+                            runtime.error(error, cx);
+                        }
+                    }
+                }
+                runtime.arm_rates(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn dispatch(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(command) = Builtin::for_entry(id) {
+            self.command(command, cx);
+            return;
+        }
+        if let Ok(rows) = Scripts::list(&self.store)
+            && let Some(row) = rows.iter().find(|row| row.id.entry_id() == id)
+        {
+            self.run_script(row, cx);
+        }
+    }
+
+    fn command(&mut self, command: Builtin, cx: &mut Context<Self>) {
+        if !command.enabled(&self.settings) {
+            self.error(format!("{} is off", command.metadata().0), cx);
+            return;
+        }
+        match command {
+            Builtin::CalculatorHistory => self.screen(Screen::History, cx),
+            Builtin::Video
+            | Builtin::Audio
+            | Builtin::Transcript
+            | Builtin::Webpage
+            | Builtin::AddToDistill
+            | Builtin::RunDistill => {
+                self.hide_launcher(cx);
+                let queue = if matches!(command, Builtin::AddToDistill | Builtin::RunDistill) {
+                    &mut self.distill
+                } else {
+                    &mut self.regular
+                };
+                match queue.dispatch(
+                    &mut self.store,
+                    command,
+                    &self.settings,
+                    desktop::clipboard_text,
+                    now(),
+                ) {
+                    Ok(Some(notice)) => self.result(notice, cx),
+                    Ok(None) => {}
+                    Err(error) => self.error(error, cx),
+                }
+                self.pump(cx);
+                self.publish(cx);
+            }
+            Builtin::TorrentClipboard | Builtin::TorrentFile | Builtin::CancelTorrents => {
+                self.hide_launcher(cx);
+                self.torrent_command(command, cx);
+            }
+            Builtin::Password | Builtin::ShortLink | Builtin::AirDrop => {
+                self.hide_launcher(cx);
+                self.small_tool(command, cx);
+            }
+        }
+    }
+
+    fn hide_launcher(&self, cx: &mut App) {
+        super::later_hide(&self.island, cx);
+    }
+
+    fn screen(&self, screen: Screen, cx: &mut App) {
+        let island = self.island.clone();
+        cx.spawn(async move |cx| {
+            if !island.launcher.is_visible() {
+                island.show(cx);
+            }
+            let _ = island.window.update(cx, |_, window, cx| {
+                let panel = cx.new(|cx| Panel::new(screen, window, cx));
+                cx.subscribe(&panel, |_, intent: &Intent, cx| forward(intent.clone(), cx))
+                    .detach();
+                island.view.update(cx, |view, cx| {
+                    view.set_extra_view(Some(panel.into()), window, cx)
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn close_screen(&self, cx: &mut App) {
+        let island = self.island.clone();
+        cx.spawn(async move |cx| {
+            let _ = island.window.update(cx, |_, window, cx| {
+                island
+                    .view
+                    .update(cx, |view, cx| view.set_extra_view(None, window, cx));
+            });
+        })
+        .detach();
+    }
+
+    fn update_preferences(
+        &mut self,
+        binding: Binding,
+        change: impl FnOnce(&mut CommandPreferences),
+    ) -> Result<(), StoreError> {
+        match binding {
+            Binding::Builtin(command) => {
+                Settings::edit(&mut self.store, |settings| {
+                    change(settings.commands.entry(command).or_default())
+                })?;
+                self.settings = Settings::load(&self.store)?;
+            }
+            Binding::Script(id) => {
+                if let Some(row) = Scripts::list(&self.store)?
+                    .into_iter()
+                    .find(|row| row.id == id)
+                {
+                    let mut draft = row.draft;
+                    change(&mut draft.command);
+                    Scripts::edit(&mut self.store, id, draft)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn intent(&mut self, intent: Intent, cx: &mut Context<Self>) {
+        if let Err(error) = self.apply(intent, cx) {
+            self.error(error, cx);
+        }
+        self.publish(cx);
+    }
+
+    fn apply(&mut self, intent: Intent, cx: &mut Context<Self>) -> Result<(), StoreError> {
+        match intent {
+            Intent::Toggle(toggle, value) => self.set_toggle(toggle, value, cx)?,
+            Intent::ChooseFolder => self.choose_folder(cx),
+            Intent::ClearFolder => {
+                Settings::edit(&mut self.store, |settings| settings.markdown_folder = None)?;
+                self.settings.markdown_folder = None;
+            }
+            Intent::ReleaseDistill => {
+                if self.settings.distill {
+                    self.distill.release_distill(&mut self.store)?;
+                    self.pump(cx);
+                }
+            }
+            Intent::Retry(kind, jobs) => {
+                let queue = if kind == QueueKind::Distill {
+                    &self.distill
+                } else {
+                    &self.regular
+                };
+                queue.retry(&mut self.store, &jobs, now())?;
+                self.pump(cx);
+            }
+            Intent::Remove(kind, job) => {
+                let queue = if kind == QueueKind::Distill {
+                    &mut self.distill
+                } else {
+                    &mut self.regular
+                };
+                queue.remove(&mut self.store, job)?;
+                self.pump(cx);
+            }
+            Intent::RemoveFailed(ids) => self.distill.remove_failed(&mut self.store, &ids)?,
+            Intent::Reveal(path) => desktop::reveal(&path),
+            Intent::TorrentCancel(id) => self.torrent_task(tools::TorrentAction::Cancel(id), cx),
+            Intent::TorrentRetry(id) => self.torrent_task(tools::TorrentAction::Retry(id), cx),
+            Intent::TorrentDismiss(id) => self.torrent_task(tools::TorrentAction::Dismiss(id), cx),
+            Intent::Record(binding) => self.record(binding, cx),
+            Intent::StopRecording => self.desktop.stop_recording(cx),
+            Intent::ClearShortcut(binding) => {
+                self.update_preferences(binding, |prefs| prefs.set_chord(None))?;
+                self.update_shortcuts(cx);
+            }
+            Intent::Show(binding, shown) => {
+                self.update_preferences(binding, |prefs| prefs.shown = shown)?;
+                self.update_commands(cx);
+            }
+            Intent::Alias(binding, alias) => {
+                self.update_preferences(binding, |prefs| prefs.alias = alias.trim().to_owned())?;
+                self.update_commands(cx);
+            }
+            Intent::NewScript => {
+                let row = Scripts::create(&mut self.store)?;
+                self.screen(Screen::Editor(row), cx);
+            }
+            Intent::EditScript(id) => {
+                if let Some(row) = Scripts::list(&self.store)?
+                    .into_iter()
+                    .find(|row| row.id == id)
+                {
+                    self.screen(Screen::Editor(row), cx);
+                }
+            }
+            Intent::SaveScript(id, draft) => {
+                Scripts::edit(&mut self.store, id, draft)?;
+                self.update_commands(cx);
+                self.close_screen(cx);
+            }
+            Intent::DeleteScript(id) => {
+                self.desktop.scripts.delete(&mut self.store, id)?;
+                self.update_commands(cx);
+                self.update_shortcuts(cx);
+            }
+            Intent::RunScript(id) => {
+                if let Some(row) = Scripts::list(&self.store)?
+                    .into_iter()
+                    .find(|row| row.id == id)
+                {
+                    self.run_script(&row, cx);
+                }
+            }
+            Intent::StopScript(id) => self.desktop.scripts.cancel(id),
+            Intent::DownloadModel => self.prepare_model(cx),
+            Intent::CancelModel => {
+                if let Some(cancellation) = &self.manual_model {
+                    cancellation.cancel();
+                }
+            }
+            Intent::RemoveModel => self.remove_model(cx),
+            Intent::OpenSpeech => super::later_settings(&self.island, Some(Tab::Dictation), cx),
+            Intent::RefreshRates => self.fetch_rates(true, cx),
+            Intent::RequestBackup => self.apply_backup(backup::request(&self.store), cx),
+            Intent::DismissBackup => {
+                self.apply_backup(backup::dismiss_confirmation(&self.store), cx)
+            }
+            Intent::ConfirmBackup => self.apply_backup(
+                backup::confirm(&self.store, &mut FinderPreferences).map(|_| ()),
+                cx,
+            ),
+            Intent::DisableBackup => self.apply_backup(
+                backup::disable(&self.store, &mut FinderPreferences).map(|_| ()),
+                cx,
+            ),
+            Intent::ClosePanel => self.close_screen(cx),
+        }
+        Ok(())
+    }
+
+    fn apply_backup(&mut self, result: Result<(), backup::Error>, cx: &mut Context<Self>) {
+        if let Err(error) = result {
+            self.error(error, cx);
+        }
+        self.finder_status = backup::status(&self.store, &mut FinderPreferences).ok();
+    }
+
+    fn set_toggle(
+        &mut self,
+        toggle: Toggle,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), StoreError> {
+        Settings::edit(&mut self.store, |settings| {
+            let flag = match toggle {
+                Toggle::Downloads => &mut settings.downloads,
+                Toggle::Fast => &mut settings.fast_downloads,
+                Toggle::Distill => &mut settings.distill,
+                Toggle::Timestamps => &mut settings.timestamps,
+                Toggle::Torrents => &mut settings.torrents,
+                Toggle::Bonding => &mut settings.bonding,
+                Toggle::SmallTools => &mut settings.small_tools,
+                Toggle::Scripts => &mut settings.scripts,
+                Toggle::EnglishNumbers => &mut settings.english_numbers,
+            };
+            *flag = enabled;
+        })?;
+        self.settings = Settings::load(&self.store)?;
+        match toggle {
+            Toggle::Downloads if !enabled => {
+                if let Some(notice) = self.regular.stop(&mut self.store, now())? {
+                    self.result(notice, cx);
+                }
+            }
+            Toggle::Distill if !enabled => {
+                if let Some(notice) = self.distill.stop(&mut self.store, now())? {
+                    self.result(notice, cx);
+                }
+            }
+            Toggle::Scripts if !enabled => self.desktop.scripts.stop(),
+            Toggle::SmallTools if !enabled => self.desktop.small.stop(),
+            Toggle::EnglishNumbers => self.calculator(cx),
+            Toggle::Torrents => self.toggle_torrents(enabled, cx),
+            _ => {}
+        }
+        self.update_commands(cx);
+        self.pump(cx);
+        Ok(())
+    }
+
+    fn choose_folder(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |runtime, cx| {
+            if let Some(folder) = desktop::choose_markdown_folder() {
+                let _ = runtime.update(cx, |runtime, cx| {
+                    let result = Settings::edit(&mut runtime.store, |settings| {
+                        settings.markdown_folder = Some(folder.clone())
+                    });
+                    match result {
+                        Ok(()) => runtime.settings.markdown_folder = Some(folder),
+                        Err(error) => runtime.error(error, cx),
+                    }
+                    runtime.publish(cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn pump(&mut self, cx: &mut Context<Self>) {
+        for kind in [QueueKind::Downloads, QueueKind::Distill] {
+            let queue = if kind == QueueKind::Downloads {
+                &mut self.regular
+            } else {
+                &mut self.distill
+            };
+            match queue.start(&mut self.store, &self.settings) {
+                Ok(runs) => {
+                    for run in runs {
+                        self.worker(kind, run, cx);
+                    }
+                }
+                Err(error) => self.error(error, cx),
+            }
+        }
+    }
+
+    fn worker(&self, kind: QueueKind, run: queue::Run, cx: &mut Context<Self>) {
+        enum Update {
+            Progress(queue::Progress),
+            Model(Option<ModelProgress>),
+            Done(queue::Outcome),
+        }
+        let (send, receive) = mpsc::channel();
+        let dirs = self.directories.clone();
+        let model = self.model.clone();
+        let access = self.speech.clone();
+        let work = run.clone();
+        cx.background_spawn(async move {
+            let progress = send.clone();
+            let speech = ManagedParakeet::new(model, access, move |data| {
+                let _ = progress.send(Update::Model(data));
+            });
+            let mut system = Downloads { speech };
+            let outcome = media::execute(&work, &dirs, &mut system, |data| {
+                let _ = send.send(Update::Progress(data));
+            });
+            let _ = send.send(Update::Done(outcome));
+        })
+        .detach();
+        cx.spawn(async move |runtime, cx| {
+            loop {
+                cx.background_executor().timer(UPDATE_INTERVAL).await;
+                let mut progress = None;
+                let mut model = None;
+                let outcome = loop {
+                    match receive.try_recv() {
+                        Ok(Update::Progress(value)) => progress = Some(value),
+                        Ok(Update::Model(value)) => model = Some(value),
+                        Ok(Update::Done(outcome)) => break Some(outcome),
+                        Err(TryRecvError::Empty) => break None,
+                        Err(TryRecvError::Disconnected) => {
+                            break Some(queue::Outcome::Failed("Download worker stopped".into()));
+                        }
+                    }
+                };
+                if progress.is_none() && model.is_none() && outcome.is_none() {
+                    continue;
+                }
+                let done = outcome.is_some();
+                let applied = runtime.update(cx, |runtime, cx| {
+                    let queue = if kind == QueueKind::Downloads {
+                        &mut runtime.regular
+                    } else {
+                        &mut runtime.distill
+                    };
+                    if let Some(progress) = progress
+                        && let Err(error) = queue.progress(&mut runtime.store, &run, progress)
+                    {
+                        runtime.error(error, cx);
+                    }
+                    if let Some(model) = model {
+                        runtime
+                            .model_jobs
+                            .retain(|(active, _)| !active.cancellation.same(&run.cancellation));
+                        if let Some(progress) = model {
+                            runtime.model_jobs.push((run.clone(), progress));
+                        }
+                    }
+                    if let Some(outcome) = outcome {
+                        runtime
+                            .model_jobs
+                            .retain(|(active, _)| !active.cancellation.same(&run.cancellation));
+                        let queue = if kind == QueueKind::Downloads {
+                            &mut runtime.regular
+                        } else {
+                            &mut runtime.distill
+                        };
+                        let path = match &outcome {
+                            queue::Outcome::Saved(path) => Some(path.clone()),
+                            _ => None,
+                        };
+                        match queue.complete(&mut runtime.store, &run, outcome, now()) {
+                            Ok(notices) => {
+                                for notice in notices {
+                                    runtime.reveal_result(notice, path.clone(), cx);
+                                }
+                            }
+                            Err(error) => runtime.error(error, cx),
+                        }
+                        runtime.pump(cx);
+                    }
+                    runtime.publish(cx);
+                });
+                if done || applied.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn publish(&self, cx: &mut Context<Self>) {
+        let scripts = Scripts::list(&self.store).unwrap_or_default();
+        let script_output = scripts
+            .iter()
+            .map(|row| {
+                (
+                    row.id,
+                    self.desktop.scripts.is_running(row.id),
+                    self.desktop.scripts.output(row.id).map(str::to_owned),
+                )
+            })
+            .collect();
+        let number_format = self.island.view.read(cx).palette().number_format();
+        cx.set_global(Snapshot {
+            settings: self.settings.clone(),
+            downloads: self.regular.list(&self.store).unwrap_or_default(),
+            distill: self.distill.distill_list(&self.store).unwrap_or_default(),
+            torrents: self.desktop.torrent_rows.clone(),
+            torrent_tool: self.torrent_tool.clone(),
+            handlers: self.handlers.clone(),
+            scripts,
+            script_output,
+            history: inline::history(&self.store).unwrap_or_default(),
+            number_format,
+            model_installed: islandcast_mac::downloads_extras::parakeet::installed(&self.model),
+            model_preparing: self.manual_model.is_some(),
+            model_progress: self.model_progress(),
+            recording: self.desktop.recording,
+            shortcut_error: self.desktop.shortcut_error.clone(),
+            backup: self.finder_status,
+        });
+        self.update_pill(cx);
+    }
+
+    fn model_progress(&self) -> Option<ModelProgress> {
+        self.manual_progress
+            .or_else(|| self.model_jobs.last().map(|(_, progress)| *progress))
+    }
+
+    fn update_pill(&self, cx: &mut Context<Self>) {
+        let activity = self
+            .notices
+            .visible()
+            .map(|notice| IslandActivity {
+                text: notice.text.clone(),
+                fraction: None,
+                failure: notice.failure,
+                reveal: self.notices.visible_reveal().map(Path::to_path_buf),
+            })
+            .or_else(|| {
+                if self.manual_model.is_some() || self.model_progress().is_some() {
+                    return Some(IslandActivity {
+                        text: "Downloading Parakeet Ultra".into(),
+                        fraction: self.model_progress().and_then(ModelProgress::fraction),
+                        failure: false,
+                        reveal: None,
+                    });
+                }
+                let download = match (
+                    self.regular
+                        .activity(&self.store)
+                        .ok()
+                        .flatten()
+                        .filter(|_| self.settings.downloads),
+                    self.distill
+                        .activity(&self.store)
+                        .ok()
+                        .flatten()
+                        .filter(|_| self.settings.distill),
+                ) {
+                    (Some(regular), _) => Some(regular),
+                    (_, distill) => distill,
+                };
+                download
+                    .map(|activity| {
+                        let title = activity
+                            .count
+                            .map_or(activity.title.clone(), |(done, total)| {
+                                format!("{done}/{total} · {}", activity.title)
+                            });
+                        let title = if activity.progress.bonded {
+                            format!("{title} · Wi-Fi + iPhone")
+                        } else {
+                            title
+                        };
+                        IslandActivity {
+                            text: title,
+                            fraction: activity.progress.fraction,
+                            failure: false,
+                            reveal: None,
+                        }
+                    })
+                    .or_else(|| self.desktop.torrent_activity.clone())
+            });
+        self.island.set_download_activity(activity, cx);
+    }
+
+    fn notice(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.result(
+            Notice {
+                text: text.into(),
+                failure: false,
+            },
+            cx,
+        );
+    }
+
+    fn error(&mut self, error: impl std::fmt::Display, cx: &mut Context<Self>) {
+        self.result(
+            Notice {
+                text: error.to_string(),
+                failure: true,
+            },
+            cx,
+        );
+    }
+
+    fn result(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        self.reveal_result(notice, None, cx);
+    }
+
+    fn reveal_result(&mut self, notice: Notice, reveal: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.notices.push_with_reveal(notice, reveal);
+        self.update_pill(cx);
+        self.ensure_notice_clock(cx);
+    }
+
+    fn ensure_notice_clock(&mut self, cx: &mut Context<Self>) {
+        if self.notice_clock || self.notices.visible().is_none() {
+            return;
+        }
+        self.notice_clock = true;
+        cx.spawn(async move |runtime, cx| {
+            let mut last = std::time::Instant::now();
+            let mut visible = false;
+            loop {
+                cx.background_executor().timer(UPDATE_INTERVAL).await;
+                let result = runtime.update(cx, |runtime, cx| {
+                    let current = runtime.island.pill.is_visible();
+                    let elapsed = last.elapsed();
+                    last = std::time::Instant::now();
+                    if visible && current {
+                        runtime.notices.advance(elapsed);
+                    }
+                    visible = current;
+                    runtime.update_pill(cx);
+                    runtime.notice_clock = runtime.notices.visible().is_some();
+                    runtime.notice_clock
+                });
+                if !matches!(result, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn shutdown(&mut self) {
+        let _ = self.regular.stop(&mut self.store, now());
+        let _ = self.distill.stop(&mut self.store, now());
+        self.rate_cancellation.cancel();
+        if let Some(task) = &self.manual_model {
+            task.cancel();
+        }
+        self.desktop.scripts.stop();
+        self.desktop.small.stop();
+    }
+}
+
+fn now() -> i64 {
+    islandcast::now() as i64
+}
+
+impl Island {
+    pub(super) fn download_pill_frame(
+        &self,
+        mut frame: islandcast_core::Rect,
+    ) -> islandcast_core::Rect {
+        let width = self.download_pill_width.get();
+        frame.x -= (width - frame.width) / 2.0;
+        frame.width = width;
+        frame
+    }
+
+    fn set_download_activity(self: &Rc<Self>, activity: Option<IslandActivity>, cx: &mut App) {
+        let width = activity
+            .as_ref()
+            .map_or(islandcast_core::island::PILL_WIDTH, |item| {
+                (28.0
+                    + 7.0 * item.text.chars().count() as f64
+                    + if item.fraction.is_some() { 41.0 } else { 0.0 })
+                .clamp(islandcast_core::island::PILL_WIDTH, 460.0)
+            });
+        self.pill_view
+            .update(cx, |pill, cx| pill.set_download_activity(activity, cx));
+        if self.download_pill_width.replace(width) != width {
+            let island = self.clone();
+            cx.spawn(async move |_| {
+                if island.pill.is_visible() {
+                    island.place_now();
+                }
+            })
+            .detach();
+        }
     }
 }

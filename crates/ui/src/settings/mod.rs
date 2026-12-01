@@ -23,6 +23,7 @@ use crate::images::{Images, Weight};
 use crate::theme::{self, spacing};
 
 pub mod about;
+pub mod downloads_extras;
 pub mod general;
 
 #[cfg(test)]

@@ -126,13 +126,15 @@ fn start(cx: &mut App) {
     };
 
     // The Kit root paints an opaque theme background. The resting window needs its system blur.
-    let pill = cx
+    let pill_window = cx
         .open_window(panel_options(PILL_WIDTH, PILL_HEIGHT), |_, cx| {
             cx.new(|_| Pill::new(later(Island::toggle), show_menu))
         })
-        .and_then(|window| window.update(cx, |_, window, _| Panel::adopt_pill(window)))
-        .expect("the island window opens")
-        .expect("the island window is an AppKit panel");
+        .expect("the island window opens");
+    let (pill, pill_view) = pill_window
+        .update(cx, |_, window, cx| (Panel::adopt_pill(window), cx.entity()))
+        .expect("the island window stays open");
+    let pill = pill.expect("the island window is an AppKit panel");
 
     let mut palette = Palette::new(scan());
     let shortcut = load(&mut palette);
@@ -201,8 +203,13 @@ fn start(cx: &mut App) {
         shortcut: Cell::new(shortcut),
         shortcut_note: RefCell::new(None),
         capture: RefCell::new(None),
+        pill_view,
+        download_pill_width: Cell::new(PILL_WIDTH),
     });
     let _ = island.set(bound.clone());
+    bound.pill_view.update(cx, |pill, _| {
+        pill.on_reveal_download(islandcast_mac::downloads_extras::desktop::reveal);
+    });
 
     let place = later(Island::place);
     place(cx);
@@ -304,7 +311,7 @@ fn open_settings(
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
                 cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
             };
-            let panes = vec![
+            let mut panes = vec![
                 (Tab::General, general.clone().into()),
                 (
                     Tab::Applications,
@@ -316,6 +323,7 @@ fn open_settings(
                 ),
                 (Tab::About, about.clone().into()),
             ];
+            panes.extend(downloads_extras::panes(window, cx));
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
             let _ = views.set((view.clone(), general, about));
             cx.new(|_| {
@@ -518,6 +526,8 @@ struct Island {
     shortcut_note: RefCell<Option<SharedString>>,
     /// Hears the keys while the recorder is recording.
     capture: RefCell<Option<KeyCapture>>,
+    pill_view: Entity<Pill>,
+    download_pill_width: Cell<f64>,
 }
 
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
@@ -547,7 +557,8 @@ impl Island {
         } else if self.launcher.is_visible() {
             self.launcher.place(frame.map(panel_frame));
         } else {
-            self.pill.place(frame);
+            self.pill
+                .place(frame.map(|rect| self.download_pill_frame(rect)));
         }
     }
 
@@ -620,13 +631,16 @@ impl Island {
     fn finish_hide(island: &Rc<Self>, cx: &mut AsyncApp) {
         island.launcher.place(None);
         if !island.settings.panel.is_visible() {
-            island.pill.place(Self::resting_frame());
+            island
+                .pill
+                .place(Self::resting_frame().map(|rect| island.download_pill_frame(rect)));
         }
         // The next summon lists what is installed now.
         let view = island.view.clone();
         cx.spawn(async move |cx| {
-            let index = cx.background_spawn(async { scan() }).await;
+            let mut index = cx.background_spawn(async { scan() }).await;
             view.update(cx, |view, cx| {
+                downloads_extras::refresh_index(&mut index, cx);
                 view.palette_mut().index = index;
                 cx.notify();
             });
@@ -687,7 +701,9 @@ impl Island {
     fn finish_hide_settings(island: &Rc<Self>, _: &mut AsyncApp) {
         island.settings.panel.place(None);
         if !island.launcher.is_visible() {
-            island.pill.place(Self::resting_frame());
+            island
+                .pill
+                .place(Self::resting_frame().map(|rect| island.download_pill_frame(rect)));
         }
     }
 

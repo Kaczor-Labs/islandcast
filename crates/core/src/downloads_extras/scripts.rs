@@ -28,6 +28,13 @@ static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Id(u64);
 
+impl Id {
+    /// Stable launcher row identifier, independent of the command name.
+    pub fn entry_id(self) -> String {
+        format!("downloads-extras:script:{}", self.0)
+    }
+}
+
 /// The editable fields in a script row.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
@@ -295,6 +302,13 @@ impl Scripts {
             name: name.to_owned(),
             invocation,
         })
+    }
+
+    /// Cancels this row's current execution.
+    pub fn cancel(&self, id: Id) {
+        if let Some((_, cancellation)) = self.active.get(&id) {
+            cancellation.cancel();
+        }
     }
 
     /// Cancels every running row when Settings switches the feature off.

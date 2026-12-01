@@ -33,6 +33,9 @@ use islandcast_ui::settings::about::About;
 use islandcast_ui::settings::general::{General, Values};
 use islandcast_ui::settings::{Settings, WINDOW};
 
+#[path = "shots/downloads_extras.rs"]
+mod downloads_extras;
+
 const STAGE: (f32, f32) = (1000.0, 640.0);
 const SETTINGS_STAGE: (f32, f32) = (1100.0, 840.0);
 const TOP: f32 = 70.0;
@@ -202,7 +205,8 @@ struct Scene {
 
 fn launcher(cx: &mut HeadlessAppContext) -> Scene {
     let slot = Rc::new(Cell::new(None));
-    let (palette, running) = palette();
+    let (mut palette, running) = palette();
+    downloads_extras::calculator(&mut palette);
     let (window, _) = cx
         .update(|cx| {
             let slot = slot.clone();
@@ -281,12 +285,13 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 let system_actions = cx.new(|cx| {
                     Items::new(launcher.clone(), Kind::SystemAction, images(), window, cx)
                 });
-                let panes = vec![
+                let mut panes = vec![
                     (Tab::General, general.into()),
                     (Tab::Applications, applications.into()),
                     (Tab::SystemActions, system_actions.into()),
                     (Tab::About, about.into()),
                 ];
+                panes.extend(downloads_extras::panes(window, cx));
                 let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
                 let report = outline.clone();
                 let morph = cx.new(|_| {
@@ -345,6 +350,12 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
     act(cx, "16-settings-about.png", &|window, cx| {
         window.click("settings-tab-about", cx);
     });
+    for (index, tab) in downloads_extras::PAGES.into_iter().enumerate() {
+        let name = format!("{}-settings-{}.png", 21 + index, tab.slug());
+        act(cx, &name, &|window, cx| {
+            window.click(format!("settings-tab-{}", tab.slug()), cx);
+        });
+    }
 }
 
 fn main() {
@@ -354,6 +365,7 @@ fn main() {
     std::fs::create_dir_all(folder.join("motion")).expect("the folder can be made");
     let mut cx = context();
     pill(&mut cx, &folder);
+    downloads_extras::seed(&mut cx, &folder);
 
     let scene = launcher(&mut cx);
     let (window, morph, view) = (scene.window, scene.morph, scene.view);
@@ -399,6 +411,11 @@ fn main() {
     type_query(&mut cx, "128*4+16", "06-calculator.png");
     type_query(&mut cx, "zzqqx", "07-empty.png");
     type_query(&mut cx, "", "08-open-again.png");
+
+    type_query(&mut cx, "#4682B4", "17-color.png");
+    type_query(&mut cx, "15 mi to km", "26-calculator-units.png");
+    downloads_extras::screen(&mut cx, window, &view, &folder);
+    downloads_extras::pill(&mut cx, &folder);
 
     // The shrink.
     cx.update_window(window, |_, _, cx| {

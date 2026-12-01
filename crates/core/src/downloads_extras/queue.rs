@@ -699,13 +699,11 @@ impl Queue {
 
     /// Retries eligible rows in arrival order at the tail and discards duplicate pending links.
     pub fn retry(&self, store: &mut Store, ids: &[JobId], now: i64) -> Result<usize, StoreError> {
-        if self.kind != QueueKind::Distill {
-            return Ok(0);
-        }
         store.update::<Data, _>(self.kind.key(), |data| {
             let mut retry = Vec::new();
             data.jobs.retain(|job| {
-                let selected = ids.contains(&job.id) && job.state.failed();
+                let selected = ids.contains(&job.id)
+                    && (job.state.failed() || matches!(job.state, State::Held(Some(_))));
                 if selected {
                     retry.push(job.clone());
                 }
@@ -713,11 +711,9 @@ impl Queue {
             });
             let mut count = 0;
             for mut job in retry {
-                if data
-                    .jobs
-                    .iter()
-                    .any(|row| row.source == job.source && row.state.unfinished())
-                {
+                if data.jobs.iter().any(|row| {
+                    row.source == job.source && row.kind == job.kind && row.state.unfinished()
+                }) {
                     continue;
                 }
                 job.state = State::Waiting;

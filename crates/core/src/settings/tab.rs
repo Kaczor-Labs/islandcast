@@ -15,14 +15,22 @@ pub enum Tab {
     Applications,
     SystemActions,
     About,
+    Downloads,
+    SmallTools,
+    ScriptCommands,
+    Dictation,
 }
 
 impl Tab {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Applications,
         Self::SystemActions,
         Self::About,
+        Self::Downloads,
+        Self::SmallTools,
+        Self::ScriptCommands,
+        Self::Dictation,
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
@@ -36,6 +44,10 @@ impl Tab {
             Self::Applications => "applications",
             Self::SystemActions => "system-actions",
             Self::About => "about",
+            Self::Downloads => "downloads",
+            Self::SmallTools => "small-tools",
+            Self::ScriptCommands => "script-commands",
+            Self::Dictation => "dictation",
         }
     }
 
@@ -45,6 +57,10 @@ impl Tab {
             Self::Applications => "Applications",
             Self::SystemActions => "System Actions",
             Self::About => "About",
+            Self::Downloads => "Downloads",
+            Self::SmallTools => "Small Tools",
+            Self::ScriptCommands => "Script Commands",
+            Self::Dictation => "Dictation",
         }
     }
 
@@ -54,6 +70,10 @@ impl Tab {
             Self::Applications => "square.grid.2x2.fill",
             Self::SystemActions => "bolt.fill",
             Self::About => "info.circle.fill",
+            Self::Downloads => "arrow.down.circle.fill",
+            Self::SmallTools => "wrench.and.screwdriver.fill",
+            Self::ScriptCommands => "terminal.fill",
+            Self::Dictation => "waveform",
         }
     }
 
@@ -62,6 +82,10 @@ impl Tab {
             Self::General | Self::About => IconTint::Gray,
             Self::Applications => IconTint::Cyan,
             Self::SystemActions => IconTint::Orange,
+            Self::Downloads => IconTint::Cyan,
+            Self::SmallTools => IconTint::Gray,
+            Self::ScriptCommands => IconTint::Gray,
+            Self::Dictation => IconTint::Cyan,
         }
     }
 }
@@ -72,16 +96,23 @@ pub enum Section {
     General,
     Launcher,
     Advanced,
+    Features,
 }
 
 impl Section {
-    pub const ALL: [Self; 3] = [Self::General, Self::Launcher, Self::Advanced];
+    pub const ALL: [Self; 4] = [
+        Self::General,
+        Self::Launcher,
+        Self::Advanced,
+        Self::Features,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Launcher => "Launcher",
             Self::Advanced => "Advanced",
+            Self::Features => "Features",
         }
     }
 
@@ -90,6 +121,12 @@ impl Section {
             Self::General => &[Tab::General],
             Self::Launcher => &[Tab::Applications, Tab::SystemActions],
             Self::Advanced => &[Tab::About],
+            Self::Features => &[
+                Tab::Downloads,
+                Tab::SmallTools,
+                Tab::ScriptCommands,
+                Tab::Dictation,
+            ],
         }
     }
 }

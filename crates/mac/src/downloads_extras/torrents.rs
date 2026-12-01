@@ -475,6 +475,13 @@ fn addresses() -> BTreeMap<String, Vec<Ipv4Addr>> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LaunchServices;
 
+/// The running app bundle's Launch Services identity, when bundled.
+pub fn bundle_id() -> Option<String> {
+    NSBundle::mainBundle()
+        .bundleIdentifier()
+        .map(|id| id.to_string())
+}
+
 fn targets(association: Association) -> Target {
     match association {
         Association::Magnet => Target::Url(NSURL::URLWithString(ns_string!("magnet:"))),

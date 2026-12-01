@@ -18,6 +18,7 @@ pub use system_actions::{
     Failure, finder_warns_before_emptying_trash, open_url, run_system_action,
 };
 pub mod downloads_extras;
+pub use shortcut::FeatureShortcut;
 
 /// Marks every key and mouse event Islandcast posts, so its own event taps let them through.
 pub const SYNTHETIC_EVENT_TAG: i64 = 0x4953_4c44;
