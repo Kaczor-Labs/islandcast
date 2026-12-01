@@ -440,8 +440,11 @@ impl Screen {
                 } else if self.menu.is_some() {
                     self.close_menu(window, cx);
                 } else if !self.query.is_empty() {
+                    // Setting the value does not report a change, so search for it here.
                     self.input
                         .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.query.clear();
+                    self.search(cx);
                 } else {
                     cx.emit(Request::Escape);
                 }
