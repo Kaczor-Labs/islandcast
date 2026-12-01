@@ -6,6 +6,7 @@
 pub mod capture;
 pub mod chord;
 pub mod clipboard;
+pub mod downloads_extras;
 pub mod emoji;
 pub mod fuzzy;
 pub mod island;
