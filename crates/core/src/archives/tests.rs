@@ -3,7 +3,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -377,14 +377,20 @@ fn a_missing_in_place_archive_keeps_files_already_extracted() {
 fn multiple_outputs_stay_together_and_publish_exclusively() {
     let dir = tempfile::tempdir().unwrap();
     let staging = dir.path().join("staging");
-    fs::create_dir(&staging).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&staging).unwrap();
     fs::write(staging.join("a"), "first").unwrap();
     fs::write(staging.join("b"), "second").unwrap();
-    fs::create_dir(dir.path().join("Trip")).unwrap();
+    let existing = dir.path().join("Trip");
+    fs::DirBuilder::new().mode(0o755).create(&existing).unwrap();
+    let expected_mode = existing.metadata().unwrap().permissions().mode() & 0o777;
     let path = placement::place(&staging, dir.path(), "Trip", placement::exclusive)
         .unwrap()
         .unwrap();
     assert_eq!(path, dir.path().join("Trip 2"));
+    assert_eq!(
+        path.metadata().unwrap().permissions().mode() & 0o777,
+        expected_mode,
+    );
     assert_eq!(fs::read(path.join("a")).unwrap(), b"first");
     assert_eq!(fs::read(path.join("b")).unwrap(), b"second");
 }

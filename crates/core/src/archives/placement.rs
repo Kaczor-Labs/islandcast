@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
@@ -114,7 +115,23 @@ pub(super) fn place(
             .map_or((name.as_str(), ""), |dot| name.split_at(dot));
         return publish(&item, folder, base, suffix, move_item).map(Some);
     }
-    publish(staging, folder, stem, "", move_item).map(Some)
+    // Let mkdir apply the process umask without changing it for other threads.
+    let probe = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o755))
+        .tempdir_in(staging)?;
+    let result_mode = probe.path().metadata()?.permissions().mode() & 0o755;
+    probe.close()?;
+
+    let original = staging.metadata()?.permissions();
+    if original.mode() & 0o777 == result_mode {
+        return publish(staging, folder, stem, "", move_item).map(Some);
+    }
+    fs::set_permissions(staging, fs::Permissions::from_mode(result_mode))?;
+    let result = publish(staging, folder, stem, "", move_item);
+    if result.is_err() {
+        fs::set_permissions(staging, original)?;
+    }
+    result.map(Some)
 }
 
 fn publish(

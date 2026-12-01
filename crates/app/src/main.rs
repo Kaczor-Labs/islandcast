@@ -875,7 +875,7 @@ impl Island {
 
     /// Swaps the pill for the launcher's panel, drawn as the pill, and lets it grow.
     fn show(self: &Rc<Self>, cx: &mut AsyncApp) {
-        if cx.update(|cx| archives::needs_launcher_priority(cx)) {
+        if cx.update(|cx| archives::has_pending_password_question(cx)) {
             return;
         }
         let Some(frame) = Self::resting_frame() else {

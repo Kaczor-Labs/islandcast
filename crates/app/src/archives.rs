@@ -77,11 +77,6 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
     let Some(folder) = data_folder() else { return };
     let settings = Settings::decode(&read(PREFS).unwrap_or_default());
     let jobs = Job::decode(&read(JOURNAL).unwrap_or_default());
-    let password_priority = settings.enabled
-        && jobs
-            .iter()
-            .find(|job| job.stopped.is_none())
-            .is_some_and(|job| job.needs_password);
     let runtime = cx.new(|_| Runtime {
         island: island.clone(),
         folder,
@@ -93,7 +88,6 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         notice_turn: 0,
         question: None,
         next_prompt: 0,
-        password_priority,
         picking: false,
         picker: None,
         association: None,
@@ -166,9 +160,15 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
     });
 }
 
-pub(super) fn needs_launcher_priority(cx: &App) -> bool {
-    cx.try_global::<Active>()
-        .is_some_and(|active| active.0.read(cx).password_priority)
+pub(super) fn has_pending_password_question(cx: &App) -> bool {
+    cx.try_global::<Active>().is_some_and(|active| {
+        let runtime = active.0.read(cx);
+        has_pending_password(
+            &runtime.settings,
+            runtime.extraction.as_ref(),
+            &runtime.jobs,
+        )
+    })
 }
 
 fn update(cx: &mut App, act: impl FnOnce(&mut Runtime, &mut Context<Runtime>)) {
@@ -183,10 +183,19 @@ enum Work {
     Compression,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PasswordPrompt {
+    // The journal can request priority before the worker presents a question.
+    CheckJournal,
+    Pending(u64),
+    Answered,
+}
+
 struct Running {
     cancel: Cancellation,
     label: Option<String>,
     paused_for_switch: bool,
+    password_prompt: PasswordPrompt,
 }
 
 impl Running {
@@ -195,8 +204,29 @@ impl Running {
             cancel: Cancellation::default(),
             label,
             paused_for_switch: false,
+            password_prompt: PasswordPrompt::CheckJournal,
         }
     }
+
+    fn finish_password_prompt(&mut self, id: u64) {
+        if self.password_prompt == PasswordPrompt::Pending(id) {
+            self.password_prompt = PasswordPrompt::Answered;
+        }
+    }
+}
+
+fn has_pending_password(settings: &Settings, extraction: Option<&Running>, jobs: &[Job]) -> bool {
+    settings.enabled
+        && extraction.is_some_and(|run| {
+            !run.cancel.is_cancelled()
+                && match run.password_prompt {
+                    PasswordPrompt::CheckJournal => jobs
+                        .iter()
+                        .any(|job| job.stopped.is_none() && job.needs_password),
+                    PasswordPrompt::Pending(_) => true,
+                    PasswordPrompt::Answered => false,
+                }
+        })
 }
 
 struct OpenQuestion {
@@ -222,7 +252,6 @@ struct Runtime {
     notice_turn: u64,
     question: Option<OpenQuestion>,
     next_prompt: u64,
-    password_priority: bool,
     picking: bool,
     picker: Option<mac::Picker>,
     association: Option<bool>,
@@ -567,6 +596,9 @@ impl Runtime {
             .flatten();
         self.jobs
             .retain(|job| job.stopped.is_some() || Some(job.id) == active);
+        if let Some(run) = &mut self.extraction {
+            run.paused_for_switch = false;
+        }
         self.stop(Work::Extraction, cx);
         self.save_jobs(cx);
     }
@@ -695,25 +727,32 @@ impl Runtime {
         );
     }
 
+    fn can_open_prompt(&self, work: Work, id: u64) -> bool {
+        self.next_prompt == id
+            && self
+                .running(work)
+                .is_some_and(|run| !run.cancel.is_cancelled())
+    }
+
     fn prompt(&mut self, work: Work, prompt: Prompt, answer: PromptAnswer, cx: &mut Context<Self>) {
         self.next_prompt += 1;
         let id = self.next_prompt;
         let secret = prompt.secret;
-        self.password_priority |= secret;
+        if secret && let Some(run) = &mut self.extraction {
+            run.password_prompt = PasswordPrompt::Pending(id);
+        }
         let island = self.island.clone();
         cx.spawn(async move |this, cx| {
-            if secret {
+            if secret
+                && this
+                    .read_with(cx, |runtime, _| runtime.can_open_prompt(work, id))
+                    .unwrap_or(false)
+            {
                 island.hide(cx);
             }
             let _ = this.update(cx, |runtime, cx| {
-                if runtime.next_prompt != id
-                    || runtime
-                        .running(work)
-                        .is_none_or(|run| run.cancel.is_cancelled())
-                {
-                    if secret && runtime.next_prompt == id {
-                        runtime.password_priority = false;
-                    }
+                if !runtime.can_open_prompt(work, id) {
+                    runtime.finish_password_prompt(id);
                     answer(None, cx);
                     return;
                 }
@@ -742,11 +781,9 @@ impl Runtime {
                                     clipboard::end_secret_prompt(value.as_deref(), cx);
                                 }
                                 update(cx, |runtime, _| {
+                                    runtime.finish_password_prompt(id);
                                     if runtime.question.as_ref().is_some_and(|item| item.id == id) {
                                         runtime.question = None;
-                                        if secret {
-                                            runtime.password_priority = false;
-                                        }
                                     }
                                 });
                                 answer(value, cx);
@@ -776,7 +813,7 @@ impl Runtime {
                     Err(_) => {
                         if secret {
                             clipboard::end_secret_prompt(None, cx);
-                            runtime.password_priority = false;
+                            runtime.finish_password_prompt(id);
                         }
                         if let Some(answer) = answer {
                             answer(None, cx);
@@ -788,6 +825,12 @@ impl Runtime {
         .detach();
     }
 
+    fn finish_password_prompt(&mut self, id: u64) {
+        if let Some(run) = &mut self.extraction {
+            run.finish_password_prompt(id);
+        }
+    }
+
     fn close_question(&mut self, work: Option<Work>, cx: &mut Context<Self>) {
         if self
             .question
@@ -795,6 +838,7 @@ impl Runtime {
             .is_some_and(|question| work.is_none_or(|work| work == question.work))
             && let Some(question) = self.question.take()
         {
+            self.finish_password_prompt(question.id);
             cx.spawn(async move |_, cx| {
                 let _ = question.window.update(cx, |_, window, cx| {
                     question.view.update(cx, |view, cx| view.cancel(window, cx));
@@ -1126,5 +1170,82 @@ impl Runtime {
             self.sync_shortcuts(cx);
             self.publish_settings(cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn password_job() -> Job {
+        let mut job = Job::new("locked.zip".into(), false);
+        job.needs_password = true;
+        job
+    }
+
+    fn enabled() -> Settings {
+        Settings {
+            enabled: true,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn disabling_archives_releases_launcher_during_password_question() {
+        let mut settings = enabled();
+        let mut extraction = Running::new(None);
+        extraction.password_prompt = PasswordPrompt::Pending(1);
+        let jobs = [password_job()];
+
+        assert!(has_pending_password(&settings, Some(&extraction), &jobs));
+        settings.enabled = false;
+        assert!(!has_pending_password(&settings, Some(&extraction), &jobs));
+    }
+
+    #[test]
+    fn cancelling_extraction_releases_launcher_before_the_question_closes() {
+        let settings = enabled();
+        let mut extraction = Running::new(None);
+        extraction.password_prompt = PasswordPrompt::Pending(1);
+        let jobs = [password_job()];
+
+        assert!(has_pending_password(&settings, Some(&extraction), &jobs));
+        extraction.cancel.cancel();
+        assert!(!has_pending_password(&settings, Some(&extraction), &jobs));
+    }
+
+    #[test]
+    fn journaled_password_job_loses_priority_when_the_worker_ends_without_prompting() {
+        let settings = enabled();
+        let extraction = Running::new(None);
+        let mut stopped = password_job();
+        stopped.stopped = Some(Fingerprint {
+            size: 1,
+            stopped_at: 0,
+        });
+        let jobs = [stopped, password_job()];
+
+        assert!(has_pending_password(&settings, Some(&extraction), &jobs));
+        assert!(!has_pending_password(&settings, None, &jobs));
+        assert!(!has_pending_password(
+            &settings,
+            Some(&extraction),
+            &jobs[..1]
+        ));
+    }
+
+    #[test]
+    fn answering_releases_launcher_until_the_next_password_question() {
+        let settings = enabled();
+        let mut extraction = Running::new(None);
+        let jobs = [password_job()];
+        extraction.password_prompt = PasswordPrompt::Pending(2);
+
+        extraction.finish_password_prompt(1);
+        assert!(has_pending_password(&settings, Some(&extraction), &jobs));
+        extraction.finish_password_prompt(2);
+        assert!(!has_pending_password(&settings, Some(&extraction), &jobs));
+        extraction.password_prompt = PasswordPrompt::Pending(3);
+        assert!(has_pending_password(&settings, Some(&extraction), &jobs));
     }
 }

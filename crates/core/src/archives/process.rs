@@ -4,9 +4,9 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process_group};
 
@@ -104,12 +104,13 @@ impl ResultText {
     }
 }
 
+const MAX_LISTING: u64 = 64 << 20;
+
 pub(super) fn run(
     mut command: Command,
     cancel: &Cancellation,
     listing: bool,
 ) -> Result<ResultText, Error> {
-    const MAX_LISTING: u64 = 64 << 20;
     const MAX_DIAGNOSTIC: u64 = 64 << 10;
     cancel.check()?;
     let mut output = tempfile::tempfile()?;
@@ -142,43 +143,7 @@ pub(super) fn run(
             .stdout(output.try_clone()?)
             .stderr(errors.try_clone()?),
     )?;
-    let group = Pid::from_raw(child.id() as i32);
-    let signal = |signal| {
-        if let Some(group) = group {
-            let _ = kill_process_group(group, signal);
-        }
-    };
-    let mut interrupted = None;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(error) => {
-                signal(Signal::KILL);
-                let _ = child.wait();
-                return Err(error.into());
-            }
-        }
-        if listing
-            && output
-                .metadata()
-                .is_ok_and(|metadata| metadata.len() > MAX_LISTING)
-        {
-            signal(Signal::KILL);
-            let _ = child.wait();
-            return Err(Error::Listing);
-        }
-        if cancel.is_cancelled() {
-            if let Some(started) = interrupted {
-                if Instant::now().duration_since(started) > Duration::from_secs(5) {
-                    signal(Signal::KILL);
-                }
-            } else {
-                interrupted = Some(Instant::now());
-            }
-        }
-        std::thread::sleep(Duration::from_millis(40));
-    };
+    let status = wait_for_exit(&mut child, listing.then_some(&output))?;
     drop(registered);
     cancel.check()?;
     let output = if listing {
@@ -199,10 +164,86 @@ pub(super) fn run(
     })
 }
 
+fn wait_for_exit(child: &mut Child, listing: Option<&File>) -> Result<ExitStatus, Error> {
+    let Some(output) = listing else {
+        // On SIGINT, HatchZip may still be saving an in-place extraction checkpoint.
+        return child.wait().map_err(Into::into);
+    };
+    let group = Pid::from_raw(child.id() as i32);
+    let error = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {}
+            Err(error) => break error.into(),
+        }
+        if output
+            .metadata()
+            .is_ok_and(|metadata| metadata.len() > MAX_LISTING)
+        {
+            break Error::Listing;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    if let Some(group) = group {
+        let _ = kill_process_group(group, Signal::KILL);
+    }
+    let _ = child.wait();
+    Err(error)
+}
+
 fn tail(file: &mut File, max: u64) -> io::Result<String> {
     let length = file.metadata()?.len().min(max);
     file.seek(SeekFrom::End(-(length as i64)))?;
     let mut bytes = Vec::new();
     file.take(max).read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    use super::*;
+
+    #[test]
+    fn cancelling_interrupts_the_child_and_lets_it_finish_saving() {
+        let (reader, writer) = UnixStream::pair().unwrap();
+        // The child announces when its trap is installed. Cap the OS wait in case it fails.
+        reader
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let mut output = BufReader::new(reader);
+        let mut line = String::new();
+        let cancel = Cancellation::default();
+        let (mut child, _registered) = cancel
+            .spawn(
+                Command::new("/bin/sh")
+                    .args([
+                        "-c",
+                        r#"trap 'printf "saved\n"; exit 0' INT
+printf "ready\n"
+read -r line"#,
+                    ])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::from(OwnedFd::from(writer))),
+            )
+            .unwrap();
+
+        output.read_line(&mut line).unwrap();
+        assert_eq!(line, "ready\n");
+        line.clear();
+        let stdin = child.stdin.take().unwrap();
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| wait_for_exit(&mut child, None));
+            cancel.cancel();
+            let saved = output.read_line(&mut line);
+            drop(stdin);
+            assert!(waiting.join().unwrap().unwrap().success());
+            saved.unwrap();
+        });
+        assert_eq!(line, "saved\n");
+        assert!(matches!(cancel.check(), Err(Error::Cancelled)));
+    }
 }
