@@ -4047,7 +4047,6 @@ dependencies = [
  "log",
  "mach2",
  "memmap2",
- "notify-debouncer-mini",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-application-services",
@@ -4782,17 +4781,6 @@ dependencies = [
  "walkdir",
  "windows-sys 0.61.2",
  "xxhash-rust",
-]
-
-[[package]]
-name = "notify-debouncer-mini"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ce20d2a4f7b6929982f96f746c979fbb7450194350c88694b398aec6b73eae2"
-dependencies = [
- "log",
- "notify",
- "notify-types",
 ]
 
 [[package]]
