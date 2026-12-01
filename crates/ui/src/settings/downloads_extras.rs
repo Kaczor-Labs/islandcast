@@ -5,13 +5,14 @@
 
 //! Grouped Settings pages for the download extras.
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{Sizable, WindowExt};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, WindowExt};
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, EventEmitter, ScrollHandle, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, Context, ElementId, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use islandcast_core::downloads_extras::{
     backup,
@@ -28,9 +29,12 @@ use crate::form::{self, Row, metrics};
 pub struct Page {
     tab: Tab,
     scroll: ScrollHandle,
-    alias: Option<(Binding, Entity<InputState>)>,
+    /// The one field every alias is typed in, and the command it is typed for.
+    alias: Entity<InputState>,
+    editing: Option<Binding>,
     _state: Subscription,
     _activation: Subscription,
+    _alias_edited: Subscription,
 }
 
 impl EventEmitter<Intent> for Page {}
@@ -38,10 +42,23 @@ impl EventEmitter<Intent> for Page {}
 impl Page {
     /// Attaches one feature pane to the live runtime.
     pub fn new(tab: Tab, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let alias = cx.new(|cx| InputState::new(window, cx).placeholder("Add Alias"));
+        // Return and leaving the field both store what was typed.
+        let alias_edited =
+            cx.subscribe_in(&alias, window, |page, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    page.commit_alias(cx);
+                    window.blur(cx);
+                }
+                InputEvent::Blur => page.commit_alias(cx),
+                _ => {}
+            });
         Self {
             tab,
             scroll: ScrollHandle::new(),
-            alias: None,
+            alias,
+            editing: None,
+            _alias_edited: alias_edited,
             _state: cx.observe_global::<Snapshot>(|_, cx| cx.notify()),
             _activation: cx.observe_window_activation(window, |_, window, cx| {
                 if !window.is_window_active()
@@ -53,6 +70,96 @@ impl Page {
                 }
             }),
         }
+    }
+
+    fn commit_alias(&mut self, cx: &mut Context<Self>) {
+        if let Some(binding) = self.editing.take() {
+            let value = self.alias.read(cx).value().to_string();
+            cx.emit(Intent::Alias(binding, value));
+            cx.notify();
+        }
+    }
+
+    /// The alias in its well; a click turns the well into the field it is typed in.
+    fn alias_field(
+        &self,
+        key: &str,
+        binding: Binding,
+        prefs: &CommandPreferences,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let well = form::field_well(true).id(SharedString::from(format!("{key}-alias")));
+        if self.editing == Some(binding) {
+            return well
+                .child(form::alias_editor(&self.alias))
+                .into_any_element();
+        }
+        let current = prefs.alias.clone();
+        well.cursor_text()
+            .child(form::alias_label(&current))
+            .on_click(cx.listener(move |page, _, window, cx| {
+                page.commit_alias(cx);
+                page.editing = Some(binding);
+                page.alias.update(cx, |input, cx| {
+                    input.set_value(current.clone(), window, cx);
+                    input.focus(window, cx);
+                });
+                cx.notify();
+            }))
+            .test_support()
+            .into_any_element()
+    }
+
+    /// The hot key in its well: a click records one, and the mark that shows over a recorded
+    /// one removes it.
+    fn recorder(
+        &self,
+        key: &str,
+        binding: Binding,
+        prefs: &CommandPreferences,
+        state: &Snapshot,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let listening = state.recording == Some(binding);
+        let caps = prefs.chord().map(|chord| chord.keycaps());
+        let group = SharedString::from(format!("{key}-recorder"));
+        let clear = (caps.is_some() && !listening).then(|| {
+            div()
+                .id(SharedString::from(format!("{key}-clear")))
+                .absolute()
+                .right(px(metrics::ROW_PADDING / 2.0))
+                .invisible()
+                .rounded_full()
+                .bg(cx.theme().popover)
+                .group_hover(group.clone(), |style| style.visible())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(Intent::ClearShortcut(binding));
+                    }),
+                )
+                .child(
+                    Icon::new(IconName::CircleX)
+                        .xsmall()
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .test_support()
+        });
+        form::field_well(true)
+            .id(SharedString::from(format!("{key}-shortcut")))
+            .group(group)
+            .relative()
+            .justify_center()
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, _, _, cx| cx.emit(Intent::Record(binding))),
+            )
+            .child(form::recorder_label(caps.as_deref(), listening))
+            .children(clear)
+            .test_support()
+            .into_any_element()
     }
 
     fn button(
@@ -280,7 +387,7 @@ impl Page {
             }
             sections.push(form::section(None, vec![row.build()]));
         }
-        sections.push(self.builtins(state, cx, &Builtin::ALL[..9]));
+        sections.extend(self.builtins(state, cx, &Builtin::ALL[..9]));
         sections
     }
 
@@ -404,62 +511,11 @@ impl Page {
         cx: &Context<Self>,
     ) -> Row {
         let key = format!("{binding:?}");
-        let mut row = Row::new(title.to_owned());
-        if let Some((target, field)) = &self.alias
-            && *target == binding
-        {
-            let field = field.clone();
-            row = row
-                .trailing(Input::new(&field).w(px(metrics::FIELD_WIDTH)))
-                .trailing(
-                    Button::new(format!("{key}-save-alias"))
-                        .label("Save")
-                        .small()
-                        .on_click(cx.listener(move |page, _, _, cx| {
-                            let value = field.read(cx).value().to_string();
-                            page.alias = None;
-                            cx.emit(Intent::Alias(binding, value));
-                            cx.notify();
-                        })),
-                );
-        } else {
-            let current = prefs.alias.clone();
-            let label = if current.is_empty() {
-                "Alias".into()
-            } else {
-                current.clone()
-            };
-            row = row.trailing(
-                Button::new(format!("{key}-alias"))
-                    .label(label)
-                    .small()
-                    .outline()
-                    .on_click(cx.listener(move |page, _, window, cx| {
-                        let current = current.clone();
-                        let field = cx.new(|cx| InputState::new(window, cx).placeholder("Alias"));
-                        field.update(cx, |input, cx| {
-                            input.set_value(current, window, cx);
-                            input.focus(window, cx);
-                        });
-                        page.alias = Some((binding, field));
-                        cx.notify();
-                    })),
-            );
-        }
-        let chord = prefs.chord();
-        let shortcut = if state.recording == Some(binding) {
-            "Waiting for a shortcut…".into()
-        } else {
-            chord.map_or("Record Hotkey".into(), |chord| chord.keycaps().join(""))
-        };
         let this = cx.weak_entity();
-        row = row
-            .trailing(self.button(
-                format!("{key}-shortcut"),
-                &shortcut,
-                Intent::Record(binding),
-                cx,
-            ))
+        // Alias, hot key, checkbox: the order of every list of commands.
+        Row::new(title.to_owned())
+            .trailing(self.alias_field(&key, binding, prefs, cx))
+            .trailing(self.recorder(&key, binding, prefs, state, cx))
             .trailing(form::checkbox(
                 format!("{key}-shown"),
                 "Show in Launcher",
@@ -468,19 +524,16 @@ impl Page {
                     this.update(cx, |_, cx| cx.emit(Intent::Show(binding, shown)))
                         .ok();
                 },
-            ));
-        if chord.is_some() {
-            row = row.trailing(self.button(
-                format!("{key}-clear"),
-                "Clear",
-                Intent::ClearShortcut(binding),
-                cx,
-            ));
-        }
-        row
+            ))
     }
 
-    fn builtins(&self, state: &Snapshot, cx: &Context<Self>, commands: &[Builtin]) -> AnyElement {
+    /// The commands of the features that are on, under their heading; nothing while none is.
+    fn builtins(
+        &self,
+        state: &Snapshot,
+        cx: &Context<Self>,
+        commands: &[Builtin],
+    ) -> Option<AnyElement> {
         let mut rows: Vec<_> = commands
             .iter()
             .filter(|command| command.enabled(&state.settings))
@@ -495,10 +548,13 @@ impl Page {
                 .build()
             })
             .collect();
+        if rows.is_empty() {
+            return None;
+        }
         if let Some(error) = &state.shortcut_error {
             rows.push(Row::new(error.clone()).build());
         }
-        form::section(Some("Commands"), rows)
+        Some(form::section(Some("Commands"), rows))
     }
 
     fn scripts(&self, state: &Snapshot, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -604,32 +660,32 @@ impl Render for Page {
         let state = cx.try_global::<Snapshot>().unwrap_or(&fallback);
         let sections = match self.tab {
             Tab::Downloads => self.queues(state, cx),
-            Tab::SmallTools => vec![
-                form::section(
-                    None,
-                    vec![self.switch(
-                        "Small Tools",
-                        "Passwords, short links and AirDrop.",
-                        Toggle::SmallTools,
-                        state.settings.small_tools,
+            Tab::SmallTools => [form::section(
+                None,
+                vec![self.switch(
+                    "Small Tools",
+                    "Passwords, short links and AirDrop.",
+                    Toggle::SmallTools,
+                    state.settings.small_tools,
+                    cx,
+                )],
+            )]
+            .into_iter()
+            .chain(self.builtins(state, cx, &Builtin::ALL[9..12]))
+            .chain([form::section(
+                Some("Calculator"),
+                vec![
+                    self.command(
+                        "Calculator History",
+                        Binding::Builtin(Builtin::CalculatorHistory),
+                        &state.settings.command(Builtin::CalculatorHistory),
+                        state,
                         cx,
-                    )],
-                ),
-                self.builtins(state, cx, &Builtin::ALL[9..12]),
-                form::section(
-                    Some("Calculator"),
-                    vec![
-                        self.command(
-                            "Calculator History",
-                            Binding::Builtin(Builtin::CalculatorHistory),
-                            &state.settings.command(Builtin::CalculatorHistory),
-                            state,
-                            cx,
-                        )
-                        .build(),
-                    ],
-                ),
-            ],
+                    )
+                    .build(),
+                ],
+            )])
+            .collect(),
             Tab::ScriptCommands => self.scripts(state, cx),
             Tab::Dictation => self.speech(state, cx),
             _ => Vec::new(),

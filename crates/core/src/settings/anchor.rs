@@ -29,6 +29,7 @@ impl Anchor {
     pub const GENERAL_SEARCH: Self = Self::new(Tab::General, "Search");
 
     pub const APPLICATIONS_APPLICATIONS: Self = Self::new(Tab::Applications, "Applications");
+    pub const APPLICATIONS_SEARCH_SCOPES: Self = Self::new(Tab::Applications, "Search Scopes");
 
     pub const SYSTEM_ACTIONS_SYSTEM_ACTIONS: Self = Self::new(Tab::SystemActions, "System Actions");
 

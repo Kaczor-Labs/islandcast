@@ -718,20 +718,14 @@ impl Render for WindowManagement {
                 rows.push(self.command_row(ActionId::Custom(size.id), &name, Some(size), cx));
             }
             let page = cx.weak_entity();
-            rows.push(
-                Button::new("new-custom-size")
-                    .label("New Custom Size")
-                    .ghost()
-                    .small()
-                    .justify_start()
-                    .min_h(px(metrics::ROW_MIN_HEIGHT))
-                    .px(px(metrics::ROW_PADDING))
-                    .on_click(move |_, window, cx| {
-                        page.update(cx, |page, cx| page.edit_size(None, window, cx))
-                            .ok();
-                    })
-                    .into_any_element(),
-            );
+            rows.push(form::button_row(
+                "new-custom-size",
+                "New Custom Size",
+                move |window, cx| {
+                    page.update(cx, |page, cx| page.edit_size(None, window, cx))
+                        .ok();
+                },
+            ));
             sections.push(form::section(Some("Custom Sizes"), rows));
             for group in CommandGroup::ALL {
                 let rows = BuiltIn::ALL

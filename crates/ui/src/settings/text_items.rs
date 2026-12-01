@@ -1,23 +1,47 @@
-// Ported from Tinycast, Tinycast/Features/Quicklinks/Settings/QuicklinksSettingsView.swift and
-// Tinycast/Features/Snippets/Settings/SnippetsSettingsView.swift,
-// ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
+// Ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
+// ea30b309809b1337a7716c4239a28a119d831fc5,
+// Tinycast/Features/Quicklinks/Settings/QuicklinksSettingsView.swift and
+// Tinycast/Features/Snippets/Settings/SnippetsSettingsView.swift. AGPL-3.0-or-later.
+//
+// Changed in the port: both pages are one view, and a feature that is off hides the sections the
+// source dims.
 
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::{Disableable, Sizable};
+use gpui_kit::base::TestSupportExt;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::select::{SelectEvent, SelectState};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Disableable, IndexPath, Sizable};
 use gpui_kit::{
-    AnyElement, AppContext, Context, Entity, ScrollHandle, Subscription, Window, div, prelude::*,
-    px,
+    AnyElement, AppContext, Context, Entity, Hsla, ScrollHandle, SharedString, Subscription,
+    Window, div, prelude::*,
 };
 use islandcast_core::fuzzy;
 use islandcast_core::launcher::command::Command;
+use islandcast_core::settings::tab::Tab;
 
 use crate::form::{self, Row};
-use crate::images::Images;
-use crate::text_items::{
-    Dispatch, Item, ItemAction, Library, LibraryKind, Request, button, shortcut_label,
-};
+use crate::images::{Images, Weight};
+use crate::text_items::{Dispatch, Item, ItemAction, Library, LibraryKind, Request, shortcut_caps};
+use crate::theme;
+
+/// `SnippetDefaultAction.title`, pasting first.
+const DEFAULT_ACTIONS: [&str; 2] = ["Paste", "Copy to Clipboard"];
+
+/// A push button of a Settings row.
+fn button(
+    id: impl Into<gpui_kit::ElementId>,
+    title: &'static str,
+    dispatch: &Dispatch,
+    request: impl Fn() -> Request + 'static,
+) -> Button {
+    let dispatch = dispatch.clone();
+    Button::new(id)
+        .label(title)
+        .small()
+        .outline()
+        .on_click(move |_, _, cx| dispatch(request(), cx))
+}
 
 pub struct TextItemsSettings {
     kind: LibraryKind,
@@ -28,7 +52,8 @@ pub struct TextItemsSettings {
     scroll: ScrollHandle,
     alias: Entity<InputState>,
     editing: Option<String>,
-    _subscriptions: [Subscription; 3],
+    default_action: Entity<SelectState<Vec<SharedString>>>,
+    _subscriptions: [Subscription; 4],
 }
 
 impl TextItemsSettings {
@@ -41,7 +66,34 @@ impl TextItemsSettings {
         cx: &mut Context<Self>,
     ) -> Self {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search quicklinks…"));
-        let observed = cx.observe(&library, |_, _, cx| cx.notify());
+        let copies = library.read(cx).copy_by_default;
+        let default_action = cx.new(|cx| {
+            let titles = DEFAULT_ACTIONS.map(SharedString::from).to_vec();
+            SelectState::new(
+                titles,
+                Some(IndexPath::new(usize::from(copies))),
+                window,
+                cx,
+            )
+        });
+        let observed = cx.observe_in(&library, window, |view, library, window, cx| {
+            let index = IndexPath::new(usize::from(library.read(cx).copy_by_default));
+            view.default_action.update(cx, |select, cx| {
+                if select.selected_index(cx) != Some(index) {
+                    select.set_selected_index(Some(index), window, cx);
+                }
+            });
+            cx.notify();
+        });
+        let picked = cx.subscribe(
+            &default_action,
+            |view, _, event: &SelectEvent<Vec<SharedString>>, cx| {
+                if let SelectEvent::Confirm(Some(title)) = event {
+                    let copies = title.as_ref() == DEFAULT_ACTIONS[1];
+                    (view.dispatch)(Request::CopyByDefault(copies), cx);
+                }
+            },
+        );
         let typed = cx.subscribe(&filter, |_, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -66,7 +118,8 @@ impl TextItemsSettings {
             scroll: ScrollHandle::new(),
             alias,
             editing: None,
-            _subscriptions: [observed, typed, alias_edited],
+            default_action,
+            _subscriptions: [observed, typed, alias_edited, picked],
         }
     }
 
@@ -87,6 +140,69 @@ impl TextItemsSettings {
             .build()
     }
 
+    /// `FeatureSwitchSection`: the feature's switch under its page's icon, then the switch that
+    /// lists its items in the launcher.
+    fn feature_switches(
+        &mut self,
+        tab: Tab,
+        enable: (
+            &'static str,
+            &'static str,
+            &'static str,
+            bool,
+            fn(bool) -> Request,
+        ),
+        in_launcher: (&'static str, bool, fn(bool) -> Request),
+    ) -> AnyElement {
+        let (id, title, description, enabled, request) = enable;
+        let dispatch = self.dispatch.clone();
+        let feature = Row::new(title)
+            .subtitle(description)
+            .feature()
+            .icon(
+                self.images
+                    .tile(tab.system_image(), tab.tint(), form::metrics::FEATURE_ICON),
+            )
+            .trailing(form::switch(id, title, enabled, move |value, _, cx| {
+                dispatch(request(value), cx);
+            }));
+        let (id, shown, request) = in_launcher;
+        let dispatch = self.dispatch.clone();
+        let listed = Row::new("Show in launcher").trailing(form::switch(
+            id,
+            "Show in launcher",
+            shown,
+            move |value, _, cx| dispatch(request(value), cx),
+        ));
+        form::section(None, vec![feature.build(), listed.build()])
+    }
+
+    /// A plain mark a row's item is edited or deleted with.
+    fn mark(
+        &mut self,
+        id: String,
+        symbol: &str,
+        color: Hsla,
+        label: String,
+        help: &'static str,
+        request: impl Fn() -> Request + 'static,
+    ) -> AnyElement {
+        let dispatch = self.dispatch.clone();
+        div()
+            .id(SharedString::from(id))
+            .flex_none()
+            .cursor_pointer()
+            .aria_label(label)
+            .tooltip(move |window, cx| Tooltip::new(help).build(window, cx))
+            .on_click(move |_, _, cx| dispatch(request(), cx))
+            .child(
+                self.images
+                    .symbol(symbol, 13.0, Weight::Regular, color, 16.0),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
     fn commit_alias(&mut self, cx: &mut Context<Self>) {
         if let Some(key) = self.editing.take() {
             let value = self.alias.read(cx).value().to_string();
@@ -103,40 +219,33 @@ impl TextItemsSettings {
         cx: &Context<Self>,
     ) -> AnyElement {
         let value = library.aliases.get(key).cloned().unwrap_or_default();
-        let label = if value.is_empty() {
-            "Add Alias".into()
-        } else {
-            value.clone()
-        };
-        let row = form::field_well(true);
+        let well = form::field_well(true).id(SharedString::from(format!("alias-{key}")));
         if self.editing.as_deref() == Some(key) {
-            row.child(
-                Input::new(&self.alias)
-                    .appearance(false)
-                    .w_full()
-                    .h(px(form::metrics::FIELD_HEIGHT - 2.0)),
-            )
-        } else {
-            let key = key.to_owned();
-            row.child(
-                Button::new(format!("alias-{key}"))
-                    .label(label)
-                    .ghost()
-                    .xsmall()
-                    .disabled(!enabled)
-                    .w_full()
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.commit_alias(cx);
-                        view.editing = Some(key.clone());
-                        view.alias.update(cx, |input, cx| {
-                            input.set_value(value.clone(), window, cx);
-                            input.focus(window, cx);
-                        });
-                        cx.notify();
-                    })),
-            )
+            return well
+                .child(form::alias_editor(&self.alias))
+                .into_any_element();
         }
-        .into_any_element()
+        let label = form::alias_label(&value);
+        if !enabled {
+            return well
+                .opacity(form::metrics::DISABLED_OPACITY)
+                .child(label)
+                .into_any_element();
+        }
+        let key = key.to_owned();
+        well.cursor_text()
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.commit_alias(cx);
+                view.editing = Some(key.clone());
+                view.alias.update(cx, |input, cx| {
+                    input.set_value(value.clone(), window, cx);
+                    input.focus(window, cx);
+                });
+                cx.notify();
+            }))
+            .child(label)
+            .test_support()
+            .into_any_element()
     }
 
     fn shortcut(
@@ -145,19 +254,21 @@ impl TextItemsSettings {
         library: &Library,
         enabled: bool,
         request: impl Fn() -> Request + 'static,
-    ) -> Button {
-        let title = library
-            .shortcuts
-            .get(key)
-            .copied()
-            .map_or_else(|| "Record Shortcut".into(), shortcut_label);
+    ) -> AnyElement {
+        let caps = library.shortcuts.get(key).copied().map(shortcut_caps);
+        let well = form::field_well(true)
+            .id(SharedString::from(format!("{key}-shortcut")))
+            .child(form::recorder_label(caps.as_deref(), false));
+        if !enabled {
+            return well
+                .opacity(form::metrics::DISABLED_OPACITY)
+                .into_any_element();
+        }
         let dispatch = self.dispatch.clone();
-        Button::new(format!("{key}-shortcut"))
-            .small()
-            .ghost()
-            .label(title)
-            .disabled(!enabled)
+        well.cursor_pointer()
             .on_click(move |_, _, cx| dispatch(request(), cx))
+            .test_support()
+            .into_any_element()
     }
 
     fn commands(
@@ -205,6 +316,11 @@ impl TextItemsSettings {
 
     fn rows(&mut self, library: &Library, needle: &str, cx: &Context<Self>) -> Vec<AnyElement> {
         let items = library.items(self.kind);
+        let (edit_help, delete_help) = match self.kind {
+            LibraryKind::Quicklinks => ("Edit Quicklink", "Delete Quicklink"),
+            LibraryKind::Snippets => ("Edit Snippet", "Delete Snippet"),
+        };
+        let danger = cx.theme().danger;
         items
             .iter()
             .filter(|item| {
@@ -264,34 +380,23 @@ impl TextItemsSettings {
                 }));
                 let edit = item.clone();
                 let delete = item.clone();
-                let edit_dispatch = self.dispatch.clone();
-                let delete_dispatch = self.dispatch.clone();
                 row = row
-                    .trailing(
-                        Button::new(format!("{key}-edit"))
-                            .small()
-                            .ghost()
-                            .label("Edit")
-                            .accessibility_label(format!("Edit {}", item.name()))
-                            .tooltip("Edit")
-                            .on_click(move |_, _, cx| {
-                                edit_dispatch(Request::Item(edit.clone(), ItemAction::Edit), cx)
-                            }),
-                    )
-                    .trailing(
-                        Button::new(format!("{key}-delete"))
-                            .small()
-                            .ghost()
-                            .label("Delete")
-                            .accessibility_label(format!("Delete {}", item.name()))
-                            .tooltip("Delete")
-                            .on_click(move |_, _, cx| {
-                                delete_dispatch(
-                                    Request::Item(delete.clone(), ItemAction::Delete),
-                                    cx,
-                                )
-                            }),
-                    );
+                    .trailing(self.mark(
+                        format!("{key}-edit"),
+                        "pencil",
+                        theme::text_primary(),
+                        format!("Edit {}", item.name()),
+                        edit_help,
+                        move || Request::Item(edit.clone(), ItemAction::Edit),
+                    ))
+                    .trailing(self.mark(
+                        format!("{key}-delete"),
+                        "trash",
+                        danger,
+                        format!("Delete {}", item.name()),
+                        delete_help,
+                        move || Request::Item(delete.clone(), ItemAction::Delete),
+                    ));
                 if matches!(item, Item::Link(_)) {
                     let item = item.clone();
                     let dispatch = self.dispatch.clone();
@@ -318,24 +423,20 @@ impl Render for TextItemsSettings {
         match self.kind {
             LibraryKind::Quicklinks => {
                 let preferences = library.quicklinks;
-                sections.push(form::section(
-                    None,
-                    vec![
-                        self.switch(
-                            "quicklinks-enabled",
-                            "Enable quicklinks",
-                            "Open saved links and searches from the launcher.",
-                            preferences.enabled,
-                            Request::LinkEnabled,
-                        ),
-                        self.switch(
-                            "quicklinks-in-launcher",
-                            "Show in launcher",
-                            "List quicklinks alongside apps and commands.",
-                            preferences.show_in_launcher,
-                            Request::LinkRoot,
-                        ),
-                    ],
+                sections.push(self.feature_switches(
+                    Tab::Quicklinks,
+                    (
+                        "quicklinks-enabled",
+                        "Enable quicklinks",
+                        "Open saved links and searches from the launcher.",
+                        preferences.enabled,
+                        Request::LinkEnabled,
+                    ),
+                    (
+                        "quicklinks-in-launcher",
+                        preferences.show_in_launcher,
+                        Request::LinkRoot,
+                    ),
                 ));
                 if let Some(error) = &library.link_error {
                     sections.push(form::section(None, vec![Row::new("Changes can't be saved: the database couldn't be opened. Its file is untouched.")
@@ -355,18 +456,14 @@ impl Render for TextItemsSettings {
                     let query = self.filter.read(cx).value();
                     let mut rows = vec![];
                     if !library.links.is_empty() {
-                        rows.push(
-                            div()
-                                .px(px(form::metrics::ROW_PADDING))
-                                .py(px(crate::theme::spacing::MD))
-                                .child(
-                                    Input::new(&self.filter)
-                                        .small()
-                                        .w_full()
-                                        .aria_label("Search quicklinks"),
-                                )
-                                .into_any_element(),
-                        );
+                        rows.push(form::filter_field(
+                            "quicklinks-filter",
+                            "clear-quicklinks-filter",
+                            "Search quicklinks",
+                            &self.filter,
+                            &mut self.images,
+                            cx,
+                        ));
                     }
                     let matched = self.rows(library, &fuzzy::normalized(query.trim()), cx);
                     if matched.is_empty() {
@@ -378,13 +475,12 @@ impl Render for TextItemsSettings {
                         rows.push(Row::new(message).build());
                     }
                     rows.extend(matched);
-                    rows.push(
-                        Row::new("Add Quicklink")
-                            .trailing(button("add-quicklink", "Add…", &self.dispatch, || {
-                                Request::Create(LibraryKind::Quicklinks)
-                            }))
-                            .build(),
-                    );
+                    let dispatch = self.dispatch.clone();
+                    rows.push(form::button_row(
+                        "add-quicklink",
+                        "Add Quicklink",
+                        move |_, cx| dispatch(Request::Create(LibraryKind::Quicklinks), cx),
+                    ));
                     sections.push(form::section(None, rows));
                     sections.push(form::section(
                         Some("Behaviour"),
@@ -441,62 +537,38 @@ impl Render for TextItemsSettings {
                 }
             }
             LibraryKind::Snippets => {
-                sections.push(form::section(
-                    None,
-                    vec![
-                        self.switch(
-                            "snippets-enabled",
-                            "Enable snippets",
-                            "Expand templates from the launcher or by keyword.",
-                            library.snippets_enabled,
-                            Request::SnippetsEnabled,
-                        ),
-                        self.switch(
-                            "snippets-in-launcher",
-                            "Show in launcher",
-                            "List snippets alongside apps and commands.",
-                            library.snippets_in_launcher,
-                            Request::SnippetsRoot,
-                        ),
-                    ],
+                sections.push(self.feature_switches(
+                    Tab::Snippets,
+                    (
+                        "snippets-enabled",
+                        "Enable snippets",
+                        "Expand templates from the launcher or by keyword.",
+                        library.snippets_enabled,
+                        Request::SnippetsEnabled,
+                    ),
+                    (
+                        "snippets-in-launcher",
+                        library.snippets_in_launcher,
+                        Request::SnippetsRoot,
+                    ),
                 ));
                 if library.snippets_enabled {
                     if library.needs_accessibility {
-                        sections.push(form::section(
-                            None,
-                            vec![
-                                Row::new("Keyword expansion needs Accessibility access")
-                                    .subtitle("Launcher search still works.")
-                                    .trailing(button(
-                                        "snippet-accessibility",
-                                        "Grant Access…",
-                                        &self.dispatch,
-                                        || Request::Accessibility,
-                                    ))
-                                    .build(),
-                            ],
+                        let dispatch = self.dispatch.clone();
+                        sections.push(form::grant_notice(
+                            "snippet-accessibility",
+                            "Keyword expansion needs Accessibility access",
+                            "Launcher search still works.",
+                            move |_, cx| dispatch(Request::Accessibility, cx),
+                            cx,
                         ));
                     }
-                    let dispatch = self.dispatch.clone();
-                    let default = if library.copy_by_default {
-                        "Copy Snippet"
-                    } else {
-                        "Paste Snippet"
-                    };
-                    let action = Button::new("snippet-default-action")
-                        .label(default)
-                        .small()
-                        .outline()
-                        .dropdown_menu(move |menu, _, _| {
-                            [("Paste Snippet", false), ("Copy Snippet", true)]
-                                .into_iter()
-                                .fold(menu, |menu, (label, copy)| {
-                                    let dispatch = dispatch.clone();
-                                    menu.item(PopupMenuItem::new(label).on_click(
-                                        move |_, _, cx| dispatch(Request::CopyByDefault(copy), cx),
-                                    ))
-                                })
-                        });
+                    let action = form::popup(
+                        &self.default_action,
+                        "snippet-default-action",
+                        "Default action",
+                        form::metrics::FIELD_WIDTH * 1.5,
+                    );
                     sections.push(form::section(
                         None,
                         vec![

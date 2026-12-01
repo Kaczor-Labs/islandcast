@@ -87,6 +87,7 @@ impl Backup {
                 self.images
                     .tile(exclusion.symbol, exclusion.tint, metrics::ROW_ICON),
             )
+            .height(metrics::TABLE_ROW_HEIGHT)
             .trailing(
                 Button::new(exclusion.id)
                     .icon(IconName::Info)

@@ -54,6 +54,8 @@ mod keyboard_mouse;
 
 const STAGE: (f32, f32) = (1000.0, 640.0);
 const SETTINGS_STAGE: (f32, f32) = (1100.0, 840.0);
+/// How far the Applications page is scrolled to show its list under the search scopes.
+const APPLICATIONS_LIST_TOP: f32 = 470.0;
 const TOP: f32 = 70.0;
 const PANEL: (f32, f32) = (PANEL_WIDTH as f32, PANEL_HEIGHT as f32);
 const PILL: (f32, f32) = (PILL_WIDTH as f32, PILL_HEIGHT as f32);
@@ -466,6 +468,14 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
         choose_tab(window, cx, "applications");
     });
     let application_page = application_page.get().expect("the page was made");
+    // The list starts below the search scopes.
+    act(cx, "13-settings-applications-list.png", &|_, cx| {
+        application_page.update(cx, |page, cx| {
+            page.scroll_handle()
+                .set_offset(point(px(0.0), px(-APPLICATIONS_LIST_TOP)));
+            cx.notify();
+        });
+    });
     act(
         cx,
         "13a-settings-application-hot-key-recording.png",

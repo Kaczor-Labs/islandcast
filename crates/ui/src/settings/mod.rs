@@ -508,19 +508,18 @@ impl Settings {
             theme::text_secondary(),
             SEARCH_GLYPH + spacing::XS,
         );
+        let field = Input::new(&self.search)
+            .id("settings-search")
+            .aria_label("Search Settings")
+            .prefix(glass)
+            .cleanable(true)
+            .small()
+            .rounded_full();
         div()
             .flex_none()
             .px(px(SIDEBAR_PADDING))
-            .child(
-                Input::new(&self.search)
-                    .id("settings-search")
-                    .aria_label("Search Settings")
-                    .prefix(glass)
-                    .cleanable(true)
-                    .small()
-                    .h(px(SEARCH_FIELD_HEIGHT))
-                    .rounded_full(),
-            )
+            // The field's own `h` sizes only a field of several lines.
+            .child(Styled::h(field, px(SEARCH_FIELD_HEIGHT)))
             .into_any_element()
     }
 

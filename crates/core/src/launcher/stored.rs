@@ -10,6 +10,7 @@ use super::aliases::Aliases;
 use super::app_hotkeys::AppHotkeys;
 use super::favorites::Favorites;
 use super::palette::Palette;
+use super::search_scopes;
 use super::search_text::SearchSensitivity;
 use super::visibility::Visibility;
 use crate::chord::Chord;
@@ -26,6 +27,8 @@ pub struct Stored {
     pub hidden_launcher_kinds: Vec<String>,
     pub launcher_aliases: BTreeMap<String, String>,
     pub launcher_shows_suggestions: Option<bool>,
+    /// Where applications are looked for. A missing key means the default places.
+    pub launcher_search_scopes: Option<Vec<String>>,
     pub root_search_sensitivity: Option<String>,
     /// The chord that summons the launcher. A missing key means the default one.
     #[serde(rename = "hotkey.togglePalette")]
@@ -81,6 +84,7 @@ impl Stored {
             launcher_aliases: palette.aliases.all().clone(),
             application_hotkeys: palette.app_hotkeys.all().clone(),
             launcher_shows_suggestions: Some(palette.shows_suggestions),
+            launcher_search_scopes: Some(palette.search_scopes.clone()),
             root_search_sensitivity: Some(palette.sensitivity.id().to_owned()),
             preferences: palette.preferences.clone(),
         }
@@ -93,6 +97,9 @@ impl Stored {
         palette.aliases = Aliases::new(self.launcher_aliases);
         palette.app_hotkeys = AppHotkeys::new(self.application_hotkeys);
         palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or(false);
+        palette.search_scopes = self
+            .launcher_search_scopes
+            .unwrap_or_else(search_scopes::defaults);
         palette.sensitivity = self
             .root_search_sensitivity
             .as_deref()
@@ -119,6 +126,7 @@ mod tests {
             .app_hotkeys
             .set("com.example.notes", Some(DEFAULT_SHORTCUT));
         palette.shows_suggestions = true;
+        palette.search_scopes = vec!["~/Applications".to_owned()];
         palette.sensitivity = SearchSensitivity::High;
         let chord = Chord {
             key_code: 40,
@@ -141,6 +149,7 @@ mod tests {
         let mut fresh = Palette::new(Index::new(Vec::new(), Vec::new()));
         Stored::from_json("not json").apply(&mut fresh);
         assert!(!fresh.shows_suggestions);
+        assert_eq!(fresh.search_scopes, search_scopes::DEFAULTS);
         assert_eq!(fresh.sensitivity, SearchSensitivity::Medium);
     }
 

@@ -248,6 +248,11 @@ pub static ENTRIES: &[Entry] = &[
         &["hide apps", "visibility"],
     ),
     Entry::group(
+        Anchor::APPLICATIONS_SEARCH_SCOPES,
+        "Search Scopes",
+        &["folders", "indexed", "locations", "add folder"],
+    ),
+    Entry::group(
         Anchor::APPLICATIONS_APPLICATIONS,
         "Aliases and shortcuts",
         &["alias", "hotkey", "per app", "hide"],

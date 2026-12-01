@@ -14,10 +14,11 @@ pub fn now() -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
-/// Reads the installed applications into a fresh index, beside the launcher's own commands.
-pub fn scan() -> Index {
+/// Reads the applications the search scopes point at into a fresh index, beside the launcher's
+/// own commands.
+pub fn scan(scopes: &[String]) -> Index {
     let applications = index::scan(
-        islandcast_mac::scan_applications(),
+        islandcast_mac::scan_applications(scopes),
         islandcast_mac::abbreviate_path,
     );
     Index::new(applications, command::entries())

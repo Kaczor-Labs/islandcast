@@ -78,7 +78,7 @@ impl About {
                     .items_center()
                     .gap(px(spacing::SM))
                     .child(
-                        text("Islandcast", 28.0, theme::text_primary())
+                        text("Islandcast", 22.0, theme::text_primary())
                             .font_weight(FontWeight::BOLD),
                     )
                     .child(

@@ -21,7 +21,7 @@ use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
 use islandcast_core::launcher::command::Command;
-use islandcast_core::launcher::index::Kind;
+use islandcast_core::launcher::index::{Index, Kind};
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::launcher::ranking::{self, RankingStore};
 use islandcast_core::launcher::search_text::SearchSensitivity;
@@ -35,7 +35,7 @@ use islandcast_mac::{
     Panel, displays, on_displays_changed, on_launcher_shortcut, set_launcher_shortcut,
 };
 use islandcast_ui::island::{Morph, Outline, Pill, open_clear_window};
-use islandcast_ui::launcher::settings::Items;
+use islandcast_ui::launcher::settings::{Items, ScopesChange};
 use islandcast_ui::launcher::{Answer, Dialog, Launcher};
 use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
@@ -173,8 +173,10 @@ fn start(cx: &mut App) {
         .expect("the island window stays open");
     let pill = pill.expect("the island window is an AppKit panel");
 
-    let mut palette = Palette::new(scan());
+    // The stored settings say where to look for applications, so they are read before the scan.
+    let mut palette = Palette::new(Index::default());
     let shortcut = load(&mut palette);
+    palette.index = scan(&palette.search_scopes);
     let window_management =
         window_management::WindowManagement::new(data_folder(), &mut palette.index);
     // Language & Region's number format; the downloads feature adds exchange rates later.
@@ -382,10 +384,41 @@ fn start(cx: &mut App) {
     }
     bound.register_shortcut();
     app_hotkeys::start(&bound, cx);
+    watch_search_scopes(&bound, cx);
     emoji::start(&bound, cx);
     window_management::wire(&bound, cx);
     capture::setup(&bound, cx);
     downloads_extras::setup(&bound, cx);
+}
+
+/// Does what the Applications page's Search Scopes ask: opens the panel that adds some, and
+/// reads the applications again once the list has changed.
+fn watch_search_scopes(island: &Rc<Island>, cx: &mut App) {
+    let weak = Rc::downgrade(island);
+    cx.subscribe(
+        &island.settings.applications,
+        move |page, change: &ScopesChange, cx| match change {
+            ScopesChange::Add => {
+                let page = page.downgrade();
+                let cx = cx.to_async();
+                islandcast_mac::choose_search_scopes(move |paths| {
+                    // The page stores them, and reports the change if they were new.
+                    page.update(&mut cx.clone(), |page, cx| page.add_scopes(paths, cx))
+                        .ok();
+                });
+            }
+            ScopesChange::Changed => {
+                let weak = weak.clone();
+                cx.spawn(async move |cx| {
+                    if let Some(island) = weak.upgrade() {
+                        Island::rescan(&island, cx);
+                    }
+                })
+                .detach();
+            }
+        },
+    )
+    .detach();
 }
 
 /// What the feature pages that are started before the Settings window are built from.
@@ -922,10 +955,18 @@ impl Island {
         display_sound::place_feedback(island);
         cx.update(text_items::launcher_closed);
         // The next summon lists what is installed now.
+        Self::rescan(island, cx);
+    }
+
+    /// Reads the applications again, from the search scopes now in force.
+    fn rescan(island: &Rc<Self>, cx: &mut AsyncApp) {
         let island = island.clone();
+        let scopes = island
+            .view
+            .update(cx, |view, _| view.palette().search_scopes.clone());
         cx.spawn(async move |cx| {
             // Only the applications are taken from the scan, so every feature's rows stay.
-            let index = cx.background_spawn(async { scan() }).await;
+            let index = cx.background_spawn(async move { scan(&scopes) }).await;
             island.view.update(cx, |view, cx| {
                 view.palette_mut().index.replace_applications(index);
                 cx.notify();
