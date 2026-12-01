@@ -23,6 +23,9 @@ pub struct OcrQueue {
     in_flight: Option<(EntryId, i64)>,
     retry: HashMap<EntryId, (u8, i64)>,
     earliest: Option<i64>,
+    /// The history's change count when a scan last found nothing to read. Until it moves, the
+    /// queue stays quiet, as the source's indexer sleeps until items change.
+    quiet: Option<u64>,
 }
 
 impl OcrQueue {
@@ -31,6 +34,7 @@ impl OcrQueue {
         self.generation = self.generation.wrapping_add(1);
         self.in_flight = None;
         self.earliest = None;
+        self.quiet = None;
         self.retry.clear();
     }
 
@@ -61,6 +65,10 @@ impl OcrQueue {
             return Ok(None);
         }
         let store = history.store_ref()?;
+        let changes = store.db.total_changes();
+        if self.quiet == Some(changes) {
+            return Ok(None);
+        }
         let mut statement = store.db.prepare(&format!(
             "SELECT {COLUMNS} FROM items i JOIN recency r USING(id) LEFT JOIN text_extractions t USING(id)
              WHERE i.kind IN (1, 2) AND t.id IS NULL ORDER BY r.rank DESC"
@@ -87,6 +95,11 @@ impl OcrQueue {
                 }));
             }
         }
+        let retrying = self
+            .retry
+            .values()
+            .any(|(attempts, _)| *attempts < MAX_ATTEMPTS);
+        self.quiet = (!retrying).then_some(changes);
         Ok(None)
     }
 
