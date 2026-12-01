@@ -406,6 +406,8 @@ impl Runtime {
         let running = Running::new(Some(job.name()));
         let cancel = running.cancel.clone();
         self.extraction = Some(running);
+        // The new extraction takes the pill from the last result, so a click asks to stop it.
+        self.result = None;
         self.refresh_pill(cx);
 
         let (send, receive) = async_channel::bounded(1);
