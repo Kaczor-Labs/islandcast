@@ -9,6 +9,10 @@
 //! Clipboard history in the app: capture, the History screen, the commands, their shortcuts
 //! and the two Settings pages.
 
+mod taildrop;
+
+pub(crate) use taildrop::{launcher_opened, place_notice};
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -106,6 +110,7 @@ struct Clipboard {
     screen: Entity<Screen>,
     pages: [Entity<Page>; 2],
     notice: Option<NoticePanel>,
+    taildrop: RefCell<taildrop::Taildrop>,
     monitor: RefCell<Option<HistoryMonitor>>,
     hotkeys: RefCell<Option<CommandHotkeys>>,
     /// The commands whose shortcut macOS did not take.
@@ -172,6 +177,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         screen: screen.clone(),
         pages,
         notice: open_notice(cx),
+        taildrop: RefCell::default(),
         monitor: RefCell::new(None),
         hotkeys: RefCell::new(None),
         refused: RefCell::new(BTreeSet::new()),
@@ -266,6 +272,22 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         }
     });
     clipboard.hotkeys.replace(hotkeys);
+    cx.on_app_quit({
+        let weak = Rc::downgrade(&clipboard);
+        move |_| {
+            let pending = weak.upgrade().and_then(|clipboard| {
+                let mut taildrop = clipboard.taildrop.borrow_mut();
+                taildrop.stop();
+                taildrop.pending_send()
+            });
+            async move {
+                if let Some(pending) = pending {
+                    let _ = pending.recv().await;
+                }
+            }
+        }
+    })
+    .detach();
     clipboard.settle(cx);
     CLIPBOARD.with(|slot| slot.replace(Some(clipboard)));
     on_clipboard_transfer(track_transfer);
@@ -315,6 +337,12 @@ pub(crate) fn run(command: LauncherCommand) {
     };
     if let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) {
         clipboard.later(move |clipboard, cx| clipboard.run(command, Origin::Launcher, cx));
+    }
+}
+
+pub(crate) fn run_taildrop(id: &str, cx: &mut App) {
+    if let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) {
+        clipboard.run_taildrop(id, Origin::Launcher, cx);
     }
 }
 
@@ -562,6 +590,7 @@ impl Clipboard {
             );
             cx.notify();
         });
+        self.settle_taildrop(&settings.taildrop, cx);
         let values = Values {
             excluded: self.excluded(&settings, cx),
             settings,
@@ -686,6 +715,33 @@ impl Clipboard {
                     .or_default()
                     .show_in_launcher = shown;
             }),
+            Change::TaildropEnabled(enabled) => self.store(cx, |settings| {
+                settings.taildrop.enabled = enabled;
+            }),
+            Change::TaildropAlias(id, alias) => self.store(cx, |settings| {
+                settings
+                    .taildrop
+                    .commands
+                    .entry(id.to_string())
+                    .or_default()
+                    .alias = alias;
+            }),
+            Change::TaildropShortcut(id, shortcut) => self.store(cx, |settings| {
+                settings
+                    .taildrop
+                    .commands
+                    .entry(id.to_string())
+                    .or_default()
+                    .shortcut = shortcut;
+            }),
+            Change::TaildropVisibility(id, shown) => self.store(cx, |settings| {
+                settings
+                    .taildrop
+                    .commands
+                    .entry(id.to_string())
+                    .or_default()
+                    .show_in_launcher = shown;
+            }),
             Change::Recording(true) => self.record(),
             Change::Recording(false) => {
                 self.capture.take();
@@ -698,6 +754,7 @@ impl Clipboard {
     /// Keeps every chord in force out of macOS, so it reaches the recorder instead.
     fn record(self: &Rc<Self>) {
         let _ = set_launcher_shortcut(None);
+        self.taildrop.borrow_mut().pause_hotkeys();
         if let Some(hotkeys) = self.hotkeys.borrow_mut().as_mut() {
             for command in Command::ALL {
                 hotkeys.set(command, None);

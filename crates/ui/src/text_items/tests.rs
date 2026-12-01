@@ -106,7 +106,12 @@ fn snippet_argument_prompt_keeps_an_explicit_empty_value(cx: &mut TestAppContext
     );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.press("cmd-a", cx);
+        let select_all = if cfg!(target_os = "macos") {
+            "cmd-a"
+        } else {
+            "ctrl-a"
+        };
+        window.press(select_all, cx);
         window.press("backspace", cx);
         window.press("enter", cx);
     })

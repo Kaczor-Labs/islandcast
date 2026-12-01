@@ -607,6 +607,12 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
                 islandcast_core::downloads_extras::commands::Builtin::for_entry(&entry.id)
                     .map(|command| (command.symbol(), IconTint::Cyan))
             })
+            .or_else(|| {
+                entry
+                    .symbol
+                    .as_deref()
+                    .map(|symbol| (symbol, IconTint::Cyan))
+            })
             .unwrap_or(("command", IconTint::Graphite)),
         Kind::WindowCommand => crate::window_management::launcher_icon(&entry.id),
     };

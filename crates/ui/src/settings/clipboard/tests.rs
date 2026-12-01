@@ -1,9 +1,11 @@
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, App, ElementId, Entity, TestAppContext, Window, WindowOptions, prelude::*,
+    AnyWindowHandle, App, ElementId, Entity, SharedString, TestAppContext, Window, WindowOptions,
+    prelude::*,
 };
 use islandcast_core::chord::{Chord, Modifiers};
 use islandcast_core::clipboard::{Command, Settings, Shortcut, Switch};
@@ -270,4 +272,63 @@ fn an_alias_is_stored_when_its_field_is_left_with_return(cx: &mut TestAppContext
         scene.take_changes(),
         [Change::Alias(Command::History, "ch".into())]
     );
+}
+
+#[gpui_kit::test]
+fn taildrop_device_controls_share_the_published_command_id(cx: &mut TestAppContext) {
+    // Ported from Tests/nc-Taildrop-settings-test.swift.
+    let id = "command:nc-taildrop-to-test-laptop";
+    let alias = format!("alias-{id}");
+    let recorder = format!("record-shortcut-{id}");
+    let checkbox = format!("show-command-{id}");
+    let scene = open(cx, Kind::Files, Values::default());
+    let devices = islandcast_core::taildrop::parse_devices("100.64.0.2\tTest Laptop\n");
+    scene.act(cx, |_, cx| {
+        scene.page.update(cx, |page, cx| {
+            page.set_taildrop_devices(devices, BTreeSet::new(), cx);
+        });
+    });
+    assert!(scene.shows(cx, "taildrop-enabled"));
+    assert!(!scene.shows(cx, SharedString::from(recorder.clone())));
+
+    let mut values = Values::default();
+    values.settings.taildrop.enabled = true;
+    scene.act(cx, |window, cx| {
+        scene
+            .page
+            .update(cx, |page, cx| page.set_values(values, window, cx));
+    });
+    scene.click(cx, SharedString::from(alias));
+    scene.act(cx, |window, cx| {
+        window.input("send", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(
+        scene.take_changes(),
+        [Change::TaildropAlias(id.into(), "send".into())]
+    );
+
+    scene.click(cx, SharedString::from(recorder.clone()));
+    assert!(scene.key(cx, OPTION_COMMAND_V));
+    assert_eq!(
+        scene.take_changes(),
+        [
+            Change::Recording(true),
+            Change::TaildropShortcut(id.into(), Some(OPTION_COMMAND_V)),
+            Change::Recording(false),
+        ]
+    );
+
+    scene.click(cx, SharedString::from(checkbox));
+    assert_eq!(
+        scene.take_changes(),
+        [Change::TaildropVisibility(id.into(), false)]
+    );
+
+    scene.act(cx, |_, cx| {
+        scene.page.update(cx, |page, cx| {
+            page.set_taildrop_devices(Vec::new(), BTreeSet::new(), cx);
+        });
+    });
+    assert!(!scene.shows(cx, SharedString::from(recorder)));
 }

@@ -13,6 +13,7 @@
 use super::anchor::{Anchor, Target};
 use super::tab::Tab;
 use crate::fuzzy::{self, Query};
+use crate::launcher::system_action::SystemAction;
 
 /// How many results the sidebar lists.
 pub const RESULT_LIMIT: usize = 50;
@@ -46,6 +47,10 @@ impl Entry {
             title,
             keywords,
         }
+    }
+
+    const fn system_action(action: SystemAction) -> Self {
+        Self::row(Anchor::SYSTEM_ACTIONS_SYSTEM_ACTIONS, action.name(), &[])
     }
 
     const fn pane(tab: Tab, keywords: &'static [&'static str]) -> Self {
@@ -257,6 +262,17 @@ pub static ENTRIES: &[Entry] = &[
         "Enable System Actions",
         &["hide", "visibility"],
     ),
+    Entry::system_action(SystemAction::HideOtherApps),
+    Entry::system_action(SystemAction::LogOut),
+    Entry::system_action(SystemAction::ShowDesktop),
+    Entry::system_action(SystemAction::ShowScreenSaver),
+    Entry::system_action(SystemAction::Sleep),
+    Entry::system_action(SystemAction::ToggleBluetooth),
+    Entry::system_action(SystemAction::ToggleHiddenFiles),
+    Entry::system_action(SystemAction::ToggleMicrophoneMute),
+    Entry::system_action(SystemAction::ToggleStageManager),
+    Entry::system_action(SystemAction::ToggleAppearance),
+    Entry::system_action(SystemAction::UnhideAllApps),
     // Quicklinks
     Entry::pane(Tab::Quicklinks, &["url", "bookmark", "link"]),
     Entry::row(
@@ -561,7 +577,13 @@ pub static ENTRIES: &[Entry] = &[
     Entry::row(
         Anchor::DISPLAY_SOUND_SOUND,
         "Stop Apple Music opening on media keys",
-        &["music block", "play key", "Needs Accessibility access"],
+        &[
+            "music block",
+            crate::display_sound::Toggle::ResumeLastPlayer.label(),
+            crate::display_sound::Toggle::RESUME_DESCRIPTION,
+            "musicBlockResumeLastPlayer",
+            "Needs Accessibility access",
+        ],
     ),
     Entry::row(
         Anchor::DISPLAY_SOUND_SOUND,
@@ -653,6 +675,11 @@ pub static ENTRIES: &[Entry] = &[
         Anchor::CLIPBOARD_FILES_FINDER,
         "Paste images as files in Finder",
         &["copied image", "png", "save"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_FINDER,
+        crate::taildrop::TITLE,
+        &["Tailscale", "send files", "devices", "files & downloads"],
     ),
     Entry::pane(Tab::Downloads, &["islandcast", "addons"]),
     Entry::row(
@@ -769,6 +796,34 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), ENTRIES.len(), "ids are unique");
+    }
+
+    #[test]
+    fn system_action_search_lands_on_the_named_row() {
+        for action in [
+            SystemAction::Sleep,
+            SystemAction::LogOut,
+            SystemAction::ShowScreenSaver,
+            SystemAction::ToggleMicrophoneMute,
+            SystemAction::ShowDesktop,
+            SystemAction::ToggleAppearance,
+            SystemAction::ToggleStageManager,
+            SystemAction::ToggleHiddenFiles,
+            SystemAction::HideOtherApps,
+            SystemAction::UnhideAllApps,
+            SystemAction::ToggleBluetooth,
+        ] {
+            let matching = found(action.name())
+                .into_iter()
+                .find(|entry| entry.title() == action.name());
+            assert_eq!(
+                matching.and_then(|entry| entry.target()),
+                Some(Target::Row(
+                    Anchor::SYSTEM_ACTIONS_SYSTEM_ACTIONS,
+                    action.name(),
+                ))
+            );
+        }
     }
 
     #[test]
@@ -906,6 +961,7 @@ mod tests {
                 "Cut and paste in Finder",
                 "Quick rename in Finder",
                 "Paste images as files in Finder",
+                crate::taildrop::TITLE,
                 "Downloads",
                 "Downloads",
                 "Distill",
@@ -942,6 +998,15 @@ mod tests {
             "Stop Apple Music opening on media keys"
         ));
         assert!(finds("accessibility", "Trackpad middle click"));
+        let media_keys = Target::Row(
+            Anchor::DISPLAY_SOUND_SOUND,
+            "Stop Apple Music opening on media keys",
+        );
+        assert_eq!(
+            found("Play key resumes the last player")[0].target(),
+            Some(media_keys)
+        );
+        assert_eq!(found("Spotify")[0].target(), Some(media_keys));
 
         let distill = Target::Row(Anchor::DOWNLOADS, "Distill");
         assert_eq!(found("Distill Timestamps")[0].target(), Some(distill));

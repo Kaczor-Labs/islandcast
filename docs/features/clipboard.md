@@ -15,11 +15,12 @@
 
 ## Clipboard & Files
 
-- The six switches default off. Launcher visibility and assigned shortcuts are independent for enabled commands. Turning a switch off does not erase its command preferences.
+- The switches default off. Launcher visibility and assigned shortcuts are independent for enabled commands. Turning a switch off does not erase its command preferences.
 - Paste Plain Text preserves native paste for file promises, file URLs and incidental media text. It tries the matching native menu equivalent outside Finder. The fallback snapshots every flavor and borrows plain text only while it owns the pasteboard. A newer copy wins before delivery and during restoration. A timed-out native press does not cause a second paste.
 - Copy Path uses Finder selection order, the current browser address or the accessible document according to the foreground app. It accepts local file URLs and folds the home path. Browser links use the built-in tracking rules even with copied-link cleanup disabled. A replaced command cannot write its stale result.
 - Clean Copied Links rewrites one eligible URL during capture. It preserves surviving query bytes, order, fragments and the native URL title. Explicit keep rules win over built-in, per-site and extra removals.
 - Finder cut saves only the version created by Finder Copy. A matching later Finder paste becomes Move Item Here and consumes the cut. Native controls own rename, conflict handling and file moves. Text focus, stale versions and uncertain focus preserve or replay native input according to the action.
+- [Taildrop](taildrop.md) sends Finder's current selection through the local Tailscale client.
 - Finder image paste yields to file URLs and checks foreground and focused element before reading pixels. Both input and encoded PNG have a 64 MiB limit. It saves the first image frame without overwriting existing names and leaves the clipboard intact. Selection failure leaves the PNG in place.
 
 ## In the app
@@ -38,4 +39,4 @@
 ## Scope
 
 - The backend exposes timers, commands, preview data and result states; the app wires them to the launcher, Settings, the shortcuts and the notice. Dragging a row out, playing audio or video in the preview and Quick Look thumbnails in file rows are not wired.
-- Sequential paste, cloud sync, sending files, archive features and removed Finder launcher commands are excluded. Retained rows and owned paths are available for the app's backup integration.
+- Sequential paste, cloud sync, standalone archive commands and removed Finder launcher commands are excluded. Retained rows and owned paths are available for the app's backup integration.

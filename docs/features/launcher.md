@@ -11,8 +11,12 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 - The rules are ports. Each file names its Tinycast source and what the port changed. Change a rule by porting the source's change, and keep the source's tests passing.
 - `core` never performs anything. `Palette` answers a key or a click with `Effect`s and the app performs them, so every rule is tested without a screen and without touching the Mac.
 - No test runs a system action, opens an application or quits one. Tests read the `Effect` instead. `islandcast_mac::run_system_action` is called only by the app.
-- Restart, Shut Down, Empty Trash and Quit All Applications ask first, by the source's rules. A failure is shown in the launcher with the reason, and with a button to the System Settings page when a permission is missing.
-- The launcher asks for no permission itself. Restart, Shut Down and Empty Trash send an Apple event, so macOS asks for Automation once. Dismiss Notifications needs Accessibility and reports that it is missing instead of prompting.
+- Restart, Shut Down, Log Out, Empty Trash and Quit All Applications ask first, by the source's rules. A failure is shown in the launcher with the reason, and with a button to the System Settings page when a permission is missing.
+- The launcher asks for no permission itself. Restart, Shut Down, Log Out, Toggle System Appearance and Empty Trash send Apple events, so macOS may ask for Automation. Toggle Bluetooth uses IOBluetooth and reports a missing controller or an unconfirmed state with a link to Bluetooth privacy settings. Dismiss Notifications needs Accessibility and reports that it is missing.
+- Sleep calls `pmset sleepnow`. Show Desktop launches Mission Control through NSWorkspace with argument `1`. Show Screen Saver launches ScreenSaverEngine through NSWorkspace.
+- Hide All Apps Except Frontmost preserves the app that was frontmost when the launcher opened, or the one frontmost at a direct hotkey press. It hides other regular applications and brings the preserved app forward. Unhide All Hidden Apps unhides every hidden running application.
+- Toggle Hidden Files and Toggle Stage Manager write their Boolean defaults and check the new value. Toggle Hidden Files also relaunches Finder. Toggle Microphone Mute changes the input device's software mute and waits for CoreAudio to report the new value. A repeat press during that wait is ignored.
+- Actions with a message show it on the island for 2.4 seconds. A checkmark marks a change and an info icon marks an action with nothing to do.
 - Compact mode defaults on and Suggestions default off. Persist both choices independently. The blank compact root is 750 by 56 points. The expanded launcher and its subviews are 750 by 475 points. Both stay centred on the pill and keep their top edge fixed while resizing.
 - Confine the scrolling results to the space between the header and footer. Action menus keep the search field fixed under their scrollable rows. The panel takes the keyboard without activating Islandcast and hands it back when it closes.
 - The shortcut is registered with `RegisterEventHotKey`, which needs no permission. It is recorded on the General page of [Settings](settings.md) and stored with the other settings.
@@ -32,3 +36,4 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 - The caret in the search field does not blink, so an open launcher does no periodic work.
 - The compact shortcuts include only commands Islandcast supplies and the user has enabled. File Search and its fallback are unavailable.
 - Calculator History shows recorded expressions and answers. It uses the existing history records, which have no timestamps.
+- File favourites, uninstalling and the search folders setting remain outside the launcher.

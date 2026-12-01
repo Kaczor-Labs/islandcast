@@ -16,7 +16,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{IndexPath, Sizable, WindowExt};
 use gpui_kit::{
-    AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
+    AnyElement, Context, ElementId, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
     Subscription, Window, div, prelude::*, px,
 };
 use islandcast_core::IconTint;
@@ -24,6 +24,8 @@ use islandcast_core::chord::{self, Capture, Chord, Modifiers};
 use islandcast_core::clipboard::{
     Command, LinkRules, PasteAction, Retention, Settings, Shortcut, Switch,
 };
+
+use islandcast_core::taildrop::{self, Device};
 
 use crate::form::{self, Row, metrics, text};
 use crate::images::{Images, Weight};
@@ -83,6 +85,10 @@ pub enum Change {
     /// A recorder started or stopped listening for keys.
     Recording(bool),
     ShowInLauncher(Command, bool),
+    TaildropEnabled(bool),
+    TaildropAlias(SharedString, String),
+    TaildropShortcut(SharedString, Option<Chord>),
+    TaildropVisibility(SharedString, bool),
 }
 
 /// The chord a stored shortcut is, for the caps the recorder draws.
@@ -129,6 +135,28 @@ const RULE_FIELD_WIDTH: f32 = 220.0;
 
 type Choices = Entity<SelectState<Vec<SharedString>>>;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RowCommand {
+    Clipboard(Command),
+    Taildrop(SharedString),
+}
+
+impl RowCommand {
+    fn element(&self, control: &'static str) -> ElementId {
+        match self {
+            Self::Clipboard(command) => (control, *command as usize).into(),
+            Self::Taildrop(id) => SharedString::from(format!("{control}-{id}")).into(),
+        }
+    }
+
+    fn shortcut_change(&self, chord: Option<Chord>) -> Change {
+        match self {
+            Self::Clipboard(command) => Change::Shortcut(*command, chord.map(shortcut_of)),
+            Self::Taildrop(id) => Change::TaildropShortcut(id.clone(), chord),
+        }
+    }
+}
+
 pub struct Page {
     kind: Kind,
     values: Values,
@@ -136,9 +164,11 @@ pub struct Page {
     default_action: Choices,
     alias: Entity<InputState>,
     /// The command whose alias is being edited.
-    editing: Option<Command>,
+    editing: Option<RowCommand>,
     /// The command whose recorder is listening.
-    recording: Option<Command>,
+    recording: Option<RowCommand>,
+    taildrop_devices: Vec<Device>,
+    taildrop_refused: BTreeSet<String>,
     rules: [Entity<InputState>; 3],
     scroll: ScrollHandle,
     images: Images,
@@ -240,6 +270,8 @@ impl Page {
             alias,
             editing: None,
             recording: None,
+            taildrop_devices: Vec::new(),
+            taildrop_refused: BTreeSet::new(),
             rules,
             scroll: ScrollHandle::new(),
             images,
@@ -287,14 +319,15 @@ impl Page {
         cx.notify();
     }
 
-    fn set_recording(&mut self, command: Option<Command>, cx: &mut Context<Self>) {
+    fn set_recording(&mut self, command: Option<RowCommand>, cx: &mut Context<Self>) {
         if self.recording == command {
             return;
         }
         let was = self.recording.is_some();
         self.recording = command;
-        if was != command.is_some() {
-            cx.emit(Change::Recording(command.is_some()));
+        let recording = self.recording.is_some();
+        if was != recording {
+            cx.emit(Change::Recording(recording));
         }
         cx.notify();
     }
@@ -307,31 +340,71 @@ impl Page {
     /// A key was pressed in the window. Returns whether a recorder took it: while one records
     /// it takes every key, so nothing is typed elsewhere.
     pub fn key_pressed(&mut self, chord: Chord, cx: &mut Context<Self>) -> bool {
-        let Some(command) = self.recording else {
+        let Some(command) = &self.recording else {
             return false;
         };
         match chord::capture(chord) {
             Capture::Ignore => {}
             Capture::Cancel => self.set_recording(None, cx),
             Capture::Clear => {
-                cx.emit(Change::Shortcut(command, None));
+                cx.emit(command.shortcut_change(None));
                 self.set_recording(None, cx);
             }
             Capture::Bind(chord) => {
-                cx.emit(Change::Shortcut(command, Some(shortcut_of(chord))));
+                cx.emit(command.shortcut_change(Some(chord)));
                 self.set_recording(None, cx);
             }
         }
         true
     }
 
-    fn stored_alias(&self, command: Command) -> String {
-        self.values
-            .settings
-            .commands
-            .get(&command)
-            .map(|command| command.alias.clone())
-            .unwrap_or_default()
+    pub fn set_taildrop_devices(
+        &mut self,
+        devices: Vec<Device>,
+        refused: BTreeSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.taildrop_devices == devices && self.taildrop_refused == refused {
+            return;
+        }
+        self.taildrop_devices = devices;
+        self.taildrop_refused = refused;
+        if let Some(RowCommand::Taildrop(id)) = &self.recording
+            && !self
+                .taildrop_devices
+                .iter()
+                .any(|device| device.id() == id.as_ref())
+        {
+            self.stop_recording(cx);
+        }
+        if let Some(RowCommand::Taildrop(id)) = &self.editing
+            && !self
+                .taildrop_devices
+                .iter()
+                .any(|device| device.id() == id.as_ref())
+        {
+            self.commit_alias(cx);
+        }
+        cx.notify();
+    }
+
+    fn stored_alias(&self, command: &RowCommand) -> &str {
+        match command {
+            RowCommand::Clipboard(command) => self
+                .values
+                .settings
+                .commands
+                .get(command)
+                .map(|settings| settings.alias.as_str()),
+            RowCommand::Taildrop(id) => self
+                .values
+                .settings
+                .taildrop
+                .commands
+                .get(id.as_ref())
+                .map(|settings| settings.alias.as_str()),
+        }
+        .unwrap_or_default()
     }
 
     /// Stores the draft as the edited command's alias; a blank draft removes the alias.
@@ -340,18 +413,21 @@ impl Page {
             return;
         };
         let draft = self.alias.read(cx).value().trim().to_owned();
-        if draft != self.stored_alias(command) {
-            cx.emit(Change::Alias(command, draft));
+        if draft != self.stored_alias(&command) {
+            cx.emit(match command {
+                RowCommand::Clipboard(command) => Change::Alias(command, draft),
+                RowCommand::Taildrop(id) => Change::TaildropAlias(id, draft),
+            });
         }
         cx.notify();
     }
 
-    fn edit_alias(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing == Some(command) {
+    fn edit_alias(&mut self, command: RowCommand, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.as_ref() == Some(&command) {
             return;
         }
         self.commit_alias(cx);
-        let alias = self.stored_alias(command);
+        let alias = self.stored_alias(&command).to_owned();
         self.alias.update(cx, |input, cx| {
             input.set_value(alias, window, cx);
             input.focus(window, cx);
@@ -360,16 +436,21 @@ impl Page {
         cx.notify();
     }
 
-    fn alias_field(&mut self, command: Command, cx: &mut Context<Self>) -> AnyElement {
-        let well = form::field_well(true).id(("alias", command as usize));
-        if self.editing == Some(command) {
+    fn alias_field(
+        &mut self,
+        command: RowCommand,
+        title: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let well = form::field_well(true).id(command.element("alias"));
+        if self.editing.as_ref() == Some(&command) {
             return well
                 // The page takes a click outside a field as leaving it; this one is inside.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     Input::new(&self.alias)
                         .id("alias-editor")
-                        .aria_label(format!("Alias for {}", command.name()))
+                        .aria_label(format!("Alias for {title}"))
                         .appearance(false)
                         .flex_1()
                         .h(px(metrics::FIELD_HEIGHT - 2.0))
@@ -379,18 +460,18 @@ impl Page {
                 .test_support()
                 .into_any_element();
         }
-        let alias = self.stored_alias(command);
+        let alias = self.stored_alias(&command);
         let label = if alias.is_empty() {
             text("Add Alias", font::KEY_CAP, theme::text_secondary())
         } else {
-            text(alias, font::KEY_CAP, theme::text_primary())
+            text(alias.to_owned(), font::KEY_CAP, theme::text_primary())
         };
         well.cursor_text()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, _, window, cx| {
                     cx.stop_propagation();
-                    view.edit_alias(command, window, cx);
+                    view.edit_alias(command.clone(), window, cx);
                 }),
             )
             .child(label.flex_1().min_w_0().overflow_hidden().text_ellipsis())
@@ -398,10 +479,22 @@ impl Page {
             .into_any_element()
     }
 
-    fn recorder(&mut self, command: Command, cx: &mut Context<Self>) -> AnyElement {
-        let is_recording = self.recording == Some(command);
-        let content: AnyElement = match self.values.settings.shortcut(command) {
-            Some(shortcut) => {
+    fn recorder(&mut self, command: RowCommand, cx: &mut Context<Self>) -> AnyElement {
+        let is_recording = self.recording.as_ref() == Some(&command);
+        let shortcut = match &command {
+            RowCommand::Clipboard(command) => self.values.settings.shortcut(*command).map(chord_of),
+            RowCommand::Taildrop(id) => self
+                .values
+                .settings
+                .taildrop
+                .commands
+                .get(id.as_ref())
+                .and_then(|settings| settings.shortcut),
+        };
+        let content: AnyElement = match shortcut {
+            // Show what the recorder is waiting for even when this device already has a chord.
+            Some(chord) if !is_recording || matches!(&command, RowCommand::Clipboard(_)) => {
+                let clear_command = command.clone();
                 let clear = self.images.symbol(
                     "xmark.circle.fill",
                     11.0,
@@ -415,10 +508,10 @@ impl Page {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .child(form::recorder_key_caps(&chord_of(shortcut).keycaps()))
+                    .child(form::recorder_key_caps(&chord.keycaps()))
                     .child(
                         div()
-                            .id(("clear-shortcut", command as usize))
+                            .id(command.element("clear-shortcut"))
                             .absolute()
                             .right_0()
                             .rounded_full()
@@ -429,7 +522,7 @@ impl Page {
                                 MouseButton::Left,
                                 cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
-                                    cx.emit(Change::Shortcut(command, None));
+                                    cx.emit(clear_command.shortcut_change(None));
                                 }),
                             )
                             .child(clear)
@@ -437,7 +530,7 @@ impl Page {
                     )
                     .into_any_element()
             }
-            None => text(
+            _ => text(
                 if is_recording {
                     "Waiting for a shortcut…"
                 } else {
@@ -449,7 +542,7 @@ impl Page {
             .into_any_element(),
         };
         form::field_well(true)
-            .id(("record-shortcut", command as usize))
+            .id(command.element("record-shortcut"))
             .group("recorder")
             .cursor_pointer()
             // As on the General page: the field's own edge says it is waiting.
@@ -459,7 +552,8 @@ impl Page {
                 cx.listener(move |view, _, _, cx| {
                     // The page's own handler would read this click as one outside the field.
                     cx.stop_propagation();
-                    let recording = (view.recording != Some(command)).then_some(command);
+                    let recording =
+                        (view.recording.as_ref() != Some(&command)).then(|| command.clone());
                     view.set_recording(recording, cx);
                 }),
             )
@@ -471,47 +565,87 @@ impl Page {
     /// A command's row: its name, alias, shortcut and whether the launcher lists it.
     fn command_row(
         &mut self,
-        command: Command,
+        command: RowCommand,
+        title: &str,
         with_icon: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let shown = self
-            .values
-            .settings
-            .commands
-            .get(&command)
-            .is_none_or(|command| command.show_in_launcher);
+        let (shown, refused) = match &command {
+            RowCommand::Clipboard(command) => (
+                self.values
+                    .settings
+                    .commands
+                    .get(command)
+                    .is_none_or(|settings| settings.show_in_launcher),
+                self.values.refused.contains(command),
+            ),
+            RowCommand::Taildrop(id) => (
+                self.values
+                    .settings
+                    .taildrop
+                    .commands
+                    .get(id.as_ref())
+                    .is_none_or(|settings| settings.show_in_launcher),
+                self.taildrop_refused.contains(id.as_ref()),
+            ),
+        };
         let this = cx.weak_entity();
+        let visibility_command = command.clone();
         let checkbox = form::checkbox(
-            ("show-command", command as usize),
-            format!("Show {} in the launcher", command.name()),
+            command.element("show-command"),
+            format!("Show {title} in the launcher"),
             shown,
             move |shown, _, cx| {
                 this.update(cx, |_, cx| {
-                    cx.emit(Change::ShowInLauncher(command, shown));
+                    cx.emit(match &visibility_command {
+                        RowCommand::Clipboard(command) => Change::ShowInLauncher(*command, shown),
+                        RowCommand::Taildrop(id) => Change::TaildropVisibility(id.clone(), shown),
+                    });
                 })
                 .ok();
             },
         );
-        let mut row = Row::new(command.name()).label_opacity(if shown {
+        let mut row = Row::new(title.to_owned()).label_opacity(if shown {
             1.0
         } else {
             metrics::DISABLED_OPACITY
         });
-        if with_icon {
+        if with_icon && let RowCommand::Clipboard(command) = &command {
             row = row.icon(self.images.tile(
                 command.symbol(),
                 IconTint::Indigo,
                 metrics::LIST_ICON,
             ));
         }
-        if self.values.refused.contains(&command) {
+        if refused {
             row = row.subtitle("macOS did not take this shortcut. Record another one.");
         }
-        row.trailing(self.alias_field(command, cx))
+        row.trailing(self.alias_field(command.clone(), title, cx))
             .trailing(self.recorder(command, cx))
             .trailing(checkbox)
             .build()
+    }
+
+    fn taildrop_switch(&self, cx: &mut Context<Self>) -> AnyElement {
+        Row::new(taildrop::TITLE)
+            .subtitle(taildrop::SUBTITLE)
+            .trailing(form::switch(
+                "taildrop-enabled",
+                taildrop::TITLE,
+                self.values.settings.taildrop.enabled,
+                Self::emitting(cx, Change::TaildropEnabled),
+            ))
+            .build()
+    }
+
+    fn taildrop_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        crate::taildrop::device_rows(
+            self.values.settings.taildrop.enabled,
+            &self.taildrop_devices,
+        )
+        .into_iter()
+        .map(|(id, title)| self.command_row(RowCommand::Taildrop(id), &title, false, cx))
+        .collect()
     }
 
     fn emitting<T: 'static>(
@@ -665,7 +799,12 @@ impl Page {
             .into_any_element();
         let commands = form::section(
             Some("Commands"),
-            vec![self.command_row(Command::History, true, cx)],
+            vec![self.command_row(
+                RowCommand::Clipboard(Command::History),
+                Command::History.name(),
+                true,
+                cx,
+            )],
         );
         let history = form::section(
             Some("History"),
@@ -719,6 +858,7 @@ impl Page {
         &mut self,
         header: &'static str,
         switches: &[Switch],
+        extra: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let on = self.values.settings.switches.clone();
@@ -757,6 +897,7 @@ impl Page {
                 );
             }
         }
+        rows.extend(extra);
         let mut sections = vec![form::section(Some(header), rows)];
         for switch in switches
             .iter()
@@ -772,7 +913,12 @@ impl Page {
             if let Some(command) = switch.command() {
                 sections.push(form::section(
                     Some(switch.settings_title()),
-                    vec![self.command_row(command, false, cx)],
+                    vec![self.command_row(
+                        RowCommand::Clipboard(command),
+                        command.name(),
+                        false,
+                        cx,
+                    )],
                 ));
             }
         }
@@ -799,8 +945,18 @@ impl Render for Page {
         let (id, sections) = match self.kind {
             Kind::History => ("settings-clipboard", self.history_sections(cx)),
             Kind::Files => {
-                let mut sections = self.switch_sections("Clipboard", &Switch::CLIPBOARD, cx);
-                sections.extend(self.switch_sections("Finder", &Switch::FINDER, cx));
+                let mut sections = self.switch_sections("Clipboard", &Switch::CLIPBOARD, None, cx);
+                let taildrop = self.taildrop_switch(cx);
+                sections.extend(self.switch_sections(
+                    "Finder",
+                    &Switch::FINDER,
+                    Some(taildrop),
+                    cx,
+                ));
+                let devices = self.taildrop_rows(cx);
+                if !devices.is_empty() {
+                    sections.push(form::section(Some(taildrop::TITLE), devices));
+                }
                 ("settings-clipboard-files", sections)
             }
         };
