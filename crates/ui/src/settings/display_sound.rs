@@ -310,23 +310,22 @@ impl Render for DisplaySound {
         }
         let display = vec![self.toggle(Toggle::DisplayBrightness, &options)];
         sections.push(form::section(Some("Display"), display));
-        if options.get(Toggle::DisplayBrightness).enabled() {
-            let mut brightness = vec![self.toggle(Toggle::ExtraDimming, &options)];
-            if let Some(rows) = rows {
-                if rows.is_empty() {
-                    brightness.push(Row::new("No display can be controlled.").build());
-                }
-                brightness.extend(rows.iter().filter_map(|row| self.display(row, cx)));
+        let mut brightness = vec![self.toggle(Toggle::ExtraDimming, &options)];
+        if let Some(rows) = rows {
+            if rows.is_empty() {
+                brightness.push(Row::new("No display can be controlled.").build());
             }
-            sections.push(form::section(
-                Some(Toggle::DisplayBrightness.label()),
-                brightness,
-            ));
+            brightness.extend(rows.iter().filter_map(|row| self.display(row, cx)));
         }
+        sections.push(form::gated(
+            options.get(Toggle::DisplayBrightness).enabled(),
+            form::section(Some(Toggle::DisplayBrightness.label()), brightness),
+        ));
         let mut sound = vec![self.toggle(Toggle::StopMusicOpening, &options)];
-        if options.get(Toggle::StopMusicOpening).enabled() {
-            sound.push(self.toggle(Toggle::ResumeLastPlayer, &options));
-        }
+        sound.push(form::gated(
+            options.get(Toggle::StopMusicOpening).enabled(),
+            self.toggle(Toggle::ResumeLastPlayer, &options),
+        ));
         sound.push(self.toggle(Toggle::VolumeInIsland, &options));
         sections.push(form::section(Some("Sound"), sound));
         form::page("display-sound-settings", &self.scroll, sections)

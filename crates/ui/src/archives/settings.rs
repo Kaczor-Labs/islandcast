@@ -182,25 +182,26 @@ impl Render for SettingsSection {
             Change::Enabled,
             cx,
         )];
-        if settings.enabled {
-            rows.extend([
-                self.setting("Make Islandcast the default app for archives",
-                    "Off gives the archive types back to Archive Utility.", settings.default_app, Change::DefaultApp, cx),
-                self.setting("Extract in place",
-                    "Remove the archive as its files come out, so it needs space for the files only.", settings.in_place, Change::InPlace, cx),
-            ]);
-        }
+        rows.extend([
+            self.setting("Make Islandcast the default app for archives",
+                "Off gives the archive types back to Archive Utility.", settings.default_app, Change::DefaultApp, cx),
+            self.setting("Extract in place",
+                "Remove the archive as its files come out, so it needs space for the files only.", settings.in_place, Change::InPlace, cx),
+        ].map(|row| form::gated(settings.enabled, row)));
         div()
             .flex()
             .flex_col()
             .gap(px(metrics::SECTION_SPACING))
             .child(form::section(Some("Archives"), rows))
-            .when(settings.enabled, |view| {
+            .child({
                 let commands = Command::ALL
                     .into_iter()
                     .map(|command| self.command(command, &state, cx))
                     .collect();
-                view.child(form::section(Some("Archive Commands"), commands))
+                form::gated(
+                    settings.enabled,
+                    form::section(Some("Archive Commands"), commands),
+                )
             })
             .on_key_down(
                 cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {

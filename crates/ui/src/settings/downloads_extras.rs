@@ -240,109 +240,117 @@ impl Page {
             settings.downloads,
             cx,
         )];
-        if settings.downloads {
-            regular.push(self.switch(
+        regular.push(form::gated(
+            settings.downloads,
+            self.switch(
                 "Fast Downloads with aria2c",
                 "Media downloads only, when aria2c is installed.",
                 Toggle::Fast,
                 settings.fast_downloads,
                 cx,
-            ));
-            regular.extend(
-                state
-                    .downloads
-                    .iter()
-                    .map(|job| self.job(QueueKind::Downloads, job, cx)),
+            ),
+        ));
+        regular.extend(
+            state.downloads.iter().map(|job| {
+                form::gated(settings.downloads, self.job(QueueKind::Downloads, job, cx))
+            }),
+        );
+        let mut distill = Vec::new();
+        distill.push(self.switch(
+            "Distill Timestamps",
+            "Approximate, one per chunk.",
+            Toggle::Timestamps,
+            settings.timestamps,
+            cx,
+        ));
+        let folder = settings.markdown_folder.as_ref();
+        let mut row = Row::new("Markdown folder").subtitle(folder.map(|path| path.display().to_string())
+                .unwrap_or_else(|| "Choose a folder to also save everything Distill makes there as a Markdown note.".into()));
+        if folder.is_some() {
+            row = row.trailing(self.button("clear-markdown", "Clear", Intent::ClearFolder, cx));
+        }
+        distill.push(
+            row.trailing(self.button("choose-markdown", "Choose…", Intent::ChooseFolder, cx))
+                .build(),
+        );
+        distill.push(
+            Row::new("Distill queue")
+                .subtitle(format!("{} waiting", state.distill.pending_count))
+                .trailing(self.button("run-distill", "Run Distill", Intent::ReleaseDistill, cx))
+                .build(),
+        );
+        if !state.distill.failures.is_empty() {
+            let ids = &state.distill.failures;
+            let mut row = Row::new(format!("{} failed", ids.len()));
+            if let Some((reason, count)) = &state.distill.common_failure {
+                row = row.subtitle(format!("{count} · {reason}"));
+            }
+            if state.distill.offer_dictation_settings {
+                row = row.trailing(self.transcription_button("distill-transcription"));
+            }
+            distill.push(
+                row.trailing(self.button(
+                    "retry-distill",
+                    "Try All Again",
+                    Intent::Retry(QueueKind::Distill, ids.clone()),
+                    cx,
+                ))
+                .trailing(self.confirmation(
+                    "remove-failed-distill",
+                    "Remove All",
+                    format!("Remove {} failed links?", ids.len()),
+                    Intent::RemoveFailed(ids.clone()),
+                    cx,
+                ))
+                .build(),
             );
         }
-        let mut distill = vec![self.switch(
+        if state.distill.rows.is_empty() {
+            distill.push(Row::new("No links in the queue.").build());
+        }
+        distill.extend(
+            state
+                .distill
+                .rows
+                .iter()
+                .map(|job| self.job(QueueKind::Distill, job, cx)),
+        );
+        let distill: Vec<_> = [self.switch(
             "Distill",
             "Save links and transcribe media into ~/Downloads/Distill/Raw.",
             Toggle::Distill,
             settings.distill,
             cx,
-        )];
-        if settings.distill {
-            distill.push(self.switch(
-                "Distill Timestamps",
-                "Approximate, one per chunk.",
-                Toggle::Timestamps,
-                settings.timestamps,
-                cx,
-            ));
-            let folder = settings.markdown_folder.as_ref();
-            let mut row = Row::new("Markdown folder").subtitle(folder.map(|path| path.display().to_string())
-                .unwrap_or_else(|| "Choose a folder to also save everything Distill makes there as a Markdown note.".into()));
-            if folder.is_some() {
-                row = row.trailing(self.button("clear-markdown", "Clear", Intent::ClearFolder, cx));
-            }
-            distill.push(
-                row.trailing(self.button("choose-markdown", "Choose…", Intent::ChooseFolder, cx))
-                    .build(),
-            );
-            distill.push(
-                Row::new("Distill queue")
-                    .subtitle(format!("{} waiting", state.distill.pending_count))
-                    .trailing(self.button("run-distill", "Run Distill", Intent::ReleaseDistill, cx))
-                    .build(),
-            );
-            if !state.distill.failures.is_empty() {
-                let ids = &state.distill.failures;
-                let mut row = Row::new(format!("{} failed", ids.len()));
-                if let Some((reason, count)) = &state.distill.common_failure {
-                    row = row.subtitle(format!("{count} · {reason}"));
-                }
-                if state.distill.offer_dictation_settings {
-                    row = row.trailing(self.transcription_button("distill-transcription"));
-                }
-                distill.push(
-                    row.trailing(self.button(
-                        "retry-distill",
-                        "Try All Again",
-                        Intent::Retry(QueueKind::Distill, ids.clone()),
-                        cx,
-                    ))
-                    .trailing(self.confirmation(
-                        "remove-failed-distill",
-                        "Remove All",
-                        format!("Remove {} failed links?", ids.len()),
-                        Intent::RemoveFailed(ids.clone()),
-                        cx,
-                    ))
-                    .build(),
-                );
-            }
-            if state.distill.rows.is_empty() {
-                distill.push(Row::new("No links in the queue.").build());
-            }
-            distill.extend(
-                state
-                    .distill
-                    .rows
-                    .iter()
-                    .map(|job| self.job(QueueKind::Distill, job, cx)),
-            );
-        }
-        let mut torrents = vec![self.switch("Torrents",
+        )]
+        .into_iter()
+        .chain(
+            distill
+                .into_iter()
+                .map(|row| form::gated(settings.distill, row)),
+        )
+        .collect();
+        let mut torrents = Vec::new();
+        let tool = state
+            .torrent_tool
+            .as_ref()
+            .map(|path| path.display().to_string());
+        torrents.extend([
+            Row::new("aria2c")
+                .subtitle(tool.unwrap_or_else(|| {
+                    "Torrents need aria2c. Install it with: brew install aria2".into()
+                }))
+                .build(),
+            Row::new("Default torrent app")
+                .subtitle(state.handlers.join(", "))
+                .build(),
+        ]);
+        torrents.extend(state.torrents.iter().map(|job| self.torrent(job, cx)));
+        let mut torrents: Vec<_> = [self.switch("Torrents",
             "Default app for magnet links and .torrent files; downloads them to ~/Downloads with aria2c.",
-            Toggle::Torrents, settings.torrents, cx)];
-        if settings.torrents {
-            let tool = state
-                .torrent_tool
-                .as_ref()
-                .map(|path| path.display().to_string());
-            torrents.extend([
-                Row::new("aria2c")
-                    .subtitle(tool.unwrap_or_else(|| {
-                        "Torrents need aria2c. Install it with: brew install aria2".into()
-                    }))
-                    .build(),
-                Row::new("Default torrent app")
-                    .subtitle(state.handlers.join(", "))
-                    .build(),
-            ]);
-            torrents.extend(state.torrents.iter().map(|job| self.torrent(job, cx)));
-        }
+            Toggle::Torrents, settings.torrents, cx)]
+        .into_iter()
+        .chain(torrents.into_iter().map(|row| form::gated(settings.torrents, row)))
+        .collect();
         if settings.offers_bonding() {
             torrents.push(self.switch("Use Wi-Fi and a plugged-in iPhone together",
                 "Torrents and Fast Downloads use both while the iPhone shares Personal Hotspot over USB. This uses mobile data.",
@@ -534,16 +542,17 @@ impl Page {
     ) -> Option<AnyElement> {
         let mut rows: Vec<_> = commands
             .iter()
-            .filter(|command| command.enabled(&state.settings))
             .map(|&command| {
-                self.command(
-                    command.metadata().0,
-                    Binding::Builtin(command),
-                    &state.settings.command(command),
-                    state,
-                    cx,
-                )
-                .build()
+                let row = self
+                    .command(
+                        command.metadata().0,
+                        Binding::Builtin(command),
+                        &state.settings.command(command),
+                        state,
+                        cx,
+                    )
+                    .build();
+                form::gated(command.enabled(&state.settings), row)
             })
             .collect();
         if rows.is_empty() {
@@ -559,55 +568,54 @@ impl Page {
         let mut rows = vec![self.switch("Enable custom commands",
             "Run as you in /bin/zsh, or the interpreter a #! line names. Use full executable paths.",
             Toggle::Scripts, state.settings.scripts, cx)];
-        if state.settings.scripts {
-            if state.scripts.is_empty() {
-                rows.push(Row::new("No custom commands yet.").build());
-            }
-            for script in &state.scripts {
-                let id = script.id;
-                let this = cx.weak_entity();
-                rows.push(
-                    self.command(
-                        script.title().unwrap_or("Untitled Command"),
-                        Binding::Script(id),
-                        &script.draft.command,
-                        state,
-                        cx,
-                    )
-                    .trailing(form::switch(
-                        format!("{id:?}-enabled"),
-                        "Enable command",
-                        script.draft.enabled,
-                        move |enabled, _, cx| {
-                            this.update(cx, |_, cx| cx.emit(Intent::EnableScript(id, enabled)))
-                                .ok();
-                        },
-                    ))
-                    .trailing(self.button(
-                        format!("{id:?}-edit"),
-                        "Edit",
-                        Intent::EditScript(id),
-                        cx,
-                    ))
-                    .trailing(self.confirmation(
-                        format!("{id:?}-delete"),
-                        "Delete",
-                        "Delete this custom command?".into(),
-                        Intent::DeleteScript(id),
-                        cx,
-                    ))
-                    .build(),
-                );
-            }
-            rows.push(
-                Row::new("Add Custom Command")
-                    .trailing(self.button("new-script", "Add", Intent::NewScript, cx))
-                    .build(),
-            );
-            if let Some(error) = &state.shortcut_error {
-                rows.push(Row::new(error.clone()).build());
-            }
+        let mut scripts = Vec::new();
+        if state.scripts.is_empty() {
+            scripts.push(Row::new("No custom commands yet.").build());
         }
+        for script in &state.scripts {
+            let id = script.id;
+            let this = cx.weak_entity();
+            scripts.push(
+                self.command(
+                    script.title().unwrap_or("Untitled Command"),
+                    Binding::Script(id),
+                    &script.draft.command,
+                    state,
+                    cx,
+                )
+                .trailing(form::switch(
+                    format!("{id:?}-enabled"),
+                    "Enable command",
+                    script.draft.enabled,
+                    move |enabled, _, cx| {
+                        this.update(cx, |_, cx| cx.emit(Intent::EnableScript(id, enabled)))
+                            .ok();
+                    },
+                ))
+                .trailing(self.button(format!("{id:?}-edit"), "Edit", Intent::EditScript(id), cx))
+                .trailing(self.confirmation(
+                    format!("{id:?}-delete"),
+                    "Delete",
+                    "Delete this custom command?".into(),
+                    Intent::DeleteScript(id),
+                    cx,
+                ))
+                .build(),
+            );
+        }
+        scripts.push(
+            Row::new("Add Custom Command")
+                .trailing(self.button("new-script", "Add", Intent::NewScript, cx))
+                .build(),
+        );
+        if let Some(error) = &state.shortcut_error {
+            scripts.push(Row::new(error.clone()).build());
+        }
+        rows.extend(
+            scripts
+                .into_iter()
+                .map(|row| form::gated(state.settings.scripts, row)),
+        );
         vec![form::section(None, rows)]
     }
 

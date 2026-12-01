@@ -46,6 +46,8 @@ pub mod window_management;
 pub mod clipboard;
 
 #[cfg(test)]
+mod switches_off;
+#[cfg(test)]
 mod tests;
 
 /// The window's size in points when it first opens, which is also the smallest it gets.

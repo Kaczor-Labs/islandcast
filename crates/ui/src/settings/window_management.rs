@@ -705,42 +705,38 @@ impl Render for WindowManagement {
                     .ok();
             },
         ));
-        let mut rows = vec![enable.build()];
-        if enabled {
-            rows.push(show.build());
-        }
+        let mut rows = vec![enable.build(), form::gated(enabled, show.build())];
         if let Some(error) = self.error.clone() {
             rows.push(Row::new(error).build());
         }
         let mut sections = vec![form::section(None, rows)];
-        if enabled {
-            sections.push(self.options(cx));
-            let mut rows = Vec::new();
-            for size in self.values.sizes.clone() {
-                let name = size.draft.name.clone();
-                rows.push(self.command_row(ActionId::Custom(size.id), &name, Some(size), cx));
-            }
-            let page = cx.weak_entity();
-            rows.push(form::button_row(
-                "new-custom-size",
-                "New Custom Size",
-                move |window, cx| {
-                    page.update(cx, |page, cx| page.edit_size(None, window, cx))
-                        .ok();
-                },
-            ));
-            sections.push(form::section(Some("Custom Sizes"), rows));
-            for group in CommandGroup::ALL {
-                let rows = BuiltIn::ALL
-                    .into_iter()
-                    .filter(|command| command.group() == group)
-                    .map(|command| {
-                        self.command_row(ActionId::BuiltIn(command), command.title(), None, cx)
-                    })
-                    .collect();
-                sections.push(form::section(Some(group.title()), rows));
-            }
+        let mut governed = vec![self.options(cx)];
+        let mut rows = Vec::new();
+        for size in self.values.sizes.clone() {
+            let name = size.draft.name.clone();
+            rows.push(self.command_row(ActionId::Custom(size.id), &name, Some(size), cx));
         }
+        let page = cx.weak_entity();
+        rows.push(form::button_row(
+            "new-custom-size",
+            "New Custom Size",
+            move |window, cx| {
+                page.update(cx, |page, cx| page.edit_size(None, window, cx))
+                    .ok();
+            },
+        ));
+        governed.push(form::section(Some("Custom Sizes"), rows));
+        for group in CommandGroup::ALL {
+            let rows = BuiltIn::ALL
+                .into_iter()
+                .filter(|command| command.group() == group)
+                .map(|command| {
+                    self.command_row(ActionId::BuiltIn(command), command.title(), None, cx)
+                })
+                .collect();
+            governed.push(form::section(Some(group.title()), rows));
+        }
+        sections.extend(governed.into_iter().map(|part| form::gated(enabled, part)));
         div()
             .size_full()
             .on_mouse_down(

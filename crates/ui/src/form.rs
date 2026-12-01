@@ -359,6 +359,20 @@ pub fn section(header: Option<&str>, rows: Vec<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
+/// `settingsEnabled`: what a switch that is off governs stays on the page, dimmed and deaf to the
+/// pointer, so the switch itself is the one live control. Scrolling still reaches the page.
+pub fn gated(on: bool, part: AnyElement) -> AnyElement {
+    if on {
+        return part;
+    }
+    div()
+        .relative()
+        .opacity(metrics::DISABLED_OPACITY)
+        .child(part)
+        .child(div().absolute().inset_0().block_mouse_except_scroll())
+        .into_any_element()
+}
+
 /// A row: an icon, a title over an optional subtitle, and a control at the trailing edge.
 #[derive(Default)]
 pub struct Row {

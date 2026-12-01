@@ -1,0 +1,460 @@
+//! Every feature switch, turned off: what it governs stays on its page and takes no click, while
+//! the switch itself stays live.
+
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashSet};
+use std::rc::Rc;
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Bounds, ElementId, Entity, EventEmitter, Point, SharedString,
+    TestAppContext, Window, WindowBounds, WindowOptions, prelude::*, px, size,
+};
+use islandcast_core::launcher::index::{Index, Kind, system_action_entries};
+use islandcast_core::launcher::palette::{Effect, Palette};
+use islandcast_core::settings::tab::Tab;
+
+use super::{capture, clipboard, display_sound, downloads_extras, general, keyboard_mouse};
+use super::{text_items::TextItemsSettings, window_management};
+use crate::images::Images;
+use crate::launcher::Launcher;
+use crate::text_items::{Dispatch, Library, LibraryKind};
+
+/// One feature switch, off, on its page.
+struct Off {
+    page: &'static str,
+    window: AnyWindowHandle,
+    /// Everything the page asked the app for.
+    asked: Rc<Cell<usize>>,
+    switch: ElementId,
+    governed: Vec<ElementId>,
+}
+
+fn ids(ids: &[&'static str]) -> Vec<ElementId> {
+    ids.iter().copied().map(ElementId::from).collect()
+}
+
+/// Tall enough that every control a test reaches is on screen.
+fn tall() -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            Point::default(),
+            size(px(900.0), px(4000.0)),
+        ))),
+        ..WindowOptions::default()
+    }
+}
+
+fn open<V: Render>(
+    cx: &mut TestAppContext,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> (AnyWindowHandle, Entity<V>) {
+    cx.update(|cx| gpui_kit::open_window(tall(), cx, build))
+        .expect("the page opens")
+}
+
+fn count<V: EventEmitter<E>, E: 'static>(
+    cx: &mut TestAppContext,
+    entity: &Entity<V>,
+    asked: &Rc<Cell<usize>>,
+) {
+    let asked = asked.clone();
+    cx.update(|cx| {
+        cx.subscribe(entity, move |_, _: &E, _| asked.set(asked.get() + 1))
+            .detach();
+    });
+}
+
+fn text_items(cx: &mut TestAppContext, kind: LibraryKind) -> Off {
+    let asked = Rc::new(Cell::new(0));
+    let dispatch: Dispatch = {
+        let asked = asked.clone();
+        Rc::new(move |_, _| asked.set(asked.get() + 1))
+    };
+    let (window, _) = open(cx, move |window, cx| {
+        let mut library = Library::default();
+        library.quicklinks.enabled = false;
+        library.quicklinks.show_in_launcher = true;
+        library.snippets_enabled = false;
+        library.snippets_in_launcher = true;
+        let library = cx.new(|_| library);
+        cx.new(|cx| TextItemsSettings::new(kind, library, dispatch, Images::none(), window, cx))
+    });
+    match kind {
+        LibraryKind::Quicklinks => Off {
+            page: "Quicklinks",
+            window,
+            asked,
+            switch: "quicklinks-enabled".into(),
+            governed: ids(&[
+                "quicklinks-in-launcher",
+                "add-quicklink",
+                "new-window",
+                "import-quicklinks",
+            ]),
+        },
+        LibraryKind::Snippets => Off {
+            page: "Snippets",
+            window,
+            asked,
+            switch: "snippets-enabled".into(),
+            governed: ids(&[
+                "snippets-in-launcher",
+                "add-snippet",
+                "choose-snippet-folder",
+            ]),
+        },
+    }
+}
+
+fn launcher(cx: &mut TestAppContext, asked: &Rc<Cell<usize>>) -> Entity<Launcher> {
+    let (_, launcher) = open(cx, |window, cx| {
+        cx.new(|cx| {
+            let mut palette = Palette::new(Index::new(Vec::new(), system_action_entries()));
+            palette
+                .visibility
+                .set_kind_enabled(false, Kind::SystemAction);
+            Launcher::new(palette, Images::none(), "1.0", || 0.0, window, cx)
+        })
+    });
+    count::<_, Effect>(cx, &launcher, asked);
+    launcher
+}
+
+fn launcher_pages(cx: &mut TestAppContext) -> Vec<Off> {
+    let mut pages = Vec::new();
+
+    let asked = Rc::new(Cell::new(0));
+    let model = launcher(cx, &asked);
+    let shared = model.clone();
+    let (window, page) = open(cx, move |window, cx| {
+        cx.new(|cx| {
+            crate::launcher::settings::Items::new(
+                shared,
+                Kind::SystemAction,
+                Images::none(),
+                window,
+                cx,
+            )
+        })
+    });
+    count::<_, crate::launcher::settings::HotkeyChange>(cx, &page, &asked);
+    let first = system_action_entries()[0].preference_key().to_owned();
+    pages.push(Off {
+        page: "System Actions",
+        window,
+        asked,
+        switch: "enable-system-actions".into(),
+        governed: vec![SharedString::from(format!("show-{first}")).into()],
+    });
+
+    let asked = Rc::new(Cell::new(0));
+    let model = launcher(cx, &asked);
+    let (window, page) = open(cx, move |window, cx| {
+        let values = window_management::Values::new(
+            islandcast_core::window_management::Settings {
+                enabled: false,
+                ..Default::default()
+            },
+            Vec::new(),
+            Vec::new(),
+        );
+        cx.new(|cx| {
+            window_management::WindowManagement::new(model, values, Images::none(), window, cx)
+        })
+    });
+    count::<_, window_management::Change>(cx, &page, &asked);
+    pages.push(Off {
+        page: "Window Management",
+        window,
+        asked,
+        switch: "enable-window-management".into(),
+        governed: ids(&[
+            "show-window-management",
+            "wrap-window-displays",
+            "new-custom-size",
+        ]),
+    });
+
+    let asked = Rc::new(Cell::new(0));
+    let model = launcher(cx, &asked);
+    let (window, page) = open(cx, move |window, cx| {
+        let values = crate::file_search::SettingsValues {
+            preferences: islandcast_core::file_search::Preferences {
+                enabled: false,
+                ..Default::default()
+            },
+            granted: true,
+            status: islandcast_core::file_search::Status::Off,
+            built_label: None,
+            shortcut: None,
+            shortcut_note: None,
+            missing: HashSet::new(),
+            volume_name: None,
+        };
+        cx.new(|cx| crate::file_search::Settings::new(model, values, Images::none(), window, cx))
+    });
+    count::<_, crate::file_search::SettingsRequest>(cx, &page, &asked);
+    pages.push(Off {
+        page: "File Search",
+        window,
+        asked,
+        switch: "file-search-enabled".into(),
+        governed: ids(&[
+            "file-search-in-launcher",
+            "file-search-hidden",
+            "file-search-add-scope",
+        ]),
+    });
+    pages
+}
+
+fn clipboard_pages(cx: &mut TestAppContext) -> Vec<Off> {
+    use islandcast_core::clipboard::{Command, Settings, Storage, Switch};
+    let values = || clipboard::Values {
+        settings: Settings {
+            history_enabled: false,
+            ..Settings::default()
+        },
+        excluded: Vec::new(),
+        refused: BTreeSet::new(),
+        is_trusted: true,
+        storage: Storage::Persistent,
+    };
+    let mut pages = Vec::new();
+    for kind in [clipboard::Kind::History, clipboard::Kind::Files] {
+        let asked = Rc::new(Cell::new(0));
+        let (window, page) = open(cx, move |window, cx| {
+            cx.new(|cx| clipboard::Page::new(kind, values(), Images::none(), window, cx))
+        });
+        count::<_, clipboard::Change>(cx, &page, &asked);
+        let command = |command: Command| ElementId::from(("show-command", command as usize));
+        let link_rules = Switch::CLIPBOARD
+            .iter()
+            .position(|switch| *switch == Switch::CleanCopiedLinks)
+            .expect("Clean Copied Links is a clipboard switch");
+        pages.push(match kind {
+            clipboard::Kind::History => Off {
+                page: "Clipboard",
+                window,
+                asked,
+                switch: "enable-clipboard-history".into(),
+                governed: vec![
+                    "clipboard-index-text".into(),
+                    "exclude-application".into(),
+                    command(Command::History),
+                ],
+            },
+            clipboard::Kind::Files => Off {
+                page: "Clipboard & Files",
+                window,
+                asked,
+                switch: ("Clipboard", link_rules).into(),
+                governed: vec![("link-rule", 0_usize).into()],
+            },
+        });
+    }
+    let asked = Rc::new(Cell::new(0));
+    let mut archives = crate::archives::Snapshot::default();
+    archives.settings.enabled = false;
+    cx.update(|cx| cx.set_global(archives));
+    let (window, page) = open(cx, |window, cx| {
+        cx.new(|cx| crate::archives::SettingsSection::new(window, cx))
+    });
+    count::<_, crate::archives::Change>(cx, &page, &asked);
+    pages.push(Off {
+        page: "Archives",
+        window,
+        asked,
+        switch: "Archives".into(),
+        governed: ids(&["Extract in place"]),
+    });
+    pages
+}
+
+fn islandcast_pages(cx: &mut TestAppContext) -> Vec<Off> {
+    use islandcast_core::display_sound::{Switch, Toggle};
+    let mut pages = Vec::new();
+
+    let asked = Rc::new(Cell::new(0));
+    let (window, page) = open(cx, |window, cx| {
+        let mut settings = islandcast_core::keyboard_mouse::Settings::default();
+        settings.set_switch(
+            islandcast_core::keyboard_mouse::Feature::QuitProtection,
+            islandcast_core::keyboard_mouse::Switch::Off,
+        );
+        let values = keyboard_mouse::Values::new(settings);
+        cx.new(|cx| keyboard_mouse::KeyboardMouse::new(values, window, cx))
+    });
+    count::<_, keyboard_mouse::Change>(cx, &page, &asked);
+    pages.push(Off {
+        page: "Keyboard & Mouse",
+        window,
+        asked,
+        switch: "quit-protection".into(),
+        governed: ids(&["quit-confirmation-mode"]),
+    });
+
+    for (switch, governed) in [
+        (Toggle::DisplayBrightness, Toggle::ExtraDimming),
+        (Toggle::StopMusicOpening, Toggle::ResumeLastPlayer),
+    ] {
+        let asked = Rc::new(Cell::new(0));
+        let mut options = display_sound::Options::default();
+        options.set(switch, Switch::Off);
+        let controls = cx.new(|_| display_sound::Controls::new(options, Some(Vec::new())));
+        count::<_, display_sound::Change>(cx, &controls, &asked);
+        let (window, _) = open(cx, move |window, cx| {
+            cx.new(|cx| display_sound::DisplaySound::new(controls, Images::none(), window, cx))
+        });
+        pages.push(Off {
+            page: "Display & Sound",
+            window,
+            asked,
+            switch: switch.label().into(),
+            governed: vec![governed.label().into()],
+        });
+    }
+
+    let capture: [(&str, &[&'static str]); 3] = [
+        (
+            "screenshots-enabled",
+            &["edit-after-capture", "screenshot-destination"],
+        ),
+        (
+            "recording-enabled",
+            &["record-system-audio", "recording-codec"],
+        ),
+        ("color-picker-enabled", &["color-format"]),
+    ];
+    for (switch, governed) in capture {
+        let asked = Rc::new(Cell::new(0));
+        let (window, page) = open(cx, |window, cx| {
+            let mut preferences = islandcast_core::capture::Preferences {
+                screenshots: false,
+                color_picker: false,
+                ..Default::default()
+            };
+            preferences.recording.enabled = false;
+            let values = capture::Values {
+                preferences,
+                commands: Vec::new(),
+                recent: Vec::new(),
+            };
+            cx.new(|cx| capture::CapturePage::new(values, Images::none(), window, cx))
+        });
+        count::<_, capture::Change>(cx, &page, &asked);
+        pages.push(Off {
+            page: "Capture",
+            window,
+            asked,
+            switch: switch.into(),
+            governed: ids(governed),
+        });
+    }
+
+    let mut snapshot = crate::downloads_extras::Snapshot::default();
+    let settings = &mut snapshot.settings;
+    (settings.downloads, settings.distill, settings.torrents) = (false, false, false);
+    (settings.small_tools, settings.scripts) = (false, false);
+    cx.update(|cx| cx.set_global(snapshot));
+    let downloads: [(Tab, &str, &[&'static str]); 5] = [
+        (
+            Tab::Downloads,
+            "Downloads",
+            &["Fast Downloads with aria2c", "Builtin(Video)-shown"],
+        ),
+        (
+            Tab::Downloads,
+            "Distill",
+            &["Distill Timestamps", "choose-markdown", "run-distill"],
+        ),
+        (Tab::Downloads, "Torrents", &["Builtin(TorrentFile)-shown"]),
+        (Tab::SmallTools, "Small Tools", &["Builtin(Password)-shown"]),
+        (
+            Tab::ScriptCommands,
+            "Enable custom commands",
+            &["new-script"],
+        ),
+    ];
+    for (tab, switch, governed) in downloads {
+        let asked = Rc::new(Cell::new(0));
+        let (window, page) = open(cx, move |window, cx| {
+            cx.new(|cx| downloads_extras::Page::new(tab, window, cx))
+        });
+        count::<_, crate::downloads_extras::Intent>(cx, &page, &asked);
+        pages.push(Off {
+            page: tab.title(),
+            window,
+            asked,
+            switch: switch.into(),
+            governed: ids(governed),
+        });
+    }
+    pages
+}
+
+fn general_page(cx: &mut TestAppContext) -> Off {
+    let asked = Rc::new(Cell::new(0));
+    let (window, page) = open(cx, |window, cx| {
+        cx.new(|cx| general::General::new(super::tests::values(), Images::none(), window, cx))
+    });
+    count::<_, general::Change>(cx, &page, &asked);
+    Off {
+        page: "General",
+        window,
+        asked,
+        switch: "hyper-key".into(),
+        governed: ids(&["hyper-include-shift"]),
+    }
+}
+
+#[gpui_kit::test]
+fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let mut pages = vec![
+        text_items(cx, LibraryKind::Quicklinks),
+        text_items(cx, LibraryKind::Snippets),
+        general_page(cx),
+    ];
+    pages.extend(launcher_pages(cx));
+    pages.extend(clipboard_pages(cx));
+    pages.extend(islandcast_pages(cx));
+
+    for off in pages {
+        let Off {
+            page,
+            window,
+            asked,
+            switch,
+            governed,
+        } = off;
+        for control in governed {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(
+                    window.try_find(control.clone()).is_some(),
+                    "{page}: {control:?} is on the page while {switch:?} is off"
+                );
+                window.click(control.clone(), cx);
+            })
+            .expect("the page is open");
+            assert_eq!(
+                asked.get(),
+                0,
+                "{page}: {control:?} takes no click while {switch:?} is off"
+            );
+        }
+        // A picker takes its choice from the keyboard; a switch ignores the keys.
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(switch.clone(), cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .expect("the page is open");
+        assert!(asked.get() > 0, "{page}: {switch:?} stays live");
+    }
+}

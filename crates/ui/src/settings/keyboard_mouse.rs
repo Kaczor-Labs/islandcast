@@ -156,17 +156,18 @@ impl Render for KeyboardMouse {
             ));
         }
         sections.push(form::section(None, rows));
-        if self.values.settings.switch(Feature::QuitProtection) == Switch::On {
-            let mode = Row::new("Confirm by")
-                .trailing(form::popup(
-                    &self.quit_mode,
-                    "quit-confirmation-mode",
-                    "Confirm by",
-                    QUIT_PICKER_WIDTH,
-                ))
-                .build();
-            sections.push(form::section(Some("Quit Protection"), vec![mode]));
-        }
+        let mode = Row::new("Confirm by")
+            .trailing(form::popup(
+                &self.quit_mode,
+                "quit-confirmation-mode",
+                "Confirm by",
+                QUIT_PICKER_WIDTH,
+            ))
+            .build();
+        sections.push(form::gated(
+            self.values.settings.switch(Feature::QuitProtection) == Switch::On,
+            form::section(Some("Quit Protection"), vec![mode]),
+        ));
         if let Some(note) = self.values.note {
             sections.push(form::section(None, vec![Row::new(note).build()]));
         }
@@ -275,7 +276,6 @@ mod tests {
             window.render_frame(cx);
             // One notice for the page, which stays while any other switch is on.
             assert!(window.try_find("grant-access").is_some());
-            assert!(window.try_find("quit-confirmation-mode").is_none());
 
             window.click("quit-protection", cx);
         })

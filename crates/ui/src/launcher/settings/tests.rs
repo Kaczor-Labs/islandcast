@@ -207,7 +207,7 @@ fn a_checkbox_hides_an_item_from_the_launcher_and_keeps_it_listed(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-fn the_switch_turns_the_category_off_and_takes_its_list_away(cx: &mut TestAppContext) {
+fn the_switch_turns_the_category_off_and_leaves_its_list_dimmed(cx: &mut TestAppContext) {
     let scene = open(cx, Kind::SystemAction);
     assert!(scene.shows(cx, "alias-system-action:lock-screen"));
 
@@ -216,10 +216,12 @@ fn the_switch_turns_the_category_off_and_takes_its_list_away(cx: &mut TestAppCon
         palette.visibility.is_kind_enabled(Kind::SystemAction)
     }));
     assert_eq!(scene.effects.borrow().as_slice(), [Effect::Save]);
-    assert!(!scene.shows(cx, "alias-system-action:lock-screen"));
+    assert!(scene.shows(cx, "alias-system-action:lock-screen"));
 
     scene.click(cx, "enable-system-actions");
-    assert!(scene.shows(cx, "alias-system-action:lock-screen"));
+    assert!(scene.palette(cx, |palette| {
+        palette.visibility.is_kind_enabled(Kind::SystemAction)
+    }));
 }
 
 #[gpui_kit::test]

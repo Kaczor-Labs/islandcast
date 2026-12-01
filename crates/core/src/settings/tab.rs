@@ -2,8 +2,8 @@
 // ea30b309809b1337a7716c4239a28a119d831fc5,
 // Tinycast/Features/Settings/SettingsTab.swift. AGPL-3.0-or-later.
 //
-// Changed in the port: only the pages Islandcast has are kept, and its own pages are added in
-// a section of their own, before the source's last one.
+// Changed in the port: only the pages Islandcast has are kept, and its own pages join the
+// source's section whose pages are of the same kind.
 
 //! The Settings pages and the sidebar sections that group them.
 
@@ -12,22 +12,22 @@ use crate::IconTint;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     General,
+    Island,
     Applications,
     SystemActions,
+    ScriptCommands,
     Quicklinks,
     Clipboard,
+    ClipboardFiles,
     Snippets,
     FileSearch,
     WindowManagement,
-    Emoji,
-    Island,
     KeyboardMouse,
     DisplaySound,
+    Emoji,
     Capture,
-    ClipboardFiles,
     Downloads,
     SmallTools,
-    ScriptCommands,
     Backup,
     About,
 }
@@ -35,22 +35,22 @@ pub enum Tab {
 impl Tab {
     pub const ALL: [Self; 19] = [
         Self::General,
+        Self::Island,
         Self::Applications,
         Self::SystemActions,
+        Self::ScriptCommands,
         Self::Quicklinks,
         Self::Clipboard,
+        Self::ClipboardFiles,
         Self::Snippets,
         Self::FileSearch,
         Self::WindowManagement,
-        Self::Emoji,
-        Self::Island,
         Self::KeyboardMouse,
         Self::DisplaySound,
+        Self::Emoji,
         Self::Capture,
-        Self::ClipboardFiles,
         Self::Downloads,
         Self::SmallTools,
-        Self::ScriptCommands,
         Self::Backup,
         Self::About,
     ];
@@ -162,16 +162,14 @@ pub enum Section {
     General,
     Launcher,
     Features,
-    Islandcast,
     Advanced,
 }
 
 impl Section {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::General,
         Self::Launcher,
         Self::Features,
-        Self::Islandcast,
         Self::Advanced,
     ];
 
@@ -180,31 +178,34 @@ impl Section {
             Self::General => "General",
             Self::Launcher => "Launcher",
             Self::Features => "Features",
-            Self::Islandcast => "Islandcast",
             Self::Advanced => "Advanced",
         }
     }
 
     pub fn tabs(self) -> &'static [Tab] {
         match self {
-            Self::General => &[Tab::General],
-            Self::Launcher => &[Tab::Applications, Tab::SystemActions, Tab::Quicklinks],
+            // The app's own surface, as General and Permissions are.
+            Self::General => &[Tab::General, Tab::Island],
+            // Script Commands is the source's Commands page, where the source puts it.
+            Self::Launcher => &[
+                Tab::Applications,
+                Tab::SystemActions,
+                Tab::ScriptCommands,
+                Tab::Quicklinks,
+            ],
+            // Each page beside the one closest to it.
             Self::Features => &[
                 Tab::Clipboard,
+                Tab::ClipboardFiles,
                 Tab::Snippets,
                 Tab::FileSearch,
                 Tab::WindowManagement,
-                Tab::Emoji,
-            ],
-            Self::Islandcast => &[
-                Tab::Island,
                 Tab::KeyboardMouse,
                 Tab::DisplaySound,
+                Tab::Emoji,
                 Tab::Capture,
-                Tab::ClipboardFiles,
                 Tab::Downloads,
                 Tab::SmallTools,
-                Tab::ScriptCommands,
             ],
             Self::Advanced => &[Tab::Backup, Tab::About],
         }

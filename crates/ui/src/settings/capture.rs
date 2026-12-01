@@ -437,7 +437,6 @@ impl CapturePage {
             .values
             .commands
             .iter()
-            .filter(|(command, _)| self.values.preferences.enabled(command.feature()))
             .map(|(command, settings)| {
                 let command = *command;
                 let (symbol, tint) = command.icon();
@@ -498,7 +497,8 @@ impl CapturePage {
                     row = row.trailing(form::field_well(true).child(form::alias_editor(input)));
                 }
                 let view = cx.weak_entity();
-                row.trailing(record)
+                let row = row
+                    .trailing(record)
                     .trailing(
                         form::visibility_checkbox(
                             ("show-capture", command as usize),
@@ -513,7 +513,8 @@ impl CapturePage {
                         )
                         .label("Show in launcher"),
                     )
-                    .build()
+                    .build();
+                form::gated(self.values.preferences.enabled(command.feature()), row)
             })
             .collect::<Vec<_>>();
         form::section(Some("Commands"), rows)
@@ -568,15 +569,11 @@ impl Render for CapturePage {
                 .build(),
         );
         let mut sections = vec![form::section(None, rows)];
-        if preferences.screenshots {
-            sections.push(self.screenshots(cx));
-        }
-        if preferences.recording.enabled {
-            sections.push(self.recording_options(cx));
-        }
-        if preferences.color_picker {
-            sections.push(self.colors(cx));
-        }
+        sections.extend([
+            form::gated(preferences.screenshots, self.screenshots(cx)),
+            form::gated(preferences.recording.enabled, self.recording_options(cx)),
+            form::gated(preferences.color_picker, self.colors(cx)),
+        ]);
         if !self.values.commands.is_empty() {
             sections.push(self.commands(cx));
         }

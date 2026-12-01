@@ -910,9 +910,7 @@ impl Render for Items {
         if kind == Kind::Application {
             sections.push(self.scopes_section(cx));
         }
-        if is_enabled {
-            sections.push(self.list(cx));
-        }
+        sections.push(form::gated(is_enabled, self.list(cx)));
         div()
             .size_full()
             // A click outside a field takes the keyboard out of it, which stores an alias.

@@ -135,19 +135,19 @@ impl Section {
                     .build(),
             );
         }
-        if configured {
-            rows.push(
-                Row::new("Include Shift (⇧)")
-                    .trailing(toggle(
-                        "hyper-include-shift",
-                        "Include Shift (⇧)",
-                        prefs.includes_shift,
-                        Change::IncludeShift,
-                        cx,
-                    ))
-                    .build(),
-            );
-        }
+        // Flipping it re-points recorded chords, so it needs a chord to mean.
+        rows.push(form::gated(
+            configured,
+            Row::new("Include Shift (⇧)")
+                .trailing(toggle(
+                    "hyper-include-shift",
+                    "Include Shift (⇧)",
+                    prefs.includes_shift,
+                    Change::IncludeShift,
+                    cx,
+                ))
+                .build(),
+        ));
         if prefs.key == PhysicalKey::CapsLock {
             rows.push(wrapped_row(
                 "Secure Input Compatibility",

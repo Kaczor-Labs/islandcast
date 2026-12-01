@@ -818,9 +818,9 @@ impl Page {
             sections.push(form::section(None, vec![notice.build()]));
         }
         sections.push(form::section(None, vec![enable.build()]));
-        if settings.history_enabled {
-            sections.extend([commands, history, excluded]);
-        }
+        sections.extend(
+            [commands, history, excluded].map(|part| form::gated(settings.history_enabled, part)),
+        );
         sections.push(form::section(None, vec![clear.build()]));
         sections
     }
@@ -854,8 +854,8 @@ impl Page {
             .collect()
     }
 
-    /// A category's switches on one card, then a card for each switch that is on and has
-    /// options or a command.
+    /// A category's switches on one card, then a card for each switch that has options or a
+    /// command, dimmed while its switch is off.
     fn switch_sections(
         &mut self,
         header: &'static str,
@@ -880,26 +880,20 @@ impl Page {
         }
         rows.extend(extra);
         let mut sections = vec![form::section(Some(header), rows)];
-        for switch in switches
-            .iter()
-            .copied()
-            .filter(|switch| on.contains(switch))
-        {
+        for switch in switches.iter().copied() {
+            let on = on.contains(&switch);
             if switch == Switch::CleanCopiedLinks {
-                sections.push(form::section(
-                    Some(switch.settings_title()),
-                    self.rule_rows(),
+                sections.push(form::gated(
+                    on,
+                    form::section(Some(switch.settings_title()), self.rule_rows()),
                 ));
             }
             if let Some(command) = switch.command() {
-                sections.push(form::section(
-                    Some(switch.settings_title()),
-                    vec![self.command_row(
-                        RowCommand::Clipboard(command),
-                        command.name(),
-                        false,
-                        cx,
-                    )],
+                let row =
+                    self.command_row(RowCommand::Clipboard(command), command.name(), false, cx);
+                sections.push(form::gated(
+                    on,
+                    form::section(Some(switch.settings_title()), vec![row]),
                 ));
             }
         }

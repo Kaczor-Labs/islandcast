@@ -551,13 +551,16 @@ impl Render for Settings {
         let sections = vec![
             form::section(
                 Some(Anchor::FILE_SEARCH.title()),
-                vec![enabled_toggle, show],
+                vec![enabled_toggle, form::gated(enabled, show)],
             ),
             form::section(Some(Anchor::FILE_SEARCH_ACCESS.title()), vec![access]),
-            form::section(Some(Anchor::FILE_SEARCH_INDEX.title()), vec![index]),
-            self.command(cx),
-            self.scopes(cx),
-            self.ignores(cx),
+            form::gated(
+                enabled,
+                form::section(Some(Anchor::FILE_SEARCH_INDEX.title()), vec![index]),
+            ),
+            form::gated(enabled, self.command(cx)),
+            form::gated(enabled, self.scopes(cx)),
+            form::gated(enabled, self.ignores(cx)),
         ];
         form::page("settings-file-search", &self.scroll, sections)
     }
