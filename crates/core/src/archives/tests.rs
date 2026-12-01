@@ -244,6 +244,7 @@ extract)
     elsewhere.7z) printf '%s\n' 'already partially extracted to another directory' >&2; exit 1 ;;
     nospace.zip) [ "$6" = "-y" ] || exit 3 ;;
     proven.zip) exit 5 ;;
+    late.zip) [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
     rewritten.zip) printf rewritten > "$2.new" && mv "$2.new" "$2" ;;
   esac
   [ "$6" != "-y" ] || rm "$2"
@@ -449,6 +450,43 @@ fn an_archive_replaced_after_its_listing_passed_is_not_extracted() {
             [name],
             "{name}: nothing is placed and staging is gone"
         );
+    }
+}
+
+#[test]
+fn an_archive_replaced_while_a_question_is_open_is_not_extracted() {
+    // nospace.zip asks to extract in place; late.zip asks for a password only at extraction.
+    for (name, in_place) in [("late.zip", true), ("nospace.zip", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        fs::write(&path, "checked").unwrap();
+        let swap = || {
+            fs::write(path.with_extension("new"), "replaced").unwrap();
+            fs::rename(path.with_extension("new"), &path).unwrap();
+        };
+        let tools = Tools::new(test_tools, copy, placement::exclusive);
+        let end = tools.extract(
+            &Job::new(path.clone(), in_place),
+            None,
+            &Cancellation::default(),
+            |question| match question {
+                Question::InPlace(_) => {
+                    swap();
+                    Some(String::new())
+                }
+                Question::Password { .. } => {
+                    swap();
+                    Some("right password".into())
+                }
+                _ => Some(String::new()),
+            },
+        );
+        assert!(
+            matches!(&end.result, Err(Error::Unsafe(reason)) if reason.contains("changed")),
+            "{name}: {:?}",
+            end.result
+        );
+        assert_eq!(left_in(dir.path()), [name], "{name}: nothing is placed");
     }
 }
 

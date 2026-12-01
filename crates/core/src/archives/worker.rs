@@ -258,6 +258,8 @@ impl Tools {
         let mut asking_at_extract = false;
         loop {
             work.cancel.check()?;
+            // A question can wait on the user, so check before every run of the tool.
+            unchanged(archive, &archive_info)?;
             let keep_only = work.resuming || (password.is_some() && !zipped);
             if work.in_place && keep_only {
                 work.in_place = false;
