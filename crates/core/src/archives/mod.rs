@@ -118,6 +118,8 @@ pub struct Settings {
     pub enabled: bool,
     pub default_app: bool,
     pub claimed: bool,
+    /// The default-app value whose failure was last reported, so a lasting failure shows once.
+    pub claim_failure_shown: Option<bool>,
     pub in_place: bool,
     pub commands: std::collections::BTreeMap<Command, Binding>,
 }
@@ -129,6 +131,17 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         serde_json::to_string(self).expect("archive settings serialize")
+    }
+
+    /// Records a default-app change's outcome; true when its failure should be reported.
+    pub fn claim_done(&mut self, desired: bool, success: bool) -> bool {
+        if success {
+            self.claimed = desired;
+            self.claim_failure_shown = None;
+            false
+        } else {
+            self.claim_failure_shown.replace(desired) != Some(desired)
+        }
     }
 
     pub fn binding(&self, command: Command) -> Binding {

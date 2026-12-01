@@ -1,6 +1,6 @@
 # Archives
 
-In Settings, open Clipboard & Files and turn on Archives. The five commands appear in the launcher. Each command has an alias, a global hotkey and a checkbox for launcher visibility. Turning Archives off pauses extraction, stops compression and gives its default file associations back to Archive Utility when available. A default-app change is recorded only when macOS applied it, so a failed one is tried again on the next launch.
+In Settings, open Clipboard & Files and turn on Archives. The five commands appear in the launcher. Each command has an alias, a global hotkey and a checkbox for launcher visibility. Turning Archives off pauses extraction, stops compression and gives its default file associations back to Archive Utility when available. A default-app change is recorded only when macOS applied it, so a failed one is tried again on the next launch; the same failure is reported once.
 
 ## Invariants
 

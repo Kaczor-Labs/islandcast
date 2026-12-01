@@ -454,6 +454,18 @@ fn an_archive_replaced_after_its_listing_passed_is_not_extracted() {
 }
 
 #[test]
+fn a_lasting_default_app_failure_is_reported_once_and_retried() {
+    let mut settings = Settings::default();
+    assert!(settings.claim_done(true, false));
+    let mut settings = Settings::decode(&settings.encode());
+    assert!(!settings.claimed);
+    assert!(!settings.claim_done(true, false));
+    assert!(settings.claim_done(false, false));
+    assert!(!settings.claim_done(false, true));
+    assert!(settings.claim_done(true, false));
+}
+
+#[test]
 fn an_archive_replaced_while_a_question_is_open_is_not_extracted() {
     // nospace.zip asks to extract in place; late.zip asks for a password only at extraction.
     for (name, in_place) in [("late.zip", true), ("nospace.zip", false)] {
