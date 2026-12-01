@@ -326,3 +326,37 @@ fn uses_regional_week_boundaries_at_the_start_of_the_year() {
     let card = calculate("week number", &env, None).unwrap();
     assert_eq!(field_value(&card, "display").as_deref(), Some("1"));
 }
+
+/// Cases where the port once differed from the source's rules; each group cites the source.
+#[test]
+fn follows_source_rules_the_port_once_missed() {
+    // Friday 24 July 2026, 01:38 in London.
+    const FRIDAY: i64 = 1_784_853_480;
+    let rates = rates();
+    for (now, query, expected) in [
+        // Tinycast/Features/Calculator/Model/CalcRounding.swift:76 multiplies by 10^places.
+        (FRIDAY, "1.15 to 1 dp", Some("1.2")),
+        (FRIDAY, "2/3 to 3 dp", Some("0.667")),
+        (FRIDAY, "pi to 2 decimal places", Some("3.14")),
+        (FRIDAY, "1.15 to the nearest tenth", Some("1.1")),
+    ] {
+        let env = Environment {
+            unix_seconds: now,
+            time_zone: "Europe/London".into(),
+            region: None,
+            twelve_hour_clock: true,
+            meridiem: None,
+            calendar_names: None,
+            week_rules: WeekRules::new(1, 4).unwrap(),
+            numbers: NumberFormat::ENGLISH,
+        };
+        let card = calculate(query, &env, Some(&rates));
+        assert_eq!(
+            card.as_ref()
+                .and_then(|card| field_value(card, "display"))
+                .as_deref(),
+            expected,
+            "{query}: {card:?}"
+        );
+    }
+}
