@@ -43,7 +43,9 @@ pub(super) fn place(
 ) -> Option<Placement> {
     let host = host_screen(current, screens)?;
     let requested_gap = gap;
-    let (canvas, gap) = work_area(host.visible, requested_gap)?;
+    let (inset, gap) = work_area(host.visible, requested_gap)?;
+    // The source rounds the canvas before any free-floating geometry, not only the result.
+    let canvas = rounded(inset);
     let mut resizes = true;
     let mut applied_tile = None;
     let (frame, canvas, anchor) = match action {
@@ -68,9 +70,10 @@ pub(super) fn place(
                 (frame, canvas, anchor)
             } else {
                 match command {
+                    // Documented exception: Maximize keeps the fractional inset.
                     Maximize => {
                         return Some(Placement {
-                            frame: canvas,
+                            frame: inset,
                             canvas,
                             anchor: Anchor::TopLeft,
                             resizes,
@@ -131,6 +134,7 @@ pub(super) fn place(
                         let destination =
                             adjacent_display(command, host, screens, settings.wraps_displays)?;
                         let (target, target_gap) = work_area(destination.visible, requested_gap)?;
+                        let target = rounded(target);
                         applied_tile = history.tile.filter(|_| settings.keeps_proportions);
                         let frame = applied_tile
                             .and_then(|tile_command| {
@@ -156,7 +160,9 @@ pub(super) fn place(
                     Restore => {
                         let original = history.restore?;
                         let host = host_screen(original, screens)?;
-                        let (canvas, _) = work_area(host.visible, gap)?;
+                        // The configured gap, capped on the restore display, not the current one.
+                        let (canvas, _) = work_area(host.visible, requested_gap)?;
+                        let canvas = rounded(canvas);
                         let visible = host.visible;
                         let overlap_width = (original.x + original.width)
                             .min(visible.x + visible.width)
@@ -288,20 +294,23 @@ fn adjacent_display<'a>(
 }
 
 fn moved_to_display(frame: Rect, source: Rect, target: Rect, visible: Rect, scales: bool) -> Rect {
-    let (scale_x, scale_y) = if scales {
-        (target.width / source.width, target.height / source.height)
-    } else {
-        (1.0, 1.0)
-    };
-    clamped(
+    // The source's operation order: divide by the source length, then multiply by the target's.
+    let moved = if scales {
         Rect {
-            x: target.x + (frame.x - source.x) * scale_x,
-            y: target.y + (frame.y - source.y) * scale_y,
-            width: (frame.width * scale_x).min(visible.width),
-            height: (frame.height * scale_y).min(visible.height),
-        },
-        visible,
-    )
+            x: target.x + (frame.x - source.x) / source.width * target.width,
+            y: target.y + (frame.y - source.y) / source.height * target.height,
+            width: (frame.width / source.width * target.width).min(visible.width),
+            height: (frame.height / source.height * target.height).min(visible.height),
+        }
+    } else {
+        Rect {
+            x: target.x + frame.x - source.x,
+            y: target.y + frame.y - source.y,
+            width: frame.width.min(visible.width),
+            height: frame.height.min(visible.height),
+        }
+    };
+    clamped(moved, visible)
 }
 
 fn has_area(rect: Rect) -> bool {
@@ -656,5 +665,172 @@ mod display_moves {
         let minimum = (0..40).fold(initial, |frame, _| apply(MakeSmaller, frame));
         assert_eq!(minimum, apply(MakeSmaller, minimum));
         assert!(minimum.width >= 200.0 && minimum.height >= 150.0);
+    }
+}
+
+/// Expected frames are worked by hand from Tinycast's `WindowPlacementEngine` formulas:
+/// `canvas = rounded(visible.insetBy(gap))`, then each command's arithmetic, then `rounded`,
+/// which rounds the four edges half away from zero. Frames are `(x, y, width, height)`.
+#[cfg(test)]
+mod source_rounding {
+    use super::*;
+    use BuiltIn::*;
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// A scaled primary whose visible frame lands on fractional points. Gap 8 stays 8
+    /// (cap: min(1010.6, 700.3) / 10 = 70.03). Inset (8, 32.5, 994.6, 684.3); rounded edges
+    /// 8, 32.5 → 33, 1002.6 → 1003, 716.8 → 717, so the canvas is (8, 33, 995, 684).
+    const PRIMARY: Screen = Screen {
+        frame: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1011.0,
+            height: 725.0,
+        },
+        visible: Rect {
+            x: 0.0,
+            y: 24.5,
+            width: 1010.6,
+            height: 700.3,
+        },
+    };
+
+    /// A 1× display up and to the left, with a fractional side Dock edge. Gap 8 stays 8.
+    /// Inset (-1232.5, -292, 1224.5, 1007.7); rounded edges -1232.5 → -1233, -292,
+    /// -8, 715.7 → 716, so the canvas is (-1233, -292, 1225, 1008).
+    const SECONDARY: Screen = Screen {
+        frame: Rect {
+            x: -1280.0,
+            y: -300.0,
+            width: 1280.0,
+            height: 1024.0,
+        },
+        visible: Rect {
+            x: -1240.5,
+            y: -300.0,
+            width: 1240.5,
+            height: 1023.7,
+        },
+    };
+
+    const WINDOW: Rect = Rect {
+        x: 100.4,
+        y: 120.2,
+        width: 500.4,
+        height: 300.6,
+    };
+
+    #[test]
+    fn free_floating_commands_work_in_the_rounded_canvas() {
+        let screens = [SECONDARY, PRIMARY];
+        let proportional = Settings::default();
+        let in_points = Settings {
+            keeps_proportions: false,
+            ..Settings::default()
+        };
+        #[rustfmt::skip]
+        let cases = [
+            // Center: size (500.4, 300.6); x = 8 + (995 - 500.4) / 2 = 255.3,
+            // y = 33 + (684 - 300.6) / 2 = 224.7; edges 255, 225, 755.7 → 756, 525.3 → 525.
+            ("center", PlacementKind::BuiltIn(Center), proportional, rect(255.0, 225.0, 501.0, 300.0)),
+            // Move to Right Edge: x = 1003 - 500.4 = 502.6 → 503, right edge 1003;
+            // y = 120.2 → 120, bottom 420.8 → 421.
+            ("right edge", PlacementKind::BuiltIn(MoveToRightEdge), proportional, rect(503.0, 120.0, 500.0, 301.0)),
+            // Almost Maximize: 995 × 0.9 = 895.5, 684 × 0.9 = 615.6; x = 8 + 99.5 / 2 = 57.75,
+            // y = 33 + 68.4 / 2 = 67.2; edges 58, 67, 953.25 → 953, 682.8 → 683.
+            ("almost maximize", PlacementKind::BuiltIn(AlmostMaximize), proportional, rect(58.0, 67.0, 895.0, 616.0)),
+            // Make Larger: steps round(995 × 0.025) × 2 = 50 and round(684 × 0.025) × 2 = 34;
+            // size (550.4, 334.6) about the centre: x = 100.4 - 25 = 75.4, y = 120.2 - 17 = 103.2;
+            // edges 75, 103, 625.8 → 626, 437.8 → 438.
+            ("make larger", PlacementKind::BuiltIn(MakeLarger), proportional, rect(75.0, 103.0, 551.0, 335.0)),
+            // Maximize Height: (100.4, 33, 500.4, 684); edges 100, 33, 600.8 → 601, 717.
+            ("maximize height", PlacementKind::BuiltIn(MaximizeHeight), proportional, rect(100.0, 33.0, 501.0, 684.0)),
+            // Custom 60% × 60%, centred: 995 × 0.6 = 597, 684 × 0.6 = 410.4;
+            // x = 8 + 398 / 2 = 207, y = 33 + 273.6 / 2 = 169.8; edges 207, 170, 804, 580.2 → 580.
+            ("custom size", PlacementKind::Custom(SizeSpec::default()), proportional, rect(207.0, 170.0, 597.0, 410.0)),
+            // Previous Display in points: x = -1233 + 100.4 - 8 = -1140.6,
+            // y = -292 + 120.2 - 33 = -204.8, size kept; edges -1140.6 → -1141, -204.8 → -205,
+            // -640.2 → -640, 95.8 → 96.
+            ("display move in points", PlacementKind::BuiltIn(PreviousDisplay), in_points, rect(-1141.0, -205.0, 501.0, 301.0)),
+            // Previous Display with proportions: x = -1233 + (92.4 / 995) × 1225 = -1119.2412,
+            // y = -292 + (87.2 / 684) × 1008 = -163.4947, width 500.4 / 995 × 1225 = 616.0704,
+            // height 300.6 / 684 × 1008 = 442.9895; edges -1119, -163, -503.17 → -503,
+            // 279.49 → 279.
+            ("display move with proportions", PlacementKind::BuiltIn(PreviousDisplay), proportional, rect(-1119.0, -163.0, 616.0, 442.0)),
+        ];
+        for (name, action, settings, expected) in cases {
+            let placed = place(action, WINDOW, &screens, 8.0, settings, History::default())
+                .unwrap_or_else(|| panic!("{name} has a placement"));
+            assert_eq!(placed.frame, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn proportional_display_moves_divide_before_they_multiply() {
+        // Integral work areas, gap 0: a 1400 × 800 display and a 900 × 800 one to its left.
+        let source = Screen {
+            frame: rect(0.0, 0.0, 1400.0, 800.0),
+            visible: rect(0.0, 0.0, 1400.0, 800.0),
+        };
+        let target = Screen {
+            frame: rect(-900.0, 0.0, 900.0, 800.0),
+            visible: rect(-900.0, 0.0, 900.0, 800.0),
+        };
+        // x = -900 + (791 / 1400) × 900 = -391.50000000000006 in doubles, which rounds to -392
+        // (791 × (900 / 1400) gives -391.49999999999994 and -391). Right edge
+        // -391.50000000000006 + (400 / 1400) × 900 = -134.357 → -134, so the width is 258.
+        // y = (100 / 800) × 800 = 100 and the height stays 300.
+        let placed = place(
+            PlacementKind::BuiltIn(PreviousDisplay),
+            rect(791.0, 100.0, 400.0, 300.0),
+            &[source, target],
+            0.0,
+            Settings::default(),
+            History::default(),
+        )
+        .unwrap();
+        assert_eq!(placed.frame, rect(-392.0, 100.0, 258.0, 300.0));
+    }
+
+    #[test]
+    fn restore_caps_the_configured_gap_on_the_restore_display() {
+        // Gap 64 on the large display stays 64 (cap 1415 / 10 = 141.5): canvas
+        // (64, 89, 2432, 1287). The small display's 400 pt side caps the gap at 40 there.
+        let large = Screen {
+            frame: rect(0.0, 0.0, 2560.0, 1440.0),
+            visible: rect(0.0, 25.0, 2560.0, 1415.0),
+        };
+        let small = Screen {
+            frame: rect(2560.0, 0.0, 600.0, 400.0),
+            visible: rect(2560.0, 0.0, 600.0, 400.0),
+        };
+        let original = rect(50.0, 100.0, 800.0, 600.0);
+        let placed = place(
+            PlacementKind::BuiltIn(Restore),
+            rect(2600.0, 20.0, 400.0, 300.0),
+            &[large, small],
+            64.0,
+            Settings::default(),
+            History {
+                restore: Some(original),
+                tile: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(placed.frame, original);
+        // A fixed-size window keeps 800 × 600 and is clamped into that canvas:
+        // x = max(50, 64) = 64, y = max(100, 89) = 100.
+        assert_eq!(
+            placed.constrained(800.0, 600.0),
+            rect(64.0, 100.0, 800.0, 600.0)
+        );
     }
 }
