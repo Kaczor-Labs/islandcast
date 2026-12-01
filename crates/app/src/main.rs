@@ -416,17 +416,8 @@ fn start(cx: &mut App) {
         move |_, change: &ShowInCaptures, cx| {
             let island = island.clone();
             let shows = change.0;
-            cx.spawn(async move |cx| {
-                island.edit_palette(cx, |palette| {
-                    palette.preferences.island_shows_in_captures = shows
-                });
-                island.set_shows_in_captures(shows);
-                island
-                    .settings
-                    .island
-                    .update(cx, |page, cx| page.set_shows(shows, cx));
-            })
-            .detach();
+            cx.spawn(async move |cx| island.set_captures_shown(shows, cx))
+                .detach();
         }
     })
     .detach();
@@ -1410,6 +1401,21 @@ impl Island {
         self.pill.set_shows_in_captures(shows);
         self.launcher.set_shows_in_captures(shows);
         self.settings.native.set_shows_in_captures(shows);
+    }
+
+    /// "Show in screenshots and videos" is one setting, stored in settings.json, whether the
+    /// Island page or the Capture page changes it.
+    fn set_captures_shown(self: &Rc<Self>, shows: bool, cx: &mut AsyncApp) {
+        self.edit_palette(cx, |palette| {
+            palette.preferences.island_shows_in_captures = shows
+        });
+        self.set_shows_in_captures(shows);
+        self.settings
+            .island
+            .update(cx, |page, cx| page.set_shows(shows, cx));
+        if let Some(capture) = self.capture_feature.get() {
+            capture.set_sharing(self, shows, cx);
+        }
     }
 
     fn watch_number_format(self: &Rc<Self>, cx: &App) {
