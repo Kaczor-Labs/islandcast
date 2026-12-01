@@ -710,3 +710,8 @@ fn plain_markdown_names_capitalize_every_word() {
         "Meeting Notes V2"
     );
 }
+
+#[test]
+fn a_snippet_counts_combined_glyphs_as_one_character() {
+    assert_eq!(draft("Dev", "👩🏽‍💻 e\u{301}\r\n", None).characters(), 4);
+}

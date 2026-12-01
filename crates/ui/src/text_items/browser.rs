@@ -503,7 +503,7 @@ fn preview(row: &Item, library: &Library, images: &mut Images) -> AnyElement {
             .into_owned();
         info.extend([
             ("File", name),
-            ("Characters", snippet.draft.body.chars().count().to_string()),
+            ("Characters", snippet.draft.characters().to_string()),
         ]);
     }
     view.child(

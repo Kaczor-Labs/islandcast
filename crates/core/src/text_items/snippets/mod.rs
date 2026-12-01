@@ -60,6 +60,12 @@ impl Default for Draft {
 }
 
 impl Draft {
+    /// The body's length as the user counts it, one per grapheme, as Swift's `String.count` does
+    /// for the preview's Characters (Tinycast/Features/Snippets/UI/SnippetsListView.swift:174).
+    pub fn characters(&self) -> usize {
+        unicode_segmentation::UnicodeSegmentation::graphemes(self.body.as_str(), true).count()
+    }
+
     fn validated(&self) -> Result<Self, Error> {
         let name = markdown::nonempty(&self.name).ok_or(Error::EmptyName)?;
         let keyword = self.keyword.as_deref().and_then(markdown::nonempty);
