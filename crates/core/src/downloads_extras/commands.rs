@@ -153,7 +153,7 @@ impl Builtin {
             Self::Password => "key.fill",
             Self::ShortLink => "link",
             Self::AirDrop => "airplayaudio",
-            Self::CalculatorHistory => "clock.arrow.circlepath",
+            Self::CalculatorHistory => "plus.forwardslash.minus",
         }
     }
 
