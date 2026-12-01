@@ -16,9 +16,9 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use islandcast_core::launcher::system_action::{Feedback, SystemAction, arguments};
-use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
+use objc2::{AnyThread, msg_send};
 use objc2_app_kit::{
     NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication,
     NSWorkspace, NSWorkspaceOpenConfiguration,
@@ -324,10 +324,12 @@ fn run_apple_script(source: &str) -> Result<Retained<NSAppleEventDescriptor>, Fa
         return Err(failure("The system automation could not be prepared."));
     };
     let mut error: Option<Retained<NSDictionary<NSString, AnyObject>>> = None;
-    // SAFETY: the error dictionary is only read through checked downcasts.
-    let result = unsafe { script.executeAndReturnError(Some(&mut error)) };
+    // SAFETY: the selector takes a dictionary out-parameter. On failure it can return nil
+    // despite the generated binding's nonnull return type.
+    let result: Option<Retained<NSAppleEventDescriptor>> =
+        unsafe { msg_send![&*script, executeAndReturnError: &mut error] };
     let Some(error) = error else {
-        return Ok(result);
+        return result.ok_or_else(|| failure("Unknown automation error."));
     };
     let number = error
         .objectForKey(&NSString::from_str("NSAppleScriptErrorNumber"))
