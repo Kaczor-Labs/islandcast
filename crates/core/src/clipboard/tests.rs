@@ -114,6 +114,68 @@ fn add(history: &mut History, text: &str, now: i64) -> EntryId {
         .expect("insert fixture")[0]
 }
 
+#[test]
+fn placeholder_history_follows_reuse_order_and_respects_the_history_switch()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    let first = add(&mut history, "first", 1);
+    add(&mut history, "second", 2);
+    history.promote(first, 2)?;
+    assert_eq!(history.recent_text_for_expansion()?, ["first", "second"]);
+    let mut settings = history.settings().clone();
+    settings.history_enabled = false;
+    history.set_settings(settings, 3)?;
+    assert!(history.recent_text_for_expansion()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn unreadable_preferences_do_not_enable_history_with_default_exclusions() -> Result<(), HistoryError>
+{
+    let temp = tempfile::tempdir()?;
+    drop(History::open(temp.path(), 0)?);
+    let db = rusqlite::Connection::open(temp.path().join("clipboard.sqlite3"))?;
+    db.execute("INSERT INTO preferences VALUES (1, 'unreadable JSON')", [])?;
+    assert!(matches!(
+        History::open(temp.path(), 0),
+        Err(HistoryError::Settings(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn borrowing_ignores_the_selection_and_restore_but_captures_a_newer_copy()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    let mut board = FakeBoard::default();
+    let environment = CaptureEnvironment::default();
+    history.capture().start(&board);
+    board.copy(&[(Format::PlainText, "original")]);
+    history.prepare_write(&mut board, &environment, 1)?;
+
+    history.capture().begin_borrow();
+    board.copy(&[(Format::PlainText, "borrowed selection")]);
+    history.poll(&mut board, &environment, 2)?;
+    board.copy(&[(Format::PlainText, "original")]);
+    history.capture().end_borrow(&board, Some(board.version()));
+    history.poll(&mut board, &environment, 3)?;
+    assert_eq!(history.recent_text_for_expansion()?, ["original"]);
+
+    history.capture().begin_borrow();
+    let previous = board.version();
+    board.copy(&[(Format::PlainText, "new user copy")]);
+    history.poll(&mut board, &environment, 4)?;
+    history.capture().end_borrow(&board, Some(previous));
+    history.poll(&mut board, &environment, 5)?;
+    assert_eq!(
+        history.recent_text_for_expansion()?,
+        ["new user copy", "original"]
+    );
+    Ok(())
+}
+
 fn image(history: &mut History, now: i64) -> Entry {
     let ids = history
         .create(

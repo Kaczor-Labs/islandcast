@@ -10,6 +10,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use super::{Error, MANIFEST};
 use crate::launcher::{ranking, stored};
+use crate::text_items::quicklinks::Quicklinks;
 
 const DATABASES: &[(&str, &str)] = &[
     ("capture.sqlite3", "recent_colors"),
@@ -195,6 +196,9 @@ fn validate_database(path: &Path, table: &str) -> Result<(), Error> {
     if !has_table || integrity != "ok" {
         return Err(Error::Damaged);
     }
+    if table == "quicklinks" {
+        Quicklinks::validate_backup(&connection).map_err(|_| Error::Damaged)?;
+    }
     Ok(())
 }
 
@@ -272,6 +276,15 @@ fn preserve(data: &Path, install: &Path, relative: &Path) -> Result<(), Error> {
             .map_err(|error| Error::Read(path.display().to_string(), error))?;
         if allows(&path, true) && kind.is_dir() {
             preserve(data, install, &path)?;
+        } else if kind.is_symlink() && path.starts_with("Snippets") {
+            // The archive excludes links. Preserve them unless an archived entry takes the path.
+            let destination = install.join(path);
+            if !destination
+                .try_exists()
+                .map_err(|error| Error::Read(destination.display().to_string(), error))?
+            {
+                install_tree(&entry.path(), &destination)?;
+            }
         } else if !managed(&path) {
             install_tree(&entry.path(), &install.join(path))?;
         }
