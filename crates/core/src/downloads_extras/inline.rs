@@ -1,13 +1,15 @@
 // Ported from Tinycast, Tinycast/Features/Calculator/Model/CalcEngine.swift,
 // commit 91ae75c93fda0e51fc14ce1ae7631f0f94dbfcf8, AGPL-3.0-or-later.
+// Text and history from Tinycast, Tinycast/Features/Calculator/Model/CalcText.swift
+// and Tinycast/Features/Calculator/UI/CalculatorCoordinator.swift,
+// commit ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
 // Color input from Tinycast, Tinycast/Features/Clipboard/Model/ColorValue.swift,
 // commit 57e29b4909535f49af12ecfab5d324f618936ac3, AGPL-3.0-or-later.
 
 //! Root-search answers and the calculator's local history and rates.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
-use chrono::{DateTime, Days, Utc};
 use csscolorparser_new::Color;
 
 #[cfg(feature = "storage")]
@@ -24,7 +26,10 @@ const HISTORY_LIMIT: usize = 200;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Calculation {
     pub expression: String,
+    pub source_badge: Option<String>,
+    pub target_badge: Option<String>,
     pub value: Value,
+    pub is_currency: bool,
 }
 
 /// The possible payloads in a calculator card.
@@ -38,12 +43,15 @@ pub enum Value {
     Error(String),
 }
 
-/// The numeric formatting convention selected in General settings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum NumberFormat {
-    #[default]
-    English,
-    DecimalComma,
+pub use super::number_format::NumberFormat;
+
+/// Localized calendar names, in calendar month and Sunday-first weekday order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarNames {
+    pub months: [String; 12],
+    pub short_months: [String; 12],
+    pub weekdays: [String; 7],
+    pub short_weekdays: [String; 7],
 }
 
 /// Clock and regional inputs captured by the platform for one search.
@@ -51,8 +59,12 @@ pub enum NumberFormat {
 pub struct Environment {
     pub unix_seconds: i64,
     pub time_zone: String,
+    /// ISO currency associated with the current locale.
     pub region: Option<String>,
     pub twelve_hour_clock: bool,
+    /// Optional localized morning and afternoon labels.
+    pub meridiem: Option<[String; 2]>,
+    pub calendar_names: Option<Arc<CalendarNames>>,
     pub numbers: NumberFormat,
 }
 
@@ -70,117 +82,61 @@ pub fn answer(query: &str, env: &Environment, rates: Option<&Rates>) -> Option<A
         .or_else(|| Swatch::parse(query).map(Answer::Swatch))
 }
 
-/// Evaluates one root query with an injected clock and locally cached rates.
+/// Reads input using the active number format and returns canonical wording for history.
 pub fn calculate(query: &str, env: &Environment, rates: Option<&Rates>) -> Option<Calculation> {
-    let query = query.trim().trim_end_matches('?').trim_end();
-    if query.is_empty() || query.chars().count() > 256 || Swatch::parse(query).is_some() {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let query = query.trim();
+    let query = query.strip_suffix('?').unwrap_or(query).trim_end();
+    if query.is_empty() || query.graphemes(true).count() > 256 || Swatch::parse(query).is_some() {
         return None;
     }
-    let lower = query.to_lowercase();
-    let value = if let Some((value, chainable)) = text_transform(query) {
-        result(value, chainable, env)
-    } else if let Some(value) = date(&lower, env) {
-        result(value, false, env)
-    } else if let Some(value) = currency(query, env, rates) {
-        value
-    } else if let Some(value) = super::calculator_phrases::evaluate(
-        query
-            .strip_prefix("what is ")
-            .or_else(|| query.strip_prefix("calculate "))
-            .unwrap_or(query),
-        env,
-    ) {
-        value
-    } else {
-        let query = query
-            .strip_prefix("what is ")
-            .or_else(|| query.strip_prefix("calculate "))
-            .unwrap_or(query);
-        if !query.bytes().any(|byte| byte.is_ascii_digit())
-            && !query.contains(" to ")
-            && !query.contains(" in ")
-        {
-            return None;
-        }
-        let query = match env.numbers {
-            NumberFormat::English => query.to_owned(),
-            NumberFormat::DecimalComma => query.replace(',', ".").replace(';', ","),
-        };
-        let trimmed = query
-            .trim_end_matches(['+', '-', '*', '/', '^', '×', '÷'])
-            .trim();
-        if trimmed.parse::<f64>().is_ok() {
-            return None;
-        }
-        let query = trimmed
-            .replace('×', "*")
-            .replace('÷', "/")
-            .replace('−', "-");
-        match evaluate_fend(&query) {
-            Ok(answer) if !answer.is_empty() => result(answer, true, env),
-            Err(error)
-                if (query.contains(" to ") || query.contains(" in "))
-                    && query.bytes().any(|b| b.is_ascii_digit()) =>
-            {
-                Value::Error(error)
-            }
-            Err(error) if error.to_ascii_lowercase().contains("division by zero") => {
-                Value::Error(error)
-            }
-            _ => return None,
-        }
-    };
-    Some(Calculation {
-        expression: query.split_whitespace().collect::<Vec<_>>().join(" "),
-        value,
-    })
-}
-
-pub(super) fn run_calculator(query: &str, _env: &Environment) -> Option<String> {
-    evaluate_fend(query).ok().filter(|value| !value.is_empty())
-}
-
-fn evaluate_fend(query: &str) -> Result<String, String> {
-    let mut context = fend_core::Context::new();
-    let budget = Budget::default();
-    fend_core::evaluate_with_interrupt(query, &mut context, &budget).map(|answer| {
-        answer
-            .get_main_result()
-            .trim_start_matches("approx. ")
-            .to_owned()
-    })
-}
-
-#[derive(Default)]
-struct Budget(std::sync::atomic::AtomicU32);
-impl fend_core::Interrupt for Budget {
-    fn should_interrupt(&self) -> bool {
-        let current = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        current >= 100_000
+    if let Some((value, target)) = text_transform(query) {
+        return Some(super::calculator::card(query, "Text", target, value));
     }
+    let canonical = env.numbers.canonical(query)?;
+    let canonical_env = Environment {
+        numbers: NumberFormat::ENGLISH,
+        ..env.clone()
+    };
+    super::calculator::evaluate(&canonical, &canonical_env, rates)
 }
 
-pub(super) fn result(copy: String, chainable: bool, env: &Environment) -> Value {
-    let display = if copy.parse::<f64>().is_ok() {
-        numeric_display(&copy, env.numbers)
-    } else {
-        copy.clone()
-    };
-    let copy = if env.numbers == NumberFormat::DecimalComma && copy.parse::<f64>().is_ok() {
-        copy.replace('.', ",")
-    } else {
-        copy
-    };
-    Value::Answer {
-        display,
-        copy,
-        chainable,
+impl Calculation {
+    /// Renders the canonical answer in the active numeric convention.
+    pub fn localized(&self, format: NumberFormat) -> Self {
+        let value = match &self.value {
+            Value::Answer {
+                display,
+                copy,
+                chainable,
+            } => Value::Answer {
+                display: format.localized(display),
+                copy: format.localized(copy),
+                chainable: *chainable,
+            },
+            Value::Error(_) => self.value.clone(),
+        };
+        Self {
+            expression: format.localized_expression(&self.expression),
+            value,
+            ..self.clone()
+        }
+    }
+
+    pub(super) fn with_currency(mut self, is_currency: bool) -> Self {
+        self.is_currency = is_currency;
+        self
+    }
+
+    pub(super) fn currency(self) -> Self {
+        self.with_currency(true)
     }
 }
 
 pub(super) fn numeric_display(number: &str, format: NumberFormat) -> String {
     if number.contains(['e', 'E']) {
-        return number.into();
+        return format.localized(number);
     }
     let (whole, fractional) = number
         .split_once('.')
@@ -188,25 +144,23 @@ pub(super) fn numeric_display(number: &str, format: NumberFormat) -> String {
     let (sign, whole) = whole
         .strip_prefix('-')
         .map_or(("", whole), |whole| ("-", whole));
-    let (separator, decimal) = match format {
-        NumberFormat::English => (',', '.'),
-        NumberFormat::DecimalComma => ('.', ','),
-    };
     let mut result = sign.to_owned();
     for (index, digit) in whole.chars().enumerate() {
         if index > 0 && (whole.len() - index).is_multiple_of(3) {
-            result.push(separator);
+            result.push(',');
         }
         result.push(digit);
     }
     if let Some(fractional) = fractional {
-        result.push(decimal);
+        result.push('.');
         result.push_str(fractional);
     }
-    result
+    format.localized(&result)
 }
 
-fn text_transform(query: &str) -> Option<(String, bool)> {
+fn text_transform(query: &str) -> Option<(Value, &'static str)> {
+    use unicode_segmentation::UnicodeSegmentation;
+
     let open = query.find(['"', '“', '”'])?;
     let close = query.rfind(['"', '“', '”'])?;
     if open == close {
@@ -242,14 +196,20 @@ fn text_transform(query: &str) -> Option<(String, bool)> {
     let text = match words {
         "length" | "len" | "count" | "character count" | "characters" | "chars" | "letters"
         | "count characters" => {
-            return Some((value.chars().count().to_string(), true));
+            return Some((
+                super::calculator::number(value.graphemes(true).count() as f64),
+                "Characters",
+            ));
         }
         "word count" | "words" | "count words" => {
-            return Some((value.split_whitespace().count().to_string(), true));
+            return Some((
+                super::calculator::number(value.split_whitespace().count() as f64),
+                "Words",
+            ));
         }
         "uppercase" | "upper case" | "upper" | "caps" => value.to_uppercase(),
         "lowercase" | "lower case" | "lower" => value.to_lowercase(),
-        "reverse" | "reversed" => value.chars().rev().collect(),
+        "reverse" | "reversed" => value.graphemes(true).rev().collect(),
         "trim" | "trimmed" => value.trim().into(),
         "capitalize" | "capitalized" | "title case" => value
             .split_whitespace()
@@ -283,60 +243,15 @@ fn text_transform(query: &str) -> Option<(String, bool)> {
                 let skip = if *side == "first" {
                     0
                 } else {
-                    value.chars().count().saturating_sub(count)
+                    value.graphemes(true).count().saturating_sub(count)
                 };
-                value.chars().skip(skip).take(count).collect()
+                value.graphemes(true).skip(skip).take(count).collect()
             } else {
                 return None;
             }
         }
     };
-    (!text.is_empty()).then_some((text, false))
-}
-
-fn date(query: &str, env: &Environment) -> Option<String> {
-    let utc = DateTime::<Utc>::from_timestamp(env.unix_seconds, 0)?;
-    let zone = env
-        .time_zone
-        .parse::<chrono_tz::Tz>()
-        .unwrap_or(chrono_tz::UTC);
-    let local = utc.with_timezone(&zone);
-    let time = if env.twelve_hour_clock {
-        "%-I:%M %p"
-    } else {
-        "%H:%M"
-    };
-    match query {
-        "now" => Some(local.format(time).to_string()),
-        "today" => Some(local.format("%A, %B %-d, %Y").to_string()),
-        "tomorrow" => Some(
-            local
-                .date_naive()
-                .checked_add_days(Days::new(1))?
-                .format("%A, %B %-d, %Y")
-                .to_string(),
-        ),
-        "yesterday" => Some(
-            local
-                .date_naive()
-                .checked_sub_days(Days::new(1))?
-                .format("%A, %B %-d, %Y")
-                .to_string(),
-        ),
-        query if query.starts_with("time in ") => {
-            let city = query.strip_prefix("time in ")?;
-            let requested = chrono_tz::TZ_VARIANTS.iter().find(|zone| {
-                zone.name()
-                    .replace('_', " ")
-                    .rsplit('/')
-                    .next()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(city))
-                    || zone.name().eq_ignore_ascii_case(city)
-            })?;
-            Some(utc.with_timezone(requested).format(time).to_string())
-        }
-        _ => None,
-    }
+    (!text.is_empty()).then(|| (super::calculator::text(text, false), "Result"))
 }
 
 /// A locally cached table normalized to units per base currency.
@@ -346,7 +261,72 @@ pub struct Rates {
     pub per_base: BTreeMap<String, f64>,
 }
 
+/// The calculator's rate refresh schedule, driven by app-supplied Unix seconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RateSchedule {
+    completed_at: Option<i64>,
+    retry_at: Option<i64>,
+}
+
+impl RateSchedule {
+    /// Wait after a successful complete snapshot.
+    pub const REFRESH_SECONDS: i64 = 24 * 3600;
+    /// Wait after an automatic attempt without a complete snapshot.
+    pub const RETRY_SECONDS: i64 = 30 * 60;
+
+    /// A legacy fiat-only cache answers while the app immediately requests a complete snapshot.
+    pub fn from_cache(cache: Option<&Rates>) -> Self {
+        Self {
+            completed_at: cache
+                .filter(|rates| {
+                    Rates::crypto_codes()
+                        .iter()
+                        .any(|code| rates.rate(code).is_some())
+                })
+                .map(|rates| rates.as_of),
+            retry_at: None,
+        }
+    }
+
+    /// The delay before the next automatic fetch. A future stamp waits at most one interval.
+    pub fn delay(self, now: i64) -> std::time::Duration {
+        let age = self
+            .completed_at
+            .map_or(Self::REFRESH_SECONDS, |at| now.saturating_sub(at));
+        let fresh = Self::REFRESH_SECONDS - age.clamp(0, Self::REFRESH_SECONDS);
+        let retry = self.retry_at.map_or(0, |at| at.saturating_sub(now).max(0));
+        std::time::Duration::from_secs(fresh.max(retry) as u64)
+    }
+
+    /// Records a full result from either the automatic or manual refresh.
+    pub fn completed(&mut self, snapshot: &Rates) {
+        self.completed_at = Some(snapshot.as_of);
+        self.retry_at = None;
+    }
+
+    /// A partial or failed automatic fetch leaves the last complete stamp intact.
+    pub fn retry_after_attempt(&mut self, now: i64) {
+        self.retry_at = Some(now.saturating_add(Self::RETRY_SECONDS));
+    }
+}
+
 impl Rates {
+    /// The listed tickers for the coin feed, in feed request order.
+    pub fn crypto_codes() -> &'static [&'static str] {
+        super::currencies::CRYPTO_CODES
+    }
+
+    /// Rates are quoted in units per base. Satoshi uses the Bitcoin quote.
+    pub fn rate(&self, code: &str) -> Option<f64> {
+        if code == "SATS" {
+            return self.rate("BTC").map(|rate| rate * 100_000_000.0);
+        }
+        self.per_base
+            .get(code)
+            .copied()
+            .filter(|rate| rate.is_finite() && *rate > 0.0)
+    }
+
     /// Combines the fiat and optional crypto responses into one units-per-base table.
     pub fn from_feeds(fiat: &[u8], crypto: Option<&[u8]>, now: i64) -> Option<(Self, bool)> {
         #[derive(serde::Deserialize)]
@@ -404,7 +384,7 @@ impl Rates {
     }
 
     #[cfg(feature = "storage")]
-    /// Reads the last manually refreshed exchange-rate table.
+    /// Reads the last complete exchange-rate table.
     pub fn load(store: &Store) -> Result<Option<Self>, StoreError> {
         store.read(RATES)
     }
@@ -414,80 +394,6 @@ impl Rates {
     pub fn save(&self, store: &Store) -> Result<(), StoreError> {
         store.write(RATES, self)
     }
-}
-
-fn currency(query: &str, env: &Environment, rates: Option<&Rates>) -> Option<Value> {
-    let words: Vec<_> = query.split_whitespace().collect();
-    let (&amount, &from, &to) = match words.as_slice() {
-        [amount, from, "to" | "in", to] | [amount, from, to] => (amount, from, to),
-        _ => return None,
-    };
-    let code = |raw: &str| match raw.to_ascii_lowercase().as_str() {
-        "bitcoin" => "BTC".into(),
-        "ethereum" | "ether" => "ETH".into(),
-        "satoshi" | "satoshis" | "sat" => "SATS".into(),
-        "euro" | "euros" | "€" => "EUR".into(),
-        "£" => "GBP".into(),
-        "$" | "dollar" | "dollars" => match env.region.as_deref() {
-            Some("CA") => "CAD".into(),
-            Some("AU") => "AUD".into(),
-            Some("NZ") => "NZD".into(),
-            _ => "USD".into(),
-        },
-        _ => raw.to_ascii_uppercase(),
-    };
-    let from = code(from);
-    let to = code(to);
-    let known = |code: &str| {
-        [
-            "USD", "EUR", "PLN", "GBP", "JPY", "CHF", "AUD", "CAD", "CNY", "BTC", "ETH", "SATS",
-        ]
-        .contains(&code)
-            || rates.is_some_and(|rates| rates.per_base.contains_key(code))
-    };
-    if !known(&from) || !known(&to) {
-        return None;
-    }
-    let amount = match env.numbers {
-        NumberFormat::English => amount.parse::<f64>(),
-        NumberFormat::DecimalComma => amount.replace(',', ".").parse(),
-    }
-    .ok()?;
-    let rate = |code: &str| {
-        let rates = rates?;
-        let value = if code == "SATS" {
-            rates.per_base.get("BTC")? * 100_000_000.0
-        } else {
-            *rates.per_base.get(code)?
-        };
-        (value.is_finite() && value > 0.0).then_some(value)
-    };
-    let Some((from_rate, to_rate)) = rate(&from).zip(rate(&to)) else {
-        return Some(Value::Error(format!(
-            "Exchange rate unavailable for {from} to {to}"
-        )));
-    };
-    let amount = amount * to_rate / from_rate;
-    if !amount.is_finite() {
-        return Some(Value::Error("Amount is out of range".into()));
-    }
-    let precision = if matches!(to.as_str(), "BTC" | "ETH") {
-        8
-    } else {
-        2
-    };
-    let number = format!("{amount:.precision$}");
-    let display = format!("{} {to}", numeric_display(&number, env.numbers));
-    let copy = if env.numbers == NumberFormat::DecimalComma {
-        number.replace('.', ",")
-    } else {
-        number
-    };
-    Some(Value::Answer {
-        display,
-        copy: format!("{copy} {to}"),
-        chainable: true,
-    })
 }
 
 /// An action on the selected calculator result.
@@ -507,10 +413,22 @@ pub struct HistoryEntry {
 
 #[cfg(feature = "storage")]
 impl Calculation {
-    /// Records a copy or chain and returns the text for the caller's action.
+    /// Records a copy or chain with English clipboard wording.
     pub fn accept(&self, store: &mut Store, action: Action) -> Result<Option<String>, StoreError> {
+        self.accept_with_format(store, action, NumberFormat::ENGLISH)
+    }
+
+    /// Records canonical history and returns localized text for copying or chaining.
+    pub fn accept_with_format(
+        &self,
+        store: &mut Store,
+        action: Action,
+        format: NumberFormat,
+    ) -> Result<Option<String>, StoreError> {
         let Value::Answer {
-            copy, chainable, ..
+            display,
+            copy,
+            chainable,
         } = &self.value
         else {
             return Ok(None);
@@ -520,17 +438,18 @@ impl Calculation {
         }
         let row = HistoryEntry {
             expression: self.expression.clone(),
-            result: copy.clone(),
+            result: display.clone(),
         };
         store.update::<Vec<HistoryEntry>, _>(HISTORY, |entries| {
             entries.insert(0, row);
             entries.truncate(HISTORY_LIMIT);
             Ok(())
         })?;
+        let copy = format.localized(copy);
         Ok(Some(if action == Action::CopyExpression {
-            format!("{} = {copy}", self.expression)
+            format!("{} = {copy}", format.localized_expression(&self.expression))
         } else {
-            copy.clone()
+            copy
         }))
     }
 }
@@ -669,7 +588,9 @@ mod tests {
             time_zone: "Europe/Warsaw".into(),
             region: Some("PL".into()),
             twelve_hour_clock: false,
-            numbers: NumberFormat::English,
+            meridiem: None,
+            calendar_names: None,
+            numbers: NumberFormat::ENGLISH,
         }
     }
 
@@ -696,7 +617,7 @@ mod tests {
                 .accept(&mut store, Action::CopyExpression)
                 .unwrap()
                 .as_deref(),
-            Some("12*4.5 = 54")
+            Some("12×4.5 = 54")
         );
         assert_eq!(history(&store).unwrap()[0].result, "54");
     }
@@ -738,7 +659,7 @@ mod tests {
             Value::Error(_)
         ));
         assert!(
-            matches!(calculate("now", &env, None).unwrap().value, Value::Answer { ref copy, chainable: false, .. } if copy == "01:00")
+            matches!(calculate("now", &env, None).unwrap().value, Value::Answer { ref copy, chainable: false, .. } if copy == "1 January at 01:00")
         );
         assert!(
             matches!(calculate("words in “two words”", &env, None).unwrap().value, Value::Answer { ref copy, .. } if copy == "2")

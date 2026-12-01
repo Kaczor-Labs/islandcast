@@ -11,7 +11,18 @@ pub mod small_tools;
 pub mod torrent;
 pub mod web;
 
+mod calculator;
 mod calculator_phrases;
+mod currencies;
+mod dates;
+mod expression;
+mod number_format;
+mod rate_phrases;
+mod spoken_math;
+mod units;
+mod worded;
+mod zone_names;
+mod zones;
 
 #[cfg(feature = "storage")]
 mod storage;

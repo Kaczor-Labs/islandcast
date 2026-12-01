@@ -1,503 +1,124 @@
 // Ported from Tinycast, Tinycast/Features/Calculator/Model/CalcPitch.swift,
-// CalcPixelDensity.swift, CalcStatistics.swift, CalcFinance.swift and CalcSubstance.swift,
-// commit 6bf543fc6e2d7b4ef00726fcc4c492e471d116e6, AGPL-3.0-or-later.
-// Scientific values from Tinycast, Tinycast/Features/Calculator/Model/CalcScience.swift,
-// commit 91ae75c93fda0e51fc14ce1ae7631f0f94dbfcf8, AGPL-3.0-or-later.
+// CalcPixelDensity.swift, CalcStatistics.swift, CalcSubstance.swift and CalcScience.swift,
+// commit ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
 
-//! Specialized calculator phrases applied before generic unit and arithmetic evaluation.
+use std::{collections::BTreeMap, sync::LazyLock};
 
-use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use super::calculator::{card, collapse, copy_number, display, measured, solve, text};
+use super::expression::{Quantity, Token, conversion, unit_named};
+use super::inline::{Calculation, Environment, Rates, Value};
+use super::worded::{binary, value};
 
-use regex::Regex;
+const STATISTICS: &[(&str, &str, &str)] = &[
+    ("average of", "average", "Average"),
+    ("avg of", "average", "Average"),
+    ("mean of", "average", "Average"),
+    ("midpoint between", "average", "Average"),
+    ("midpoint of", "average", "Average"),
+    ("halfway between", "average", "Average"),
+    ("sum of", "sum", "Sum"),
+    ("total of", "sum", "Sum"),
+    ("min of", "min", "Minimum"),
+    ("smaller of", "min", "Minimum"),
+    ("lesser of", "min", "Minimum"),
+    ("max of", "max", "Maximum"),
+    ("larger of", "max", "Maximum"),
+    ("greater of", "max", "Maximum"),
+    ("median of", "median", "Median"),
+    ("count of", "count", "Count"),
+    ("standard deviation of", "stddev", "Standard Deviation"),
+    ("std dev of", "stddev", "Standard Deviation"),
+    ("stddev of", "stddev", "Standard Deviation"),
+    ("gcd of", "gcd", "Result"),
+    ("gcf of", "gcd", "Result"),
+    ("greatest common divisor of", "gcd", "Result"),
+    ("greatest common factor of", "gcd", "Result"),
+    ("lcm of", "lcm", "Result"),
+    ("lowest common multiple of", "lcm", "Result"),
+    ("least common multiple of", "lcm", "Result"),
+];
 
-use super::inline::{Environment, NumberFormat, Value, numeric_display, result, run_calculator};
+const INGREDIENTS: &[(&str, f64)] = &[
+    ("water", 236.5882365),
+    ("milk", 244.0),
+    ("buttermilk", 245.0),
+    ("heavy cream", 238.0),
+    ("cream", 238.0),
+    ("sour cream", 230.0),
+    ("yogurt", 245.0),
+    ("yoghurt", 245.0),
+    ("cream cheese", 232.0),
+    ("flour", 125.0),
+    ("all purpose flour", 125.0),
+    ("bread flour", 137.0),
+    ("whole wheat flour", 120.0),
+    ("sugar", 200.0),
+    ("granulated sugar", 200.0),
+    ("white sugar", 200.0),
+    ("brown sugar", 220.0),
+    ("powdered sugar", 120.0),
+    ("icing sugar", 120.0),
+    ("butter", 227.0),
+    ("honey", 339.0),
+    ("maple syrup", 315.0),
+    ("molasses", 337.0),
+    ("corn syrup", 328.0),
+    ("oil", 218.0),
+    ("vegetable oil", 218.0),
+    ("olive oil", 216.0),
+    ("coconut oil", 218.0),
+    ("shortening", 205.0),
+    ("lard", 205.0),
+    ("salt", 292.0),
+    ("baking soda", 220.8),
+    ("baking powder", 220.8),
+    ("cocoa", 86.0),
+    ("cocoa powder", 86.0),
+    ("cornstarch", 128.0),
+    ("oats", 81.0),
+    ("rolled oats", 81.0),
+    ("rice", 185.0),
+    ("white rice", 185.0),
+    ("brown rice", 190.0),
+    ("quinoa", 170.0),
+    ("lentils", 192.0),
+    ("peanut butter", 258.0),
+    ("chocolate chips", 168.0),
+    ("raisins", 145.0),
+    ("almonds", 143.0),
+    ("walnuts", 117.0),
+    ("shredded cheese", 113.0),
+    ("parmesan", 100.0),
+    ("mayonnaise", 220.0),
+    ("ketchup", 240.0),
+];
 
-pub(super) fn evaluate(query: &str, env: &Environment) -> Option<Value> {
-    let lower = query.to_lowercase();
-    let number = |value: &str| scalar(value, env);
-    let convert = || {
-        let (source, target) = lower
-            .rsplit_once(" to ")
-            .or_else(|| lower.rsplit_once(" in "))
-            .or_else(|| lower.rsplit_once(" as "))?;
-        radix(source, target)
-            .map(|answer| result(answer, true, env))
-            .or_else(|| pitch(source, target, env))
-            .or_else(|| pixels(source, target, env))
-            .or_else(|| ingredient(source, target, env))
-            .or_else(|| {
-                let value = number(source)?;
-                match target {
-                    "%" | "a %" | "percent" | "percentage" => {
-                        quantity(value * 100.0, "%", true, env)
-                    }
-                    "sci" | "scientific" | "scientific notation" => {
-                        Some(result(format!("{value:e}"), true, env))
-                    }
-                    _ => None,
-                }
-            })
-    };
-    percentages(&lower, env)
-        .or_else(|| statistics(&lower, env))
-        .or_else(|| finance(&lower, env))
-        .or_else(|| science(query, env))
-        .or_else(convert)
-        .or_else(|| {
-            let (left, op, right) = [
-                (" multiplied by ", "*"),
-                (" divided by ", "/"),
-                (" raised to the power of ", "^"),
-                (" raised to ", "^"),
-                (" exponent ", "^"),
-                (" plus ", "+"),
-                (" minus ", "-"),
-            ]
-            .into_iter()
-            .find_map(|(phrase, op)| {
-                lower
-                    .split_once(phrase)
-                    .map(|(left, right)| (left, op, right))
-            })?;
-            run_calculator(&format!("{left}{op}{right}"), env)
-                .map(|answer| result(answer, true, env))
-        })
-}
-
-fn scalar(query: &str, env: &Environment) -> Option<f64> {
-    let query = match env.numbers {
-        NumberFormat::English => query.trim().replace(',', ""),
-        NumberFormat::DecimalComma => query.trim().replace('.', "").replace(',', "."),
-    };
-    let value = query
-        .parse::<f64>()
-        .ok()
-        .or_else(|| run_calculator(&query, env)?.parse::<f64>().ok())?;
-    value.is_finite().then_some(value)
-}
-
-fn quantity(amount: f64, suffix: &str, chainable: bool, env: &Environment) -> Option<Value> {
-    if !amount.is_finite() {
-        return None;
-    }
-    let raw = if amount != 0.0 && !(0.000_001..1e12).contains(&amount.abs()) {
-        format!("{amount:.9e}")
-    } else {
-        format!("{amount:.10}")
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .into()
-    };
-    let display = numeric_display(&raw, env.numbers);
-    let copy = if env.numbers == NumberFormat::DecimalComma {
-        raw.replace('.', ",")
-    } else {
-        raw
-    };
-    Some(Value::Answer {
-        display: format!("{display}{suffix}"),
-        copy: format!("{copy}{suffix}"),
-        chainable,
-    })
-}
-
-fn percentages(query: &str, env: &Environment) -> Option<Value> {
-    let query = query.replace(" per cent ", "% ").replace(" percent ", "% ");
-    if let Some(value) = query.strip_prefix("half of ") {
-        return quantity(scalar(value, env)? / 2.0, "", true, env);
-    }
-    let (left, rest) = query.split_once('%')?;
-    let (relation, right) = rest.trim().split_once(' ')?;
-    let left = scalar(left, env)? / 100.0;
-    let right = scalar(right, env)?;
-    let answer = match relation {
-        "of" => left * right,
-        "on" => right * (1.0 + left),
-        "off" => right * (1.0 - left),
-        _ => return None,
-    };
-    quantity(answer, "", true, env)
-}
-
-fn statistics(query: &str, env: &Environment) -> Option<Value> {
-    let (name, values) = query
-        .split_once(" of ")
-        .or_else(|| query.split_once(" between "))?;
-    if !matches!(
-        name,
-        "average"
-            | "avg"
-            | "mean"
-            | "midpoint"
-            | "halfway"
-            | "sum"
-            | "total"
-            | "min"
-            | "smaller"
-            | "lesser"
-            | "max"
-            | "larger"
-            | "greater"
-            | "median"
-            | "count"
-            | "standard deviation"
-            | "std dev"
-            | "stddev"
-            | "gcd"
-            | "gcf"
-            | "lcm"
-    ) {
-        return None;
-    }
-    let separator = if env.numbers == NumberFormat::English {
-        ','
-    } else {
-        ';'
-    };
-    let list = values.replace(" and ", &separator.to_string());
-    let mut values: Vec<_> = list
-        .split(separator)
-        .filter(|item| !item.trim().is_empty())
-        .map(|item| scalar(item, env))
-        .collect::<Option<_>>()?;
-    if values.len() < 2 {
-        return None;
-    }
-    let count = values.len() as f64;
-    let sum: f64 = values.iter().sum();
-    let average = sum / count;
-    values.sort_by(f64::total_cmp);
-    let answer = match name {
-        "average" | "avg" | "mean" | "midpoint" | "halfway" => average,
-        "sum" | "total" => sum,
-        "min" | "smaller" | "lesser" => *values.first()?,
-        "max" | "larger" | "greater" => *values.last()?,
-        "median" => {
-            let middle = values.len() / 2;
-            if values.len().is_multiple_of(2) {
-                (values[middle - 1] + values[middle]) / 2.0
-            } else {
-                values[middle]
-            }
-        }
-        "count" => count,
-        "standard deviation" | "std dev" | "stddev" => (values
-            .iter()
-            .map(|value| (value - average).powi(2))
-            .sum::<f64>()
-            / count)
-            .sqrt(),
-        "gcd" | "gcf" | "lcm" => {
-            let numbers = values
-                .into_iter()
-                .map(|value| {
-                    (value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_992.0)
-                        .then(|| value.abs() as u64)
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let first = *numbers.first()?;
-            numbers.into_iter().skip(1).try_fold(first, |a, b| {
-                let divisor = gcd(a, b);
-                if name != "lcm" {
-                    Some(divisor)
-                } else {
-                    a.checked_div(divisor).unwrap_or(0).checked_mul(b)
-                }
-            })? as f64
-        }
-        _ => return None,
-    };
-    quantity(answer, "", true, env)
-}
-
-fn gcd(mut left: u64, mut right: u64) -> u64 {
-    while right != 0 {
-        (left, right) = (right, left % right);
-    }
-    left
-}
-
-fn radix(input: &str, target: &str) -> Option<String> {
-    let (negative, input) = input
-        .trim()
-        .strip_prefix('-')
-        .map_or((false, input.trim()), |value| (true, value));
-    let prefixes = [("0x", 16), ("0b", 2), ("0o", 8)];
-    let (digits, base) = prefixes
-        .iter()
-        .find_map(|(prefix, base)| input.strip_prefix(prefix).map(|rest| (rest, *base)))
-        .unwrap_or((input, 10));
-    let value = u64::from_str_radix(digits, base).ok()?;
-    let body = match target {
-        "hex" | "hexadecimal" => format!("0x{value:X}"),
-        "bin" | "binary" => format!("0b{value:b}"),
-        "oct" | "octal" => format!("0o{value:o}"),
-        "dec" | "decimal" => value.to_string(),
-        _ => return None,
-    };
-    Some(if negative { format!("-{body}") } else { body })
-}
-
-fn pitch(input: &str, target: &str, env: &Environment) -> Option<Value> {
-    let names = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    let frequency = |unit| match unit {
-        "hz" | "hertz" => Some((1.0, " Hz")),
-        "khz" => Some((1000.0, " kHz")),
-        _ => None,
-    };
-    if matches!(target, "pitch" | "note") {
-        let (amount, unit) = input.rsplit_once(' ')?;
-        let hz = scalar(amount, env)? * frequency(unit)?.0;
-        let midi = (69.0 + 12.0 * (hz / 440.0).log2()).round();
-        if !(0.0..=127.0).contains(&midi) {
-            return None;
-        }
-        let midi = midi as i64;
-        return Some(result(
-            format!("{}{}", names[midi as usize % 12], midi / 12 - 1),
-            false,
-            env,
-        ));
-    }
-    let (factor, suffix) = frequency(target)?;
-    let semitone = match input.as_bytes().first()? {
-        b'c' => 0,
-        b'd' => 2,
-        b'e' => 4,
-        b'f' => 5,
-        b'g' => 7,
-        b'a' => 9,
-        b'b' => 11,
-        _ => return None,
-    };
-    let rest = input.get(1..)?;
-    let (offset, rest) = if let Some(rest) = rest.strip_prefix('b') {
-        (-1, rest)
-    } else if let Some(rest) = rest.strip_prefix('#') {
-        (1, rest)
-    } else {
-        (0, rest)
-    };
-    let octave: i32 = rest.parse().ok()?;
-    if !(-1..=9).contains(&octave) {
-        return None;
-    }
-    let midi = (octave + 1) * 12 + semitone + offset;
-    if !(0..=127).contains(&midi) {
-        return None;
-    }
-    quantity(
-        440.0 * 2.0f64.powf(f64::from(midi - 69) / 12.0) / factor,
-        suffix,
-        true,
-        env,
-    )
-}
-
-fn pixels(input: &str, target: &str, env: &Environment) -> Option<Value> {
-    let (amount, unit) = input.trim().rsplit_once(' ')?;
-    if let Some((target, ppi)) = target
-        .split_once(" at ")
-        .or_else(|| target.split_once(" with "))
-    {
-        let amount = scalar(amount, env)?;
-        let density = scalar(ppi.trim().strip_suffix("ppi")?, env)?;
-        if density <= 0.0 {
-            return None;
-        }
-        let inch = |unit| match unit {
-            "in" | "inch" | "inches" => Some((1.0, " in")),
-            "cm" => Some((2.54, " cm")),
-            "mm" => Some((25.4, " mm")),
-            _ => None,
-        };
-        return if matches!(unit, "px" | "pixels") {
-            let (factor, suffix) = inch(target)?;
-            quantity(amount / density * factor, suffix, true, env)
-        } else if matches!(target, "px" | "pixels") {
-            quantity(amount / inch(unit)?.0 * density, "px", true, env)
-        } else {
-            None
-        };
-    }
-    let css = |unit| match unit {
-        "px" => Some((1.0, "px")),
-        "pt" => Some((96.0 / 72.0, "pt")),
-        "rem" | "em" => Some((16.0, if unit == "rem" { "rem" } else { "em" })),
-        _ => None,
-    };
-    if unit == "pt" && target != "px" {
-        return None;
-    }
-    let (from, _) = css(unit)?;
-    let (to, suffix) = css(target)?;
-    quantity(scalar(amount, env)? * from / to, suffix, true, env)
-}
-
-fn finance(query: &str, env: &Environment) -> Option<Value> {
-    static GROWTH: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r"^(?:(interest on) )?([\d.,$]+) (?:after|for) ([\d.,]+) (years?|months?) at ([\d.,]+)%(?: compounding (monthly|quarterly|daily))?$"
-    ).expect("compound interest pattern is valid")
-    });
-    static LOAN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r"^(monthly|total) payment on ([\d.,$]+) over ([\d.,]+) (years?|months?) at ([\d.,]+)%$"
-    ).expect("amortization pattern is valid")
-    });
-    let money = |value: f64, principal: &str| {
-        if principal.starts_with('$') {
-            let raw = format!("{value:.2}");
-            let currency = match env.region.as_deref() {
-                Some("CA") => "CAD",
-                Some("AU") => "AUD",
-                _ => "USD",
-            };
-            let display = numeric_display(&raw, env.numbers);
-            let copy = if env.numbers == NumberFormat::DecimalComma {
-                raw.replace('.', ",")
-            } else {
-                raw
-            };
-            Some(Value::Answer {
-                display: format!("{display} {currency}"),
-                copy: format!("{copy} {currency}"),
-                chainable: true,
-            })
-        } else {
-            quantity(value, "", true, env)
-        }
-    };
-    let duration = |amount, unit: &str| {
-        let amount = scalar(amount, env)?;
-        (amount > 0.0).then(|| {
-            if unit.starts_with("month") {
-                amount / 12.0
-            } else {
-                amount
-            }
-        })
-    };
-    if let Some(captures) = GROWTH.captures(query) {
-        let principal = scalar(captures[2].trim_start_matches('$'), env)?;
-        let years = duration(&captures[3], &captures[4])?;
-        let rate = scalar(&captures[5], env)? / 100.0;
-        let compound = match captures.get(6).map(|value| value.as_str()) {
-            Some("monthly") => 12.0,
-            Some("quarterly") => 4.0,
-            Some("daily") => 365.0,
-            _ => 1.0,
-        };
-        let value = principal * (1.0 + rate / compound).powf(years * compound);
-        return money(
-            if captures.get(1).is_some() {
-                value - principal
-            } else {
-                value
-            },
-            &captures[2],
-        );
-    }
-    let captures = LOAN.captures(query)?;
-    let principal = scalar(captures[2].trim_start_matches('$'), env)?;
-    let months = duration(&captures[3], &captures[4])? * 12.0;
-    let rate = scalar(&captures[5], env)? / 1200.0;
-    let payment = if rate == 0.0 {
-        principal / months
-    } else {
-        principal * rate / (1.0 - (1.0 + rate).powf(-months))
-    };
-    money(
-        if &captures[1] == "total" {
-            payment * months
-        } else {
-            payment
-        },
-        &captures[2],
-    )
-}
-
-fn ingredient(input: &str, target: &str, env: &Environment) -> Option<Value> {
-    const DENSITIES: &[(&str, f64)] = &[
-        ("all purpose flour", 125.0),
-        ("whole wheat flour", 120.0),
-        ("bread flour", 137.0),
-        ("brown sugar", 220.0),
-        ("powdered sugar", 120.0),
-        ("olive oil", 216.0),
-        ("peanut butter", 258.0),
-        ("flour", 125.0),
-        ("sugar", 200.0),
-        ("butter", 227.0),
-        ("milk", 244.0),
-        ("water", 236.5882365),
-        ("honey", 339.0),
-        ("salt", 292.0),
-        ("oats", 81.0),
-    ];
-    let (source, grams_per_cup) = DENSITIES.iter().find_map(|(ingredient, grams)| {
-        let source = input.strip_suffix(ingredient)?.strip_suffix(' ')?;
-        Some((source.strip_suffix(" of").unwrap_or(source), *grams))
-    })?;
-    let (amount, unit) = source.rsplit_once(' ')?;
-    let amount = scalar(amount, env)?;
-    let volume = |unit| match unit {
-        "cup" | "cups" => Some((1.0, " cup")),
-        "ml" => Some((1.0 / 236.5882365, " mL")),
-        "l" | "liters" => Some((1000.0 / 236.5882365, " L")),
-        _ => None,
-    };
-    let mass = |unit| match unit {
-        "g" | "gram" | "grams" => Some((1.0, " g")),
-        "kg" => Some((1000.0, " kg")),
-        "oz" => Some((28.349523125, " oz")),
-        _ => None,
-    };
-    if let Some((from, _)) = volume(unit) {
-        let (to, suffix) = mass(target)?;
-        return quantity(amount * from * grams_per_cup / to, suffix, true, env);
-    }
-    let (from, _) = mass(unit)?;
-    let (to, suffix) = volume(target)?;
-    quantity(amount * from / grams_per_cup / to, suffix, true, env)
-}
-
-fn science(query: &str, env: &Environment) -> Option<Value> {
-    let lower = query.to_lowercase();
-    for (name, value, suffix) in [
-        ("speed of light", 299792458.0, " m/s"),
-        ("speed of sound", 343.0, " m/s"),
-        ("standard gravity", 9.80665, " m/s²"),
-        ("gravitational constant", 6.6743e-11, " m³/(kg·s²)"),
-        ("planck constant", 6.62607015e-34, " J·s"),
-        ("boltzmann constant", 1.380649e-23, " J/K"),
-        ("avogadro number", 6.02214076e23, ""),
-        ("earth radius", 6371.0, " km"),
-        ("absolute zero", -273.15, " °C"),
-    ] {
-        if lower == name || lower.strip_prefix("the ") == Some(name) {
-            return quantity(value, suffix, true, env);
-        }
-    }
-    let formula = [
-        "molar mass of ",
-        "molar mass ",
-        "molecular weight of ",
-        "molecular mass of ",
-    ]
-    .into_iter()
-    .find(|lead| lower.starts_with(lead))
-    .map(|lead| &query[lead.len()..])
-    .or_else(|| {
-        lower
-            .ends_with(" molar mass")
-            .then(|| &query[..query.len() - " molar mass".len()])
-    })?;
-    quantity(molar_mass(formula)?, " g/mol", false, env)
-}
+const SCIENCE: &[(&str, &str)] = &[
+    ("speed of light", "299792458 m/s"),
+    ("light speed", "299792458 m/s"),
+    ("speed of sound", "343 m/s"),
+    ("standard gravity", "9.80665 m/s2"),
+    ("gravity", "9.80665 m/s2"),
+    ("gravitational constant", "6.6743e-11 m³/(kg·s²)"),
+    ("planck constant", "6.62607015e-34 J*s"),
+    ("planck's constant", "6.62607015e-34 J*s"),
+    ("boltzmann constant", "1.380649e-23 J/K"),
+    ("avogadro constant", "6.02214076e23 /mol"),
+    ("avogadro number", "6.02214076e23"),
+    ("avogadro's number", "6.02214076e23"),
+    ("gas constant", "8.314462618 J/(mol·K)"),
+    ("elementary charge", "1.602176634e-19 coulomb"),
+    ("electron mass", "9.1093837015e-31 kg"),
+    ("proton mass", "1.67262192369e-27 kg"),
+    ("neutron mass", "1.67492749804e-27 kg"),
+    ("earth mass", "5.9722e24 kg"),
+    ("mass of earth", "5.9722e24 kg"),
+    ("earth radius", "6371 km"),
+    ("radius of earth", "6371 km"),
+    ("solar mass", "1.98847e30 kg"),
+    ("mass of the sun", "1.98847e30 kg"),
+    ("absolute zero", "-273.15 °C"),
+];
 
 fn molar_mass(formula: &str) -> Option<f64> {
     static ATOMS: LazyLock<BTreeMap<&str, f64>> = LazyLock::new(|| {
@@ -512,12 +133,19 @@ fn molar_mass(formula: &str) -> Option<f64> {
             .collect()
     });
     let formula = formula.trim();
-    if formula.is_empty()
-        || formula.len() > 64
-        || !formula.bytes().any(|byte| byte.is_ascii_uppercase())
-    {
+    if formula.is_empty() || formula.len() > 64 {
         return None;
     }
+    let uppercase;
+    let formula = if formula.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        formula
+    } else {
+        if !formula.bytes().any(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        uppercase = capitalize_formula(formula, &ATOMS)?;
+        &uppercase
+    };
     let mut sum = 0.0;
     for part in formula.split(['·', '*', '•', '.']) {
         let mut bytes = part.as_bytes().iter().copied().peekable();
@@ -575,4 +203,397 @@ fn formula_group(
         mass += weight * f64::from(count(bytes)?);
     }
     Some(mass)
+}
+
+fn capitalize_formula(formula: &str, atoms: &BTreeMap<&str, f64>) -> Option<String> {
+    let mut result = String::new();
+    let mut start = 0;
+    for (end, ch) in formula
+        .char_indices()
+        .chain(std::iter::once((formula.len(), ' ')))
+    {
+        if ch.is_ascii_alphabetic() {
+            continue;
+        }
+        if end > start {
+            let run = &formula[start..end];
+            let mut readings = vec![None; run.len() + 1];
+            let mut counts = vec![0_u8; run.len() + 1];
+            readings[run.len()] = Some(String::new());
+            counts[run.len()] = 1;
+            for at in (0..run.len()).rev() {
+                for length in 1..=2.min(run.len() - at) {
+                    let end = at + length;
+                    let name = title(&run[at..end]);
+                    if atoms.contains_key(name.as_str())
+                        && let Some(tail) = &readings[end]
+                    {
+                        readings[at] = Some(format!("{name}{tail}"));
+                        counts[at] = (counts[at] + counts[end]).min(2);
+                    }
+                }
+            }
+            if counts[0] != 1 {
+                return None;
+            }
+            result.push_str(readings[0].as_deref()?);
+        }
+        if end != formula.len() {
+            result.push(ch)
+        }
+        start = end + ch.len_utf8();
+    }
+    Some(result)
+}
+
+fn title(lower: &str) -> String {
+    lower
+        .split_whitespace()
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |ch| {
+                format!("{}{}", ch.to_uppercase(), chars.as_str())
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(super) fn science(
+    query: &str,
+    env: &Environment,
+    rates: Option<&Rates>,
+) -> Option<Calculation> {
+    let lower = query.to_lowercase();
+    let formula = [
+        "molar mass of ",
+        "molar mass ",
+        "molecular weight of ",
+        "molecular mass of ",
+    ]
+    .into_iter()
+    .find(|lead| lower.starts_with(lead))
+    .map(|lead| &query[lead.len()..])
+    .or_else(|| {
+        lower
+            .ends_with(" molar mass")
+            .then(|| &query[..query.len() - " molar mass".len()])
+    });
+    if let Some(formula) = formula {
+        let amount = molar_mass(formula)?;
+        return Some(card(
+            query,
+            formula.trim(),
+            "Molar Mass",
+            Value::Answer {
+                display: format!("{} g/mol", display(amount)),
+                copy: format!("{} g/mol", copy_number(amount)),
+                chainable: false,
+            },
+        ));
+    }
+    for &(phrase, literal) in SCIENCE {
+        if let Some((index, _)) = lower.match_indices(phrase).find(|(index, matched)| {
+            !lower[..*index]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphabetic)
+                && !lower[*index + matched.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphabetic)
+        }) {
+            // A Unicode case mapping can change byte offsets. These literals only have ASCII names.
+            let prefix = query.get(..index)?;
+            let suffix = query.get(index + phrase.len()..)?;
+            if matches!(
+                format!("{prefix}{suffix}")
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "" | "the"
+            ) {
+                let (amount, unit) = literal.split_once(' ').unwrap_or((literal, ""));
+                let amount = amount.parse::<f64>().ok()?;
+                let suffix = if unit.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {unit}")
+                };
+                return Some(card(
+                    query,
+                    title(phrase),
+                    "Value",
+                    Value::Answer {
+                        display: format!("{}{suffix}", display(amount)),
+                        copy: format!("{}{suffix}", copy_number(amount)),
+                        chainable: true,
+                    },
+                ));
+            }
+            let rewritten = format!("{prefix}{literal}{suffix}");
+            let mut result = super::calculator::evaluate(&rewritten, env, rates)?;
+            if matches!(result.value, Value::Error(_)) {
+                return None;
+            }
+            result.expression = query.to_owned();
+            result.source_badge = Some(title(phrase));
+            return Some(result);
+        }
+    }
+    None
+}
+
+pub(super) fn evaluate(tokens: &[Token], query: &str) -> Option<Calculation> {
+    statistics(tokens,query)
+        .or_else(|| substance(tokens,query))
+        .or_else(|| pixels(tokens,query))
+        .or_else(|| pitch(tokens,query))
+        .or_else(|| {
+            let (left,right) = conversion(tokens)?;
+            if !matches!(right,[Token::Word(word)] if matches!(word.as_str(),"percent" | "percentage")) { return None }
+            let percent = super::worded::scalar(left)? * 100.0;
+            Some(card(collapse(query),"Expression","Percentage",Value::Answer {
+                display:format!("{}%",display(percent)),copy:format!("{}%",copy_number(percent)),chainable:true,
+            }))
+        })
+}
+
+fn statistics(tokens: &[Token], query: &str) -> Option<Calculation> {
+    for &(prefix, function, badge) in STATISTICS {
+        let count = prefix.split_whitespace().count();
+        let Some(head) = tokens.get(..count) else {
+            continue;
+        };
+        if !head
+            .iter()
+            .zip(prefix.split_whitespace())
+            .all(|(token, word)| token.word() == Some(word))
+        {
+            continue;
+        }
+        let mut call = vec![Token::Word(function.into()), Token::Op('(')];
+        let mut depth = 0;
+        let mut items = 1;
+        for token in &tokens[count..] {
+            if *token == Token::Op('(') {
+                depth += 1
+            }
+            if *token == Token::Op(')') {
+                depth -= 1
+            }
+            if depth == 0 && (*token == Token::Comma || token.word() == Some("and")) {
+                items += 1;
+                call.push(Token::Comma);
+            } else {
+                call.push(token.clone())
+            }
+        }
+        if items < 2 {
+            return None;
+        }
+        call.push(Token::Op(')'));
+        let result = value(&call, None)?;
+        return Some(
+            card(collapse(query), "Expression", badge, measured(&result))
+                .with_currency(result.unit.is_some_and(|unit| unit.category == "currency")),
+        );
+    }
+    None
+}
+
+fn substance(tokens: &[Token], query: &str) -> Option<Calculation> {
+    const CUP_MILLILITERS: f64 = 236.5882365;
+    let mut density_tokens = None;
+    if tokens.len() > 2 && tokens[0].word() == Some("density") && tokens[1].word() == Some("of") {
+        density_tokens = Some(&tokens[2..]);
+    } else if let Some((tail, head)) = tokens.split_last()
+        && tail.word() == Some("density")
+    {
+        density_tokens = Some(head);
+    }
+    let name = |tokens: &[Token]| {
+        tokens
+            .iter()
+            .map(Token::word)
+            .collect::<Option<Vec<_>>>()
+            .map(|words| words.join(" "))
+    };
+    if let Some(tokens) = density_tokens {
+        let name = name(tokens)?;
+        let grams = INGREDIENTS
+            .iter()
+            .find(|(ingredient, _)| *ingredient == name)?
+            .1;
+        let output = display(grams / CUP_MILLILITERS);
+        return Some(card(
+            query,
+            title(&name),
+            "Density",
+            text(format!("{output} g/cm³"), false),
+        ));
+    }
+    let (left, right) = conversion(tokens)?;
+    let [unit] = right else { return None };
+    let unit = unit_named(unit.word()?)?;
+    for length in (1..=left.len().saturating_sub(1).min(3)).rev() {
+        let (prefix, tail) = left.split_at(left.len() - length);
+        let Some(ingredient) = name(tail) else {
+            continue;
+        };
+        let Some((_, grams)) = INGREDIENTS.iter().find(|(word, _)| *word == ingredient) else {
+            continue;
+        };
+        let prefix = if prefix.last().and_then(Token::word) == Some("of") {
+            &prefix[..prefix.len() - 1]
+        } else {
+            prefix
+        };
+        let source = value(prefix, None)?;
+        let from = source.unit?;
+        let amount = source.amount;
+        let grams_per_ml = grams / CUP_MILLILITERS;
+        let converted = match (from.category, unit.category) {
+            ("volume", "weight") => amount * from.factor * 1000.0 * grams_per_ml / unit.factor,
+            ("weight", "volume") => amount * from.factor / (1000.0 * grams_per_ml * unit.factor),
+            ("weight", "weight") | ("volume", "volume") => amount * from.factor / unit.factor,
+            _ => return None,
+        };
+        if !converted.is_finite() {
+            return None;
+        }
+        return Some(card(
+            format!("{} {} {ingredient}", display(amount), from.symbol),
+            title(&ingredient),
+            unit.name.clone(),
+            measured(&Quantity::with_unit(converted, unit)),
+        ));
+    }
+    None
+}
+
+fn pixels(tokens: &[Token], query: &str) -> Option<Calculation> {
+    let at = tokens
+        .iter()
+        .rposition(|token| matches!(token.word(), Some("at" | "with")))?;
+    let (left, right) = (&tokens[..at], &tokens[at + 1..]);
+    if let Some((amount, unit)) = conversion(left)
+        && unit.len() == 1
+    {
+        let density = value(right, None)?;
+        let source = value(amount, None)?;
+        if density.unit?.category != "pixelDensity" {
+            return None;
+        }
+        let op = match source.unit?.category {
+            "pixels" => '/',
+            "length" => '*',
+            _ => return None,
+        };
+        let expression = [
+            binary(amount, op, right),
+            vec![left[amount.len()].clone(), unit[0].clone()],
+        ]
+        .concat();
+        return solve(&expression, query, None, None, false);
+    }
+    let [key, of, size @ ..] = left else {
+        return None;
+    };
+    if !matches!(key.word(), Some("ppi" | "density")) || of.word() != Some("of") {
+        return None;
+    }
+    let [width, multiply, height] = right else {
+        return None;
+    };
+    if *multiply != Token::Op('*') && multiply.word() != Some("x") {
+        return None;
+    }
+    let size = if matches!(
+        size.last().and_then(Token::word),
+        Some("display" | "screen" | "monitor" | "device")
+    ) {
+        &size[..size.len() - 1]
+    } else {
+        size
+    };
+    let diagonal = value(size, None)?;
+    let inches = match diagonal.unit {
+        None => diagonal.amount,
+        Some(unit) if unit.category == "length" => {
+            diagonal.amount * unit.factor / unit_named("in")?.factor
+        }
+        _ => return None,
+    };
+    let density = width.number()?.hypot(height.number()?) / inches;
+    if inches <= 0.0 || !density.is_finite() {
+        return None;
+    }
+    let unit = unit_named("ppi")?;
+    Some(card(
+        collapse(query),
+        "Expression",
+        unit.name.clone(),
+        measured(&Quantity::with_unit(density, unit)),
+    ))
+}
+
+fn pitch(tokens: &[Token], query: &str) -> Option<Calculation> {
+    let (left, right) = conversion(tokens)?;
+    let [target] = right else { return None };
+    let target = target.word()?;
+    if matches!(target, "pitch" | "note") {
+        let frequency = value(left, None)?;
+        let unit = frequency.unit.filter(|unit| unit.category == "frequency")?;
+        let hz = frequency.amount * unit.factor;
+        let midi = (69.0 + 12.0 * (hz / 440.0).log2()).round();
+        if !(0.0..=127.0).contains(&midi) {
+            return None;
+        }
+        let notes = [
+            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+        ];
+        let midi = midi as usize;
+        let pitch = format!("{}{}", notes[midi % 12], (midi / 12) as i32 - 1);
+        return Some(card(
+            collapse(query),
+            "Expression",
+            "Pitch",
+            text(pitch, false),
+        ));
+    }
+    let [note] = left else { return None };
+    let name = note.word()?.to_lowercase();
+    let mut chars = name.chars();
+    let mut step = match chars.next()? {
+        'c' => 0,
+        'd' => 2,
+        'e' => 4,
+        'f' => 5,
+        'g' => 7,
+        'a' => 9,
+        'b' => 11,
+        _ => return None,
+    };
+    let mut rest = chars.as_str();
+    if let Some(tail) = rest.strip_prefix('b').filter(|tail| !tail.is_empty()) {
+        rest = tail;
+        step -= 1;
+    }
+    let octave = rest
+        .parse::<i32>()
+        .ok()
+        .filter(|octave| (-1..=9).contains(octave))?;
+    let midi = (octave + 1) * 12 + step;
+    if !(0..=127).contains(&midi) {
+        return None;
+    }
+    let unit = unit_named(target).filter(|unit| unit.category == "frequency")?;
+    let amount = 440.0 * 2.0_f64.powf(f64::from(midi - 69) / 12.0) / unit.factor;
+    Some(card(
+        collapse(query),
+        "Expression",
+        unit.name.clone(),
+        measured(&Quantity::with_unit(amount, unit)),
+    ))
 }

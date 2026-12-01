@@ -3,35 +3,72 @@
 
 //! Current macOS formatting and manual exchange-rate refresh.
 
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use islandcast_core::downloads_extras::Cancellation;
-use islandcast_core::downloads_extras::inline::{Environment, NumberFormat, Rates};
-use objc2_foundation::{NSDateFormatter, NSLocale, NSTimeZone, ns_string};
+use islandcast_core::downloads_extras::inline::{CalendarNames, Environment, NumberFormat, Rates};
+use objc2_foundation::{
+    NSArray, NSDateFormatter, NSLocale, NSNumberFormatter, NSNumberFormatterStyle, NSString,
+    NSTimeZone, ns_string,
+};
 
 use super::web;
 
 const FIAT: &str = "https://tinycast.dev/api/v1/currencies";
-const COINS: &str = "https://tinycast.dev/api/v1/currencies/crypto?symbols=ADA,AVAX,BCH,BNB,BSV,BTC,DASH,DOGE,DOT,EOS,ETC,ETH,LTC,LUNA,NEO,POL,SHIB,SOL,TRX,USDT,XLM,XMR,XRP";
 
 /// Captures the current macOS time, time zone and regional formatting for a search.
 pub fn environment(numbers: Option<NumberFormat>) -> Environment {
     let locale = NSLocale::currentLocale();
     let clock =
         NSDateFormatter::dateFormatFromTemplate_options_locale(ns_string!("j"), 0, Some(&locale));
+    let twelve_hour_clock = clock.is_some_and(|format| format.to_string().contains('a'));
+    let formatter = NSDateFormatter::new();
+    formatter.setLocale(Some(&locale));
+    let meridiem = twelve_hour_clock.then(|| {
+        [
+            formatter.AMSymbol().to_string(),
+            formatter.PMSymbol().to_string(),
+        ]
+    });
     Environment {
         unix_seconds: now(),
         time_zone: NSTimeZone::localTimeZone().name().to_string(),
-        region: locale.regionCode().map(|code| code.to_string()),
-        twelve_hour_clock: clock.is_some_and(|format| format.to_string().contains('a')),
+        region: locale.currencyCode().map(|code| code.to_string()),
+        twelve_hour_clock,
+        meridiem,
+        calendar_names: calendar_names(&formatter).map(Arc::new),
         numbers: numbers.unwrap_or_else(|| {
-            if locale.decimalSeparator().to_string() == "," {
-                NumberFormat::DecimalComma
-            } else {
-                NumberFormat::English
-            }
+            let formatter = NSNumberFormatter::new();
+            formatter.setLocale(Some(&locale));
+            formatter.setNumberStyle(NSNumberFormatterStyle::DecimalStyle);
+            NumberFormat::from_separators(
+                &locale.decimalSeparator().to_string(),
+                Some(&locale.groupingSeparator().to_string()),
+                formatter.groupingSize(),
+                formatter.secondaryGroupingSize(),
+            )
+            .unwrap_or(NumberFormat::ENGLISH)
         }),
     }
+}
+
+fn calendar_names(formatter: &NSDateFormatter) -> Option<CalendarNames> {
+    fn names<const N: usize>(symbols: &NSArray<NSString>) -> Option<[String; N]> {
+        symbols
+            .iter()
+            .map(|symbol| symbol.to_string())
+            .collect::<Vec<_>>()
+            .try_into()
+            .ok()
+    }
+
+    Some(CalendarNames {
+        months: names(&formatter.monthSymbols())?,
+        short_months: names(&formatter.shortMonthSymbols())?,
+        weekdays: names(&formatter.weekdaySymbols())?,
+        short_weekdays: names(&formatter.shortWeekdaySymbols())?,
+    })
 }
 
 /// A network or parsing failure while refreshing calculator exchange rates.
@@ -47,8 +84,16 @@ pub fn refresh(cancellation: &Cancellation) -> Result<(Rates, bool), RefreshErro
             .filter(|reply| reply.status == 200)
             .map(|reply| reply.body)
     };
-    let fiat = body(FIAT).ok_or(RefreshError)?;
-    let crypto = body(COINS);
+    let coins = format!(
+        "https://tinycast.dev/api/v1/currencies/crypto?symbols={}",
+        Rates::crypto_codes().join(",")
+    );
+    let (fiat, crypto) = std::thread::scope(|scope| {
+        let coin_request = scope.spawn(|| body(&coins));
+        let fiat = body(FIAT);
+        (fiat, coin_request.join().ok().flatten())
+    });
+    let fiat = fiat.ok_or(RefreshError)?;
     if cancellation.is_cancelled() {
         return Err(RefreshError);
     }

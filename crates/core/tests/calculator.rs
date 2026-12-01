@@ -1,0 +1,287 @@
+// Ported from Tinycast, Tests/CalcTests.swift, commit ea30b309809b1337a7716c4239a28a119d831fc5,
+// AGPL-3.0-or-later.
+
+use std::{collections::BTreeMap, time::Duration};
+
+use islandcast_core::downloads_extras::inline::{
+    Calculation, Environment, NumberFormat, RateSchedule, Rates, Value, calculate,
+};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct FixtureRun {
+    instant: i64,
+    zone: String,
+    twelve: bool,
+    region: String,
+    cached: bool,
+    locale: String,
+    decimal: String,
+    grouping: String,
+    primary: usize,
+    secondary: usize,
+    cases: Vec<(String, BTreeMap<String, String>)>,
+}
+
+impl FixtureRun {
+    fn environment(&self) -> Environment {
+        let numbers = NumberFormat::from_separators(
+            &self.decimal,
+            (!self.grouping.is_empty()).then_some(self.grouping.as_str()),
+            self.primary,
+            self.secondary,
+        )
+        .expect("source fixture uses supported number separators");
+        Environment {
+            unix_seconds: self.instant,
+            time_zone: self.zone.clone(),
+            twelve_hour_clock: self.twelve,
+            meridiem: self
+                .locale
+                .starts_with("en_GB")
+                .then(|| ["am".into(), "pm".into()]),
+            calendar_names: None,
+            region: (!self.region.is_empty()).then(|| self.region.clone()),
+            numbers,
+        }
+    }
+}
+
+fn rates() -> Rates {
+    Rates {
+        as_of: 1_785_000_000,
+        per_base: [
+            ("USD", 1.0),
+            ("EUR", 0.92),
+            ("GBP", 0.79),
+            ("JPY", 157.0),
+            ("INR", 83.5),
+            ("CAD", 1.36),
+            ("KRW", 1330.0),
+            ("IDR", 18053.0),
+            ("CHF", 0.81),
+            ("AED", 3.6725),
+            ("SGD", 1.35),
+            ("XOF", 603.48),
+            ("XRP", 2.0),
+            ("BTC", 1.0 / 60000.0),
+            ("ETH", 1.0 / 2000.0),
+            ("SOL", 1.0 / 100.0),
+            ("DOGE", 10.0),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect(),
+    }
+}
+
+#[test]
+fn matches_source_calculator_cases() {
+    let rates = rates();
+    for line in include_str!("fixtures/calculator.jsonl")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let run: FixtureRun = serde_json::from_str(line).expect("calculator fixture is valid JSON");
+        let env = run.environment();
+        for (query, expected) in &run.cases {
+            let card = calculate(query, &env, run.cached.then_some(&rates));
+            if expected.contains_key("nil") {
+                assert!(
+                    card.is_none(),
+                    "unexpected card for {query:?} in {env:?}: {card:?}"
+                );
+                continue;
+            }
+            let card = card.unwrap_or_else(|| panic!("missing card for {query:?} in {env:?}"));
+            let card = card.localized(env.numbers);
+            for (field, expected) in expected {
+                assert_eq!(
+                    field_value(&card, field).as_deref(),
+                    Some(expected.as_str()),
+                    "{field} for {query:?} in {env:?}",
+                );
+            }
+        }
+    }
+}
+
+fn field_value(card: &Calculation, field: &str) -> Option<String> {
+    Some(match (field, &card.value) {
+        ("copy", Value::Answer { copy, .. }) => copy.clone(),
+        ("display", Value::Answer { display, .. }) => display.clone(),
+        ("error", Value::Error(error)) => error.clone(),
+        ("expression", _) => card.expression.clone(),
+        ("source", _) => card.source_badge.as_deref().unwrap_or("nil").to_owned(),
+        ("target", _) => card.target_badge.as_deref().unwrap_or("nil").to_owned(),
+        ("chain", Value::Answer { chainable, .. }) => chainable.to_string(),
+        ("chain", Value::Error(_)) => "true".into(),
+        ("currency", _) => card.is_currency.to_string(),
+        _ => return None,
+    })
+}
+
+#[test]
+fn normalizes_fiat_and_coin_feeds_and_drives_only_full_cache_refreshes() {
+    let fiat =
+        br#"{"success":true,"source":"USD","quotes":{"USDEUR":0.9,"EURGBP":0.8,"USDBAD":-1}}"#;
+    let crypto = br#"{"success":true,"target":"USD","rates":{"BTC":20000}}"#;
+    let wrong_base = br#"{"success":true,"target":"EUR","rates":{"BTC":20000}}"#;
+    for body in [None, Some(wrong_base.as_slice())] {
+        let (partial, complete) = Rates::from_feeds(fiat, body, 50).unwrap();
+        assert!(!complete);
+        assert_eq!(partial.rate("USD"), Some(1.0));
+        assert_eq!(partial.rate("EUR"), Some(0.9));
+        assert_eq!(partial.rate("GBP"), None);
+        assert_eq!(partial.rate("BAD"), None);
+        assert_eq!(partial.rate("BTC"), None);
+        assert_eq!(partial.rate("SATS"), None);
+        assert_eq!(
+            RateSchedule::from_cache(Some(&partial)).delay(50),
+            Duration::ZERO
+        );
+    }
+    let (complete, valid) = Rates::from_feeds(fiat, Some(crypto), 50).unwrap();
+    assert!(valid);
+    assert_eq!(complete.rate("BTC"), Some(0.00005));
+    assert!(!Rates::crypto_codes().contains(&"SATS"));
+    for input in [
+        br#"{"success":true,"source":"USD","quotes":{}}"#.as_slice(),
+        br#"{"success":false,"source":"USD","quotes":{"USDEUR":0.9}}"#.as_slice(),
+    ] {
+        assert!(Rates::from_feeds(input, None, 50).is_none());
+    }
+    let mut schedule = RateSchedule::from_cache(Some(&complete));
+    let day = RateSchedule::REFRESH_SECONDS;
+    assert_eq!(schedule.delay(40), Duration::from_secs(day as u64));
+    assert_eq!(schedule.delay(50 + day - 1), Duration::from_secs(1));
+    assert_eq!(schedule.delay(50 + day), Duration::ZERO);
+    schedule.retry_after_attempt(50 + day);
+    assert_eq!(schedule.delay(50 + day), Duration::from_secs(1800));
+    let (updated, _) = Rates::from_feeds(fiat, Some(crypto), 51 + day).unwrap();
+    schedule.completed(&updated);
+    assert_eq!(schedule.delay(51 + day), Duration::from_secs(day as u64));
+    assert_ne!(
+        RateSchedule::from_cache(Some(&rates())).delay(1_785_000_000),
+        Duration::ZERO
+    );
+}
+
+#[test]
+fn renders_history_without_rewriting_dates_and_switches_argument_separators() {
+    let italian = NumberFormat::DECIMAL_COMMA;
+    let swiss = NumberFormat::from_separators(".", Some("’"), 3, 0).unwrap();
+    assert_eq!(
+        NumberFormat::from_separators(".", Some(","), 3, 0),
+        Some(NumberFormat::ENGLISH)
+    );
+    assert_eq!(NumberFormat::from_separators("٫", Some("٬"), 3, 0), None);
+    assert_eq!(
+        NumberFormat::from_separators(",", Some(","), 3, 0),
+        NumberFormat::from_separators(",", Some(" "), 3, 0),
+    );
+    assert_eq!(
+        NumberFormat::from_separators(".", Some(","), 3, 3),
+        Some(NumberFormat::ENGLISH)
+    );
+    assert_eq!(
+        NumberFormat::from_separators(",", Some("."), 3, 2),
+        Some(italian)
+    );
+    assert_eq!(
+        NumberFormat::from_separators(".", Some("’"), 3, 2),
+        Some(swiss)
+    );
+    assert_eq!(
+        NumberFormat::from_separators(",", Some("\u{a0}"), 2, 0),
+        NumberFormat::from_separators(",", Some("\u{a0}"), 3, 0),
+    );
+    assert_eq!(
+        NumberFormat::from_separators(",", None, 3, 2),
+        NumberFormat::from_separators(",", None, 3, 0),
+    );
+    assert_eq!(
+        NumberFormat::from_separators(".", Some(","), 2, 0)
+            .unwrap()
+            .localized("1,234"),
+        "12,34"
+    );
+    for (input, output) in [
+        ("1,234.5 kg", "1.234,5 kg"),
+        ("19.2.27", "19.2.27"),
+        ("00:18:00.123", "00:18:00.123"),
+        ("Friday, 24 July 2026", "Friday, 24 July 2026"),
+        ("1.524157875e+16", "1,524157875e+16"),
+    ] {
+        assert_eq!(italian.localized(input), output, "{input}");
+    }
+    for (input, output) in [
+        ("max(1.5, 2)", "max(1,5; 2)"),
+        ("max(2,3)", "max(2;3)"),
+        ("max(1,234) + 1,234", "max(1;234) + 1.234"),
+        ("round(3.14159,2)", "round(3,14159;2)"),
+        ("2max(1, min(2,3))", "2max(1; min(2;3))"),
+    ] {
+        assert_eq!(italian.localized_expression(input), output, "{input}");
+    }
+    assert_eq!(swiss.localized_expression("max(1,234)"), "max(1,234)");
+    assert_eq!(NumberFormat::ENGLISH.localized("1,234.5"), "1,234.5");
+    assert_eq!(italian.canonical("3,8").as_deref(), Some("3.8"));
+}
+
+#[test]
+fn matches_source_calculator_probe_without_timing() {
+    #[derive(Deserialize)]
+    struct Probe {
+        query: [String; 1],
+        output: Vec<String>,
+    }
+
+    let env = Environment {
+        unix_seconds: 1_788_775_200,
+        time_zone: "Europe/Vienna".into(),
+        region: Some("EUR".into()),
+        twelve_hour_clock: true,
+        meridiem: None,
+        calendar_names: None,
+        numbers: NumberFormat::ENGLISH,
+    };
+    let rates = Rates {
+        as_of: env.unix_seconds,
+        per_base: [("EUR", 1.0), ("USD", 1.1), ("GBP", 0.85), ("BTC", 0.00002)]
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+    };
+    let fixtures = include_str!("fixtures/calculator-probe.json")
+        .split_once('\n')
+        .unwrap()
+        .1;
+    let probes: Vec<Probe> = serde_json::from_str(fixtures).unwrap();
+    let mut failures = Vec::new();
+    for Probe {
+        query: [query],
+        output,
+    } in probes
+    {
+        let Some(card) = calculate(&query, &env, Some(&rates)) else {
+            if output != ["nil"] {
+                failures.push(format!("{query}: missing card, expected {output:?}"));
+            }
+            continue;
+        };
+        let mut fields = vec![
+            card.expression,
+            card.source_badge.unwrap_or_default(),
+            card.target_badge.unwrap_or_default(),
+        ];
+        match card.value {
+            Value::Answer { display, copy, .. } => fields.extend([display, copy]),
+            Value::Error(error) => fields.extend(["error".into(), error]),
+        }
+        if fields != output {
+            failures.push(format!("{query}: got {fields:?}, expected {output:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
