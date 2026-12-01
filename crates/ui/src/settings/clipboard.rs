@@ -683,11 +683,12 @@ impl Page {
                 default_action.build(),
             ],
         );
-        let dependent =
-            [commands, history, excluded].map(|section| enabled(section, settings.history_enabled));
         let mut sections = vec![form::section(None, vec![enable.build()])];
-        sections.extend(dependent);
-        sections.push(form::section(None, vec![clear.build()]));
+        // An off feature shows its switch alone.
+        if settings.history_enabled {
+            sections.extend([commands, history, excluded]);
+            sections.push(form::section(None, vec![clear.build()]));
+        }
         sections
     }
 
@@ -799,19 +800,6 @@ fn action_index(values: &Values) -> usize {
         .iter()
         .position(|action| *action == values.settings.default_action)
         .unwrap_or_default()
-}
-
-/// Dims a section and keeps the pointer out of it while the feature it belongs to is off.
-fn enabled(section: AnyElement, is_enabled: bool) -> AnyElement {
-    if is_enabled {
-        return section;
-    }
-    div()
-        .relative()
-        .opacity(metrics::DISABLED_OPACITY)
-        .child(section)
-        .child(div().absolute().inset_0().occlude())
-        .into_any_element()
 }
 
 impl Render for Page {

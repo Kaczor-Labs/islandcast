@@ -33,6 +33,9 @@ use islandcast_ui::settings::about::About;
 use islandcast_ui::settings::general::{General, Values};
 use islandcast_ui::settings::{Settings, WINDOW};
 
+#[path = "clipboard/shots.rs"]
+mod clipboard;
+
 const STAGE: (f32, f32) = (1000.0, 640.0);
 const SETTINGS_STAGE: (f32, f32) = (1100.0, 840.0);
 const TOP: f32 = 70.0;
@@ -408,4 +411,5 @@ fn main() {
     record(&mut cx, 12);
 
     settings(&mut cx, &folder, &view);
+    clipboard::shots(&mut cx, &folder);
 }
