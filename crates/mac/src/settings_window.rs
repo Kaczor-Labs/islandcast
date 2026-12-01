@@ -10,6 +10,7 @@
 
 //! The Settings window: an ordinary titled window at the normal level.
 
+use islandcast_core::Rect;
 use objc2::rc::Retained;
 use objc2_app_kit::{
     NSApplication, NSAutoresizingMaskOptions, NSView, NSWindow, NSWindowSharingType,
@@ -56,6 +57,20 @@ impl SettingsWindow {
     /// Whether the window has the keyboard.
     pub fn is_key(&self) -> bool {
         self.window.isKeyWindow()
+    }
+
+    /// The onscreen frame in AppKit coordinates, used to place notices below Settings.
+    pub fn visible_frame(&self) -> Option<Rect> {
+        if !self.window.isVisible() || self.window.isMiniaturized() {
+            return None;
+        }
+        let frame = self.window.frame();
+        Some(Rect {
+            x: frame.origin.x,
+            y: frame.origin.y,
+            width: frame.size.width,
+            height: frame.size.height,
+        })
     }
 
     /// Brings the window to the front and gives it the keyboard, which makes Islandcast the

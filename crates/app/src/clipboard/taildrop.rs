@@ -10,7 +10,6 @@ use gpui_kit::{App, AppContext, Entity};
 use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
 use islandcast_core::launcher::panel_frame;
-use islandcast_core::settings::window_frame;
 use islandcast_core::taildrop::{self, Device, Failure, Message, Preferences, Progress};
 use islandcast_mac::taildrop::Live;
 use islandcast_mac::{ActionShortcut, Panel};
@@ -75,14 +74,14 @@ impl Taildrop {
     fn place(&self, island: &Island) {
         let Some(notice) = &self.notice else { return };
         let frame = self.message.as_ref().and_then(|message| {
-            let pill = Island::resting_frame()?;
-            let anchor = if island.settings.panel.is_visible() {
-                window_frame(pill)
-            } else if island.launcher.is_visible() {
-                panel_frame(pill)
-            } else {
-                pill
-            };
+            let anchor = island.settings.native.visible_frame().or_else(|| {
+                let pill = Island::resting_frame()?;
+                Some(if island.launcher.is_visible() {
+                    panel_frame(pill)
+                } else {
+                    pill
+                })
+            })?;
             let width = f64::from(SIZE.0);
             let height = f64::from(notice_height(message));
             Some(Rect {
