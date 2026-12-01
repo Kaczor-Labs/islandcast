@@ -26,10 +26,15 @@ pub(super) fn evaluate(
         "compute ",
         "evaluate ",
     ] {
-        if lower.starts_with(lead)
-            && let Some(answer) = evaluate(query[lead.len()..].trim_start(), env, rates)
-        {
-            return Some(answer);
+        // The asked remainder goes through the whole evaluator again, quoted text included
+        // (Tinycast/Features/Calculator/Model/CalcEngine.swift:124 and :85).
+        if lower.starts_with(lead) {
+            let asked = query[lead.len()..].trim_start();
+            if let Some(answer) =
+                super::inline::text_card(asked).or_else(|| evaluate(asked, env, rates))
+            {
+                return Some(answer);
+            }
         }
     }
     if let Some(answer) =

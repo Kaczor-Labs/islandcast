@@ -126,8 +126,8 @@ pub fn calculate(query: &str, env: &Environment, rates: Option<&Rates>) -> Optio
     if query.is_empty() || query.graphemes(true).count() > 256 || Swatch::parse(query).is_some() {
         return None;
     }
-    if let Some((value, target)) = text_transform(query) {
-        return Some(super::calculator::card(query, "Text", target, value));
+    if let Some(card) = text_card(query) {
+        return Some(card);
     }
     let canonical = env.numbers.canonical(query)?;
     let canonical_env = Environment {
@@ -191,6 +191,12 @@ pub(super) fn numeric_display(number: &str, format: NumberFormat) -> String {
         result.push_str(fractional);
     }
     format.localized(&result)
+}
+
+/// The card for a transform of quoted text, such as `length of "abc"`.
+pub(super) fn text_card(query: &str) -> Option<Calculation> {
+    let (value, target) = text_transform(query)?;
+    Some(super::calculator::card(query, "Text", target, value))
 }
 
 fn text_transform(query: &str) -> Option<(Value, &'static str)> {
