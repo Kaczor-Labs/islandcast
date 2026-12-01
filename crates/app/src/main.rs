@@ -883,7 +883,11 @@ fn run_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App) {
         } else {
             None
         };
-        let quit_targets = island.quit_targets.take();
+        let quit_targets = if action == SystemAction::QuitAllApps {
+            island.quit_targets.take()
+        } else {
+            Vec::new()
+        };
         island.hide(cx);
         let outcome = cx
             .background_spawn(async move {
