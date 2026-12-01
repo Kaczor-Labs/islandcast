@@ -404,6 +404,17 @@ fn putting_the_window_away_puts_a_result_light_out(cx: &mut TestAppContext) {
     use crate::form::Mark;
 
     let scene = open(cx);
+    scene.click(cx, "record-show-launcher");
+    scene.act(cx, |_, cx| {
+        scene
+            .settings
+            .update(cx, |settings, cx| settings.put_away(cx));
+    });
+    assert_eq!(
+        scene.take_changes(),
+        [Change::Recording(true), Change::Recording(false)]
+    );
+
     scene.act(cx, |window, cx| window.press("cmd-f", cx));
     scene.act(cx, |window, cx| window.input("learned", cx));
     scene.click(cx, "settings-result-General/Search/Learned ranking");

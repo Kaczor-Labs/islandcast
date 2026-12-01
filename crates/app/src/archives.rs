@@ -20,7 +20,6 @@ use islandcast_core::archives::{
 use islandcast_core::chord::{self, Capture, Chord};
 use islandcast_core::island::PILL_WIDTH;
 use islandcast_core::launcher::palette::Effect;
-use islandcast_core::settings::tab::Tab;
 use islandcast_mac::{ActionShortcut, KeyCapture, archives as mac};
 use islandcast_ui::archives::{Change, Notice, Prompt, QuestionView, SettingsSection, Snapshot};
 
@@ -109,18 +108,9 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         }
     })
     .detach();
-    cx.observe(&island.settings.view, {
-        let runtime = runtime.clone();
-        move |view, cx| {
-            if view.read(cx).tab() != Tab::ClipboardFiles {
-                runtime.update(cx, |runtime, cx| runtime.finish_recording(cx));
-            }
-        }
-    })
-    .detach();
     cx.subscribe(&island.settings.view, {
         let runtime = runtime.clone();
-        move |_, _: &islandcast_ui::settings::Close, cx| {
+        move |_, _: &islandcast_ui::settings::EndRecording, cx| {
             runtime.update(cx, |runtime, cx| runtime.finish_recording(cx));
         }
     })

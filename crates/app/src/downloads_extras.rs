@@ -154,28 +154,13 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
     .detach();
     cx.subscribe(&island.settings.view, {
         let runtime = runtime.clone();
-        move |_, _: &islandcast_ui::settings::Close, cx| {
+        move |_, _: &islandcast_ui::settings::EndRecording, cx| {
             runtime.update(cx, |runtime, cx| {
-                runtime.stop_recording(cx);
-                runtime.publish(cx);
+                if runtime.desktop.recording.is_some() {
+                    runtime.stop_recording(cx);
+                    runtime.publish(cx);
+                }
             });
-        }
-    })
-    .detach();
-    cx.observe(&island.settings.view, {
-        let runtime = runtime.clone();
-        let mut previous = island.settings.view.read(cx).tab();
-        move |view, cx| {
-            let tab = view.read(cx).tab();
-            if tab != previous {
-                previous = tab;
-                runtime.update(cx, |runtime, cx| {
-                    if runtime.desktop.recording.is_some() {
-                        runtime.stop_recording(cx);
-                        runtime.publish(cx);
-                    }
-                });
-            }
         }
     })
     .detach();
