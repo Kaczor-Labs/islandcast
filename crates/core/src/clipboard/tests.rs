@@ -951,6 +951,87 @@ fn ocr_queue_sleeps_after_an_empty_scan_until_the_history_changes() -> Result<()
 }
 
 #[test]
+fn ocr_queue_has_work_until_a_scan_comes_back_empty() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(&temp.path().join("store"), 0)?;
+    let mut queue = OcrQueue::default();
+    assert!(!queue.has_work(&history), "index text is off");
+    history.set_settings(
+        Settings {
+            index_text: true,
+            ..Settings::default()
+        },
+        1,
+    )?;
+    assert!(queue.has_work(&history), "nothing scanned yet");
+    let idle = Duration::from_secs(2);
+    assert!(
+        queue
+            .next(&history, 10, idle, |_| FileKind::Other)?
+            .is_none()
+    );
+    assert!(!queue.has_work(&history), "the scan found nothing");
+    image(&mut history, 20);
+    assert!(queue.has_work(&history), "a new copy");
+    let job = queue
+        .next(&history, 30, idle, |_| FileKind::Other)?
+        .expect("the new image");
+    assert!(queue.has_work(&history), "a job is out");
+    queue.finish(&mut history, job, OcrResult::NoText, 40)?;
+    assert!(
+        queue
+            .next(&history, 400, idle, |_| FileKind::Other)?
+            .is_none()
+    );
+    assert!(!queue.has_work(&history), "everything is read");
+    Ok(())
+}
+
+#[test]
+fn ocr_queue_rests_after_a_failed_entry_is_deleted() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    history.set_settings(
+        Settings {
+            index_text: true,
+            ..Settings::default()
+        },
+        1,
+    )?;
+    let photo = image(&mut history, 2);
+    let idle = Duration::from_secs(2);
+    let mut queue = OcrQueue::default();
+    let job = queue
+        .next(&history, 10, idle, |_| FileKind::Other)?
+        .expect("the image");
+    queue.finish(&mut history, job, OcrResult::Failed, 20)?;
+    history.delete(photo.id)?;
+    for now in [1_000, 2_000] {
+        assert!(
+            queue
+                .next(&history, now, idle, |_| FileKind::Other)?
+                .is_none()
+        );
+    }
+    assert!(!queue.has_work(&history), "the failed entry is gone");
+    Ok(())
+}
+
+#[test]
+fn history_rests_only_when_left_alone_with_nothing_waiting() {
+    let alone = HISTORY_REST_AFTER;
+    let busy = HISTORY_REST_AFTER - Duration::from_millis(1);
+    assert_eq!(history_pace(busy, Backlog::Clear), Pace::Poll);
+    assert_eq!(history_pace(alone, Backlog::Clear), Pace::Rest);
+    assert_eq!(
+        history_pace(Duration::from_secs(3_600), Backlog::Clear),
+        Pace::Rest
+    );
+    assert_eq!(history_pace(alone, Backlog::Pending), Pace::Poll);
+    assert_eq!(history_pace(Duration::ZERO, Backlog::Pending), Pace::Poll);
+}
+
+#[test]
 fn ocr_runs_only_when_idle_and_keeps_recognition_out_of_the_payload() -> Result<(), HistoryError> {
     let temp = tempfile::tempdir()?;
     let mut history = History::open(temp.path(), 0)?;

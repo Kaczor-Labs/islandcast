@@ -38,6 +38,19 @@ impl OcrQueue {
         self.retry.clear();
     }
 
+    /// Whether recognition may still have something to read, so History's timer keeps ticking.
+    pub fn has_work(&self, history: &History) -> bool {
+        if !history.settings.index_text || !history.settings.history_enabled {
+            return false;
+        }
+        if self.in_flight.is_some() {
+            return true;
+        }
+        history
+            .store_ref()
+            .is_ok_and(|store| self.quiet != Some(store.db.total_changes()))
+    }
+
     /// Claims the newest eligible job if the system has been idle for two seconds.
     pub fn next(
         &mut self,
@@ -74,14 +87,18 @@ impl OcrQueue {
              WHERE i.kind IN (1, 2) AND t.id IS NULL ORDER BY r.rank DESC"
         ))?;
         let mut rows = statement.query([])?;
+        // Only rows still in history and waiting out their retry delay keep the queue awake.
+        let mut retrying = false;
         while let Some(row) = rows.next()? {
             let entry = super::read_entry(row, &store.images)?;
-            if self
-                .retry
-                .get(&entry.id)
-                .is_some_and(|(attempts, due)| *attempts >= MAX_ATTEMPTS || now < *due)
-            {
-                continue;
+            if let Some((attempts, due)) = self.retry.get(&entry.id) {
+                if *attempts >= MAX_ATTEMPTS {
+                    continue;
+                }
+                if now < *due {
+                    retrying = true;
+                    continue;
+                }
             }
             if let Some(source) = OcrSource::from_entry(&entry, &kind) {
                 self.generation = self.generation.wrapping_add(1);
@@ -95,10 +112,6 @@ impl OcrQueue {
                 }));
             }
         }
-        let retrying = self
-            .retry
-            .values()
-            .any(|(attempts, _)| *attempts < MAX_ATTEMPTS);
         self.quiet = (!retrying).then_some(changes);
         Ok(None)
     }

@@ -389,7 +389,8 @@ pub fn replay_key(original: KeyInput) -> bool {
 pub fn idle_duration() -> Duration {
     let seconds = CGEventSource::seconds_since_last_event_type(
         CGEventSourceStateID::CombinedSessionState,
-        CGEventType::Null,
+        // kCGAnyInputEventType: any key, pointer or scroll input. `Null` does not follow input.
+        CGEventType(u32::MAX),
     );
     Duration::try_from_secs_f64(seconds).unwrap_or_default()
 }
@@ -466,5 +467,28 @@ impl<F: FnMut(&mut MacBoard, ClipboardMutation)> PlainPasteHost for MacPlainPast
         if accessibility_granted() {
             post_key(None, 9, COMMAND);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_ends_with_the_latest_key_or_pointer_input() {
+        let since = |kind| {
+            Duration::from_secs_f64(CGEventSource::seconds_since_last_event_type(
+                CGEventSourceStateID::CombinedSessionState,
+                kind,
+            ))
+        };
+        // Read the parts first: they only grow while the whole is read.
+        let key = since(CGEventType::KeyDown);
+        let pointer = since(CGEventType::MouseMoved);
+        let idle = idle_duration();
+        assert!(
+            idle <= key.min(pointer) + Duration::from_secs(1),
+            "idle {idle:?}, key {key:?}, pointer {pointer:?}"
+        );
     }
 }

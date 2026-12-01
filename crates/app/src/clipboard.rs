@@ -27,8 +27,8 @@ use gpui_kit::{
 };
 use islandcast::{images, now};
 use islandcast_core::clipboard::{
-    Action, Board, CaptureEnvironment, Command, Content, CopyPath, CopyPathError, CopyText,
-    CopyTextResult, Details, Entry, EntryId, FinderKeys, FinderRoute, Frame, History,
+    Action, Backlog, Board, CaptureEnvironment, Command, Content, CopyPath, CopyPathError,
+    CopyText, CopyTextResult, Details, Entry, EntryId, FinderKeys, FinderRoute, Frame, History,
     HistoryAction, HistoryDelivery, HistoryEffect, HistoryError, HistoryTarget, ImageCapture,
     ImageKeyRoute, ImageSaveError, ImageSaves, MAX_TEXT_LENGTH, OcrQueue, PREVIEW_PIXELS,
     PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS,
@@ -261,11 +261,20 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
     .detach();
 
     let weak = Rc::downgrade(&clipboard);
-    let monitor = HistoryMonitor::install(Session::Active, move |event| {
-        if let Some(clipboard) = weak.upgrade() {
-            clipboard.captured(event);
-        }
-    });
+    let backlog = Rc::downgrade(&clipboard);
+    let monitor = HistoryMonitor::install(
+        Session::Active,
+        move |event| {
+            if let Some(clipboard) = weak.upgrade() {
+                clipboard.captured(event);
+            }
+        },
+        move || {
+            backlog
+                .upgrade()
+                .map_or(Backlog::Clear, |clipboard| clipboard.backlog())
+        },
+    );
     clipboard.monitor.replace(monitor);
     let weak = Rc::downgrade(&clipboard);
     let hotkeys = CommandHotkeys::install(move |command| {
@@ -921,6 +930,22 @@ impl Clipboard {
         }
     }
 
+    /// Work that needs the History timer even while nobody is at the Mac: a privacy purge that
+    /// must be retried, or text recognition with copies left to read.
+    fn backlog(&self) -> Backlog {
+        let pending = self.secret_checkpoint.get()
+            || match (self.history.try_borrow(), self.ocr.try_borrow()) {
+                (Ok(history), Ok(ocr)) => ocr.has_work(&history),
+                // A borrow held elsewhere means work is under way.
+                _ => true,
+            };
+        if pending {
+            Backlog::Pending
+        } else {
+            Backlog::Clear
+        }
+    }
+
     /// Saves a new copy. An image is encoded off the main thread first.
     fn poll(self: &Rc<Self>, cx: &mut App) {
         let Some(mut board) = MacBoard::main_thread() else {
@@ -1002,6 +1027,9 @@ impl Clipboard {
         if !settings.history_enabled {
             return;
         }
+        // A key-only copy made while History rests reaches no input watcher without
+        // Accessibility, so read the clipboard before listing it.
+        self.poll(cx);
         // The launcher's panel never becomes the active application, so the one in front is
         // still the one the user was in.
         let front = mac::front_app().filter(|app| u32::try_from(app.pid) != Ok(std::process::id()));
