@@ -1477,7 +1477,7 @@ impl Launcher {
                         key_caps("↵"),
                     )
                     .on_click(cx.listener(|view, _, window, cx| {
-                        view.act(window, cx, Palette::activate_selection);
+                        view.activate_or_focus_missing(window, cx);
                     })),
                 )
                 .when(has_actions, |this| {

@@ -174,6 +174,37 @@ fn tab_edits_the_selected_quicklinks_argument_in_root_search(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn the_footer_button_fills_an_empty_argument_before_opening(cx: &mut TestAppContext) {
+    use islandcast_core::text_items::placeholders::Argument;
+
+    let scene = open(cx);
+    let id = "quicklink:example";
+    scene.update(cx, |view, _, _| {
+        let mut link = Entry::new(id, "Example Search", Kind::Quicklink);
+        link.arguments.push(Argument {
+            name: "Query".to_owned(),
+            options: Vec::new(),
+            default: None,
+            required: true,
+        });
+        view.palette_mut()
+            .index
+            .replace_kind(Kind::Quicklink, vec![link]);
+    });
+    scene.input(cx, "example");
+    // What the footer's primary button runs on a click.
+    scene.update(cx, |view, window, cx| {
+        view.activate_or_focus_missing(window, cx)
+    });
+    assert!(
+        scene.effects.borrow().is_empty(),
+        "it opened with the field empty"
+    );
+    scene.input(cx, "coast");
+    assert_eq!(scene.query(cx), "example", "the caret stayed in the search");
+}
+
+#[gpui_kit::test]
 fn the_arrows_move_the_selection_the_return_key_opens(cx: &mut TestAppContext) {
     let scene = open(cx);
     scene.press(cx, "down");
