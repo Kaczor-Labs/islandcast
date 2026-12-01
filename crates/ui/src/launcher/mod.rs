@@ -458,6 +458,8 @@ impl Launcher {
         if stroke.modifiers.platform {
             self.note_command_chord(cx);
         }
+        // A key disarms hover until the pointer moves again (Tinycast/Palette/PalettePanel.swift:184-193).
+        self.disarm_hover(cx);
         if self.dialog.is_some() {
             if let Some(picker) = &self.volume_picker
                 && picker.update(cx, |picker, cx| picker.step(&stroke.key, window, cx))
@@ -529,6 +531,19 @@ impl Launcher {
         if outcome.handled {
             cx.stop_propagation();
             self.finish(outcome.effects, window, cx);
+        }
+    }
+
+    /// The pointer left `row`, so its shade goes with it.
+    fn leave_row(&mut self, row: usize, hovered: bool, cx: &mut Context<Self>) {
+        if !hovered && self.hovered_row == Some(row) {
+            self.disarm_hover(cx);
+        }
+    }
+
+    fn disarm_hover(&mut self, cx: &mut Context<Self>) {
+        if self.hovered_row.take().is_some() {
+            cx.notify();
         }
     }
 
@@ -864,6 +879,9 @@ impl Launcher {
                     cx.notify();
                 }
             }))
+            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                view.leave_row(row, *hovered, cx);
+            }))
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.act(window, cx, |palette, environment| {
                     palette.click_row(row, environment)
@@ -1026,6 +1044,9 @@ impl Launcher {
                     view.hovered_row = Some(row);
                     cx.notify();
                 }
+            }))
+            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                view.leave_row(row, *hovered, cx);
             }))
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.act(window, cx, |palette, environment| {
@@ -1276,7 +1297,10 @@ impl Launcher {
             .bottom(px(size::BOTTOM_BAR_HEIGHT))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_scroll(cx.listener(|view, _, _, cx| {
+                view.disarm_hover(cx);
+                cx.notify();
+            }))
             .child(
                 div()
                     .flex()

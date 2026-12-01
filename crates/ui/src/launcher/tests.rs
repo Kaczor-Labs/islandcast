@@ -229,6 +229,29 @@ fn a_click_outside_the_actions_menu_only_closes_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_row_loses_its_hover_shade_when_the_pointer_or_keyboard_leaves_it(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    let hovered = |cx: &mut TestAppContext| cx.update(|cx| scene.view.read(cx).hovered_row);
+    let row = point(px(60.0), px(super::HEADER_ZONE + 2.0 * super::ROW_HEIGHT));
+    let move_to = |cx: &mut TestAppContext, position| {
+        let mut cx = VisualTestContext::from_window(scene.window, cx);
+        cx.simulate_mouse_move(position, None, Modifiers::default());
+        cx.update(|window, cx| window.render_frame(cx));
+    };
+
+    move_to(cx, row);
+    assert!(hovered(cx).is_some(), "moving onto a row did not shade it");
+    // The search field, above every row.
+    move_to(cx, point(px(60.0), px(4.0)));
+    assert_eq!(hovered(cx), None, "the shade stayed after the pointer left");
+
+    move_to(cx, row);
+    assert!(hovered(cx).is_some());
+    scene.press(cx, "down");
+    assert_eq!(hovered(cx), None, "the shade stayed after a key");
+}
+
+#[gpui_kit::test]
 fn a_command_chord_never_flashes_the_favorite_digits(cx: &mut TestAppContext) {
     let scene = open(cx);
     let revealed = |cx: &mut TestAppContext| cx.update(|cx| scene.view.read(cx).command_held);
