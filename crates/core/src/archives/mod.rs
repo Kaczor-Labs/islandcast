@@ -123,8 +123,9 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// A value that cannot be read costs only its own setting.
     pub fn decode(text: &str) -> Self {
-        serde_json::from_str(text).unwrap_or_default()
+        crate::settings::from_json_by_key(text)
     }
 
     pub fn encode(&self) -> String {

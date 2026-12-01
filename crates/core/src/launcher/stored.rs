@@ -50,9 +50,10 @@ pub struct StoredShortcut {
 }
 
 impl Stored {
-    /// Reads a settings file; text that is not one reads as the defaults.
+    /// Reads a settings file; text that is not one reads as the defaults, and a value that
+    /// cannot be read costs only its own setting.
     pub fn from_json(text: &str) -> Self {
-        serde_json::from_str(text).unwrap_or_default()
+        crate::settings::from_json_by_key(text)
     }
 
     pub fn to_json(&self) -> String {
@@ -218,6 +219,41 @@ mod tests {
         assert_eq!(stored.favorite_apps, ["com.example.notes"]);
         assert_eq!(stored.shortcut(), None);
         assert!(!stored.preferences.animations_enabled);
+    }
+
+    #[test]
+    fn a_bad_value_costs_only_its_own_setting() {
+        let json = r#"{
+            "favoriteApps": ["com.example.notes"],
+            "launcherAliases": {"n": "com.example.notes"},
+            "hotkey.togglePalette": {"chord": null},
+            "compactMode": "yes",
+            "launcherShowsSuggestions": false,
+            "fileSearch": {"enabled": true, "scopes": "~"},
+            "fileSearchShortcut": 7,
+            "hotkey.app": {"com.example.notes": "bad"},
+            "animationsEnabled": "no",
+            "islandShowsInCaptures": false,
+            "calculatorNumberStyle": "english"
+        }"#;
+        let stored = Stored::from_json(json);
+        assert_eq!(stored.favorite_apps, ["com.example.notes"]);
+        assert_eq!(stored.launcher_aliases.len(), 1);
+        assert_eq!(stored.shortcut(), None);
+        assert_eq!(stored.compact_mode, None);
+        assert_eq!(stored.launcher_shows_suggestions, Some(false));
+        assert_eq!(
+            stored.file_search,
+            crate::file_search::Preferences::default()
+        );
+        assert_eq!(stored.file_search_shortcut, None);
+        assert!(stored.application_hotkeys.is_empty());
+        assert!(stored.preferences.animations_enabled);
+        assert!(!stored.preferences.island_shows_in_captures);
+        assert_eq!(
+            stored.preferences.calc_number_style,
+            crate::settings::general::CalcNumberStyle::English
+        );
     }
 
     #[test]
