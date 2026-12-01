@@ -522,9 +522,9 @@ impl Runtime {
     }
 
     fn export(self: &Rc<Self>, cx: &mut App) {
-        let bytes = self.edit_links(|links| links.export_json());
-        let bytes = match bytes {
-            Ok(bytes) => bytes,
+        let exported = self.edit_links(|links| Ok((links.export_json()?, links.list()?.len())));
+        let (bytes, count) = match exported {
+            Ok(exported) => exported,
             Err(error) => return self.error(error, cx),
         };
         let result = cx.prompt_for_new_path(&self.home, Some("Quicklinks.json"));
@@ -534,9 +534,15 @@ impl Runtime {
                 let written = cx
                     .background_spawn(async move { write_export(&path, &bytes) })
                     .await;
-                if let Err(error) = written {
-                    cx.update(|cx| runtime.error(error, cx));
-                }
+                // Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:460-461 confirms it.
+                cx.update(|cx| match written {
+                    Ok(()) => runtime.notice(
+                        "Export Quicklinks",
+                        format!("Exported {count} Quicklinks"),
+                        cx,
+                    ),
+                    Err(error) => runtime.error(error, cx),
+                });
             }
         })
         .detach();
