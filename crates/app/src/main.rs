@@ -1373,6 +1373,9 @@ impl Island {
                     self.retarget_launcher_shortcut(cx);
                 }
                 app_hotkeys::hyper_key_changed(self, retarget, cx);
+                if retarget {
+                    display_sound::hyper_key_changed(self, cx);
+                }
                 self.hyper_key
                     .refresh(self.settings.window, &self.settings.general, cx);
             }
