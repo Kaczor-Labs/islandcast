@@ -824,7 +824,6 @@ impl Runtime {
 
 fn entry(item: &Item, kind: Kind, copy_by_default: bool) -> Entry {
     let mut entry = Entry::new(item.key(), item.name(), kind);
-    entry.subtitle = item.detail().map(str::to_owned);
     entry.text_item_menu = Some(item.menu(copy_by_default));
     entry
 }

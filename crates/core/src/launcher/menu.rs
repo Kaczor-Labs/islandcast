@@ -245,45 +245,28 @@ pub fn app_actions(
     favorites: FavoriteActions,
     has_ranking: bool,
 ) -> MenuContent {
-    if let Some(menu) = app.text_item_menu {
-        let mut items: Vec<_> = menu
-            .actions()
-            .into_iter()
-            .map(|row| {
-                let item = MenuItem::new(row.title, row.symbol, MenuAction::TextItem(row.action))
-                    .shortcut(row.chord);
-                match row.action {
-                    crate::text_items::launcher::ItemAction::Delete => item.section().destructive(),
-                    crate::text_items::launcher::ItemAction::Edit
-                    | crate::text_items::launcher::ItemAction::Reveal => item.section(),
-                    _ => item,
-                }
-            })
-            .collect();
-        items.extend(favorites.items());
-        if has_ranking {
-            items.push(MenuItem::new(
-                "Reset Ranking",
-                "arrow.counterclockwise",
-                MenuAction::ResetRanking,
-            ));
-        }
-        return MenuContent {
-            header: Some(app.name.clone()),
-            items,
-        };
-    }
+    use crate::text_items::launcher::ItemAction;
     let descriptor = app.kind.descriptor();
     let primary_symbol = match app.kind {
         Kind::Application | Kind::Command => "list.dash.header.rectangle",
-        Kind::SystemAction => "list.bullet.rectangle",
-        Kind::WindowCommand => "macwindow",
-        Kind::Quicklink => "link",
-        Kind::Snippet => "curlybraces",
+        _ => "list.bullet.rectangle",
     };
+    let primary_title = app
+        .text_item_menu
+        .map_or(descriptor.open_verb, |menu| menu.primary_title());
     let mut items =
-        vec![MenuItem::new(descriptor.open_verb, primary_symbol, MenuAction::Open).shortcut("↵")];
-    if descriptor.can_reveal_in_finder {
+        vec![MenuItem::new(primary_title, primary_symbol, MenuAction::Open).shortcut("↵")];
+    if app.kind == Kind::Snippet {
+        items.push(
+            MenuItem::new(
+                "Edit Snippet",
+                "pencil",
+                MenuAction::TextItem(ItemAction::Edit),
+            )
+            .shortcut("⌘E"),
+        );
+    }
+    if descriptor.can_reveal_in_finder || app.kind == Kind::Snippet {
         items.push(
             MenuItem::new("Show in Finder", "folder", MenuAction::ShowInFinder).shortcut("⌘↵"),
         );
@@ -301,6 +284,29 @@ pub fn app_actions(
             MenuItem::new("Hide from Search", "eye.slash", MenuAction::HideFromSearch)
                 .shortcut("⇧⌘H"),
         );
+    }
+    if app.kind == Kind::Quicklink {
+        items.extend([
+            MenuItem::new(
+                "Hide from Root Search",
+                "eye.slash",
+                MenuAction::HideFromSearch,
+            )
+            .shortcut("⇧⌘H"),
+            MenuItem::new(
+                "Copy Link",
+                "doc.on.clipboard",
+                MenuAction::TextItem(ItemAction::Copy),
+            )
+            .section()
+            .shortcut("⌃⌘C"),
+            MenuItem::new(
+                "Edit Quicklink",
+                "pencil",
+                MenuAction::TextItem(ItemAction::Edit),
+            )
+            .shortcut("⌘E"),
+        ]);
     }
     if running && app.kind == Kind::Application {
         items.push(

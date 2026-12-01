@@ -128,6 +128,16 @@ impl Command {
         }
     }
 
+    // Tinycast v0.17.0, Launcher/Model/CommandID.swift:239.
+    pub(super) fn suggestion_priority(self) -> Option<i32> {
+        match self {
+            Self::ClipboardHistory => Some(80),
+            Self::SearchEmoji => Some(50),
+            Self::CreateQuicklink | Self::CreateSnippet => Some(30),
+            _ => None,
+        }
+    }
+
     /// Words the command is found by and never ranked by.
     pub fn keywords(self) -> &'static [&'static str] {
         match self {

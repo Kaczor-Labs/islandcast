@@ -16,6 +16,7 @@ pub enum ItemAction {
     Reveal,
     Delete,
     Toggle,
+    HideFromRoot,
     Shortcut,
     Settings,
 }
