@@ -1,8 +1,13 @@
-use std::cell::RefCell;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, Window, WindowOptions, prelude::*};
+use gpui_kit::{
+    AnyWindowHandle, App, Entity, RenderImage, TestAppContext, Window, WindowOptions, prelude::*,
+};
+use image::{Frame, RgbaImage};
 use islandcast_core::clipboard::{
     Action, Calendar, Content, Entry, EntryId, FileKind, PasteAction, TypeFilter,
 };
@@ -12,6 +17,56 @@ use super::{History, Presented, Request};
 use crate::images::Images;
 
 const HOUR: i64 = 3_600_000;
+
+thread_local! {
+    /// The bytes this thread has asked the allocator for, so a test can see what a frame copies.
+    static ALLOCATED: Cell<usize> = const { Cell::new(0) };
+}
+
+struct Counting;
+
+// SAFETY: every call goes to the system allocator unchanged; only a per-thread sum is kept.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        // SAFETY: the caller's contract is passed on as it is.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        // SAFETY: the caller's contract is passed on as it is.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        count(size);
+        // SAFETY: the caller's contract is passed on as it is.
+        unsafe { System.realloc(pointer, layout, size) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        // SAFETY: the caller's contract is passed on as it is.
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+fn count(bytes: usize) {
+    // A thread that is shutting down has no counter left; its bytes are not a frame's.
+    let _ = ALLOCATED.try_with(|total| total.set(total.get() + bytes));
+}
+
+fn allocated() -> usize {
+    ALLOCATED.with(Cell::get)
+}
+
+fn picture() -> Arc<RenderImage> {
+    Arc::new(RenderImage::new([Frame::new(RgbaImage::new(64, 64))]))
+}
+
 const NOW: i64 = 1_700_000_000_000;
 
 fn id(number: i64) -> EntryId {
@@ -358,4 +413,32 @@ fn a_notice_keeps_the_last_message_it_was_given(cx: &mut TestAppContext) {
             Some(("Couldn’t copy", Tone::Danger))
         );
     });
+}
+
+#[gpui_kit::test]
+fn drawing_the_screen_copies_none_of_the_clips(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    // 300 clips of 32 KiB each: the screen holds over 9 MiB of text.
+    let clip = "x".repeat(32 * 1024);
+    let clips: Vec<_> = (10..310)
+        .map(|number| {
+            entry(
+                number,
+                Content::Text(format!("{number} {clip}")),
+                number,
+                false,
+            )
+        })
+        .collect();
+    let held: usize = clips.len() * clip.len();
+    scene.show(cx, clips);
+    scene.take();
+
+    let before = allocated();
+    scene.act(cx, |_, cx| scene.view.update(cx, |_, cx| cx.notify()));
+    let copied = allocated() - before;
+    assert!(
+        copied < held / 10,
+        "one frame allocated {copied} bytes over {held} bytes of clips"
+    );
 }

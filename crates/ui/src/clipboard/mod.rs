@@ -119,6 +119,8 @@ pub struct History {
     presented: Presented,
     inspection: Option<(EntryId, Inspection)>,
     preview: Option<(EntryId, Arc<Image>)>,
+    /// The selected text as the preview draws it, made once rather than on every frame.
+    preview_text: Option<(EntryId, SharedString)>,
     thumbnails: HashMap<EntryId, Arc<Image>>,
     asked: HashSet<EntryId>,
     menu: Option<(MenuKind, usize)>,
@@ -182,6 +184,7 @@ impl History {
             presented: Presented::default(),
             inspection: None,
             preview: None,
+            preview_text: None,
             thumbnails: HashMap::new(),
             asked: HashSet::new(),
             menu: None,
@@ -255,6 +258,7 @@ impl History {
         self.rows = list_rows(&entries, calendar);
         self.entries = entries;
         self.landing = landing;
+        self.preview_text = None;
         let listed = |id: &EntryId| self.entries.iter().any(|entry| entry.id == *id);
         let follows_newest = moved && self.input.read(cx).value().trim().is_empty();
         let kept = self.selected.filter(|id| !follows_newest && listed(id));
@@ -814,12 +818,13 @@ impl History {
     }
 
     fn list(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let rows = self.rows.clone();
-        let entries = self.entries.clone();
+        let selected = self.selected_index();
+        // Lent out while the rows are drawn, so a frame never copies the history's text.
+        let rows = std::mem::take(&mut self.rows);
+        let entries = std::mem::take(&mut self.entries);
         let layout = layout(&rows);
         let max_scroll = (layout.height - BODY_HEIGHT).max(0.0);
         if std::mem::take(&mut self.follows) {
-            let selected = self.selected_index();
             let span = rows.iter().zip(&layout.spans).find_map(|(row, span)| {
                 matches!(row, ListRow::Item { index, .. } if Some(*index) == selected)
                     .then_some(*span)
@@ -873,6 +878,8 @@ impl History {
                 }
             });
         }
+        self.rows = rows;
+        self.entries = entries;
         if !wanted.is_empty() {
             let this = cx.weak_entity();
             cx.defer(move |cx| {
@@ -970,20 +977,30 @@ impl History {
                             .text_ellipsis(),
                     )
                     .into_any_element(),
-                None => div()
-                    .id("clipboard-preview-text")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .w_full()
-                            .text_size(px(PREVIEW_FONT))
-                            .line_height(px(15.0))
-                            .text_color(theme::text_primary())
-                            .font_family("Menlo")
-                            .child(SharedString::from(value.clone())),
-                    )
-                    .into_any_element(),
+                None => {
+                    let shown = match &self.preview_text {
+                        Some((id, shown)) if *id == entry.id => shown.clone(),
+                        _ => {
+                            let shown = SharedString::from(value.clone());
+                            self.preview_text = Some((entry.id, shown.clone()));
+                            shown
+                        }
+                    };
+                    div()
+                        .id("clipboard-preview-text")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .w_full()
+                                .text_size(px(PREVIEW_FONT))
+                                .line_height(px(15.0))
+                                .text_color(theme::text_primary())
+                                .font_family("Menlo")
+                                .child(shown),
+                        )
+                        .into_any_element()
+                }
             },
             Content::Image(_) => match picture {
                 Some(image) => Self::picture(image),
@@ -1053,11 +1070,14 @@ impl History {
     }
 
     fn preview(&mut self) -> AnyElement {
-        let Some(entry) = self.selected_entry().cloned() else {
+        let Some(index) = self.selected_index() else {
             return div().flex_1().into_any_element();
         };
-        let content = self.preview_content(&entry);
-        let information = self.information(&entry);
+        // Lent out like the list's, so the selected text is not copied for each frame.
+        let entries = std::mem::take(&mut self.entries);
+        let content = self.preview_content(&entries[index]);
+        let information = self.information(&entries[index]);
+        self.entries = entries;
         div()
             .flex()
             .flex_col()
