@@ -344,6 +344,9 @@ fn follows_source_rules_the_port_once_missed() {
         // CalcDateTime.swift:630 divides days by seven as a fraction.
         (FRIDAY, "weeks until tomorrow", Some("0.1428571429 weeks")),
         (FRIDAY, "weeks till 9april", Some("37 weeks")),
+        // CalcDateTime.swift:1028: a bare weekday since that weekday is a week ago.
+        (FRIDAY, "days since friday", Some("7 days")),
+        (FRIDAY, "days since this friday", Some("0 days")),
         // CalcDateTime.swift:385 takes `in` as well as `to` before a target unit.
         (FRIDAY, "tomorrow - today in hours", Some("24 hr")),
         (FRIDAY, "tomorrow - today to hours", Some("24 hr")),

@@ -429,6 +429,11 @@ pub(super) fn moment(
     } else {
         parse_day(day, today, bias, pair)?
     };
+    // A bare weekday in the past is never today: `days since friday` on a Friday is a week ago
+    // (Tinycast/Features/Calculator/Model/CalcDateTime.swift:1028).
+    if time.is_none() && matches!(bias, Bias::Past) && date == today && weekday(day).is_some() {
+        date = date.checked_sub_signed(Duration::days(7))?;
+    }
     let time_present = time.is_some();
     let time = time.unwrap_or(NaiveTime::MIN);
     let mut instant = zone.instant(date.and_time(time))?;
