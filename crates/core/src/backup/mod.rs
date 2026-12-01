@@ -126,5 +126,27 @@ pub fn prepare_install(bundle: &Path, data: &Path, install: &Path) -> Result<(),
     storage::prepare_install(bundle, data, install)
 }
 
+/// The name every restore stage in the data folder's parent starts with.
+pub const STAGE_PREFIX: &str = ".islandcast-restore-";
+
+/// Remove the restore stages a killed run left in `parent`. Call it only while holding the data
+/// lock and before any stage of this run exists; each one is a full copy of a backup.
+///
+/// # Errors
+/// Returns an error if `parent` cannot be listed. A stage that cannot be removed is skipped.
+pub fn sweep_stages(parent: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(parent)? {
+        let entry = entry?;
+        let is_stage = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(STAGE_PREFIX));
+        if is_stage && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

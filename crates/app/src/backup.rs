@@ -41,6 +41,11 @@ pub fn lock() -> io::Result<Option<File>> {
 /// Apply an approved restore before any feature loads settings or opens a store.
 pub fn restore_on_start() -> Option<Status> {
     let data = data_folder()?;
+    if let Ok(parent) = data_parent(&data)
+        && let Err(error) = model::sweep_stages(parent)
+    {
+        eprintln!("Islandcast could not clear old restore files: {error}");
+    }
     match install_pending(&data) {
         Ok(false) => None,
         Ok(true) => Some(Status::Success("Backup restored.".into())),
@@ -192,7 +197,7 @@ fn export_to(data: &Path, destination: &Path) -> Result<(), String> {
 fn prepare(data: &Path, path: &Path) -> Result<(TempDir, usize), String> {
     let parent = data_parent(data).map_err(|error| error.to_string())?;
     let stage = Builder::new()
-        .prefix(".islandcast-restore-")
+        .prefix(model::STAGE_PREFIX)
         .tempdir_in(parent)
         .map_err(|error| error.to_string())?;
     let bundle = stage.path().join(BUNDLE);

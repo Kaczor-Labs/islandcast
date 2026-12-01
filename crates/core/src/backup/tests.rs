@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 use tempfile::tempdir;
 
-use super::{Error, MANIFEST, compose, prepare_install, validate};
+use super::{Error, MANIFEST, STAGE_PREFIX, compose, prepare_install, sweep_stages, validate};
 use crate::{capture, clipboard, display_sound, downloads_extras, emoji, keyboard_mouse};
 use crate::{text_items, window_management};
 
@@ -365,4 +365,23 @@ fn a_restore_that_fails_half_way_leaves_the_live_folder_as_it_was() {
         emoji::Store::open(live).unwrap().library().unwrap().pins,
         ["🐕"]
     );
+}
+
+#[test]
+fn a_killed_runs_restore_stages_are_swept_and_nothing_else() {
+    let parent = tempfile::tempdir().unwrap();
+    let stage = parent.path().join(format!("{STAGE_PREFIX}abc123"));
+    fs::create_dir_all(stage.join("bundle")).unwrap();
+    fs::write(stage.join("bundle").join("settings.json"), "{}").unwrap();
+    let data = parent.path().join("Islandcast");
+    fs::create_dir(&data).unwrap();
+    let other = parent.path().join(".another-app-restore-1");
+    fs::create_dir(&other).unwrap();
+    let file = parent.path().join(format!("{STAGE_PREFIX}note"));
+    fs::write(&file, "kept").unwrap();
+
+    sweep_stages(parent.path()).unwrap();
+
+    assert!(!stage.exists());
+    assert!(data.exists() && other.exists() && file.exists());
 }
