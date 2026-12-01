@@ -108,6 +108,7 @@ pub struct Settings {
     pub switches: BTreeSet<Switch>,
     pub commands: BTreeMap<Command, CommandSettings>,
     pub links: LinkRules,
+    pub taildrop: crate::taildrop::Preferences,
 }
 
 impl Default for Settings {
@@ -123,6 +124,7 @@ impl Default for Settings {
             switches: BTreeSet::new(),
             commands: BTreeMap::new(),
             links: LinkRules::default(),
+            taildrop: crate::taildrop::Preferences::default(),
         }
     }
 }

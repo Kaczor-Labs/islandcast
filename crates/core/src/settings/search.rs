@@ -577,7 +577,13 @@ pub static ENTRIES: &[Entry] = &[
     Entry::row(
         Anchor::DISPLAY_SOUND_SOUND,
         "Stop Apple Music opening on media keys",
-        &["music block", "play key", "Needs Accessibility access"],
+        &[
+            "music block",
+            crate::display_sound::Toggle::ResumeLastPlayer.label(),
+            crate::display_sound::Toggle::RESUME_DESCRIPTION,
+            "musicBlockResumeLastPlayer",
+            "Needs Accessibility access",
+        ],
     ),
     Entry::row(
         Anchor::DISPLAY_SOUND_SOUND,
@@ -669,6 +675,11 @@ pub static ENTRIES: &[Entry] = &[
         Anchor::CLIPBOARD_FILES_FINDER,
         "Paste images as files in Finder",
         &["copied image", "png", "save"],
+    ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_FINDER,
+        crate::taildrop::TITLE,
+        &["Tailscale", "send files", "devices", "files & downloads"],
     ),
     Entry::row(
         Anchor::CLIPBOARD_FILES_ARCHIVES,
@@ -990,6 +1001,7 @@ mod tests {
                 "Cut and paste in Finder",
                 "Quick rename in Finder",
                 "Paste images as files in Finder",
+                crate::taildrop::TITLE,
                 "Archives",
                 "Make Islandcast the default app for archives",
                 "Extract in place",
@@ -1034,6 +1046,15 @@ mod tests {
             "Stop Apple Music opening on media keys"
         ));
         assert!(finds("accessibility", "Trackpad middle click"));
+        let media_keys = Target::Row(
+            Anchor::DISPLAY_SOUND_SOUND,
+            "Stop Apple Music opening on media keys",
+        );
+        assert_eq!(
+            found("Play key resumes the last player")[0].target(),
+            Some(media_keys)
+        );
+        assert_eq!(found("Spotify")[0].target(), Some(media_keys));
 
         let distill = Target::Row(Anchor::DOWNLOADS, "Distill");
         assert_eq!(found("Distill Timestamps")[0].target(), Some(distill));

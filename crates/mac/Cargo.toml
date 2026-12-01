@@ -16,6 +16,8 @@ harness = false
 [dependencies]
 islandcast-core = { workspace = true }
 block2 = "0.6"
+core-foundation = "0.10"
+security-framework = "3"
 dispatch2 = "0.3"
 libc = "0.2"
 log = "0.4"
@@ -97,6 +99,11 @@ objc2-core-audio = { version = "0.3", default-features = false, features = [
     "objc2",
     "objc2-core-audio-types",
 ] }
+objc2-core-services = { version = "0.3", default-features = false, features = [
+    "AE",
+    "AEDataModel",
+    "AppleEvents",
+] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
     "libc",
@@ -122,6 +129,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
+    "libc",
     "NSAppleEventDescriptor",
     "NSAppleScript",
     "NSArray",
