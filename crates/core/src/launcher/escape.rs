@@ -3,8 +3,8 @@
 // Tinycast/Palette/PaletteEscapeAction.swift, with the tests from Tests/PaletteEscapeTests.swift.
 // AGPL-3.0-or-later.
 //
-// Changed in the port: Islandcast has one screen, no argument fields, no compact bar and no
-// escape-key setting, so those inputs and the steps only they reach are left out.
+// Changed in the port: Islandcast has one screen, no argument fields and no escape-key
+// setting, so those inputs and the steps only they reach are left out.
 
 //! Ordered like a bare backspace: the launcher is only left once the search field is empty.
 

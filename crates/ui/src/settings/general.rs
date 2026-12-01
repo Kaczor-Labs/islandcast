@@ -5,18 +5,18 @@
 //
 // Changed in the port: the grouped form uses the shared Islandcast controls. The recorder's
 // highlighted field replaces the source's callout, and macOS registration errors appear inline.
-// The source's Window mode row and Compact Shortcuts section are left out: the launcher always
+// The source's Window mode row and Compact Shortcuts section are left out: a fresh launcher
 // opens as the compact bar, which has no shortcut slots.
 
 //! The app-wide launcher preferences.
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::{Disableable, IndexPath, Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    Subscription, Window, div, prelude::*,
 };
 use islandcast_core::chord::{self, Capture, Chord};
 

@@ -11,8 +11,8 @@
 // do as `Effect`s, so every rule runs in a test without a screen and without launching,
 // quitting or copying anything. ⌘1…⌘0 arrive as digits rather than key codes, because gpui
 // reports keys by name. The menus are drawn inside the launcher's window, so the arrow and
-// delete keys the source swallows while a menu is open stay with the menu's own field. Meetings, colors, files, fallbacks, argument fields, the compact bar
-// and input-method composition are left out with the features they belong to.
+// delete keys the source swallows while a menu is open stay with the menu's own field. Meetings, colors, files, fallbacks, argument fields, Compact
+// Shortcuts and input-method composition are left out with the features they belong to.
 
 //! The launcher's state: what is listed, what is highlighted, and what each key does.
 
