@@ -51,3 +51,13 @@ jobs:
       - run: cargo $GC test -p islandcast-ui --lib --no-run --locked
       - run: cargo test -p islandcast-ui --lib --locked
       - run: cargo $GC build --release --locked
+      - name: Check bare executable metadata
+        run: |
+          xcrun otool -v -s __TEXT __info_plist target/release/islandcast |
+            sed -n '/^<?xml/,/^<\/plist>/p' > "$RUNNER_TEMP/islandcast.plist"
+          description=$(plutil -extract NSMicrophoneUsageDescription raw -expect string -o - "$RUNNER_TEMP/islandcast.plist")
+          test -n "$description"
+          if plutil -type CFBundleIdentifier "$RUNNER_TEMP/islandcast.plist" >/dev/null 2>&1; then
+            echo 'The bare executable must not declare CFBundleIdentifier.' >&2
+            exit 1
+          fi
