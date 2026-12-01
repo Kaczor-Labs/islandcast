@@ -144,6 +144,8 @@ pub struct History {
     /// A new query or filter was asked for: its results land afresh instead of keeping the
     /// highlight where it was.
     relands: bool,
+    /// The open menu's rows, scrolled to keep the keyboard's highlight in view.
+    menu_scroll: ScrollHandle,
     menu: Option<(MenuKind, usize)>,
     dialog: Option<Dialog>,
     scroll: ScrollHandle,
@@ -186,6 +188,7 @@ impl History {
                 // The highlight goes to the best match, wherever it sits in the menu.
                 let (_, best) = view.menu_matches(kind, cx);
                 view.menu = Some((kind, best));
+                view.reveal_menu_row(kind, best);
                 cx.notify();
             }
         });
@@ -212,6 +215,7 @@ impl History {
             asked: HashSet::new(),
             drawn: HashSet::new(),
             relands: false,
+            menu_scroll: ScrollHandle::new(),
             menu: None,
             dialog: None,
             scroll: ScrollHandle::new(),
@@ -506,6 +510,8 @@ impl History {
                 .unwrap_or_default(),
         };
         self.menu = Some((kind, selection));
+        self.menu_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.reveal_menu_row(kind, selection);
         let placeholder = match kind {
             MenuKind::Actions => "Search for actions…",
             MenuKind::Filter => "Search…",
@@ -675,6 +681,7 @@ impl History {
                     if let Some(last) = count.checked_sub(1) {
                         let moved = selection.saturating_add_signed(step).min(last);
                         self.menu = Some((kind, moved));
+                        self.reveal_menu_row(kind, moved);
                         cx.notify();
                     }
                     return;
@@ -1392,6 +1399,14 @@ impl History {
         built
     }
 
+    /// Scrolls the menu to a row: past the Actions header, each row after the first has a gap
+    /// or a rule before it.
+    fn reveal_menu_row(&self, kind: MenuKind, place: usize) {
+        let header = kind == MenuKind::Actions && self.selected_entry().is_some();
+        self.menu_scroll
+            .scroll_to_item(usize::from(header) + 2 * place);
+    }
+
     /// The open menu: Actions grows up from the bar, the filter down from its button.
     fn menu(
         &mut self,
@@ -1439,6 +1454,7 @@ impl History {
             .max_h(px(300.0))
             .p(px(spacing::SM))
             .overflow_y_scroll()
+            .track_scroll(&self.menu_scroll)
             .children(header)
             .children(rows);
         let field = Input::new(&self.menu_input)

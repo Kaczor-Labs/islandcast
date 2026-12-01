@@ -612,3 +612,29 @@ fn a_menu_query_highlights_its_best_match(cx: &mut TestAppContext) {
     scene.press(cx, "enter");
     assert_eq!(scene.take(), [run(2, Action::TogglePin)]);
 }
+
+#[gpui_kit::test]
+fn the_keyboard_scrolls_the_menu_to_its_highlight(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "cmd-k");
+    for _ in 0..12 {
+        scene.press(cx, "down");
+    }
+    // The last row sits below the menu's 300 points, so the menu has scrolled to show it.
+    scene.act(cx, |_, cx| {
+        let view = scene.view.read(cx);
+        let shown = view.menu_scroll.bounds();
+        let (_, selection) = view.menu.expect("the menu is open");
+        let row = view
+            .menu_scroll
+            .bounds_for_item(1 + 2 * selection)
+            .expect("the row is laid out");
+        // Item bounds are laid out before the scroll; the offset moves them into view.
+        let scrolled = view.menu_scroll.offset().y;
+        assert!(scrolled < gpui_kit::px(0.0));
+        assert!(
+            row.bottom() + scrolled <= shown.bottom() + gpui_kit::px(0.5),
+            "{row:?} below {shown:?}"
+        );
+    });
+}
