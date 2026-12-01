@@ -715,12 +715,14 @@ impl Runtime {
             submit: "Stop",
             secret: false,
         };
+        // A late answer stops only the job it asked about, never the next one in the slot.
+        let cancel = running.cancel.clone();
         self.prompt(
             work,
             prompt,
-            Box::new(move |response, cx| {
+            Box::new(move |response, _| {
                 if response.is_some() {
-                    update(cx, |runtime, cx| runtime.stop(work, cx));
+                    cancel.cancel();
                 }
             }),
             cx,
