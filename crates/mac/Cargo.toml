@@ -34,6 +34,8 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
     "CFBase",
     "CFRunLoop",
     "CFUUID",
+    "objc2",
+    "CFURL",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
@@ -66,9 +68,19 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSOpenPanel",
     "NSSavePanel",
     "objc2-uniform-type-identifiers",
-    "objc2-core-foundation",
+    "NSAttributedString",
+    "NSBitmapImageRep",
+    "NSImageRep",
+    "NSImage",
 ] }
-objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "block2", "dispatch2", "objc2", "objc2-core-audio-types"] }
+objc2-core-audio = { version = "0.3", default-features = false, features = [
+    "std",
+    "AudioHardware",
+    "block2",
+    "dispatch2",
+    "objc2",
+    "objc2-core-audio-types",
+] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
     "libc",
@@ -90,6 +102,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "CGWindow",
     "CGSession",
     "objc2",
+    "CGPDFPage",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
@@ -112,11 +125,18 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSError",
     "NSFileManager",
     "NSPathUtilities",
-    "NSURL",
     "NSCalendar",
     "NSDateFormatter",
     "NSFormatter",
     "NSTimeZone",
+    "NSAppleEventDescriptor",
+    "NSAppleScript",
+    "NSAttributedString",
+    "NSObjCRuntime",
+    "objc2-core-services",
+    "NSObject",
+    "NSRunLoop",
+    "NSTimer",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
 raw-window-handle = "0.6"
@@ -152,3 +172,29 @@ objc2-uniform-type-identifiers = { version = "0.3", default-features = false, fe
 notify-debouncer-mini = "0.8"
 uuid = { version = "1", features = ["v4"] }
 unicode-segmentation = "1"
+objc2-image-io = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGImageDestination",
+    "CGImageProperties",
+    "CGImageSource",
+    "objc2-core-graphics",
+] }
+objc2-pdf-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "PDFDocument",
+    "PDFPage",
+    "objc2-app-kit",
+    "objc2-core-graphics",
+] }
+objc2-quick-look-thumbnailing = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "QLThumbnailGenerationRequest",
+    "QLThumbnailGenerator",
+    "QLThumbnailRepresentation",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+
+[dev-dependencies]
+tempfile = "3"
