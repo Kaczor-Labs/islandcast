@@ -15,7 +15,7 @@ use islandcast_core::downloads_extras::{
     inline::{self, Action, Calculation, NumberFormat, RateSchedule, Rates},
     media,
     queue::{self, Queue, QueueKind},
-    scripts::Scripts,
+    scripts::{self, Scripts},
     speech::ModelProgress,
     speech_use::SpeechUse,
     torrent,
@@ -337,9 +337,7 @@ impl Runtime {
             })
             .collect();
         if let Ok(rows) = Scripts::search(&self.store, &self.settings, "") {
-            entries.extend(rows.into_iter().filter_map(|row| {
-                Some(Entry::new(row.id.entry_id(), row.title()?, Kind::Command))
-            }));
+            entries.extend(rows.iter().filter_map(scripts::Row::entry));
         }
         entries
     }
