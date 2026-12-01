@@ -230,7 +230,8 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
     "WKNavigationResponse", "WKPreferences", "WKUserContentController", "WKWebView",
     "WKWebViewConfiguration", "WKWebsiteDataStore", "WKUserScript",
 ] }
-notify-debouncer-mini = "0.8"
+# kqueue, as the source watches the snippets folder: notify's FSEvents loop wakes twice a second.
+notify-debouncer-mini = { version = "0.8", default-features = false, features = ["macos_kqueue"] }
 uuid = { version = "1", features = ["v4"] }
 unicode-segmentation = "1"
 objc2-image-io = { version = "0.3", default-features = false, features = [
