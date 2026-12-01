@@ -1,6 +1,7 @@
 // Ported from Tinycast, Tinycast/Features/{Quicklinks/UI/QuicklinkCoordinator,Snippets/UI/SnippetCoordinator}.swift,
 // ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
 
+use std::collections::HashSet;
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::rc::Rc;
@@ -381,7 +382,17 @@ impl Runtime {
     fn confirm(self: &Rc<Self>, cx: &mut App) -> Result<(), String> {
         match self.confirmation.take() {
             Some(Confirmation::Delete(item)) => {
+                let link = matches!(item, Item::Link(_)).then(|| item.key());
                 self.delete(item)?;
+                // The launcher's own records of a deleted Quicklink go with it
+                // (Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:432-443).
+                if let Some(key) = link {
+                    self.edit_palette(cx, |palette| {
+                        palette.favorites.remove(&HashSet::from([key.clone()]));
+                        palette.aliases.set_alias("", &key);
+                        palette.ranking.reset(&key);
+                    });
+                }
                 self.publish(cx);
                 self.leave(cx);
             }
