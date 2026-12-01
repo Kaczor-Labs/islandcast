@@ -31,7 +31,6 @@ const STALE_KEYSTROKE: i64 = 1_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryAction {
     Reuse(PasteAction),
-    PasteSequentially,
     PasteKeepingOpen,
     Reveal,
     Open,
@@ -161,8 +160,7 @@ impl History {
             self.promote(id, now)?;
         }
         Ok(match action {
-            HistoryAction::Reuse(PasteAction::Paste | PasteAction::PlainText)
-            | HistoryAction::PasteSequentially => {
+            HistoryAction::Reuse(PasteAction::Paste | PasteAction::PlainText) => {
                 HistoryEffect::Paste(HistoryDelivery::ActivateAndPaste {
                     target,
                     delay: Duration::from_millis(80),

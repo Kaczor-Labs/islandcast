@@ -108,20 +108,23 @@ fn main() {
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Resizable
         | NSWindowStyleMask::FullSizeContentView;
-    let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-        NSWindow::alloc(thread),
-        frame,
-        style,
-        NSBackingStoreType::Buffered,
-        false,
-    );
-    // SAFETY: Rust, rather than AppKit's close handler, owns this test window's lifetime.
-    unsafe { window.setReleasedWhenClosed(false) };
-    let view = attach_view(&window, frame, thread);
+    // SAFETY: Rust owns this test window, and we disable AppKit's implicit release immediately.
+    let titled = unsafe {
+        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(thread),
+            frame,
+            style,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        window.setReleasedWhenClosed(false);
+        window
+    };
+    let view = attach_view(&titled, frame, thread);
     let settings = SettingsWindow::adopt(&view).expect("Settings is a titled window");
     assert!(!settings.is_open(), "Settings stays offscreen");
-    assert_eq!(window.styleMask(), style);
-    assert_eq!(window.level(), 0, "Settings is at the normal window level");
+    assert_eq!(titled.styleMask(), style);
+    assert_eq!(titled.level(), 0, "Settings is at the normal window level");
 
     let (width, height) = (640.0, 480.0);
     let (panel, view) = window(thread, width, height);

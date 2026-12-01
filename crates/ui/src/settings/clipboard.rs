@@ -548,6 +548,7 @@ impl Page {
                 let bundle_id = app.bundle_id.clone();
                 Row::new(app.name.clone())
                     .icon(icon)
+                    .height(metrics::TABLE_ROW_HEIGHT)
                     .trailing(
                         div()
                             .id(SharedString::from(format!("include-{}", app.bundle_id)))
@@ -565,7 +566,7 @@ impl Page {
             div()
                 .flex()
                 .items_center()
-                .min_h(px(metrics::ROW_MIN_HEIGHT))
+                .min_h(px(metrics::CARD_BUTTON_ROW_HEIGHT))
                 .px(px(metrics::ROW_PADDING))
                 .child(
                     Button::new("exclude-application")

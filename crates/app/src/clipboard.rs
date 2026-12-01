@@ -1277,19 +1277,20 @@ impl Clipboard {
         while let Some(id) = sequence.next_id() {
             match history.run(
                 id,
-                HistoryAction::PasteSequentially,
+                HistoryAction::PasteKeepingOpen,
                 HistoryTarget::App(target.pid),
                 (&mut board, &self.environment),
                 now,
             )? {
-                HistoryEffect::Paste(delivery) => {
+                HistoryEffect::Paste(
+                    delivery @ HistoryDelivery::PasteWithoutActivation { delay, .. },
+                ) => {
                     let version = board.version();
                     sequence.record_paste(version, now);
                     let clipboard = Rc::downgrade(self);
                     drop(history);
                     self.hide_now(cx);
-                    mac::activate_history_target(delivery);
-                    mac::after(FOCUS_RETURN, move || {
+                    mac::after(delay, move || {
                         if MacBoard::main_thread().is_some_and(|board| board.version() == version)
                             && !mac::deliver_history_paste(delivery)
                             && let Some(clipboard) = clipboard.upgrade()

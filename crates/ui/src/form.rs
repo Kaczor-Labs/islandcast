@@ -40,16 +40,18 @@ use crate::theme::{self, spacing};
 pub mod metrics {
     /// Space around a page's sections and between them.
     pub const PAGE_PADDING: f32 = 20.0;
-    pub const SECTION_SPACING: f32 = 30.0;
+    pub const SECTION_SPACING: f32 = 29.0;
     /// The widest a page's column of sections gets; a wider window centres it.
     pub const CONTENT_WIDTH: f32 = 704.0;
     /// A section's title, set in from the card's edge like the rows' text.
     pub const HEADER_FONT: f32 = 13.0;
-    pub const HEADER_BOTTOM: f32 = 10.0;
+    pub const HEADER_BOTTOM: f32 = 9.0;
     pub const CARD_RADIUS: f32 = 10.0;
     pub const ROW_PADDING: f32 = 10.0;
     pub const FEATURE_ROW_PADDING: f32 = 8.5;
     pub const ROW_MIN_HEIGHT: f32 = 36.0;
+    /// The card draws its own border, so the content inset is separate from row padding.
+    pub const CARD_BUTTON_ROW_HEIGHT: f32 = 44.0;
     /// A switch's track, and the capsule that travels in it.
     pub const SWITCH_WIDTH: f32 = 36.0;
     pub const SWITCH_HEIGHT: f32 = 16.0;
@@ -588,6 +590,7 @@ where
         .small()
         .pl_0()
         .pr(px(inset))
+        .h(px(metrics::POPUP_CONTROL))
         .text_size(px(metrics::TITLE_FONT));
     div()
         .relative()

@@ -54,8 +54,8 @@ const UNMEASURED_VIEWPORT: f32 = 700.0;
 const TABLE_TOP: f32 = 170.0;
 /// What the Search Scopes section takes above the table besides its rows: the space before it,
 /// its header and its row of buttons. Near enough, as `TABLE_TOP` is.
-const SCOPES_CHROME: f32 = 95.0;
-const SCOPE_ROW_HEIGHT: f32 = 45.0;
+const SCOPES_CHROME: f32 = 104.0;
+const SCOPE_ROW_HEIGHT: f32 = metrics::TABLE_ROW_HEIGHT + 1.0;
 
 /// What one of the pages is called and asks for.
 struct Wording {
@@ -248,8 +248,9 @@ impl Items {
     /// button.
     fn scope_row(&mut self, scope: &str, is_missing: bool, cx: &mut Context<Self>) -> AnyElement {
         let path = search_scopes::expand(scope, home().as_deref());
-        let mut row =
-            Row::new(scope.to_owned()).icon(self.images.file_icon(&path, metrics::LIST_ICON));
+        let mut row = Row::new(scope.to_owned())
+            .icon(self.images.file_icon(&path, metrics::LIST_ICON))
+            .height(metrics::TABLE_ROW_HEIGHT);
         if is_missing {
             let warning = self.images.symbol(
                 "exclamationmark.triangle.fill",
@@ -315,7 +316,7 @@ impl Items {
                 .flex()
                 .items_center()
                 .gap(px(spacing::LG))
-                .min_h(px(metrics::ROW_MIN_HEIGHT))
+                .min_h(px(metrics::CARD_BUTTON_ROW_HEIGHT))
                 .px(px(metrics::ROW_PADDING))
                 .py(px(spacing::SM))
                 .child(
@@ -581,7 +582,7 @@ impl Items {
                     .map(|(row, &item)| (row, entries[item].preference_key().to_owned()));
                 if let Some((row, key)) = below {
                     cx.stop_propagation();
-                    self.reveal(row);
+                    self.reveal(row, cx);
                     self.edit(key, window, cx);
                 }
             }
@@ -590,7 +591,7 @@ impl Items {
     }
 
     /// Scrolls just far enough for the table's row to be in view.
-    fn reveal(&self, row: usize) {
+    fn reveal(&self, row: usize, cx: &Context<Self>) {
         if self.kind != Kind::Application {
             return;
         }
@@ -598,16 +599,22 @@ impl Items {
         if viewport <= 0.0 {
             return;
         }
-        let top = TABLE_TOP + row as f32 * metrics::TABLE_ROW_HEIGHT;
+        let above = self.table_top(cx);
+        let top = above + row as f32 * metrics::TABLE_ROW_HEIGHT;
         let bottom = top + metrics::TABLE_ROW_HEIGHT + metrics::PAGE_PADDING;
         let offset = self.scroll.offset();
         let scrolled = -f32::from(offset.y);
         if bottom > scrolled + viewport {
             self.scroll
                 .set_offset(point(offset.x, px(viewport - bottom)));
-        } else if top - TABLE_TOP < scrolled && top < scrolled {
+        } else if top < scrolled {
             self.scroll.set_offset(point(offset.x, px(-top)));
         }
+    }
+
+    fn table_top(&self, cx: &Context<Self>) -> f32 {
+        let scopes = self.scopes(cx).len() as f32;
+        TABLE_TOP + SCOPES_CHROME + scopes * SCOPE_ROW_HEIGHT
     }
 
     fn clear_button(
@@ -790,9 +797,7 @@ impl Items {
                 _ => UNMEASURED_VIEWPORT,
             };
             // The scopes sit above the table: their header, a row each and the row of buttons.
-            let scopes = self.scopes(cx).len() as f32;
-            let above = TABLE_TOP + SCOPES_CHROME + scopes * SCOPE_ROW_HEIGHT;
-            let scrolled = (-f32::from(self.scroll.offset().y) - above).max(0.0);
+            let scrolled = (-f32::from(self.scroll.offset().y) - self.table_top(cx)).max(0.0);
             let first = (scrolled / metrics::TABLE_ROW_HEIGHT) as usize;
             let in_view = (viewport / metrics::TABLE_ROW_HEIGHT).ceil() as usize + 1;
             let first = first.saturating_sub(OVERSCAN_ROWS).min(count);
