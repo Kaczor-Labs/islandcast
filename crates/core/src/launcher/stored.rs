@@ -25,6 +25,7 @@ pub struct Stored {
     pub hidden_launcher_items: Vec<String>,
     pub hidden_launcher_kinds: Vec<String>,
     pub launcher_aliases: BTreeMap<String, String>,
+    pub compact_mode: Option<bool>,
     pub launcher_shows_suggestions: Option<bool>,
     pub root_search_sensitivity: Option<String>,
     /// The chord that summons the launcher. A missing key means the default one.
@@ -80,6 +81,7 @@ impl Stored {
                 .collect(),
             launcher_aliases: palette.aliases.all().clone(),
             application_hotkeys: palette.app_hotkeys.all().clone(),
+            compact_mode: Some(palette.compact_mode),
             launcher_shows_suggestions: Some(palette.shows_suggestions),
             root_search_sensitivity: Some(palette.sensitivity.id().to_owned()),
             preferences: palette.preferences.clone(),
@@ -92,7 +94,8 @@ impl Stored {
             Visibility::new(self.hidden_launcher_items, self.hidden_launcher_kinds);
         palette.aliases = Aliases::new(self.launcher_aliases);
         palette.app_hotkeys = AppHotkeys::new(self.application_hotkeys);
-        palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or(true);
+        palette.compact_mode = self.compact_mode.unwrap_or(true);
+        palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or_default();
         palette.sensitivity = self
             .root_search_sensitivity
             .as_deref()
@@ -118,7 +121,8 @@ mod tests {
         palette
             .app_hotkeys
             .set("com.example.notes", Some(DEFAULT_SHORTCUT));
-        palette.shows_suggestions = false;
+        palette.compact_mode = false;
+        palette.shows_suggestions = true;
         palette.sensitivity = SearchSensitivity::High;
         let chord = Chord {
             key_code: 40,
@@ -140,7 +144,8 @@ mod tests {
 
         let mut fresh = Palette::new(Index::new(Vec::new(), Vec::new()));
         Stored::from_json("not json").apply(&mut fresh);
-        assert!(fresh.shows_suggestions);
+        assert!(fresh.compact_mode);
+        assert!(!fresh.shows_suggestions);
         assert_eq!(fresh.sensitivity, SearchSensitivity::Medium);
     }
 
