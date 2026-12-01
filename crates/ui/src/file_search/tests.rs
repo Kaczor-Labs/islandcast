@@ -85,11 +85,14 @@ fn the_screen_requests_latest_query_and_dispatches_row_shortcuts(cx: &mut TestAp
     ));
 
     // Escape clears the query first, then leaves it to the general Escape setting.
-    cx.update_window(window, |_, window, cx| {
-        window.press("escape", cx);
-        window.render_frame(cx);
-        window.press("escape", cx);
-    })
-    .expect("press Escape twice");
+    // Separate updates, as separate key events: the cleared field's change reaches the
+    // screen only once the update that cleared it ends.
+    for _ in 0..2 {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("escape", cx);
+        })
+        .expect("press Escape");
+    }
     assert!(matches!(requests.borrow().last(), Some(Request::Escape)));
 }
