@@ -15,14 +15,12 @@ use islandcast_core::keyboard_mouse::quit_protection::{Configuration, Target as 
 use islandcast_core::keyboard_mouse::tap_policy::{self, TapOptions};
 use islandcast_core::keyboard_mouse::{QuitMode, hide_command_m as hide_policy};
 use objc2_core_foundation::{CFRetained, CGPoint};
-use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton,
-};
+use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton};
 
 use super::context::Context;
 use super::hide_command_m::{HideCommandM, HideSystem};
 use super::hub::{Hub, SessionRequest, TapSession};
-use super::middle_click::{MiddleClick, MiddleClickSystem, rewrite};
+use super::middle_click::{DragChanged, MiddleClick, MiddleClickSystem, rewrite};
 use super::quit_protection::{QuitProtection, QuitSystem, TICK_INTERVAL};
 use super::router::{Outcome, Router};
 use super::show_desktop::{ShowDesktop, ShowDesktopSystem};
@@ -36,7 +34,9 @@ const SYNTHETIC_TAG: i64 = 0x7E57;
 
 /// Stands in for the main queue: work runs when the test drains it.
 #[derive(Clone, Default)]
-struct ManualQueue(Arc<Mutex<VecDeque<Box<dyn FnOnce() + Send>>>>);
+struct ManualQueue(Arc<Mutex<VecDeque<Work>>>);
+
+type Work = Box<dyn FnOnce() + Send>;
 
 impl ManualQueue {
     fn queue(&self) -> MainQueue {
@@ -320,7 +320,10 @@ fn hub_shares_one_session_and_restarts_it_only_when_it_must() {
         observer(feature, key_mask, |_| {}),
         logging(&resets, "b"),
     ));
-    assert!(system.count() == 1 && hub.is_running(), "one shared session");
+    assert!(
+        system.count() == 1 && hub.is_running(),
+        "one shared session"
+    );
     let live = system.live().unwrap();
     assert_eq!(
         live.options,
@@ -340,11 +343,7 @@ fn hub_shares_one_session_and_restarts_it_only_when_it_must() {
         [7],
         "observers get the event on main"
     );
-    CGEvent::set_integer_value_field(
-        Some(&key),
-        CGEventField::EventSourceUserData,
-        SYNTHETIC_TAG,
-    );
+    CGEvent::set_integer_value_field(Some(&key), CGEventField::EventSourceUserData, SYNTHETIC_TAG);
     live.receive(CGEventType::KeyDown, &key);
     system.main.drain();
     assert_eq!(
@@ -353,8 +352,7 @@ fn hub_shares_one_session_and_restarts_it_only_when_it_must() {
         "our own synthetic events are skipped"
     );
 
-    let Outcome::Reenable(disabled) = live.receive(CGEventType::TapDisabledByTimeout, &key)
-    else {
+    let Outcome::Reenable(disabled) = live.receive(CGEventType::TapDisabledByTimeout, &key) else {
         panic!("a disable notice re-enables, naming its subscribers");
     };
     assert_eq!(disabled.len(), 2);
@@ -378,8 +376,7 @@ fn hub_shares_one_session_and_restarts_it_only_when_it_must() {
     ));
     subs.reverse();
     assert_eq!(system.count(), 1, "a reorder keeps the session");
-    let Outcome::Reenable(reordered) = live.receive(CGEventType::TapDisabledByTimeout, &key)
-    else {
+    let Outcome::Reenable(reordered) = live.receive(CGEventType::TapDisabledByTimeout, &key) else {
         panic!("a reordered disable notice names its subscribers");
     };
     assert_eq!(reordered.len(), 2, "a reorder names both subscribers");
@@ -699,9 +696,7 @@ impl HideRig {
 
     fn key(&self, code: u16, flags: CGEventFlags, options: KeyOptions) -> Outcome {
         let event = key_event(code, flags, options);
-        self.taps
-            .last()
-            .receive(CGEventType::KeyDown, &event)
+        self.taps.last().receive(CGEventType::KeyDown, &event)
     }
 
     fn command(&self, code: u16) -> Outcome {
@@ -728,9 +723,17 @@ fn hide_module_hides_the_front_app_on_plain_command_m() {
         rig.taps.last().is_running(),
         "default-on switch installs the tap"
     );
-    assert_eq!(rig.command(46), Outcome::Swallow, "plain Command-M is swallowed");
+    assert_eq!(
+        rig.command(46),
+        Outcome::Swallow,
+        "plain Command-M is swallowed"
+    );
     rig.taps.main.drain();
-    assert_eq!(rig.fake().hidden, [42], "plain Command-M hides the front app");
+    assert_eq!(
+        rig.fake().hidden,
+        [42],
+        "plain Command-M hides the front app"
+    );
 
     let command = CGEventFlags::MaskCommand;
     for flags in [
@@ -911,9 +914,7 @@ impl DesktopRig {
 
     fn key(&self, code: u16, flags: CGEventFlags, options: KeyOptions) -> Outcome {
         let event = key_event(code, flags, options);
-        self.taps
-            .last()
-            .receive(CGEventType::KeyDown, &event)
+        self.taps.last().receive(CGEventType::KeyDown, &event)
     }
 
     fn plain(&self, code: u16) -> Outcome {
@@ -999,7 +1000,11 @@ fn show_desktop_module_toggles_once_per_fresh_press() {
 #[test]
 fn show_desktop_module_drops_a_press_queued_before_stop() {
     let mut rig = DesktopRig::new(true);
-    assert_eq!(rig.plain(99), Outcome::Swallow, "99 swallows with fnState on");
+    assert_eq!(
+        rig.plain(99),
+        Outcome::Swallow,
+        "99 swallows with fnState on"
+    );
     assert_eq!(
         rig.plain(160),
         Outcome::Swallow,
@@ -1113,12 +1118,8 @@ impl QuitRig {
             }),
         };
         let [_, _, context, _] = Context::all(&hub);
-        let mut module = QuitProtection::new(
-            context,
-            system,
-            Configuration::default(),
-            taps.main.queue(),
-        );
+        let mut module =
+            QuitProtection::new(context, system, Configuration::default(), taps.main.queue());
         module.start();
         Self {
             fake,
@@ -1382,11 +1383,7 @@ fn quit_module_ticks_only_while_a_confirmation_is_pending() {
     );
     rig.down(12);
     rig.drain();
-    assert_eq!(
-        rig.sleepers.lock().unwrap().len(),
-        1,
-        "an armed hold ticks"
-    );
+    assert_eq!(rig.sleepers.lock().unwrap().len(), 1, "an armed hold ticks");
     rig.advance(100.05);
     assert_eq!(
         rig.sleepers.lock().unwrap().len(),
@@ -1441,7 +1438,7 @@ struct ClickRig {
     posted: Arc<Mutex<Vec<MiddleButton>>>,
     source: Arc<Mutex<SourceLog>>,
     has_devices: Arc<AtomicBool>,
-    drag: Arc<Mutex<Option<Arc<dyn Fn(bool) + Send + Sync>>>>,
+    drag: Arc<Mutex<Option<DragChanged>>>,
     wake: FakeSignal,
     devices: FakeSignal,
     taps: FakeTapSystem,
@@ -1455,7 +1452,7 @@ impl ClickRig {
         let posted: Arc<Mutex<Vec<MiddleButton>>> = Arc::default();
         let source: Arc<Mutex<SourceLog>> = Arc::default();
         let has_devices = Arc::new(AtomicBool::new(true));
-        let drag: Arc<Mutex<Option<Arc<dyn Fn(bool) + Send + Sync>>>> = Arc::default();
+        let drag: Arc<Mutex<Option<DragChanged>>> = Arc::default();
         let (wake, devices) = (FakeSignal::default(), FakeSignal::default());
         let taps = FakeTapSystem::new();
         let hub = taps.make_hub(SYNTHETIC_TAG);
@@ -1557,7 +1554,11 @@ fn middle_click_module_subscribes_to_the_left_button_sequence() {
         "the module subscribes synchronously to the left-button sequence"
     );
     assert_eq!(rig.hub.subscriber_count(), 1);
-    assert_eq!(rig.source.lock().unwrap().started, 1, "and reads the devices");
+    assert_eq!(
+        rig.source.lock().unwrap().started,
+        1,
+        "and reads the devices"
+    );
 
     rig.module.stop();
     assert!(

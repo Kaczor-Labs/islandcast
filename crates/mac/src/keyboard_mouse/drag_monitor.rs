@@ -133,6 +133,41 @@ mod tests {
         );
     }
 
+    /// Announces a change of the setting the way Foundation does, without writing a preference.
+    fn announce_change(suite: &NSUserDefaults) {
+        // SAFETY: both selectors take the key as their only argument and return nothing.
+        unsafe {
+            let _: () = msg_send![suite, willChangeValueForKey: ns_string!(KEY)];
+            let _: () = msg_send![suite, didChangeValueForKey: ns_string!(KEY)];
+        }
+    }
+
+    #[test]
+    fn every_change_is_heard_until_the_monitor_is_dropped() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let domain = unused_domain();
+        let monitor = DragMonitor::new(&[domain.as_str()], {
+            let seen = seen.clone();
+            Arc::new(move |enabled| seen.lock().unwrap().push(enabled))
+        });
+        let observed = monitor.suites[0].clone();
+        announce_change(&observed);
+        assert_eq!(*seen.lock().unwrap(), [false, false], "a change arrives");
+        announce_change(&observed);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [false, false, false],
+            "and so does the next one"
+        );
+        drop(monitor);
+        announce_change(&observed);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [false, false, false],
+            "a dropped monitor reports nothing"
+        );
+    }
+
     #[test]
     fn each_domain_reports_when_it_is_first_observed() {
         let seen = Arc::new(Mutex::new(Vec::new()));

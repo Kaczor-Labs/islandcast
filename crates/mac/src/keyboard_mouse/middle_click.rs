@@ -151,7 +151,10 @@ impl Inner {
     }
 
     fn start_source(&self, running: &mut Running) {
-        if let Some(mut source) = running.source.take() {
+        // The stopped reader is released only once its successor exists, so the framework stays
+        // loaded in between.
+        let mut stopped = running.source.take();
+        if let Some(source) = &mut stopped {
             source.stop();
         }
         let engine = self.engine.clone();

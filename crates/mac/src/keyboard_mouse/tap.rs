@@ -8,8 +8,9 @@ use islandcast_core::keyboard_mouse::Feature;
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType};
 
-/// Marks the events Islandcast posts itself, so its own handlers let them through.
-pub(super) const EVENT_TAG: i64 = 0x49_53_4c_41_4e_44;
+/// Marks the events Islandcast posts itself, so its own handlers let them through. The other
+/// features that post keys use the same value, as the source has one tag for the whole app.
+pub(super) const EVENT_TAG: i64 = 0x4953_4c44;
 
 /// Names one subscriber, one activation or one generation; never reused within a run.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
