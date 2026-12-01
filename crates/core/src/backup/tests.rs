@@ -368,6 +368,29 @@ fn a_restore_that_fails_half_way_leaves_the_live_folder_as_it_was() {
 }
 
 #[test]
+fn a_settings_file_with_one_bad_value_still_exports() {
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    fs::write(
+        source.path().join("settings.json"),
+        r#"{"favoriteApps":["a"],"compactMode":"yes"}"#,
+    )
+    .unwrap();
+    fs::write(
+        source.path().join("hyper-key.json"),
+        r#"{"hyperKeyIncludesShift":"no"}"#,
+    )
+    .unwrap();
+
+    compose(source.path(), bundle.path(), "0.1.0").unwrap();
+
+    validate(bundle.path()).unwrap();
+    let staged: Value =
+        serde_json::from_slice(&fs::read(bundle.path().join("settings.json")).unwrap()).unwrap();
+    assert_eq!(staged["favoriteApps"], serde_json::json!(["a"]));
+}
+
+#[test]
 fn a_killed_runs_restore_stages_are_swept_and_nothing_else() {
     let parent = tempfile::tempdir().unwrap();
     let stage = parent.path().join(format!("{STAGE_PREFIX}abc123"));

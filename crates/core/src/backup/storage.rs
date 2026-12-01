@@ -84,7 +84,7 @@ pub(super) fn snapshot(
     for &name in JSON {
         let path = Path::new(name);
         if regular(data, path)? {
-            copy(&data.join(path), &bundle.join(path))?;
+            stage_json(&data.join(path), &bundle.join(path), name)?;
             validate_json(&bundle.join(path), name)?;
             counts.insert(name.into(), 1);
         }
@@ -209,6 +209,25 @@ fn validate_database(path: &Path, table: &str) -> Result<(), Error> {
         Quicklinks::validate_backup(&connection).map_err(|_| Error::Damaged)?;
     }
     Ok(())
+}
+
+/// Stages a settings file as is, or, when a value in it does not read, as the app reads it, so
+/// that value costs only itself here too; restore still checks the staged file strictly.
+fn stage_json(source: &Path, destination: &Path, name: &str) -> Result<(), Error> {
+    copy(source, destination)?;
+    let normalise: fn(&str) -> String = match name {
+        stored::FILE_NAME => |text| stored::Stored::from_json(text).to_json(),
+        hyper_key::PREFERENCES_FILE_NAME => {
+            |text| hyper_key::Preferences::from_json(text).to_json()
+        }
+        _ => return Ok(()),
+    };
+    if validate_json(destination, name).is_ok() {
+        return Ok(());
+    }
+    let bytes = fs::read(destination).map_err(|error| Error::Read(name.into(), error))?;
+    fs::write(destination, normalise(&String::from_utf8_lossy(&bytes)))
+        .map_err(|error| Error::Write(name.into(), error))
 }
 
 fn validate_json(path: &Path, name: &str) -> Result<(), Error> {
