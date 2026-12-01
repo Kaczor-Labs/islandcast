@@ -89,6 +89,7 @@ pub struct Presented {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inspection {
     pub details: Details,
+    pub source_icon: Option<Arc<Image>>,
     /// A referenced file that is no longer where it was copied from.
     pub is_missing: bool,
 }
@@ -1020,6 +1021,13 @@ impl History {
                         .py(px(spacing::SM))
                         .child(text(label, INFO_FONT, theme::text_secondary()).flex_none())
                         .child(div().flex_1())
+                        .children(
+                            inspection
+                                .source_icon
+                                .clone()
+                                .filter(|_| label == "Source")
+                                .map(|icon| img(icon).size(px(16.0)).flex_none()),
+                        )
                         .child(
                             text(value, INFO_FONT, theme::text_primary())
                                 .min_w_0()

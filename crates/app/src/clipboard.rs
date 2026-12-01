@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, AppContext, AsyncApp, Entity, ForegroundExecutor,
-    PathPromptOptions, Window,
+    AnyView, AnyWindowHandle, App, AppContext, AsyncApp, Entity, ForegroundExecutor, Image,
+    ImageFormat, PathPromptOptions, Window,
 };
 use islandcast::{images, now};
 use islandcast_core::Rect;
@@ -1232,17 +1232,17 @@ impl Clipboard {
 
 /// What the preview's Information block needs, read from the disk and the system.
 fn inspection(entry: &Entry, home: String) -> Inspection {
-    let source = entry
-        .source
-        .as_deref()
-        .and_then(mac::application_info)
-        .map(|application| {
-            application
-                .name
-                .strip_suffix(".app")
-                .unwrap_or(&application.name)
-                .to_owned()
-        });
+    let application = entry.source.as_deref().and_then(mac::application_info);
+    let source = application.as_ref().map(|application| {
+        application
+            .name
+            .strip_suffix(".app")
+            .unwrap_or(&application.name)
+            .to_owned()
+    });
+    let source_icon = application
+        .and_then(|application| application.icon)
+        .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Tiff, bytes)));
     let mut details = Details {
         source,
         home,
@@ -1267,6 +1267,7 @@ fn inspection(entry: &Entry, home: String) -> Inspection {
     }
     Inspection {
         details,
+        source_icon,
         is_missing,
     }
 }
