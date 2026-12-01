@@ -7,7 +7,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyView, App, AppContext, Entity, HeadlessAppContext, Window};
+use gpui_kit::{
+    AnyView, App, AppContext, Entity, HeadlessAppContext, ScrollDelta, Window, point, px,
+};
 use islandcast::images;
 use islandcast_core::clipboard::{
     Calendar, Command, CommandSettings, Content, Details, Entry, EntryId, FileKind, Settings,
@@ -376,6 +378,11 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path) {
     });
     act(cx, "clipboard-15-settings-clear.png", &|window, cx| {
         history.update(cx, |page, cx| page.stop_recording(cx));
+        window.scroll(
+            "settings-clipboard",
+            ScrollDelta::Pixels(point(px(0.0), px(-700.0))),
+            cx,
+        );
         window.click("clear-history", cx);
     });
     act(cx, "clipboard-16-settings-off.png", &|window, cx| {

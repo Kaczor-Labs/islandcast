@@ -304,6 +304,7 @@ impl RenderOnce for Page {
                             .children(self.sections),
                     ),
             )
+            .test_support()
     }
 }
 
