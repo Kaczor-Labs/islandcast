@@ -16,6 +16,7 @@ use super::process::{self, Cancellation, ResultText};
 use super::{CompressionPlan, Engine, Error, Format, Job, Route, name, zip_names};
 
 type Locate = fn(&str) -> Option<PathBuf>;
+type ListingCommand = Option<(PathBuf, &'static str)>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Tools {
@@ -233,10 +234,9 @@ impl Tools {
             .staging
             .symlink_metadata()
             .is_ok_and(|metadata| metadata.is_dir())
+            && route.engine != Engine::HatchZip
         {
-            if route.engine != Engine::HatchZip {
-                fs::remove_dir_all(&work.staging)?;
-            }
+            fs::remove_dir_all(&work.staging)?;
         }
         if !work.staging.exists() {
             DirBuilder::new().mode(0o700).create(&work.staging)?;
@@ -372,10 +372,7 @@ impl Tools {
         (self.locate)(tool).ok_or(Error::MissingTool(tool, install))
     }
 
-    fn engine_tools(
-        self,
-        engine: Engine,
-    ) -> Result<(PathBuf, Option<(PathBuf, &'static str)>), Error> {
+    fn engine_tools(self, engine: Engine) -> Result<(PathBuf, ListingCommand), Error> {
         let (tool, install, argument) = match engine {
             Engine::HatchZip => (
                 "hatchzip",
