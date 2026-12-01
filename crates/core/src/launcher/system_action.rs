@@ -3,12 +3,12 @@
 // Tinycast/Features/SystemActions/Model/SystemAction.swift and the confirmation rules of
 // Tinycast/Features/SystemActions/UI/SystemActionCoordinator.swift, with the tests from
 // Tests/SystemActionTests.swift. AGPL-3.0-or-later.
-//
-// The catalog holds the system actions currently wired in Islandcast.
 
 //! The system actions the launcher lists, and what each asks before it runs.
 
 use crate::IconTint;
+
+pub mod arguments;
 
 /// One action on the Mac itself. [`ALL`] is the catalog's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,9 +34,20 @@ pub enum SystemAction {
     VolumeUp,
     VolumeDown,
     SetVolume,
+    Sleep,
+    LogOut,
+    ShowScreenSaver,
+    ToggleMicrophoneMute,
+    ShowDesktop,
+    ToggleAppearance,
+    ToggleStageManager,
+    ToggleHiddenFiles,
+    HideOtherApps,
+    UnhideAllApps,
+    ToggleBluetooth,
 }
 
-pub const ALL: [SystemAction; 21] = [
+pub const ALL: [SystemAction; 32] = [
     SystemAction::LockScreen,
     SystemAction::Restart,
     SystemAction::ShutDown,
@@ -58,6 +69,17 @@ pub const ALL: [SystemAction; 21] = [
     SystemAction::VolumeUp,
     SystemAction::VolumeDown,
     SystemAction::SetVolume,
+    SystemAction::Sleep,
+    SystemAction::LogOut,
+    SystemAction::ShowScreenSaver,
+    SystemAction::ToggleMicrophoneMute,
+    SystemAction::ShowDesktop,
+    SystemAction::ToggleAppearance,
+    SystemAction::ToggleStageManager,
+    SystemAction::ToggleHiddenFiles,
+    SystemAction::HideOtherApps,
+    SystemAction::UnhideAllApps,
+    SystemAction::ToggleBluetooth,
 ];
 
 /// Whether an action confirms first, and the copy; every such action is destructive.
@@ -121,6 +143,17 @@ impl SystemAction {
             Self::VolumeUp => "volume-up",
             Self::VolumeDown => "volume-down",
             Self::SetVolume => "set-volume",
+            Self::Sleep => "sleep",
+            Self::LogOut => "log-out",
+            Self::ShowScreenSaver => "show-screen-saver",
+            Self::ToggleMicrophoneMute => "toggle-microphone-mute",
+            Self::ShowDesktop => "show-desktop",
+            Self::ToggleAppearance => "toggle-system-appearance",
+            Self::ToggleStageManager => "toggle-stage-manager",
+            Self::ToggleHiddenFiles => "toggle-hidden-files",
+            Self::HideOtherApps => "hide-all-apps-except-frontmost",
+            Self::UnhideAllApps => "unhide-all-hidden-apps",
+            Self::ToggleBluetooth => "toggle-bluetooth",
         }
     }
 
@@ -133,7 +166,7 @@ impl SystemAction {
         ALL.into_iter().find(|action| action.entry_id() == entry_id)
     }
 
-    pub fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::LockScreen => "Lock Screen",
             Self::Restart => "Restart",
@@ -156,6 +189,17 @@ impl SystemAction {
             Self::VolumeUp => "Turn Volume Up",
             Self::VolumeDown => "Turn Volume Down",
             Self::SetVolume => "Set Volume…",
+            Self::Sleep => "Sleep",
+            Self::LogOut => "Log Out",
+            Self::ShowScreenSaver => "Show Screen Saver",
+            Self::ToggleMicrophoneMute => "Toggle Microphone Mute",
+            Self::ShowDesktop => "Show Desktop",
+            Self::ToggleAppearance => "Toggle System Appearance",
+            Self::ToggleStageManager => "Toggle Stage Manager",
+            Self::ToggleHiddenFiles => "Toggle Hidden Files",
+            Self::HideOtherApps => "Hide All Apps Except Frontmost",
+            Self::UnhideAllApps => "Unhide All Hidden Apps",
+            Self::ToggleBluetooth => "Toggle Bluetooth",
         }
     }
 
@@ -181,31 +225,48 @@ impl SystemAction {
             Self::VolumeUp => "speaker.plus.fill",
             Self::VolumeDown => "speaker.minus.fill",
             Self::SetVolume => "speaker.wave.2.fill",
+            Self::Sleep => "moon.zzz.fill",
+            Self::LogOut => "rectangle.portrait.and.arrow.right.fill",
+            Self::ShowScreenSaver => "rectangle.inset.filled",
+            Self::ToggleMicrophoneMute => "mic.slash.fill",
+            Self::ShowDesktop => "macwindow.on.rectangle",
+            Self::ToggleAppearance => "circle.lefthalf.filled",
+            Self::ToggleStageManager => "squares.leading.rectangle.fill",
+            Self::ToggleHiddenFiles => "eye.slash.fill",
+            Self::HideOtherApps => "eye.slash.circle.fill",
+            Self::UnhideAllApps => "eye.circle.fill",
+            Self::ToggleBluetooth => "bluetooth",
         }
     }
 
     pub fn tint(self) -> IconTint {
         match self {
-            Self::LockScreen => IconTint::Graphite,
+            Self::LockScreen | Self::ToggleAppearance => IconTint::Graphite,
             Self::Restart => IconTint::Orange,
-            Self::OpenTrash | Self::EjectAllDisks => IconTint::Gray,
+            Self::LogOut | Self::OpenTrash | Self::EjectAllDisks => IconTint::Gray,
             Self::ShutDown
             | Self::ToggleMute
+            | Self::ToggleMicrophoneMute
             | Self::Volume0
             | Self::Volume25
             | Self::Volume50
             | Self::Volume75
             | Self::Volume100
+            | Self::VolumeUp
+            | Self::VolumeDown
+            | Self::SetVolume
             | Self::EmptyTrash
             | Self::QuitAllApps
             | Self::DismissNotifications => IconTint::Red,
-            Self::SleepDisplays => IconTint::Indigo,
-            Self::PlayPause => IconTint::Pink,
-            Self::NextTrack => IconTint::Pink,
-            Self::PreviousTrack => IconTint::Pink,
-            Self::VolumeUp => IconTint::Red,
-            Self::VolumeDown => IconTint::Red,
-            Self::SetVolume => IconTint::Red,
+            Self::Sleep | Self::SleepDisplays => IconTint::Indigo,
+            Self::PlayPause | Self::NextTrack | Self::PreviousTrack => IconTint::Pink,
+            Self::ShowScreenSaver => IconTint::Cyan,
+            Self::ShowDesktop
+            | Self::ToggleStageManager
+            | Self::ToggleHiddenFiles
+            | Self::HideOtherApps
+            | Self::UnhideAllApps
+            | Self::ToggleBluetooth => IconTint::Blue,
         }
     }
 
@@ -217,6 +278,10 @@ impl SystemAction {
             },
             Self::ShutDown => Confirmation::Required {
                 title: "Shut down your Mac?",
+                message: SESSION_ENDING_MESSAGE,
+            },
+            Self::LogOut => Confirmation::Required {
+                title: "Log out now?",
                 message: SESSION_ENDING_MESSAGE,
             },
             Self::EmptyTrash => Confirmation::FollowsFinder {
@@ -286,7 +351,7 @@ mod tests {
 
     #[test]
     fn the_catalog_names_every_action_once() {
-        assert_eq!(ALL.len(), 21);
+        assert_eq!(ALL.len(), 32);
         let names: HashSet<String> = ALL
             .iter()
             .map(|action| action.name().to_lowercase())
@@ -312,7 +377,8 @@ mod tests {
                 SystemAction::Restart,
                 SystemAction::ShutDown,
                 SystemAction::EmptyTrash,
-                SystemAction::QuitAllApps
+                SystemAction::QuitAllApps,
+                SystemAction::LogOut,
             ]
         );
         for action in ALL {
@@ -341,6 +407,12 @@ mod tests {
             .expect("restart always asks");
         assert_eq!(restart.title, "Restart your Mac?");
         assert_eq!(restart.confirm_title, "Restart");
+        let log_out = SystemAction::LogOut
+            .prompt(false)
+            .expect("log out always asks");
+        assert_eq!(log_out.title, "Log out now?");
+        assert_eq!(log_out.confirm_title, "Log Out");
+        assert_eq!(log_out.message, SESSION_ENDING_MESSAGE);
         assert!(SystemAction::EmptyTrash.prompt(true).is_some());
         assert_eq!(SystemAction::EmptyTrash.prompt(false), None);
         assert_eq!(SystemAction::QuitAllApps.prompt(true), None);

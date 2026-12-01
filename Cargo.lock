@@ -4071,6 +4071,7 @@ dependencies = [
  "objc2-web-kit",
  "raw-window-handle",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",

@@ -16,4 +16,5 @@ pub use keyword::{
 };
 pub use links::{MacLinks, clipboard_text, compare_names};
 pub use shortcuts::{ShortcutError, ShortcutRegistration};
+pub use transfer::{ClipboardTransfer, on_clipboard_transfer};
 pub use watch::{SnippetWatch, WatchError};

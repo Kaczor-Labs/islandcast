@@ -4,7 +4,7 @@ Display & Sound in Settings controls brightness per display, extra dimming, the 
 
 The launcher lists volume presets, Toggle Mute, Turn Volume Up, Turn Volume Down, Set Volume…, Sleep Displays, Play / Pause, Next Track and Previous Track. Set Volume starts at the current output level and applies only on confirmation. The launcher steps and picker keyboard use a 5% grid. System Actions settings can record or clear a global shortcut for every system action, these and the launcher's others. A shortcut does what the action's launcher row does, including the question an action asks first. Hiding an action from the launcher leaves its shortcut working; switching System Actions off unregisters them all.
 
-The island shows the last level while it is resting, and a report below the launcher or Settings while a panel is open. On a built-in-only setup the report sits below the menu bar.
+The island shows the last level while it is resting, and a report below the launcher or Settings while a panel is open. On a built-in-only setup the report sits below the menu bar. If macOS cannot open the report window, level controls and the resting island keep working. System action messages use the same surface, and a new level replaces a message in progress.
 
 ## Invariants
 
@@ -27,4 +27,4 @@ The island shows the last level while it is resting, and a report below the laun
 - Use `WorkspaceEvents::watch_displays` for sleep, wake and screen changes, `watch_music` for player launches, and `AudioChanges::refresh` for output changes. Feed gesture evidence into `MusicBlock::gesture` before judging the launch. On tap loss, reset owned keys and disarm the music trigger.
 - Schedule the next one-shot deadline reported by brightness and speaker recovery. Display refresh settles for 500 ms, or 3 s after wake. Run hardware transactions on the serial worker and reschedule only when a deadline exists. Call `restore_before_exit` on quit.
 
-The release scope excludes noise control, last-player resume, XDR brightening, keyboard-backlight feedback and microphone or input-source feedback.
+The release scope excludes noise control, last-player resume, XDR brightening, keyboard-backlight feedback and automatic feedback for microphone or input-source changes.

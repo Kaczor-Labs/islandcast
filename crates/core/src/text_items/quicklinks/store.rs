@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-use super::super::{database, fold};
+use super::super::{database, fold, snippets};
 use super::archive::{self, ImportReport};
 use super::{Bindings, Draft, Error, Id, Preferences, Quicklink, Ranking, Shortcut};
 
@@ -43,6 +43,17 @@ impl Quicklinks {
         store.list()?;
         store.preferences()?;
         Ok(store)
+    }
+
+    pub(crate) fn validate_backup(connection: &Connection) -> Result<(), Error> {
+        database::validate(connection).map_err(Error::Storage)?;
+        ordered_rows(connection, |_, _| Ordering::Equal)?;
+        database::preference::<Preferences>(connection, PREFERENCES).map_err(Error::Storage)?;
+        database::preference::<snippets::Preferences>(connection, "snippets")
+            .map_err(Error::Storage)?;
+        database::preference::<snippets::Shortcuts>(connection, "text-item-shortcuts")
+            .map_err(Error::Storage)?;
+        Ok(())
     }
 
     /// Read feature switches independently of whether rows exist.

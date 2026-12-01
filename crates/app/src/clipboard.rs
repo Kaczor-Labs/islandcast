@@ -26,10 +26,10 @@ use islandcast_core::Rect;
 use islandcast_core::clipboard::{
     Action, Board, CaptureEnvironment, Command, Content, CopyPath, CopyPathError, CopyText,
     CopyTextResult, Details, Entry, EntryId, FinderKeys, FinderRoute, Frame, History,
-    HistoryAction, HistoryDelivery, HistoryEffect, HistoryError, HistoryTarget, ImageKeyRoute,
-    ImageSaveError, ImageSaves, MAX_TEXT_LENGTH, OcrQueue, PREVIEW_PIXELS, PlainPaste,
-    PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS, RenameFront, Settings, Switch,
-    TypeFilter, notice,
+    HistoryAction, HistoryDelivery, HistoryEffect, HistoryError, HistoryTarget, ImageCapture,
+    ImageKeyRoute, ImageSaveError, ImageSaves, MAX_TEXT_LENGTH, OcrQueue, PREVIEW_PIXELS,
+    PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS, RenameFront,
+    Settings, Switch, TypeFilter, notice,
 };
 use islandcast_core::launcher::command::Command as LauncherCommand;
 use islandcast_core::launcher::panel_frame;
@@ -39,6 +39,7 @@ use islandcast_mac::clipboard::{
     FinderImageRead, HistoryMonitor, KeyInput, KeyTap, MacBoard, MacPathReader, MacPlainPaste,
     PlainPasteMenu, Polling, Session,
 };
+use islandcast_mac::text_items::{ClipboardTransfer, on_clipboard_transfer};
 use islandcast_mac::{KeyCapture, Panel, set_launcher_shortcut};
 use islandcast_ui::clipboard::notice::{Notice, SIZE as NOTICE_SIZE, Tone};
 use islandcast_ui::clipboard::{History as Screen, Inspection, Presented, Request};
@@ -267,6 +268,40 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
     clipboard.hotkeys.replace(hotkeys);
     clipboard.settle(cx);
     CLIPBOARD.with(|slot| slot.replace(Some(clipboard)));
+    on_clipboard_transfer(track_transfer);
+}
+
+fn track_transfer(event: ClipboardTransfer) {
+    let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) else {
+        return;
+    };
+    let Some(mut board) = MacBoard::main_thread() else {
+        return;
+    };
+    let mut history = clipboard.history.borrow_mut();
+    match event {
+        ClipboardTransfer::Prepare => {
+            match history.poll(&mut board, &clipboard.environment, now_ms()) {
+                Ok(Some(image)) => {
+                    clipboard.later(move |clipboard, cx| clipboard.capture_image(image, cx))
+                }
+                Ok(None) => {}
+                Err(error) => eprintln!(
+                    "Islandcast could not record a copy before borrowing the clipboard: {error}"
+                ),
+            }
+        }
+        ClipboardTransfer::Begin => history.capture().begin_borrow(),
+        ClipboardTransfer::End(version) => {
+            history.capture().end_borrow(&board, version);
+            // The timer might have observed a newer user copy while capture was paused.
+            clipboard.last_version.set(
+                version
+                    .filter(|version| *version == board.version())
+                    .unwrap_or(-1),
+            );
+        }
+    }
 }
 
 /// Runs one of the feature's launcher commands.
@@ -281,6 +316,16 @@ pub(crate) fn run(command: LauncherCommand) {
     if let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) {
         clipboard.later(move |clipboard, cx| clipboard.run(command, Origin::Launcher, cx));
     }
+}
+
+/// Supplies the active clipboard history to text-item placeholders.
+pub(crate) fn recent_text_for_expansion() -> Vec<String> {
+    CLIPBOARD.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|clipboard| clipboard.history.borrow().recent_text_for_expansion().ok())
+            .unwrap_or_default()
+    })
 }
 
 fn open_notice(cx: &mut App) -> Option<NoticePanel> {
@@ -738,24 +783,7 @@ impl Clipboard {
             .borrow_mut()
             .poll(&mut board, &self.environment, now_ms());
         match polled {
-            Ok(Some(mut image)) => {
-                let (format, bytes) = (image.format, std::mem::take(&mut image.bytes));
-                self.offload(
-                    cx,
-                    move || mac::encode_capture(format, bytes),
-                    move |clipboard, png, cx| {
-                        let Some(png) = png else { return };
-                        let saved =
-                            clipboard
-                                .history
-                                .borrow_mut()
-                                .finish_image(image, png, now_ms());
-                        if matches!(saved, Ok(Some(_))) && clipboard.screen_is_open(cx) {
-                            clipboard.refresh(cx);
-                        }
-                    },
-                );
-            }
+            Ok(Some(image)) => self.capture_image(image, cx),
             Ok(None) => {
                 if self.screen_is_open(cx) {
                     self.refresh(cx);
@@ -763,6 +791,24 @@ impl Clipboard {
             }
             Err(error) => eprintln!("Islandcast could not record a copy: {error}"),
         }
+    }
+
+    fn capture_image(self: &Rc<Self>, mut image: ImageCapture, cx: &mut App) {
+        let (format, bytes) = (image.format, std::mem::take(&mut image.bytes));
+        self.offload(
+            cx,
+            move || mac::encode_capture(format, bytes),
+            move |clipboard, png, cx| {
+                let Some(png) = png else { return };
+                let saved = clipboard
+                    .history
+                    .borrow_mut()
+                    .finish_image(image, png, now_ms());
+                if matches!(saved, Ok(Some(_))) && clipboard.screen_is_open(cx) {
+                    clipboard.refresh(cx);
+                }
+            },
+        );
     }
 
     /// Reads the text of the next image or PDF while the Mac is idle.

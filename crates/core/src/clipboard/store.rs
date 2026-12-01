@@ -149,16 +149,17 @@ struct Store {
 }
 
 impl History {
-    /// Reads the newest plain text for placeholders without opening a second history writer.
-    pub fn recent_text_for_expansion(folder: &Path) -> Result<Vec<String>, HistoryError> {
-        let path = folder.join(DATABASE);
-        if !path.is_file() {
+    /// Reads the newest resident plain text for placeholders. Disabled history is empty.
+    ///
+    /// # Errors
+    /// Returns an error if the active history cannot be read.
+    pub fn recent_text_for_expansion(&self) -> Result<Vec<String>, HistoryError> {
+        let Some(store) = &self.store else {
             return Ok(Vec::new());
-        }
-        let connection =
-            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let mut query = connection.prepare(
-            "SELECT value FROM items WHERE kind = 0 ORDER BY copied_at DESC, id DESC LIMIT 20",
+        };
+        let mut query = store.db.prepare(
+            "SELECT value FROM resident JOIN items i USING(id) JOIN recency r USING(id)
+             WHERE kind = 0 ORDER BY r.rank DESC LIMIT 20",
         )?;
         let rows = query.query_map([], |row| row.get::<_, String>(0))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -167,7 +168,7 @@ impl History {
     /// Opens history and preferences in the caller's folder, falling back to session storage when needed.
     pub fn open(folder: &Path, now: i64) -> Result<Self, HistoryError> {
         let store = Store::open(folder).or_else(|_| Store::session())?;
-        let settings = store.load_settings().unwrap_or_default();
+        let settings = store.load_settings()?;
         let mut history = Self {
             base: folder.to_owned(),
             settings,

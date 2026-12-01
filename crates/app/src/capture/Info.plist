@@ -2,9 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key>
-  <string>com.kaczor-labs.islandcast</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Include microphone audio in screen recordings when you turn it on.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Islandcast sends Apple events to Finder and System Events when you run actions that need them.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Islandcast uses Bluetooth access only when you run the Toggle Bluetooth action.</string>
 </dict>
 </plist>
