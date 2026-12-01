@@ -1112,7 +1112,7 @@ impl Palette {
             return false;
         };
         let app = &self.index.entries()[entry];
-        if !app.kind.descriptor().can_hide_from_search {
+        if !app.can_hide_from_search() {
             return false;
         }
         let key = app.preference_key().to_owned();

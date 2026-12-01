@@ -2,8 +2,7 @@
 // ea30b309809b1337a7716c4239a28a119d831fc5,
 // Tinycast/Features/Settings/SettingsTab.swift. AGPL-3.0-or-later.
 //
-// Changed in the port: only the pages Islandcast has are kept, so the Features section, which
-// would be empty, is left out with them.
+// Changed in the port: only the pages Islandcast has are kept.
 
 //! The Settings pages and the sidebar sections that group them.
 
@@ -17,16 +16,18 @@ pub enum Tab {
     About,
     KeyboardMouse,
     DisplaySound,
+    Emoji,
 }
 
 impl Tab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Applications,
         Self::SystemActions,
         Self::About,
         Self::KeyboardMouse,
         Self::DisplaySound,
+        Self::Emoji,
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
@@ -42,6 +43,7 @@ impl Tab {
             Self::About => "about",
             Self::KeyboardMouse => "keyboard-mouse",
             Self::DisplaySound => "display-sound",
+            Self::Emoji => "emoji",
         }
     }
 
@@ -53,6 +55,7 @@ impl Tab {
             Self::About => "About",
             Self::KeyboardMouse => "Keyboard & Mouse",
             Self::DisplaySound => "Display & Sound",
+            Self::Emoji => "Emoji & Symbols",
         }
     }
 
@@ -64,6 +67,7 @@ impl Tab {
             Self::About => "info.circle.fill",
             Self::KeyboardMouse => "keyboard",
             Self::DisplaySound => "speaker.wave.2",
+            Self::Emoji => "face.smiling.inverse",
         }
     }
 
@@ -74,6 +78,7 @@ impl Tab {
             Self::SystemActions => IconTint::Orange,
             Self::KeyboardMouse => IconTint::Graphite,
             Self::DisplaySound => IconTint::Gray,
+            Self::Emoji => IconTint::Orange,
         }
     }
 }
@@ -109,7 +114,7 @@ impl Section {
             Self::General => &[Tab::General],
             Self::Launcher => &[Tab::Applications, Tab::SystemActions],
             Self::Advanced => &[Tab::About],
-            Self::Features => &[Tab::KeyboardMouse, Tab::DisplaySound],
+            Self::Features => &[Tab::KeyboardMouse, Tab::DisplaySound, Tab::Emoji],
         }
     }
 }

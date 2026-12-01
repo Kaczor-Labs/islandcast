@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use block2::RcBlock;
 use islandcast_core::chord::{Chord, Modifiers};
+use islandcast_core::launcher::command::Command;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
@@ -26,7 +27,16 @@ const LAUNCHER: HotKeyId = HotKeyId {
 
 type Callback = Rc<dyn Fn()>;
 
+/// What a launcher command's own shortcut runs, and the chord registered for it.
+#[derive(Default)]
+struct CommandBinding {
+    callback: Option<Callback>,
+    chord: Option<Chord>,
+    registered: Option<ActionShortcut>,
+}
+
 thread_local! {
+    static COMMANDS: RefCell<HashMap<Command, CommandBinding>> = RefCell::new(HashMap::new());
     static ACTION_CALLBACKS: RefCell<HashMap<u32, Callback>> = RefCell::new(HashMap::new());
     static ACTION_ID: Cell<u32> = const { Cell::new(2) };
     static CALLBACK: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
@@ -181,7 +191,7 @@ fn register(chord: Chord, id: HotKeyId) -> Result<NonNull<c_void>, ShortcutError
         })
 }
 
-/// A registered system action hot key. Dropping it unregisters the chord.
+/// A registered hot key other than the launcher's. Dropping it unregisters the chord.
 #[derive(Debug)]
 pub struct ActionShortcut {
     id: u32,
@@ -206,6 +216,63 @@ impl Drop for ActionShortcut {
         ACTION_CALLBACKS.with(|callbacks| callbacks.borrow_mut().remove(&self.id));
         // SAFETY: this reference came from RegisterEventHotKey and has one owner on the main thread.
         unsafe { UnregisterEventHotKey(self.reference) };
+    }
+}
+
+/// Installs the action invoked by a configurable command shortcut.
+///
+/// # Errors
+///
+/// Returns the native status if the Carbon handler cannot be installed.
+///
+/// # Panics
+///
+/// Panics if called off the main thread.
+pub fn on_command_shortcut(
+    command: Command,
+    callback: impl Fn() + 'static,
+) -> Result<(), ShortcutError> {
+    crate::main_thread();
+    install_handler()?;
+    COMMANDS.with_borrow_mut(|commands| {
+        commands.entry(command).or_default().callback = Some(Rc::new(callback));
+    });
+    Ok(())
+}
+
+/// Replaces the command's registered global chord, or removes it when cleared.
+///
+/// # Errors
+///
+/// Returns the native status if macOS refuses the replacement.
+///
+/// # Panics
+///
+/// Panics if called off the main thread.
+pub fn set_command_shortcut(command: Command, chord: Option<Chord>) -> Result<(), ShortcutError> {
+    crate::main_thread();
+    COMMANDS.with_borrow_mut(|commands| {
+        let binding = commands.entry(command).or_default();
+        if binding.chord == chord {
+            return Ok(());
+        }
+        binding.chord = None;
+        binding.registered = None;
+        if let Some(chord) = chord {
+            binding.registered = Some(ActionShortcut::register(chord, move || {
+                run_command(command);
+            })?);
+        }
+        binding.chord = chord;
+        Ok(())
+    })
+}
+
+fn run_command(command: Command) {
+    // Cloned out first, so the callback may set a shortcut itself.
+    let callback = COMMANDS.with_borrow(|commands| commands.get(&command)?.callback.clone());
+    if let Some(callback) = callback {
+        callback();
     }
 }
 
@@ -351,5 +418,36 @@ mod tests {
         assert_eq!(handle(LAUNCHER), 0);
         assert_eq!(calls.get(), 1);
         CALLBACK.with(|slot| slot.take());
+    }
+
+    #[test]
+    fn command_and_launcher_events_dispatch_to_distinct_callbacks() {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let log = calls.clone();
+        CALLBACK.with_borrow_mut(|callback| {
+            *callback = Some(Rc::new(move || log.borrow_mut().push("launcher")));
+        });
+        let log = calls.clone();
+        COMMANDS.with_borrow_mut(|commands| {
+            commands.entry(Command::SearchEmoji).or_default().callback =
+                Some(Rc::new(move || log.borrow_mut().push("emoji")));
+        });
+        let emoji = HotKeyId { id: 7, ..LAUNCHER };
+        ACTION_CALLBACKS.with_borrow_mut(|callbacks| {
+            callbacks.insert(emoji.id, Rc::new(|| run_command(Command::SearchEmoji)));
+        });
+        assert_eq!(handle(emoji), 0);
+        assert_eq!(handle(LAUNCHER), 0);
+        assert_eq!(
+            handle(HotKeyId {
+                signature: 0,
+                ..emoji
+            }),
+            NOT_HANDLED
+        );
+        assert_eq!(*calls.borrow(), ["emoji", "launcher"]);
+        CALLBACK.with(|callback| callback.take());
+        ACTION_CALLBACKS.with_borrow_mut(HashMap::clear);
+        COMMANDS.with_borrow_mut(HashMap::clear);
     }
 }

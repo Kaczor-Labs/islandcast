@@ -36,6 +36,7 @@ const ANSI_V: u16 = 0x09;
 pub struct PasteTarget {
     process: Process,
     name: Option<String>,
+    bundle_path: Option<String>,
 }
 
 impl PasteTarget {
@@ -43,6 +44,12 @@ impl PasteTarget {
     #[must_use]
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    /// Application bundle to use for the paste action icon.
+    #[must_use]
+    pub fn bundle_path(&self) -> Option<&str> {
+        self.bundle_path.as_deref()
     }
 }
 
@@ -88,6 +95,10 @@ pub fn capture_target() -> Option<PasteTarget> {
     Some(PasteTarget {
         process: Process::from_application(&application)?,
         name: application.localizedName().map(|name| name.to_string()),
+        bundle_path: application
+            .bundleURL()
+            .and_then(|url| url.path())
+            .map(|path| path.to_string()),
     })
 }
 

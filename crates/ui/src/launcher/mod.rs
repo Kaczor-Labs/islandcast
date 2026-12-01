@@ -42,6 +42,9 @@ use crate::theme::{self, font, radius, size, spacing};
 
 pub mod settings;
 
+#[path = "../emoji/launcher.rs"]
+mod emoji;
+
 #[cfg(test)]
 mod tests;
 
@@ -63,6 +66,7 @@ pub struct Launcher {
     window: AnyWindowHandle,
     _subscriptions: [Subscription; 4],
     volume_picker: Option<Entity<crate::display_sound::VolumePicker>>,
+    emoji: crate::emoji::Picker,
 }
 
 /// What the app must do; the view itself never launches, quits or copies.
@@ -118,6 +122,10 @@ impl Launcher {
         let typed = cx.subscribe(&input, |view, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let query = input.read(cx).value();
+                if view.emoji_query(&query) {
+                    cx.notify();
+                    return;
+                }
                 view.palette.set_query(&query);
                 view.hovered_row = None;
                 cx.notify();
@@ -126,6 +134,10 @@ impl Launcher {
         let menu_typed = cx.subscribe(&menu_input, |view, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let query = input.read(cx).value();
+                if view.emoji_menu_query(&query) {
+                    cx.notify();
+                    return;
+                }
                 let now = (view.clock)();
                 let environment = Environment {
                     now,
@@ -164,6 +176,7 @@ impl Launcher {
             volume_picker: None,
             window: window.window_handle(),
             _subscriptions: [typed, menu_typed, keys, resigned],
+            emoji: crate::emoji::Picker::default(),
         }
     }
 
@@ -189,6 +202,9 @@ impl Launcher {
     /// The launcher was summoned: an empty field with the caret in it.
     pub fn present(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette.opened();
+        if self.emoji.session.take().is_some() {
+            self.restore_launcher_search(window, cx);
+        }
         self.dialog = None;
         self.volume_picker = None;
         self.command_held = false;
@@ -245,13 +261,19 @@ impl Launcher {
 
     /// Makes the two fields agree with the rules' state and puts the caret where typing goes.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.palette.query().to_owned();
+        let query = self.emoji.session.as_ref().map_or_else(
+            || self.palette.query().to_owned(),
+            |session| session.query.clone(),
+        );
         self.input.update(cx, |input, cx| {
             if input.value() != query.as_str() {
                 input.set_value(query, window, cx);
             }
         });
-        let menu_query = self.palette.menu_query().map(str::to_owned);
+        let menu_query = self
+            .emoji_menu_text()
+            .or_else(|| self.palette.menu_query())
+            .map(str::to_owned);
         self.menu_input.update(cx, |input, cx| {
             let wanted = menu_query.clone().unwrap_or_default();
             if input.value() != wanted.as_str() {
@@ -293,6 +315,13 @@ impl Launcher {
                 "escape" => self.answer(false, cx),
                 _ => {}
             }
+            return;
+        }
+        if self.emoji_keystroke(stroke, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.emoji_is_open() && !self.palette.is_menu_open() {
             return;
         }
         let key = match stroke.key.as_str() {
@@ -907,6 +936,7 @@ impl Launcher {
                     .bg(theme::text_secondary()),
             )
             .on_click(cx.listener(|view, _, window, cx| {
+                view.close_emoji_menu();
                 view.act(window, cx, |palette, _| {
                     palette.toggle_app_menu();
                     Vec::new()
@@ -949,6 +979,11 @@ impl Launcher {
                     )
                 })
         });
+        let group = if self.emoji_is_open() {
+            self.emoji_primary(cx)
+        } else {
+            group.map(IntoElement::into_any_element)
+        };
         div()
             .absolute()
             .bottom_0()
@@ -1218,10 +1253,14 @@ impl Render for Launcher {
         let has_actions = self.palette.has_actions(&screen, environment);
         let menu = self.palette.menu(environment);
 
-        let list = self.list(&screen, selection, cx);
-        let header = self.header();
+        let list = self
+            .emoji_list(cx)
+            .unwrap_or_else(|| self.list(&screen, selection, cx));
+        let header = self.emoji_header(cx).unwrap_or_else(|| self.header());
         let bar = self.bottom_bar(&screen, selection, has_actions, cx);
-        let menu = menu.map(|menu| self.menu(&menu, window, cx));
+        let menu = self
+            .emoji_menu(window, cx)
+            .or_else(|| menu.map(|menu| self.menu(&menu, window, cx)));
         let dialog = self.dialog.clone().map(|dialog| self.dialog(&dialog, cx));
         div()
             .id("launcher")

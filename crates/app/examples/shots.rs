@@ -306,6 +306,18 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     (Tab::SystemActions, system_actions.into()),
                     (Tab::About, about.into()),
                     (Tab::DisplaySound, display_sound_settings(window, cx)),
+                    (
+                        Tab::Emoji,
+                        cx.new(|cx| {
+                            islandcast_ui::settings::emoji::EmojiSettings::new(
+                                launcher.clone(),
+                                images(),
+                                window,
+                                cx,
+                            )
+                        })
+                        .into(),
+                    ),
                 ];
                 let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
                 let report = outline.clone();
@@ -367,6 +379,9 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
     });
     act(cx, "17-settings-display-sound.png", &|window, cx| {
         window.click("settings-tab-display-sound", cx);
+    });
+    act(cx, "17-settings-emoji.png", &|window, cx| {
+        window.click("settings-tab-emoji", cx);
     });
 }
 
@@ -460,6 +475,11 @@ fn main() {
     })
     .expect("the stage opens");
     capture(&mut cx, window, &folder, "21-volume-picker.png");
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.present(window, cx));
+    })
+    .expect("the launcher stage is open");
+    emoji(&mut cx, window, &folder, &view);
 }
 
 fn display_sound_settings(window: &mut Window, cx: &mut App) -> AnyView {
@@ -546,4 +566,62 @@ fn level_shots(cx: &mut HeadlessAppContext, folder: &Path) {
         cx.update(|cx| feedback.update(cx, |view, cx| view.level(Some(level), cx)));
         capture(cx, window, folder, name);
     }
+}
+
+/// Show the picker with synthetic pins and usage. No app, clipboard, or recorder is used.
+fn emoji(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    folder: &Path,
+    view: &Entity<Launcher>,
+) {
+    use islandcast_core::emoji::{Catalog, Library, Preferences, Usage};
+    use islandcast_ui::emoji::Origin;
+
+    let update = |cx: &mut HeadlessAppContext, act: &dyn Fn(&mut Window, &mut App)| {
+        cx.update_window(window, |_, window, cx| {
+            act(window, cx);
+            window.render_frame(cx);
+        })
+        .expect("the launcher stage is open");
+    };
+    update(cx, &|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_emoji(Origin::Launcher, Some("Notes"), None, window, cx)
+        });
+    });
+    capture(cx, window, folder, "18-emoji-loading.png");
+    update(cx, &|_, cx| {
+        view.update(cx, |view, cx| {
+            view.init_emoji(
+                Preferences::default(),
+                Library {
+                    pins: ["👋", "♥", "★"].map(str::to_owned).to_vec(),
+                    usage: ["🐱", "🚀", "🎉", "🍣"]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, glyph)| Usage {
+                            glyph: glyph.to_owned(),
+                            count: 1,
+                            last_used: 10 - index as i64,
+                        })
+                        .collect(),
+                },
+                cx,
+            );
+            view.set_emoji_catalog(Catalog::load(&[]), cx);
+        });
+    });
+    capture(cx, window, folder, "19-emoji-browse.png");
+    update(cx, &|window, cx| window.press("cmd-p", cx));
+    capture(cx, window, folder, "20-emoji-categories.png");
+    update(cx, &|window, cx| window.press("escape", cx));
+    update(cx, &|window, cx| window.input("hand waving", cx));
+    capture(cx, window, folder, "21-emoji-search.png");
+    update(cx, &|window, cx| window.press("cmd-k", cx));
+    capture(cx, window, folder, "22-emoji-actions.png");
+    update(cx, &|window, cx| window.press("escape", cx));
+    update(cx, &|window, cx| window.press("escape", cx));
+    update(cx, &|window, cx| window.input("quuxxyz", cx));
+    capture(cx, window, folder, "23-emoji-empty.png");
 }

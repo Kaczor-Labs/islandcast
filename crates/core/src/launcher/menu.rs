@@ -263,7 +263,7 @@ pub fn app_actions(
             MenuAction::ResetRanking,
         ));
     }
-    if descriptor.can_hide_from_search {
+    if app.can_hide_from_search() {
         items.push(
             MenuItem::new("Hide from Search", "eye.slash", MenuAction::HideFromSearch)
                 .shortcut("⇧⌘H"),

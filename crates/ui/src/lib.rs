@@ -8,3 +8,4 @@ pub mod settings;
 pub mod theme;
 
 pub mod display_sound;
+pub mod emoji;
