@@ -41,7 +41,7 @@ thread_local! {
     static ACTION_ID: Cell<u32> = const { Cell::new(2) };
     static CALLBACK: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
     static HANDLER_INSTALLED: Cell<bool> = const { Cell::new(false) };
-    static REGISTERED: Cell<Option<NonNull<c_void>>> = const { Cell::new(None) };
+    static REGISTERED: Cell<Option<(NonNull<c_void>, Chord)>> = const { Cell::new(None) };
 }
 
 #[repr(C)]
@@ -151,7 +151,8 @@ fn install_handler() -> Result<(), ShortcutError> {
 }
 
 /// Makes `chord` the launcher's shortcut, in place of the one registered before; `None` leaves
-/// the launcher without a shortcut. When the new chord cannot be registered, none is.
+/// the launcher without a shortcut. When the new chord cannot be registered, the previous one
+/// stays registered.
 ///
 /// # Errors
 /// Returns the native status if macOS refuses the chord, as it does for one another
@@ -161,13 +162,26 @@ fn install_handler() -> Result<(), ShortcutError> {
 /// Panics if called off the main thread.
 pub fn set_launcher_shortcut(chord: Option<Chord>) -> Result<(), ShortcutError> {
     crate::main_thread();
-    if let Some(registered) = REGISTERED.take() {
+    let previous = REGISTERED.take().map(|(registered, previous)| {
         // SAFETY: the reference came from `RegisterEventHotKey` and is released exactly once.
         unsafe { UnregisterEventHotKey(registered) };
-    }
+        previous
+    });
     let Some(chord) = chord else { return Ok(()) };
-    REGISTERED.set(Some(register(chord, LAUNCHER)?));
-    Ok(())
+    let error = match register(chord, LAUNCHER) {
+        Ok(registered) => {
+            REGISTERED.set(Some((registered, chord)));
+            return Ok(());
+        }
+        Err(error) => error,
+    };
+    // Only the replacement was refused: keep the shortcut that worked.
+    if let Some(previous) = previous
+        && let Ok(registered) = register(previous, LAUNCHER)
+    {
+        REGISTERED.set(Some((registered, previous)));
+    }
+    Err(error)
 }
 
 fn register(chord: Chord, id: HotKeyId) -> Result<NonNull<c_void>, ShortcutError> {
@@ -240,7 +254,8 @@ pub fn on_command_shortcut(
     Ok(())
 }
 
-/// Replaces the command's registered global chord, or removes it when cleared.
+/// Replaces the command's registered global chord, or removes it when cleared. When macOS
+/// refuses the replacement, the previous chord stays registered.
 ///
 /// # Errors
 ///
@@ -251,20 +266,33 @@ pub fn on_command_shortcut(
 /// Panics if called off the main thread.
 pub fn set_command_shortcut(command: Command, chord: Option<Chord>) -> Result<(), ShortcutError> {
     crate::main_thread();
+    let register = |chord| ActionShortcut::register(chord, move || run_command(command));
     COMMANDS.with_borrow_mut(|commands| {
         let binding = commands.entry(command).or_default();
         if binding.chord == chord {
             return Ok(());
         }
-        binding.chord = None;
+        let previous = binding.chord.take();
+        // Released first: macOS refuses a chord this app still holds.
         binding.registered = None;
-        if let Some(chord) = chord {
-            binding.registered = Some(ActionShortcut::register(chord, move || {
-                run_command(command);
-            })?);
+        let Some(chord) = chord else { return Ok(()) };
+        match register(chord) {
+            Ok(registered) => {
+                binding.registered = Some(registered);
+                binding.chord = Some(chord);
+                Ok(())
+            }
+            Err(error) => {
+                // Only the replacement was refused: keep the shortcut that worked.
+                if let Some(previous) = previous
+                    && let Ok(registered) = register(previous)
+                {
+                    binding.registered = Some(registered);
+                    binding.chord = Some(previous);
+                }
+                Err(error)
+            }
         }
-        binding.chord = chord;
-        Ok(())
     })
 }
 

@@ -1056,6 +1056,23 @@ impl Palette {
         environment: Environment<'_>,
         effects: &mut Vec<Effect>,
     ) -> bool {
+        // ⌃N/⌃P/⌃F/⌃B are the arrows (Tinycast/Palette/PalettePanel.swift:95-108).
+        let only_control = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        if modifiers == only_control
+            && let Key::Character(character) = key
+            && let Some(arrow) = match character.to_ascii_lowercase() {
+                'n' => Some(Key::Down),
+                'p' => Some(Key::Up),
+                'f' => Some(Key::Right),
+                'b' => Some(Key::Left),
+                _ => None,
+            }
+        {
+            return self.palette_key(arrow, Modifiers::default(), environment, effects);
+        }
         let Modifiers {
             command,
             shift,
@@ -1179,7 +1196,8 @@ impl Palette {
     ) -> Option<bool> {
         let bare = modifiers == Modifiers::default();
         match key {
-            Key::Left | Key::Right if bare => {
+            // Typed spaces keep the bar compact, but the arrows then move the caret.
+            Key::Left | Key::Right if bare && self.query.is_empty() => {
                 let commands: Vec<_> = self.compact_commands().collect();
                 let position = self
                     .compact_selection()
@@ -1365,6 +1383,13 @@ impl Palette {
         let term = (!names_category).then_some(self.query.as_str());
         self.ranking
             .visit(app.preference_key(), term, environment.now);
+        // An application opens before the files are written, so ↵ never waits on the disk
+        // (Tinycast/Features/Launcher/Model/LauncherRankingStore.swift:154-164). Every other
+        // kind saves first: Quit, for one, ends the process before a later effect runs.
+        if app.kind == Kind::Application {
+            effects.extend([Effect::Hide, Effect::Launch(app.id.clone()), Effect::Save]);
+            return;
+        }
         effects.push(Effect::Save);
         match app.kind {
             Kind::SystemAction => {
@@ -1377,10 +1402,7 @@ impl Palette {
                 app.id.clone(),
                 crate::text_items::launcher::ItemAction::Open,
             )),
-            Kind::Application => {
-                effects.push(Effect::Hide);
-                effects.push(Effect::Launch(app.id.clone()));
-            }
+            Kind::Application => {} // Opened above.
         }
     }
 

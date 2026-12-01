@@ -166,6 +166,42 @@ fn compact_root_expands_selects_shortcuts_and_collapses_in_stock_order() {
     );
 }
 
+// Tinycast v0.17.0, Palette/RootPaletteView.swift:764-770: `vm.query.isEmpty`.
+#[test]
+fn typed_spaces_leave_the_arrows_to_the_field() {
+    let nothing = HashSet::new();
+    let mut palette = Palette::new(Index::new(
+        vec![application("Calendar")],
+        vec![Entry::new(
+            Command::SearchEmoji.id(),
+            Command::SearchEmoji.name(),
+            Kind::Command,
+        )],
+    ));
+    palette.set_query("  ");
+    assert!(palette.is_compact());
+    for key in [Key::Right, Key::Left] {
+        assert!(!press(&mut palette, key, BARE, &nothing).handled);
+    }
+    assert_eq!(palette.compact_selection(), None);
+}
+
+// Tinycast v0.17.0, Palette/PalettePanel.swift:95-108.
+#[test]
+fn control_letters_move_like_arrows() {
+    let nothing = HashSet::new();
+    let control = Modifiers {
+        control: true,
+        ..BARE
+    };
+    let mut palette = palette();
+    let first = selected(&palette, &nothing);
+    press(&mut palette, Key::Character('n'), control, &nothing);
+    assert_ne!(selected(&palette, &nothing), first);
+    press(&mut palette, Key::Character('p'), control, &nothing);
+    assert_eq!(selected(&palette, &nothing), first);
+}
+
 #[test]
 fn the_compact_bar_follows_the_users_order_and_the_window_mode() {
     use crate::launcher::compact_bar::Edit;
@@ -338,9 +374,9 @@ fn return_launches_and_teaches_the_ranking() {
     assert_eq!(
         outcome.effects,
         [
-            Effect::Save,
             Effect::Hide,
-            Effect::Launch("/Applications/Notes.app".to_owned())
+            Effect::Launch("/Applications/Notes.app".to_owned()),
+            Effect::Save,
         ]
     );
     assert!(palette.ranking.has_ranking("com.example.notes"));
@@ -601,6 +637,30 @@ fn the_app_menu_and_command_comma_open_settings() {
 }
 
 #[test]
+fn settings_lists_one_row_for_two_copies_of_an_app() {
+    let mail = application("Mail");
+    let mut copy = Entry::new(
+        "/Users/example/Applications/Mail.app",
+        "Mail",
+        Kind::Application,
+    );
+    copy.bundle_id = mail.bundle_id.clone();
+    copy.primary_installation_id = Some(mail.id.clone());
+    copy.build_search_profile();
+    let mut first = mail.clone();
+    first.primary_installation_id = Some(mail.id.clone());
+    let palette = Palette::new(Index::new(vec![first, copy], Vec::new()));
+    for query in ["", "mail"] {
+        let listed: Vec<_> = palette
+            .settings_items(Kind::Application, query, NOW)
+            .into_iter()
+            .map(|index| palette.index.entries()[index].id.clone())
+            .collect();
+        assert_eq!(listed, std::slice::from_ref(&mail.id), "query {query:?}");
+    }
+}
+
+#[test]
 fn settings_lists_a_kind_whole_and_a_query_only_narrows_it() {
     let mut palette = palette();
     let name = |palette: &Palette, index: usize| palette.index.entries()[index].name.clone();
@@ -723,6 +783,28 @@ fn an_application_with_a_hot_key_leaves_the_suggestions() {
     assert!(suggested(&palette).is_empty());
     palette.replace_hotkey_caps(|id| id == mail.id, []);
     assert_eq!(suggested(&palette), ["Mail"]);
+}
+
+// Tinycast v0.17.0, Launcher/Model/CommandID.swift:238-246.
+#[test]
+fn a_new_user_is_offered_search_files_after_clipboard_history() {
+    let commands = [Command::SearchEmoji, Command::ClipboardHistory]
+        .map(|command| Entry::new(command.id(), command.name(), Kind::Command));
+    let mut palette = Palette::new(Index::new(Vec::new(), commands.to_vec()));
+    palette.set_file_search(Some(Path::new("/Users/example")));
+    let results = palette.index.ordered_results("", palette.stores(NOW));
+    let suggested: Vec<_> = results.entries[results.favorite_count..][..results.suggestion_count]
+        .iter()
+        .map(|&index| palette.index.entries()[index].name.as_str())
+        .collect();
+    assert_eq!(
+        suggested,
+        [
+            Command::ClipboardHistory.name(),
+            Command::SearchFiles.name(),
+            Command::SearchEmoji.name()
+        ]
+    );
 }
 
 #[test]

@@ -325,6 +325,22 @@ fn a_recorder_takes_every_key_and_hands_a_chord_to_the_app(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn leaving_settings_ends_a_recording(cx: &mut TestAppContext) {
+    let scene = open(cx, Kind::Application);
+    cx.update_window(scene.window, |_, window, _| window.activate_window())
+        .expect("the window is open");
+    cx.run_until_parked();
+    scene.click(cx, format!("record-hotkey-{MAIL}"));
+    assert_eq!(scene.asked(), [HotkeyChange::Recording(true)]);
+    gpui_kit::VisualTestContext::from_window(scene.window, cx).deactivate_window();
+    assert!(
+        !scene.is_recording(cx),
+        "the recorder outlived the window's focus"
+    );
+    assert_eq!(scene.asked(), [HotkeyChange::Recording(false)]);
+}
+
+#[gpui_kit::test]
 fn escape_keeps_the_hot_key_and_delete_removes_it(cx: &mut TestAppContext) {
     let scene = open(cx, Kind::Application);
     scene.store(cx, MAIL, Some(OPTION_M));
