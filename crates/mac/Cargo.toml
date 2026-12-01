@@ -13,6 +13,7 @@ islandcast-core = { workspace = true }
 block2 = "0.6"
 dispatch2 = "0.3"
 libc = "0.2"
+log = "0.4"
 objc2 = "0.6"
 objc2-application-services = { version = "0.3", default-features = false, features = [
     "std",
@@ -36,6 +37,8 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
     "CFBase",
     "CFRunLoop",
     "CFUUID",
+    "CFDate",
+    "block2",
     "objc2",
     "CFURL",
 ] }
@@ -113,8 +116,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSBundle",
     "NSDate",
     "NSDictionary",
+    "NSDistributedNotificationCenter",
     "NSEnumerator",
     "NSGeometry",
+    "NSKeyValueObserving",
     "NSLocale",
     "NSNotification",
     "NSOperation",
