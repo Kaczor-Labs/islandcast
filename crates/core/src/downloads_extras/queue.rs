@@ -350,7 +350,7 @@ impl Queue {
             let count = self.release_distill(store)?;
             return Ok((count == 0).then(|| Notice {
                 text: "No Links Waiting for Distill".into(),
-                failure: false,
+                failure: true,
             }));
         };
         if kind == JobKind::Transcript
@@ -1027,6 +1027,13 @@ mod tests {
             add("https://d.com").as_deref(),
             Some("Waiting for Distill: 4")
         );
+        queue.release_distill(&mut store).unwrap();
+        let empty = queue
+            .dispatch(&mut store, Builtin::RunDistill, &settings, || None, 2)
+            .unwrap()
+            .expect("an empty run says so");
+        assert_eq!(empty.text, "No Links Waiting for Distill");
+        assert!(empty.failure);
     }
 
     #[test]

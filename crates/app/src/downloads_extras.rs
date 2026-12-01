@@ -469,24 +469,7 @@ impl Runtime {
             | Builtin::AddToDistill
             | Builtin::RunDistill => {
                 self.hide_launcher(cx);
-                let queue = if matches!(command, Builtin::AddToDistill | Builtin::RunDistill) {
-                    &mut self.distill
-                } else {
-                    &mut self.regular
-                };
-                match queue.dispatch(
-                    &mut self.store,
-                    command,
-                    &self.settings,
-                    desktop::clipboard_text,
-                    now(),
-                ) {
-                    Ok(Some(notice)) => self.result(notice, cx),
-                    Ok(None) => {}
-                    Err(error) => self.error(error, cx),
-                }
-                self.pump(cx);
-                self.publish(cx);
+                self.queue_command(command, cx);
             }
             Builtin::TorrentClipboard | Builtin::TorrentFile | Builtin::CancelTorrents => {
                 self.hide_launcher(cx);
@@ -497,6 +480,27 @@ impl Runtime {
                 self.small_tool(command, cx);
             }
         }
+    }
+
+    fn queue_command(&mut self, command: Builtin, cx: &mut Context<Self>) {
+        let queue = if matches!(command, Builtin::AddToDistill | Builtin::RunDistill) {
+            &mut self.distill
+        } else {
+            &mut self.regular
+        };
+        match queue.dispatch(
+            &mut self.store,
+            command,
+            &self.settings,
+            desktop::clipboard_text,
+            now(),
+        ) {
+            Ok(Some(notice)) => self.result(notice, cx),
+            Ok(None) => {}
+            Err(error) => self.error(error, cx),
+        }
+        self.pump(cx);
+        self.publish(cx);
     }
 
     fn hide_launcher(&self, cx: &mut App) {
@@ -574,12 +578,9 @@ impl Runtime {
                 Settings::edit(&mut self.store, |settings| settings.markdown_folder = None)?;
                 self.settings.markdown_folder = None;
             }
-            Intent::ReleaseDistill => {
-                if self.settings.distill {
-                    self.distill.release_distill(&mut self.store)?;
-                    self.pump(cx);
-                }
-            }
+            // Settings runs the same command as the launcher
+            // (Tinycast/Features/Notchcast/Downloads/Service/DownloadsModule+DistillQueue.swift:18).
+            Intent::ReleaseDistill => self.queue_command(Builtin::RunDistill, cx),
             Intent::Retry(kind, jobs) => {
                 let queue = if kind == QueueKind::Distill {
                     &self.distill
