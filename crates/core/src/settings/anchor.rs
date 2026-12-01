@@ -53,6 +53,13 @@ impl Anchor {
     pub const WINDOW_MANAGEMENT_CUSTOM_SIZES: Self =
         Self::new(Tab::WindowManagement, "Custom Sizes");
 
+    pub const FILE_SEARCH: Self = Self::new(Tab::FileSearch, "File Search");
+    pub const FILE_SEARCH_ACCESS: Self = Self::new(Tab::FileSearch, "Full Disk Access");
+    pub const FILE_SEARCH_INDEX: Self = Self::new(Tab::FileSearch, "Index");
+    pub const FILE_SEARCH_COMMANDS: Self = Self::new(Tab::FileSearch, "Commands");
+    pub const FILE_SEARCH_SCOPES: Self = Self::new(Tab::FileSearch, "Search Scopes");
+    pub const FILE_SEARCH_IGNORES: Self = Self::new(Tab::FileSearch, "Ignore Patterns");
+
     pub const EMOJI_COMMANDS: Self = Self::new(Tab::Emoji, "Commands");
     pub const EMOJI_APPEARANCE: Self = Self::new(Tab::Emoji, "Appearance");
 

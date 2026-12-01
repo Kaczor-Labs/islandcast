@@ -460,6 +460,43 @@ pub static ENTRIES: &[Entry] = &[
         "New Custom Size",
         &["add", "create", "resize", "window size"],
     ),
+    // File Search
+    Entry::pane(Tab::FileSearch, &["files", "folders", "find", "disk"]),
+    Entry::row(
+        Anchor::FILE_SEARCH,
+        "Enable File Search",
+        &["index", "disk", "show in launcher", "root search"],
+    ),
+    Entry::group(
+        Anchor::FILE_SEARCH_ACCESS,
+        "Full Disk Access",
+        &["permission", "privacy", "grant", "fda"],
+    ),
+    Entry::group(
+        Anchor::FILE_SEARCH_INDEX,
+        "File index",
+        &["rebuild", "refresh", "reindex", "indexed files"],
+    ),
+    Entry::group(
+        Anchor::FILE_SEARCH_COMMANDS,
+        "File search commands",
+        &["shortcut", "launcher"],
+    ),
+    Entry::group(
+        Anchor::FILE_SEARCH_SCOPES,
+        "Search Scopes",
+        &["folders", "locations", "home", "whole disk", "add folder"],
+    ),
+    Entry::row(
+        Anchor::FILE_SEARCH_SCOPES,
+        "Include hidden files",
+        &["dotfiles", "dot folders", "invisible"],
+    ),
+    Entry::group(
+        Anchor::FILE_SEARCH_IGNORES,
+        "Ignore Patterns",
+        &["exclude", "glob", "node_modules", "skip", "ignore folder"],
+    ),
     // Emoji & Symbols
     Entry::pane(Tab::Emoji, &["picker", "character", "unicode", "smiley"]),
     Entry::group(
