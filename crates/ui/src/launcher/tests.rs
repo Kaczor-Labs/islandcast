@@ -228,12 +228,14 @@ fn an_ime_composition_keeps_the_arrows(cx: &mut TestAppContext) {
             input.replace_and_mark_text_in_range(None, "ka", None, window, cx)
         })
     });
-    scene.press(cx, "down");
-    assert_eq!(
-        selection(cx),
-        before,
-        "an arrow meant for the IME moved the list"
-    );
+    for key in ["down", "ctrl-n"] {
+        scene.press(cx, key);
+        assert_eq!(
+            selection(cx),
+            before,
+            "{key} meant for the IME moved the list"
+        );
+    }
 }
 
 #[gpui_kit::test]

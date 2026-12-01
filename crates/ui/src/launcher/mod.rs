@@ -511,12 +511,16 @@ impl Launcher {
             }
             return;
         }
-        // Marked text owns the arrows: an IME drives its candidate window with them
-        // (Tinycast/Palette/RootPaletteView.swift:548-549).
-        if !self.palette.is_menu_open()
-            && matches!(stroke.key.as_str(), "down" | "up" | "left" | "right")
-            && self.input.read(cx).is_composing()
-        {
+        // Marked text owns the arrows, ⌃N/⌃P/⌃F/⌃B included: an IME drives its candidate window
+        // with them (Tinycast/Palette/PalettePanel.swift:95-108, RootPaletteView.swift:548-549).
+        let only_control = gpui_kit::Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        let arrow = matches!(stroke.key.as_str(), "down" | "up" | "left" | "right")
+            || (stroke.modifiers == only_control
+                && matches!(stroke.key.as_str(), "n" | "p" | "f" | "b"));
+        if !self.palette.is_menu_open() && arrow && self.input.read(cx).is_composing() {
             return;
         }
         let key = match stroke.key.as_str() {
