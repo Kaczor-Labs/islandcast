@@ -16,6 +16,7 @@ A Dynamic Island for macOS in Rust with GPUI Kit. Keep it lean: the smallest cod
 ## Porting
 
 - Features are ported to Rust from the projects in `NOTICE.md`, with the same logic and behaviour as the source. Port the source's tests with the code.
+- Leave out what the source hides from its user: a view or control the source replaces with nothing, and everything only that view reaches. List it under "Left out" in the pull request.
 - A port reaches macOS the way its source does, including system functions the source loads at run time with `dlopen` and `dlsym`. Keep every capability the source has; a pull request lists what it leaves out and why.
 - A ported file starts with a comment naming the source project, the source file, its commit and its licence. A project missing from `NOTICE.md` needs the owner's word before anything is ported from it.
 - Port only from sources whose licence allows use under AGPL-3.0: AGPL-3.0, GPL-3.0, MIT, BSD, Apache-2.0.
