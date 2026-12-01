@@ -827,10 +827,13 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
                 .map(|command| (command.symbol(), command.tint()))
         })
         .or_else(|| {
-            entry
-                .symbol
-                .as_deref()
-                .map(|symbol| (symbol, IconTint::Cyan))
+            // A script command is Tinycast's custom command, in the Commands page's tint.
+            let tint = if entry.id.starts_with("downloads-extras:script:") {
+                islandcast_core::settings::tab::Tab::ScriptCommands.tint()
+            } else {
+                IconTint::Cyan
+            };
+            entry.symbol.as_deref().map(|symbol| (symbol, tint))
         })
         .unwrap_or(("command", IconTint::Graphite)),
         Kind::WindowCommand => crate::window_management::launcher_icon(&entry.id),
