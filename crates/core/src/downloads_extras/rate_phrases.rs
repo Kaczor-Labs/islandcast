@@ -79,6 +79,11 @@ fn playback(tokens: &[Token], query: &str) -> Option<Calculation> {
     } else {
         factor.recip()
     };
+    // A tiny speed overflows the duration; no card then
+    // (Tinycast/Features/Calculator/Model/CalcRatePhrases.swift:76).
+    if !duration.amount.is_finite() {
+        return None;
+    }
     Some(card(
         collapse(query),
         "Expression",

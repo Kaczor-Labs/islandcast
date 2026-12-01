@@ -405,6 +405,9 @@ fn follows_source_rules_the_port_once_missed() {
         (FRIDAY, "convert 2+2", None),
         (FRIDAY, "convert 5 km into miles", Some("3.106855961 mi")),
         (FRIDAY, "convert 10 usd eur", Some("9.20 EUR")),
+        // CalcRatePhrases.swift:76 refuses a duration that is not finite.
+        (FRIDAY, "45 min at 1e-320x", None),
+        (FRIDAY, "45 min at 2x", Some("22.5 min")),
     ] {
         let env = Environment {
             unix_seconds: now,
