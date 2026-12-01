@@ -51,18 +51,18 @@ pub fn execute(run: &Run, line: impl FnMut(&str)) -> (Exit, Vec<u8>) {
     let mut command = if invocation.body.starts_with("#!") {
         use std::{io::Write, os::unix::fs::PermissionsExt};
 
-        let result = (|| {
+        let result: io::Result<tempfile::TempPath> = (|| {
             let mut file = tempfile::NamedTempFile::new()?;
             file.write_all(invocation.body.as_bytes())?;
             file.as_file()
                 .set_permissions(std::fs::Permissions::from_mode(0o700))?;
-            file.into_temp_path().keep().map_err(std::io::Error::from)
+            Ok(file.into_temp_path())
         })();
         let path = match result {
             Ok(path) => path,
             Err(error) => return (Exit::Start(error.to_string()), Vec::new()),
         };
-        let command = Command::new(&path);
+        let command = Command::new(path.as_os_str());
         script_file = Some(path);
         command
     } else {
@@ -87,9 +87,7 @@ pub fn execute(run: &Run, line: impl FnMut(&str)) -> (Exit, Vec<u8>) {
         process::Capture::CombinedTail(OUTPUT_LIMIT),
         line,
     );
-    if let Some(path) = script_file {
-        let _ = std::fs::remove_file(path);
-    }
+    drop(script_file);
     let exit = match result.status {
         Ok(status) => Exit::Code(
             status
