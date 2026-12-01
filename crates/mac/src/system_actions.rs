@@ -488,7 +488,7 @@ fn eject_all_disks() -> Result<usize, Failure> {
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
-    fn AXIsProcessTrusted() -> u8;
+    fn AXIsProcessTrusted() -> bool;
     fn AXUIElementCreateApplication(pid: i32) -> *mut AnyObject;
     fn AXUIElementCopyAttributeValue(
         element: &AnyObject,
@@ -557,7 +557,7 @@ fn dismiss_action(notification: &AnyObject) -> Option<Retained<NSString>> {
 
 fn dismiss_notifications() -> Result<usize, Failure> {
     // SAFETY: the call takes no arguments and only reads this process's trust.
-    if unsafe { AXIsProcessTrusted() } == 0 {
+    if !unsafe { AXIsProcessTrusted() } {
         return Err(Failure {
             message:
                 "Allow Islandcast to control your Mac in Accessibility settings, then try again."

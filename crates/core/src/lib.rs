@@ -4,9 +4,11 @@
 //! bottom-left corner is the origin.
 
 pub mod capture;
+pub mod clipboard;
 pub mod emoji;
 pub mod fuzzy;
 pub mod island;
+pub mod keyboard_mouse;
 pub mod launcher;
 pub mod text_items;
 mod tint;

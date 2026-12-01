@@ -1,7 +1,8 @@
-//! Everything that touches macOS, through public Apple APIs.
+//! Everything that touches macOS. AppKit is called on the main thread.
 
 mod applications;
 pub mod capture;
+pub mod clipboard;
 mod shortcut;
 mod symbols;
 mod system_actions;
@@ -40,6 +41,7 @@ use objc2_foundation::{
 use objc2_quartz_core::kCACornerCurveContinuous;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 pub mod display_sound;
+pub mod keyboard_mouse;
 pub mod text_items;
 pub mod window_management;
 
