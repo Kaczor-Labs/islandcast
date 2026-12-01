@@ -744,6 +744,11 @@ impl Render for WindowManagement {
                 MouseButton::Left,
                 cx.listener(|page, _, _, cx| page.stop_recording(cx)),
             )
+            // The source ends recording on a right click too.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|page, _, _, cx| page.stop_recording(cx)),
+            )
             .child(form::page(
                 "settings-window-management",
                 &self.scroll,
