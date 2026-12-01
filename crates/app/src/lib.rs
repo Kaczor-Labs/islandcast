@@ -2,6 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use islandcast_core::launcher::command;
 use islandcast_core::launcher::index::{self, Index};
 use islandcast_mac::SymbolWeight;
 use islandcast_ui::images::{Images, Picture, Request, Weight};
@@ -13,13 +14,13 @@ pub fn now() -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
-/// Reads the installed applications into a fresh index.
+/// Reads the installed applications into a fresh index, beside the launcher's own commands.
 pub fn scan() -> Index {
     let applications = index::scan(
         islandcast_mac::scan_applications(),
         islandcast_mac::abbreviate_path,
     );
-    Index::new(applications, Vec::new())
+    Index::new(applications, command::entries())
 }
 
 /// Draws the pictures the views ask for, at two pixels per point.

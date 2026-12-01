@@ -12,10 +12,10 @@ pub use applications::{
     open_application, quit_all_target_count, quit_application, running_applications,
     scan_applications, show_in_finder,
 };
-pub use shortcut::{ShortcutError, register_launcher_shortcut};
+pub use shortcut::{KeyCapture, ShortcutError, on_launcher_shortcut, set_launcher_shortcut};
 pub use symbols::{SymbolImage, SymbolWeight, symbol_image};
 pub use system_actions::{
-    Failure, finder_warns_before_emptying_trash, open_settings_url, run_system_action,
+    Failure, finder_warns_before_emptying_trash, open_url, run_system_action,
 };
 
 /// Marks every key and mouse event Islandcast posts, so its own event taps let them through.
@@ -132,6 +132,15 @@ impl Panel {
     pub fn adopt_launcher(window: &impl HasWindowHandle) -> Option<Self> {
         let mut panel = Self::adopt(window)?;
         panel.blur = Some(add_blur(&*panel.window.contentView()?));
+        Some(panel)
+    }
+
+    /// Turns an existing panel into the Settings window's. It grows out of the pill like the
+    /// launcher's, and a click anywhere in it gives it the keyboard back, so its fields can be
+    /// typed in after the user has been to another application.
+    pub fn adopt_settings(window: &impl HasWindowHandle) -> Option<Self> {
+        let panel = Self::adopt_launcher(window)?;
+        panel.window.setBecomesKeyOnlyIfNeeded(false);
         Some(panel)
     }
 

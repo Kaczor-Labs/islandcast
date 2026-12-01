@@ -1,5 +1,5 @@
-//! Renders the island and the launcher offscreen at two pixels per point, over a backdrop that
-//! stands in for a wallpaper, and writes each state as a PNG. The system blur cannot be drawn
+//! Renders the island, the launcher and Settings offscreen at two pixels per point, over a backdrop
+//! that stands in for a wallpaper, and writes each state as a PNG. The system blur cannot be drawn
 //! offscreen, so a flat tint stands in for it.
 //!
 //! `cargo run -p islandcast --example shots -- <folder>`
@@ -20,19 +20,28 @@ use gpui_kit::{
 };
 use islandcast::{images, now, scan};
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH};
-use islandcast_core::launcher::index::Index;
+use islandcast_core::launcher::command;
+use islandcast_core::launcher::index::{Index, Kind};
 use islandcast_core::launcher::palette::Palette;
-use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
+use islandcast_core::launcher::search_text::SearchSensitivity;
+use islandcast_core::launcher::{DEFAULT_SHORTCUT, PANEL_HEIGHT, PANEL_WIDTH};
+use islandcast_core::settings::tab::Tab;
 use islandcast_ui::island::{Morph, Outline, Pill};
 use islandcast_ui::launcher::Launcher;
+use islandcast_ui::launcher::settings::Items;
+use islandcast_ui::settings::about::About;
+use islandcast_ui::settings::general::{General, Values};
+use islandcast_ui::settings::{Settings, WINDOW};
 
 const STAGE: (f32, f32) = (1000.0, 640.0);
+const SETTINGS_STAGE: (f32, f32) = (1100.0, 840.0);
 const TOP: f32 = 70.0;
 const PANEL: (f32, f32) = (PANEL_WIDTH as f32, PANEL_HEIGHT as f32);
 const PILL: (f32, f32) = (PILL_WIDTH as f32, PILL_HEIGHT as f32);
 
 /// The backdrop, the stand-in for the blur, and the surface under test.
 struct Stage {
+    size: (f32, f32),
     outline: Rc<Cell<Outline>>,
     surface: AnyView,
     surface_size: (f32, f32),
@@ -41,7 +50,7 @@ struct Stage {
 impl Render for Stage {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let outline = self.outline.get();
-        let left = (STAGE.0 - self.surface_size.0) / 2.0;
+        let left = (self.size.0 - self.surface_size.0) / 2.0;
         let bands = (0..5).map(|band| {
             let (from, to) = if band % 2 == 0 {
                 (0x0005_0505, 0x00C8_C8C8)
@@ -93,11 +102,11 @@ fn context() -> HeadlessAppContext {
     cx
 }
 
-fn options() -> WindowOptions {
+fn options(stage: (f32, f32)) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: Default::default(),
-            size: size(px(STAGE.0), px(STAGE.1)),
+            size: size(px(stage.0), px(stage.1)),
         })),
         focus: false,
         show: false,
@@ -132,7 +141,7 @@ fn palette() -> (Palette, HashSet<String>) {
         .filter(|entry| entry.id.starts_with("/System/") && entry.bundle_id.is_some())
         .cloned()
         .collect();
-    let mut palette = Palette::new(Index::new(applications, Vec::new()));
+    let mut palette = Palette::new(Index::new(applications, command::entries()));
     for key in [
         "com.apple.Safari",
         "com.apple.Notes",
@@ -170,9 +179,10 @@ fn pill(cx: &mut HeadlessAppContext, folder: &Path) {
     };
     let (window, _) = cx
         .update(|cx| {
-            gpui_kit::open_window(options(), cx, |_, cx| {
+            gpui_kit::open_window(options(STAGE), cx, |_, cx| {
                 let pill = cx.new(|_| Pill::new(|_| {}, |_| {}));
                 cx.new(|_| Stage {
+                    size: STAGE,
                     outline: Rc::new(Cell::new(outline)),
                     surface: pill.into(),
                     surface_size: PILL,
@@ -196,7 +206,7 @@ fn launcher(cx: &mut HeadlessAppContext) -> Scene {
     let (window, _) = cx
         .update(|cx| {
             let slot = slot.clone();
-            gpui_kit::open_window(options(), cx, move |window, cx| {
+            gpui_kit::open_window(options(STAGE), cx, move |window, cx| {
                 let outline = Rc::new(Cell::new(Outline {
                     x: (PANEL.0 - PILL.0) / 2.0,
                     y: 0.0,
@@ -221,6 +231,7 @@ fn launcher(cx: &mut HeadlessAppContext) -> Scene {
                 });
                 slot.set(Some((morph.clone(), view)));
                 cx.new(|_| Stage {
+                    size: STAGE,
                     outline,
                     surface: morph.into(),
                     surface_size: PANEL,
@@ -235,6 +246,105 @@ fn launcher(cx: &mut HeadlessAppContext) -> Scene {
         morph,
         view,
     }
+}
+
+/// Settings over the launcher's settings, every page in turn.
+fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launcher>) {
+    let slot = Rc::new(Cell::new(None));
+    let (window, _) = cx
+        .update(|cx| {
+            let (slot, launcher) = (slot.clone(), launcher.clone());
+            gpui_kit::open_window(options(SETTINGS_STAGE), cx, move |window, cx| {
+                let outline = Rc::new(Cell::new(Outline {
+                    x: (WINDOW.0 - PILL.0) / 2.0,
+                    y: 0.0,
+                    width: PILL.0,
+                    height: PILL.1,
+                    radius: PILL.1 / 2.0,
+                }));
+                let values = Values {
+                    shortcut: Some(DEFAULT_SHORTCUT),
+                    shortcut_note: None,
+                    shows_suggestions: true,
+                    sensitivities: SearchSensitivity::ALL
+                        .iter()
+                        .map(|sensitivity| sensitivity.title().into())
+                        .collect(),
+                    sensitivity: 1,
+                    ranking_is_empty: false,
+                };
+                let general = cx.new(|cx| General::new(values, images(), window, cx));
+                let about = cx.new(|_| About::new("0.1.0", images()));
+                let applications = cx.new(|cx| {
+                    Items::new(launcher.clone(), Kind::Application, images(), window, cx)
+                });
+                let system_actions = cx.new(|cx| {
+                    Items::new(launcher.clone(), Kind::SystemAction, images(), window, cx)
+                });
+                let panes = vec![
+                    (Tab::General, general.into()),
+                    (Tab::Applications, applications.into()),
+                    (Tab::SystemActions, system_actions.into()),
+                    (Tab::About, about.into()),
+                ];
+                let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
+                let report = outline.clone();
+                let morph = cx.new(|_| {
+                    Morph::new(
+                        view.into(),
+                        PILL,
+                        WINDOW,
+                        move |outline, _: &mut App| report.set(outline),
+                        |_| {},
+                    )
+                });
+                slot.set(Some(morph.clone()));
+                cx.new(|_| Stage {
+                    size: SETTINGS_STAGE,
+                    outline,
+                    surface: morph.into(),
+                    surface_size: WINDOW,
+                })
+            })
+        })
+        .expect("the stage opens");
+    cx.simulate_window_scale_factor_change(window, 2.0);
+    let morph: Entity<Morph> = slot.take().expect("the views were built");
+    cx.update_window(window, |_, _, cx| {
+        morph.update(cx, |morph, cx| morph.open(cx))
+    })
+    .expect("the window is open");
+    capture(cx, window, folder, "09-settings-pill.png");
+    cx.advance_clock(Duration::from_millis(80));
+    capture(cx, window, folder, "10-settings-growing.png");
+    cx.advance_clock(Duration::from_millis(300));
+    capture(cx, window, folder, "11-settings-general.png");
+    let act = |cx: &mut HeadlessAppContext, name: &str, act: &dyn Fn(&mut Window, &mut App)| {
+        cx.update_window(window, |_, window, cx| act(window, cx))
+            .expect("the window is open");
+        capture(cx, window, folder, name);
+    };
+    act(cx, "12-settings-recording.png", &|window, cx| {
+        window.click("record-show-launcher", cx);
+    });
+    act(cx, "13-settings-applications.png", &|window, cx| {
+        window.press("escape", cx);
+        window.click("settings-tab-applications", cx);
+    });
+    act(
+        cx,
+        "14-settings-applications-filtered.png",
+        &|window, cx| {
+            window.click("items-filter", cx);
+            window.input("ma", cx);
+        },
+    );
+    act(cx, "15-settings-system-actions.png", &|window, cx| {
+        window.click("settings-tab-system-actions", cx);
+    });
+    act(cx, "16-settings-about.png", &|window, cx| {
+        window.click("settings-tab-about", cx);
+    });
 }
 
 fn main() {
@@ -296,4 +406,6 @@ fn main() {
     })
     .expect("the window is open");
     record(&mut cx, 12);
+
+    settings(&mut cx, &folder, &view);
 }

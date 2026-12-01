@@ -20,6 +20,7 @@ use std::collections::HashSet;
 
 use super::aliases::Aliases;
 use super::calc::{self, CalcResult, Payload};
+use super::command::Command;
 use super::escape::EscapeAction;
 use super::favorites::{self, Favorites};
 use super::index::{Entry, Index, Kind, Stores};
@@ -337,16 +338,26 @@ impl Palette {
         }
     }
 
-    pub fn screen(&self, environment: Environment<'_>) -> Screen {
-        let stores = Stores {
+    fn stores(&self, now: f64) -> Stores<'_> {
+        Stores {
             visibility: &self.visibility,
             favorites: &self.favorites,
             ranking: &self.ranking,
             aliases: &self.aliases,
             shows_suggestions: self.shows_suggestions,
             sensitivity: self.sensitivity,
-            now: environment.now,
-        };
+            now,
+        }
+    }
+
+    /// One kind's list in Settings: every entry of the kind, hidden ones included, narrowed by
+    /// what `query` finds.
+    pub fn settings_items(&self, kind: Kind, query: &str, now: f64) -> Vec<usize> {
+        self.index.settings_items(kind, query, self.stores(now))
+    }
+
+    pub fn screen(&self, environment: Environment<'_>) -> Screen {
+        let stores = self.stores(environment.now);
         let ordered = self.index.ordered_results(&self.query, stores);
         let mut results = ordered.entries;
         let calc = calc::evaluate(&self.query);
@@ -751,6 +762,12 @@ impl Palette {
                     }
                     return true;
                 }
+                // ⌘, opens Settings, as it does from an application's own menu.
+                if command && !shift && !option && !modifiers.control && character == ',' {
+                    self.menu = None;
+                    effects.push(Effect::RunCommand(Command::Settings.id().to_owned()));
+                    return true;
+                }
                 if command
                     && !shift
                     && !option
@@ -864,6 +881,9 @@ impl Palette {
             }
             MenuAction::CopyCalculation => {
                 self.copy_calculation(&screen, selection, effects);
+            }
+            MenuAction::RunCommand(command) => {
+                effects.push(Effect::RunCommand(command.id().to_owned()));
             }
             MenuAction::QuitIslandcast => effects.push(Effect::QuitIslandcast),
         }

@@ -1,14 +1,18 @@
 //! Carbon's registered hot keys, delivered by the application's event loop.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_ulong, c_void};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{NonNull, from_mut, null_mut};
 use std::rc::Rc;
 
-const SPACE: u32 = 0x31; // kVK_Space
-const HYPER: u32 = (1 << 8) | (1 << 9) | (1 << 11) | (1 << 12); // Cmd, Shift, Option, Control
+use block2::RcBlock;
+use islandcast_core::chord::{Chord, Modifiers};
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
+
 const KEYBOARD: u32 = u32::from_be_bytes(*b"keyb");
 const HOT_KEY_PRESSED: u32 = 5;
 const DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
@@ -21,6 +25,8 @@ const LAUNCHER: HotKeyId = HotKeyId {
 
 thread_local! {
     static CALLBACK: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+    static HANDLER_INSTALLED: Cell<bool> = const { Cell::new(false) };
+    static REGISTERED: Cell<Option<NonNull<c_void>>> = const { Cell::new(None) };
 }
 
 #[repr(C)]
@@ -49,7 +55,7 @@ unsafe extern "C" {
         data: *mut c_void,
         handler: *mut *mut c_void,
     ) -> i32;
-    fn RemoveEventHandler(handler: NonNull<c_void>) -> i32;
+    fn UnregisterEventHotKey(hotkey: NonNull<c_void>) -> i32;
     fn RegisterEventHotKey(
         key: u32,
         modifiers: u32,
@@ -84,46 +90,136 @@ impl fmt::Display for ShortcutError {
 
 impl std::error::Error for ShortcutError {}
 
-/// Registers Hyper-Space once on the main thread, for the process lifetime.
+/// Sets what the launcher's shortcut does and installs the handler that hears it, once, on the
+/// main thread. No shortcut is registered until [`set_launcher_shortcut`] names one.
 ///
 /// # Errors
-/// Returns the native status if the handler or shortcut cannot be registered.
+/// Returns the native status if the handler cannot be installed.
 ///
 /// # Panics
 /// Panics if called off the main thread.
-pub fn register_launcher_shortcut(callback: impl Fn() + 'static) -> Result<(), ShortcutError> {
+pub fn on_launcher_shortcut(callback: impl Fn() + 'static) -> Result<(), ShortcutError> {
     crate::main_thread();
+    CALLBACK.with(|slot| slot.replace(Some(Rc::new(callback))));
+    if HANDLER_INSTALLED.get() {
+        return Ok(());
+    }
     let event = EventType {
         class: KEYBOARD,
         kind: HOT_KEY_PRESSED,
     };
     let mut handler = null_mut();
-    let mut hot_key = null_mut();
-    // SAFETY: All Carbon calls run on the main thread. Carbon copies the event spec, and the
-    // output slots live through each call. The handler uses a thread-local callback.
-    unsafe {
-        let target = GetApplicationEventTarget();
-        let status =
-            InstallEventHandler(target, hot_key_pressed, 1, &event, null_mut(), &mut handler);
-        if status != 0 {
-            return Err(ShortcutError {
-                operation: "InstallEventHandler",
-                status,
-            });
-        }
-        let status = RegisterEventHotKey(SPACE, HYPER, LAUNCHER, target, 0, &mut hot_key);
-        if status != 0 {
-            if let Some(handler) = NonNull::new(handler) {
-                RemoveEventHandler(handler);
-            }
-            return Err(ShortcutError {
-                operation: "RegisterEventHotKey",
-                status,
-            });
-        }
+    // SAFETY: Carbon is called on the main thread. It copies the event spec, and the output
+    // slot lives through the call. The handler reads a thread-local callback.
+    let status = unsafe {
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            hot_key_pressed,
+            1,
+            &event,
+            null_mut(),
+            &mut handler,
+        )
+    };
+    if status != 0 {
+        return Err(ShortcutError {
+            operation: "InstallEventHandler",
+            status,
+        });
     }
-    CALLBACK.with(|slot| slot.replace(Some(Rc::new(callback))));
+    HANDLER_INSTALLED.set(true);
     Ok(())
+}
+
+/// Makes `chord` the launcher's shortcut, in place of the one registered before; `None` leaves
+/// the launcher without a shortcut. When the new chord cannot be registered, none is.
+///
+/// # Errors
+/// Returns the native status if macOS refuses the chord, as it does for one another
+/// application already holds.
+///
+/// # Panics
+/// Panics if called off the main thread.
+pub fn set_launcher_shortcut(chord: Option<Chord>) -> Result<(), ShortcutError> {
+    crate::main_thread();
+    if let Some(registered) = REGISTERED.take() {
+        // SAFETY: the reference came from `RegisterEventHotKey` and is released exactly once.
+        unsafe { UnregisterEventHotKey(registered) };
+    }
+    let Some(chord) = chord else { return Ok(()) };
+    let mut hot_key = null_mut();
+    // SAFETY: Carbon is called on the main thread and the output slot lives through the call.
+    let status = unsafe {
+        RegisterEventHotKey(
+            u32::from(chord.key_code),
+            chord.modifiers.carbon(),
+            LAUNCHER,
+            GetApplicationEventTarget(),
+            0,
+            &mut hot_key,
+        )
+    };
+    if status != 0 {
+        return Err(ShortcutError {
+            operation: "RegisterEventHotKey",
+            status,
+        });
+    }
+    REGISTERED.set(NonNull::new(hot_key));
+    Ok(())
+}
+
+/// Hears every key pressed in Islandcast's own windows while a shortcut is being recorded.
+/// Dropping it stops the listening.
+pub struct KeyCapture(Retained<AnyObject>);
+
+impl KeyCapture {
+    /// `on_key` is given each key-down as a chord and says whether it took the key; a key it
+    /// took goes no further. `None` if macOS installs no monitor.
+    ///
+    /// The Globe key is not reported as a modifier: function keys carry the same flag, and
+    /// telling the two apart needs the modifier events Islandcast does not watch.
+    ///
+    /// # Panics
+    /// Panics if called off the main thread.
+    pub fn start(on_key: impl Fn(Chord) -> bool + 'static) -> Option<Self> {
+        crate::main_thread();
+        let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit hands the monitor a live event for the length of the call.
+            let (key_code, flags) = unsafe {
+                let event = event.as_ref();
+                (event.keyCode(), event.modifierFlags())
+            };
+            let chord = Chord {
+                key_code,
+                modifiers: Modifiers {
+                    command: flags.contains(NSEventModifierFlags::Command),
+                    option: flags.contains(NSEventModifierFlags::Option),
+                    control: flags.contains(NSEventModifierFlags::Control),
+                    shift: flags.contains(NSEventModifierFlags::Shift),
+                    function: false,
+                },
+            };
+            if on_key(chord) {
+                null_mut()
+            } else {
+                event.as_ptr()
+            }
+        });
+        // SAFETY: the block returns the event it was given or null, and AppKit calls it on the
+        // main thread, where it was made.
+        let monitor = unsafe {
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block)
+        };
+        monitor.map(Self)
+    }
+}
+
+impl Drop for KeyCapture {
+    fn drop(&mut self) {
+        // SAFETY: the token came from NSEvent and is removed exactly once, on the main thread.
+        unsafe { NSEvent::removeMonitor(&self.0) };
+    }
 }
 
 unsafe extern "C" fn hot_key_pressed(_: *mut c_void, event: *mut c_void, _: *mut c_void) -> i32 {
@@ -158,8 +254,6 @@ unsafe extern "C" fn hot_key_pressed(_: *mut c_void, event: *mut c_void, _: *mut
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-
     use super::*;
 
     unsafe extern "C" {

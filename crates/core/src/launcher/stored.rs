@@ -5,11 +5,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::DEFAULT_SHORTCUT;
 use super::aliases::Aliases;
 use super::favorites::Favorites;
 use super::palette::Palette;
 use super::search_text::SearchSensitivity;
 use super::visibility::Visibility;
+use crate::chord::Chord;
 
 pub const FILE_NAME: &str = "settings.json";
 
@@ -23,6 +25,15 @@ pub struct Stored {
     pub launcher_aliases: BTreeMap<String, String>,
     pub launcher_shows_suggestions: Option<bool>,
     pub root_search_sensitivity: Option<String>,
+    /// The chord that summons the launcher. A missing key means the default one.
+    #[serde(rename = "hotkey.togglePalette")]
+    pub launcher_shortcut: Option<StoredShortcut>,
+}
+
+/// A recorded shortcut, or the record that the user removed it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredShortcut {
+    pub chord: Option<Chord>,
 }
 
 impl Stored {
@@ -35,8 +46,18 @@ impl Stored {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
-    pub fn of(palette: &Palette) -> Self {
+    /// The chord that summons the launcher: the stored one, or the default when none was ever
+    /// stored. A stored chord the recorder would refuse reads as none.
+    pub fn shortcut(&self) -> Option<Chord> {
+        match self.launcher_shortcut {
+            Some(stored) => stored.chord.filter(|chord| chord.is_valid()),
+            None => Some(DEFAULT_SHORTCUT),
+        }
+    }
+
+    pub fn of(palette: &Palette, shortcut: Option<Chord>) -> Self {
         Self {
+            launcher_shortcut: Some(StoredShortcut { chord: shortcut }),
             favorite_apps: palette.favorites.keys().to_vec(),
             hidden_launcher_items: palette
                 .visibility
@@ -85,17 +106,37 @@ mod tests {
         palette.aliases.set_alias("n", "com.example.notes");
         palette.shows_suggestions = false;
         palette.sensitivity = SearchSensitivity::High;
-        let json = Stored::of(&palette).to_json();
+        let chord = Chord {
+            key_code: 40,
+            ..DEFAULT_SHORTCUT
+        };
+        let json = Stored::of(&palette, Some(chord)).to_json();
         assert!(json.contains("\"favoriteApps\""));
         assert!(json.contains("\"rootSearchSensitivity\": \"high\""));
 
         let mut restored = Palette::new(Index::new(Vec::new(), Vec::new()));
-        Stored::from_json(&json).apply(&mut restored);
-        assert_eq!(Stored::of(&restored), Stored::of(&palette));
+        let stored = Stored::from_json(&json);
+        assert_eq!(stored.shortcut(), Some(chord));
+        stored.apply(&mut restored);
+        assert_eq!(
+            Stored::of(&restored, Some(chord)),
+            Stored::of(&palette, Some(chord))
+        );
 
         let mut fresh = Palette::new(Index::new(Vec::new(), Vec::new()));
         Stored::from_json("not json").apply(&mut fresh);
         assert!(fresh.shows_suggestions);
         assert_eq!(fresh.sensitivity, SearchSensitivity::Medium);
+    }
+
+    #[test]
+    fn the_shortcut_is_the_default_until_one_is_stored_and_none_once_removed() {
+        assert_eq!(Stored::from_json("{}").shortcut(), Some(DEFAULT_SHORTCUT));
+        let palette = Palette::new(Index::new(Vec::new(), Vec::new()));
+        let removed = Stored::of(&palette, None).to_json();
+        assert_eq!(Stored::from_json(&removed).shortcut(), None);
+        // A bare letter is not a shortcut the recorder would take.
+        let bare = r#"{"hotkey.togglePalette":{"chord":{"key_code":0,"modifiers":{"command":false,"option":false,"control":false,"shift":true,"function":false}}}}"#;
+        assert_eq!(Stored::from_json(bare).shortcut(), None);
     }
 }

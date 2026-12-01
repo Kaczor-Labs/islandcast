@@ -6,6 +6,7 @@
 pub mod aliases;
 pub mod bundle_names;
 pub mod calc;
+pub mod command;
 pub mod edge_dissolve;
 pub mod escape;
 pub mod favorites;
@@ -28,6 +29,19 @@ pub mod visibility;
 mod fuzz_tests;
 
 use crate::Rect;
+use crate::chord::{Chord, Modifiers};
+
+/// Control–Option–Shift–Command–Space summons the launcher until the user records another.
+pub const DEFAULT_SHORTCUT: Chord = Chord {
+    key_code: 49,
+    modifiers: Modifiers {
+        command: true,
+        option: true,
+        control: true,
+        shift: true,
+        function: false,
+    },
+};
 
 /// The open panel's size in AppKit points.
 pub const PANEL_WIDTH: f64 = 750.0;
@@ -35,12 +49,7 @@ pub const PANEL_HEIGHT: f64 = 475.0;
 
 /// The open panel's frame: the resting pill's horizontal centre and top edge.
 pub fn panel_frame(pill: Rect) -> Rect {
-    Rect {
-        x: (pill.x + (pill.width - PANEL_WIDTH) / 2.0).floor(),
-        y: pill.y + pill.height - PANEL_HEIGHT,
-        width: PANEL_WIDTH,
-        height: PANEL_HEIGHT,
-    }
+    pill.grown_from_top(PANEL_WIDTH, PANEL_HEIGHT)
 }
 
 #[cfg(test)]

@@ -4,12 +4,14 @@
 //! bottom-left corner is the origin.
 
 pub mod capture;
+pub mod chord;
 pub mod clipboard;
 pub mod emoji;
 pub mod fuzzy;
 pub mod island;
 pub mod keyboard_mouse;
 pub mod launcher;
+pub mod settings;
 pub mod text_items;
 mod tint;
 pub mod window_management;
@@ -22,6 +24,19 @@ pub struct Rect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+impl Rect {
+    /// A frame of the given size that shares this one's horizontal centre and top edge: where
+    /// a surface that grows out of the island pill sits.
+    pub fn grown_from_top(self, width: f64, height: f64) -> Self {
+        Self {
+            x: (self.x + (self.width - width) / 2.0).floor(),
+            y: self.y + self.height - height,
+            width,
+            height,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

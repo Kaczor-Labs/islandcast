@@ -152,6 +152,13 @@ impl Morph {
         cx.notify();
     }
 
+    /// Puts the surface away at once and tells nobody: the caller is swapping it for another.
+    pub fn close_now(&mut self, cx: &mut Context<Self>) {
+        self.phase = Phase::Closed;
+        self.reported = None;
+        cx.notify();
+    }
+
     fn finish(&mut self, cx: &mut Context<Self>) {
         self.phase = Phase::Closed;
         self.reported = None;

@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -6,21 +6,33 @@ use std::time::Duration;
 use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, ClipboardItem, Entity,
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, ClipboardItem, Entity, SharedString,
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, WindowingRequest, point,
     px, size,
 };
 use islandcast::{images, now, scan};
 use islandcast_core::Rect;
+use islandcast_core::chord::Chord;
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
+use islandcast_core::launcher::command::Command;
+use islandcast_core::launcher::index::Kind;
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::launcher::ranking::{self, RankingStore};
+use islandcast_core::launcher::search_text::SearchSensitivity;
 use islandcast_core::launcher::stored::{self, Stored};
 use islandcast_core::launcher::system_action::{self, Confirmation, SystemAction};
 use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH, panel_frame};
-use islandcast_mac::{Panel, displays, on_displays_changed, register_launcher_shortcut};
+use islandcast_core::settings::tab::Tab;
+use islandcast_core::settings::{WINDOW_HEIGHT, WINDOW_WIDTH, window_frame};
+use islandcast_mac::{
+    KeyCapture, Panel, displays, on_displays_changed, on_launcher_shortcut, set_launcher_shortcut,
+};
 use islandcast_ui::island::{Morph, Outline, Pill};
+use islandcast_ui::launcher::settings::Items;
 use islandcast_ui::launcher::{Answer, Dialog, Launcher};
+use islandcast_ui::settings::about::{About, OpenLink};
+use islandcast_ui::settings::general::{Change, General, Values};
+use islandcast_ui::settings::{Close, Settings};
 
 fn main() {
     gpui_kit::application()
@@ -48,18 +60,44 @@ fn write(file: &str, text: &str) {
     }
 }
 
-fn load(palette: &mut Palette) {
-    if let Some(text) = read(stored::FILE_NAME) {
-        Stored::from_json(&text).apply(palette);
-    }
+/// Loads what was stored into the palette and returns the chord that summons the launcher.
+fn load(palette: &mut Palette) -> Option<Chord> {
+    let stored = read(stored::FILE_NAME)
+        .map(|text| Stored::from_json(&text))
+        .unwrap_or_default();
+    let shortcut = stored.shortcut();
+    stored.apply(palette);
     if let Some(text) = read(ranking::FILE_NAME) {
         palette.ranking = RankingStore::from_json(&text, now());
     }
+    shortcut
 }
 
-fn save(palette: &Palette) {
-    write(stored::FILE_NAME, &Stored::of(palette).to_json());
+fn save(palette: &Palette, shortcut: Option<Chord>) {
+    write(stored::FILE_NAME, &Stored::of(palette, shortcut).to_json());
     write(ranking::FILE_NAME, &palette.ranking.to_json());
+}
+
+/// What the General page shows for these settings.
+fn general_values(
+    palette: &Palette,
+    shortcut: Option<Chord>,
+    shortcut_note: Option<SharedString>,
+) -> Values {
+    Values {
+        shortcut,
+        shortcut_note,
+        shows_suggestions: palette.shows_suggestions,
+        sensitivities: SearchSensitivity::ALL
+            .iter()
+            .map(|sensitivity| sensitivity.title().into())
+            .collect(),
+        sensitivity: SearchSensitivity::ALL
+            .iter()
+            .position(|sensitivity| *sensitivity == palette.sensitivity)
+            .unwrap_or_default(),
+        ranking_is_empty: palette.ranking.is_empty(),
+    }
 }
 
 fn start(cx: &mut App) {
@@ -68,7 +106,7 @@ fn start(cx: &mut App) {
     Theme::update(cx, |theme| theme.cursor_blink = CursorBlink::steady());
     islandcast_mac::install_romanization();
 
-    // Bound once both windows exist; the views' callbacks reach the island through it.
+    // Bound once every window exists; the views' callbacks reach the island through it.
     let island: Rc<OnceCell<Rc<Island>>> = Rc::new(OnceCell::new());
     let later = |act: fn(&Rc<Island>, &mut AsyncApp)| {
         let island = island.clone();
@@ -95,7 +133,7 @@ fn start(cx: &mut App) {
         .expect("the island window is an AppKit panel");
 
     let mut palette = Palette::new(scan());
-    load(&mut palette);
+    let shortcut = load(&mut palette);
     let view_slot = Rc::new(OnceCell::new());
     let (window, morph) = gpui_kit::open_window(panel_options(PANEL_WIDTH, PANEL_HEIGHT), cx, {
         let view_slot = view_slot.clone();
@@ -139,12 +177,28 @@ fn start(cx: &mut App) {
         .get()
         .expect("the launcher view was built")
         .clone();
+    let settings = open_settings(
+        &view,
+        shortcut,
+        &island,
+        later(Island::finish_hide_settings),
+        cx,
+    );
+    let (general, about, settings_view) = (
+        settings.general.clone(),
+        settings.about.clone(),
+        settings.view.clone(),
+    );
     let bound = Rc::new(Island {
         pill,
         launcher,
         window,
         morph,
         view: view.clone(),
+        settings,
+        shortcut: Cell::new(shortcut),
+        shortcut_note: RefCell::new(None),
+        capture: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
 
@@ -183,25 +237,115 @@ fn start(cx: &mut App) {
         move |_, answer: &Answer, cx| match *answer {
             Answer::Run(action) => run_system_action(&island, action, cx),
             Answer::OpenSettings(url) => {
-                islandcast_mac::open_settings_url(url);
+                islandcast_mac::open_url(url);
                 later_hide(&island, cx);
             }
             Answer::Nothing => {}
         }
     })
     .detach();
+    cx.subscribe(&settings_view, {
+        let island = bound.clone();
+        move |_, _: &Close, cx| {
+            let island = island.clone();
+            cx.spawn(async move |cx| island.hide_settings(cx)).detach();
+        }
+    })
+    .detach();
+    cx.subscribe(&general, {
+        let island = bound.clone();
+        move |_, change: &Change, cx| {
+            let (island, change) = (island.clone(), *change);
+            cx.spawn(async move |cx| island.apply(change, cx)).detach();
+        }
+    })
+    .detach();
+    cx.subscribe(&about, |_, link: &OpenLink, _| {
+        islandcast_mac::open_url(link.0);
+    })
+    .detach();
 
     let executor = cx.foreground_executor().clone();
     let app = cx.to_async();
-    match register_launcher_shortcut(move || {
+    let summoned = on_launcher_shortcut({
         let island = bound.clone();
-        let mut app = app.clone();
-        executor
-            .spawn(async move { Island::toggle(&island, &mut app) })
-            .detach();
-    }) {
-        Ok(()) => eprintln!("Islandcast registered the launcher shortcut"),
-        Err(error) => eprintln!("Islandcast could not register the launcher shortcut: {error}"),
+        move || {
+            let island = island.clone();
+            let mut app = app.clone();
+            executor
+                .spawn(async move { Island::toggle(&island, &mut app) })
+                .detach();
+        }
+    });
+    if let Err(error) = summoned {
+        eprintln!("Islandcast cannot hear the launcher shortcut: {error}");
+    }
+    bound.register_shortcut();
+}
+
+/// Opens the hidden Settings window: its pages, and the surface that grows it out of the pill.
+fn open_settings(
+    launcher: &Entity<Launcher>,
+    shortcut: Option<Chord>,
+    island: &Rc<OnceCell<Rc<Island>>>,
+    closed: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> SettingsWindow {
+    let values = general_values(launcher.read(cx).palette(), shortcut, None);
+    let views = Rc::new(OnceCell::new());
+    let (window, morph) = gpui_kit::open_window(panel_options(WINDOW_WIDTH, WINDOW_HEIGHT), cx, {
+        let (views, launcher, island) = (views.clone(), launcher.clone(), island.clone());
+        move |window, cx| {
+            let general = cx.new(|cx| General::new(values, images(), window, cx));
+            let about = cx.new(|_| About::new(env!("CARGO_PKG_VERSION"), images()));
+            let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
+                cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
+            };
+            let panes = vec![
+                (Tab::General, general.clone().into()),
+                (
+                    Tab::Applications,
+                    items(Kind::Application, window, cx).into(),
+                ),
+                (
+                    Tab::SystemActions,
+                    items(Kind::SystemAction, window, cx).into(),
+                ),
+                (Tab::About, about.clone().into()),
+            ];
+            let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
+            let _ = views.set((view.clone(), general, about));
+            cx.new(|_| {
+                Morph::new(
+                    view.into(),
+                    (PILL_WIDTH as f32, PILL_HEIGHT as f32),
+                    (WINDOW_WIDTH as f32, WINDOW_HEIGHT as f32),
+                    move |outline, _| {
+                        if let Some(island) = island.get() {
+                            island
+                                .settings
+                                .panel
+                                .set_outline(outline_rect(outline), f64::from(outline.radius));
+                        }
+                    },
+                    closed,
+                )
+            })
+        }
+    })
+    .expect("the Settings window opens");
+    let panel = window
+        .update(cx, |_, window, _| Panel::adopt_settings(window))
+        .expect("the Settings window remains open")
+        .expect("the Settings window is an AppKit panel");
+    let (view, general, about) = views.get().expect("the Settings views were built").clone();
+    SettingsWindow {
+        panel,
+        window,
+        morph,
+        view,
+        general,
+        about,
     }
 }
 
@@ -217,6 +361,12 @@ fn outline_rect(outline: Outline) -> Rect {
 fn later_hide(island: &Rc<Island>, cx: &mut App) {
     let island = island.clone();
     cx.spawn(async move |cx| island.hide(cx)).detach();
+}
+
+fn later_settings(island: &Rc<Island>, tab: Option<Tab>, cx: &mut App) {
+    let island = island.clone();
+    cx.spawn(async move |cx| island.show_settings(tab, cx))
+        .detach();
 }
 
 /// Carries out what the launcher's rules decided.
@@ -254,7 +404,7 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             .detach();
         }
         Effect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-        Effect::Save => save(view.read(cx).palette()),
+        Effect::Save => save(view.read(cx).palette(), island.shortcut.get()),
         Effect::RunSystemAction(action) => {
             let prompt = match action.confirmation() {
                 Confirmation::Computed => {
@@ -283,8 +433,12 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 None => run_system_action(island, action, cx),
             }
         }
-        // Islandcast lists no commands yet.
-        Effect::RunCommand(_) => {}
+        Effect::RunCommand(id) => match Command::for_entry_id(&id) {
+            Some(Command::Settings) => later_settings(island, None, cx),
+            Some(Command::About) => later_settings(island, Some(Tab::About), cx),
+            Some(Command::Quit) => cx.quit(),
+            None => {}
+        },
         Effect::QuitIslandcast => cx.quit(),
     }
 }
@@ -334,13 +488,40 @@ fn panel_options(width: f64, height: f64) -> WindowOptions {
     }
 }
 
-/// The two panels and the views in the launcher's.
+/// The Settings panel and the views in it.
+struct SettingsWindow {
+    panel: Panel,
+    window: AnyWindowHandle,
+    morph: Entity<Morph>,
+    view: Entity<Settings>,
+    general: Entity<General>,
+    about: Entity<About>,
+}
+
+/// The three panels, the views in them and what the app itself remembers.
 struct Island {
     pill: Panel,
     launcher: Panel,
     window: AnyWindowHandle,
     morph: Entity<Morph>,
     view: Entity<Launcher>,
+    settings: SettingsWindow,
+    /// The chord that summons the launcher.
+    shortcut: Cell<Option<Chord>>,
+    /// Why macOS did not take that chord.
+    shortcut_note: RefCell<Option<SharedString>>,
+    /// Hears the keys while the recorder is recording.
+    capture: RefCell<Option<KeyCapture>>,
+}
+
+/// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
+fn pill_outline(width: f64) -> Rect {
+    Rect {
+        x: (width - PILL_WIDTH) / 2.0,
+        y: 0.0,
+        width: PILL_WIDTH,
+        height: PILL_HEIGHT,
+    }
 }
 
 impl Island {
@@ -355,7 +536,9 @@ impl Island {
     /// Puts whichever panel is showing where the displays now say it belongs.
     fn place_now(&self) {
         let frame = Self::resting_frame();
-        if self.launcher.is_visible() {
+        if self.settings.panel.is_visible() {
+            self.settings.panel.place(frame.map(window_frame));
+        } else if self.launcher.is_visible() {
             self.launcher.place(frame.map(panel_frame));
         } else {
             self.pill.place(frame);
@@ -379,6 +562,17 @@ impl Island {
         let Some(frame) = Self::resting_frame() else {
             return;
         };
+        if self.settings.panel.is_visible() {
+            // One surface grows out of the pill at a time: Settings makes way at once.
+            let settings = &self.settings;
+            let _ = settings.window.update(cx, |_, _, cx| {
+                settings
+                    .general
+                    .update(cx, |general, cx| general.stop_recording(cx));
+                settings.morph.update(cx, |morph, cx| morph.close_now(cx));
+            });
+            settings.panel.place(None);
+        }
         let running = islandcast_mac::running_applications();
         let presented = self.window.update(cx, |_, window, cx| {
             self.view.update(cx, |view, cx| {
@@ -390,15 +584,8 @@ impl Island {
         if presented.is_err() || self.launcher.is_visible() {
             return;
         }
-        self.launcher.set_outline(
-            Rect {
-                x: (PANEL_WIDTH - PILL_WIDTH) / 2.0,
-                y: 0.0,
-                width: PILL_WIDTH,
-                height: PILL_HEIGHT,
-            },
-            PILL_HEIGHT / 2.0,
-        );
+        self.launcher
+            .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
         self.launcher.place(Some(panel_frame(frame)));
         self.pill.place(None);
         self.launcher.make_key();
@@ -426,7 +613,9 @@ impl Island {
 
     fn finish_hide(island: &Rc<Self>, cx: &mut AsyncApp) {
         island.launcher.place(None);
-        island.pill.place(Self::resting_frame());
+        if !island.settings.panel.is_visible() {
+            island.pill.place(Self::resting_frame());
+        }
         // The next summon lists what is installed now.
         let view = island.view.clone();
         cx.spawn(async move |cx| {
@@ -437,6 +626,144 @@ impl Island {
             });
         })
         .detach();
+    }
+}
+
+/// Settings: its window, and what its General page changes.
+impl Island {
+    /// Swaps whatever is showing for the Settings panel, drawn as the pill, and lets it grow.
+    /// A window already open only moves to `tab`.
+    fn show_settings(&self, tab: Option<Tab>, cx: &mut AsyncApp) {
+        let Some(frame) = Self::resting_frame() else {
+            return;
+        };
+        // The launcher makes way at once; its own shrink would end with the pill back.
+        let _ = self.window.update(cx, |_, _, cx| {
+            self.morph.update(cx, |morph, cx| morph.close_now(cx));
+        });
+        self.launcher.place(None);
+        let values = self.general_values(cx);
+        let settings = &self.settings;
+        let presented = settings.window.update(cx, |_, window, cx| {
+            let is_open = settings.morph.read(cx).is_opening_or_open();
+            settings
+                .view
+                .update(cx, |view, cx| view.present(tab, is_open, cx));
+            settings
+                .general
+                .update(cx, |general, cx| general.set_values(values, window, cx));
+            settings.morph.update(cx, |morph, cx| morph.open(cx));
+        });
+        if presented.is_err() {
+            return;
+        }
+        if !settings.panel.is_visible() {
+            settings
+                .panel
+                .set_outline(pill_outline(WINDOW_WIDTH), PILL_HEIGHT / 2.0);
+            settings.panel.place(Some(window_frame(frame)));
+            self.pill.place(None);
+        }
+        settings.panel.make_key();
+    }
+
+    /// Starts the shrink; `finish_hide_settings` swaps the panels back when it is done.
+    fn hide_settings(&self, cx: &mut AsyncApp) {
+        let settings = &self.settings;
+        let _ = settings.window.update(cx, |_, _, cx| {
+            settings
+                .general
+                .update(cx, |general, cx| general.stop_recording(cx));
+            settings.morph.update(cx, |morph, cx| morph.close(cx));
+        });
+    }
+
+    fn finish_hide_settings(island: &Rc<Self>, _: &mut AsyncApp) {
+        island.settings.panel.place(None);
+        if !island.launcher.is_visible() {
+            island.pill.place(Self::resting_frame());
+        }
+    }
+
+    fn general_values(&self, cx: &mut AsyncApp) -> Values {
+        let note = self.shortcut_note.borrow().clone();
+        self.view.update(cx, |view, _| {
+            general_values(view.palette(), self.shortcut.get(), note)
+        })
+    }
+
+    /// Hands the launcher's chord to macOS and notes a refusal for the General page.
+    fn register_shortcut(&self) {
+        let note = set_launcher_shortcut(self.shortcut.get())
+            .err()
+            .map(|error| {
+                eprintln!("Islandcast could not register the launcher shortcut: {error}");
+                "macOS did not take this shortcut. Record another one.".into()
+            });
+        self.shortcut_note.replace(note);
+    }
+
+    /// Carries out a change asked for on the General page, stores it and shows the result.
+    fn apply(self: &Rc<Self>, change: Change, cx: &mut AsyncApp) {
+        match change {
+            Change::Recording(true) => {
+                // The chord in force must reach the recorder instead of summoning the launcher.
+                let _ = set_launcher_shortcut(None);
+                let general = self.settings.general.clone();
+                let executor = cx.foreground_executor().clone();
+                let app = cx.clone();
+                let capture = KeyCapture::start(move |chord| {
+                    let (general, mut app) = (general.clone(), app.clone());
+                    // In a task of its own: the monitor runs inside AppKit's event dispatch.
+                    executor
+                        .spawn(async move {
+                            general.update(&mut app, |general, cx| general.key_pressed(chord, cx));
+                        })
+                        .detach();
+                    // While it records, the recorder takes every key.
+                    true
+                });
+                self.capture.replace(capture);
+            }
+            Change::Recording(false) => {
+                self.capture.take();
+                self.register_shortcut();
+            }
+            Change::Shortcut(chord) => {
+                self.shortcut.set(chord);
+                // A recording still under way registers the chord when it stops.
+                if self.capture.borrow().is_none() {
+                    self.register_shortcut();
+                }
+                self.edit_palette(cx, |_| {});
+            }
+            Change::ShowsSuggestions(shown) => {
+                self.edit_palette(cx, |palette| palette.shows_suggestions = shown);
+            }
+            Change::Sensitivity(index) => {
+                if let Some(&sensitivity) = SearchSensitivity::ALL.get(index) {
+                    self.edit_palette(cx, |palette| palette.sensitivity = sensitivity);
+                }
+            }
+            Change::ResetRanking => self.edit_palette(cx, |palette| palette.ranking.reset_all()),
+        }
+        let values = self.general_values(cx);
+        let settings = &self.settings;
+        let _ = settings.window.update(cx, |_, window, cx| {
+            settings
+                .general
+                .update(cx, |general, cx| general.set_values(values, window, cx));
+        });
+    }
+
+    /// Changes the launcher's settings and stores them.
+    fn edit_palette(&self, cx: &mut AsyncApp, edit: impl FnOnce(&mut Palette)) {
+        let shortcut = self.shortcut.get();
+        self.view.update(cx, |view, cx| {
+            edit(view.palette_mut());
+            save(view.palette(), shortcut);
+            cx.notify();
+        });
     }
 }
 

@@ -84,7 +84,8 @@ impl Kind {
                 label: "Command",
                 section_title: "Commands",
                 open_verb: "Run Command",
-                can_hide_from_search: true,
+                // Settings has no page that lists the commands, so nothing could put one back.
+                can_hide_from_search: false,
                 can_reveal_in_finder: false,
                 is_symbol_icon: true,
                 rank_priority: 3,
@@ -367,6 +368,44 @@ impl Index {
 
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.search_entries.iter().find(|entry| entry.id == id)
+    }
+
+    /// What a query finds, each application once: a second installation stands behind the
+    /// first.
+    pub fn matches(&self, query: &str, stores: Stores<'_>) -> Vec<usize> {
+        let matched = self.search_results(query.trim(), stores).entries;
+        let entries = &self.search_entries;
+        if matched
+            .iter()
+            .all(|&index| entries[index].is_primary_installation())
+        {
+            return matched;
+        }
+        let mut seen = HashSet::new();
+        matched
+            .into_iter()
+            .filter_map(|index| {
+                let representative = entries[index]
+                    .primary_installation_id
+                    .as_deref()
+                    .and_then(|id| entries.iter().position(|entry| entry.id == id))
+                    .unwrap_or(index);
+                seen.insert(representative).then_some(representative)
+            })
+            .collect()
+    }
+
+    /// One kind's list in Settings, in index order. It never filters by visibility, so a hidden
+    /// row stays listed, and a query only narrows it: ranking order would move the row being
+    /// edited out from under the caret.
+    pub fn settings_items(&self, kind: Kind, query: &str, stores: Stores<'_>) -> Vec<usize> {
+        let scoped =
+            (0..self.search_entries.len()).filter(|&index| self.search_entries[index].kind == kind);
+        if query.is_empty() {
+            return scoped.collect();
+        }
+        let matched: HashSet<usize> = self.matches(query, stores).into_iter().collect();
+        scoped.filter(|index| matched.contains(index)).collect()
     }
 
     pub fn ordered_results(&self, query: &str, stores: Stores<'_>) -> Results {

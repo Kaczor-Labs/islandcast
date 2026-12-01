@@ -366,8 +366,75 @@ fn the_app_menu_quits_islandcast() {
     let menu = palette.menu(environment(&nothing)).expect("open");
     assert_eq!(menu.content.header.as_deref(), Some("Islandcast v1.0"));
     assert_eq!(
-        palette.activate_menu_item(0, environment(&nothing)),
+        palette.activate_menu_item(2, environment(&nothing)),
         [Effect::QuitIslandcast]
     );
     assert!(!palette.is_menu_open());
+}
+
+#[test]
+fn the_app_menu_and_command_comma_open_settings() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    palette.toggle_app_menu();
+    assert_eq!(
+        palette.activate_menu_item(0, environment(&nothing)),
+        [Effect::RunCommand("command:about".to_owned())]
+    );
+    palette.toggle_app_menu();
+    assert_eq!(
+        palette.activate_menu_item(1, environment(&nothing)),
+        [Effect::RunCommand("command:settings".to_owned())]
+    );
+    let command = Modifiers {
+        command: true,
+        ..Modifiers::default()
+    };
+    palette.toggle_app_menu();
+    let handled = palette.key(Key::Character(','), command, environment(&nothing));
+    assert!(handled.handled);
+    assert_eq!(
+        handled.effects,
+        [Effect::RunCommand("command:settings".to_owned())]
+    );
+    assert!(!palette.is_menu_open());
+}
+
+#[test]
+fn settings_lists_a_kind_whole_and_a_query_only_narrows_it() {
+    let mut palette = palette();
+    let name = |palette: &Palette, index: usize| palette.index.entries()[index].name.clone();
+    palette
+        .visibility
+        .set_item_visible(false, "com.example.mail");
+    let all: Vec<String> = palette
+        .settings_items(Kind::Application, "", NOW)
+        .into_iter()
+        .map(|index| name(&palette, index))
+        .collect();
+    assert_eq!(
+        all,
+        ["Calendar", "Mail", "Notes", "Safari"],
+        "hidden rows stay listed"
+    );
+
+    palette.sensitivity = SearchSensitivity::Low;
+    let found: Vec<String> = palette
+        .settings_items(Kind::Application, "a", NOW)
+        .into_iter()
+        .map(|index| name(&palette, index))
+        .collect();
+    assert_eq!(
+        found,
+        ["Calendar", "Mail", "Safari"],
+        "index order, not ranking order"
+    );
+
+    let actions = palette.settings_items(Kind::SystemAction, "", NOW);
+    assert_eq!(actions.len(), system_action_entries().len());
+    assert!(
+        palette
+            .settings_items(Kind::SystemAction, "zzqqx", NOW)
+            .is_empty()
+    );
 }

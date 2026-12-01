@@ -123,8 +123,8 @@ pub fn finder_warns_before_emptying_trash() -> bool {
         .is_none_or(|value| value.boolValue())
 }
 
-/// Opens a System Settings page a failure pointed at.
-pub fn open_settings_url(url: &str) {
+/// Opens a URL with whatever handles it: a System Settings page or a web page.
+pub fn open_url(url: &str) {
     if let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) {
         NSWorkspace::sharedWorkspace().openURL(&url);
     }

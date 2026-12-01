@@ -1,9 +1,19 @@
+// `tile` and the tints are ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
+// ea30b309809b1337a7716c4239a28a119d831fc5, Tinycast/DesignSystem/IconTile.swift (the regular
+// material on a dark surface). AGPL-3.0-or-later.
+
 //! The pictures the views show: SF Symbols and file icons, drawn by the app and kept here.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_kit::{AnyElement, Hsla, Image, ImageFormat, div, img, prelude::*, px};
+use gpui_kit::{
+    AnyElement, Hsla, Image, ImageFormat, div, img, linear_color_stop, linear_gradient, prelude::*,
+    px, rgb,
+};
+use islandcast_core::IconTint;
+
+use crate::theme;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Weight {
@@ -101,6 +111,32 @@ impl Images {
             .into_any_element()
     }
 
+    /// A symbol on a tinted tile `side` points wide, the icon of everything that is not an
+    /// application.
+    pub fn tile(&mut self, symbol: &str, tint: IconTint, side: f32) -> AnyElement {
+        let (top, bottom) = tint_fill(tint);
+        let glyph = self.symbol(
+            symbol,
+            side * 0.6 * 0.82,
+            Weight::Semibold,
+            theme::white(1.0),
+            side,
+        );
+        div()
+            .flex_none()
+            .size(px(side))
+            .rounded(px(side * 0.26))
+            .bg(linear_gradient(
+                180.0,
+                linear_color_stop(rgb(top), 0.0),
+                linear_color_stop(rgb(bottom), 1.0),
+            ))
+            .border(px((side * 0.02).max(0.5)))
+            .border_color(theme::white(0.14))
+            .child(glyph)
+            .into_any_element()
+    }
+
     /// A file's Finder icon, `points` wide and high.
     pub fn file_icon(&mut self, path: &str, points: f32) -> AnyElement {
         let request = Request::FileIcon {
@@ -113,5 +149,19 @@ impl Images {
             .size(px(points))
             .children(picture.map(|(image, ..)| img(image).size(px(points))))
             .into_any_element()
+    }
+}
+
+/// A tile's gradient, top and bottom.
+fn tint_fill(tint: IconTint) -> (u32, u32) {
+    match tint {
+        IconTint::Gray => (0x00A9_A9AF, 0x0077_777D),
+        IconTint::Graphite => (0x0055_555B, 0x001F_1F22),
+        IconTint::Blue => (0x004A_A3FF, 0x000B_6BF5),
+        IconTint::Orange => (0x00FF_AD42, 0x00FF_8600),
+        IconTint::Red => (0x00FF_6A60, 0x00EE_3B31),
+        IconTint::Indigo => (0x0085_83FF, 0x0054_51E0),
+        IconTint::Pink => (0x00FF_6B87, 0x00F5_2E57),
+        IconTint::Cyan => (0x005C_C8F7, 0x001B_9BE0),
     }
 }

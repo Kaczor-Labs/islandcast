@@ -21,10 +21,11 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, FontWeight,
     HighlightStyle, Hsla, KeystrokeEvent, MouseButton, ScrollHandle, SharedString, StyledText,
-    Subscription, Window, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
+    Subscription, Window, div, point, prelude::*, px,
 };
 use islandcast_core::IconTint;
 use islandcast_core::launcher::calc::{CalcResult, Payload, syntax};
+use islandcast_core::launcher::command::Command;
 use islandcast_core::launcher::edge_dissolve::EdgeDissolve;
 use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::launcher::menu::{self, MenuItem};
@@ -38,6 +39,8 @@ use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
 
 use crate::images::{Images, Weight};
 use crate::theme::{self, font, radius, size, spacing};
+
+pub mod settings;
 
 #[cfg(test)]
 mod tests;
@@ -167,6 +170,11 @@ impl Launcher {
     /// For the app to load stores into and to replace the index after a scan.
     pub fn palette_mut(&mut self) -> &mut Palette {
         &mut self.palette
+    }
+
+    /// What a Settings page lists for `kind`, as indices into the index's entries.
+    pub fn settings_items(&self, kind: Kind, query: &str) -> Vec<usize> {
+        self.palette.settings_items(kind, query, (self.clock)())
     }
 
     pub fn set_running(&mut self, running: HashSet<String>, cx: &mut Context<Self>) {
@@ -339,55 +347,25 @@ fn frosted(element: gpui_kit::Div) -> gpui_kit::Div {
         .border_color(theme::white(0.08))
 }
 
-fn tint_fill(tint: IconTint) -> (u32, u32) {
-    match tint {
-        IconTint::Gray => (0x00A9_A9AF, 0x0077_777D),
-        IconTint::Graphite => (0x0055_555B, 0x001F_1F22),
-        IconTint::Blue => (0x004A_A3FF, 0x000B_6BF5),
-        IconTint::Orange => (0x00FF_AD42, 0x00FF_8600),
-        IconTint::Red => (0x00FF_6A60, 0x00EE_3B31),
-        IconTint::Indigo => (0x0085_83FF, 0x0054_51E0),
-        IconTint::Pink => (0x00FF_6B87, 0x00F5_2E57),
-        IconTint::Cyan => (0x005C_C8F7, 0x001B_9BE0),
-    }
+/// An entry's icon, `side` points wide: an application's own, or a symbol on a tinted tile.
+fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
+    let (symbol, tint) = match entry.kind {
+        Kind::Application => return images.file_icon(&entry.id, side),
+        Kind::SystemAction => SystemAction::for_entry_id(&entry.id)
+            .map_or(("questionmark", IconTint::Gray), |action| {
+                (action.sf_symbol(), action.tint())
+            }),
+        Kind::Command => Command::for_entry_id(&entry.id)
+            .map_or(("command", IconTint::Graphite), |command| {
+                (command.sf_symbol(), command.tint())
+            }),
+    };
+    images.tile(symbol, tint, side)
 }
 
 impl Launcher {
-    /// A symbol on a tinted tile, the icon of everything that is not an application.
-    fn icon_tile(&mut self, symbol: &str, tint: IconTint) -> AnyElement {
-        let side = size::RESULT_ROW_ICON;
-        let (top, bottom) = tint_fill(tint);
-        let glyph = self.images.symbol(
-            symbol,
-            side * 0.6 * 0.82,
-            Weight::Semibold,
-            theme::white(1.0),
-            side,
-        );
-        div()
-            .flex_none()
-            .size(px(side))
-            .rounded(px(side * 0.26))
-            .bg(linear_gradient(
-                180.0,
-                linear_color_stop(rgb(top), 0.0),
-                linear_color_stop(rgb(bottom), 1.0),
-            ))
-            .border(px((side * 0.02).max(0.5)))
-            .border_color(theme::white(0.14))
-            .child(glyph)
-            .into_any_element()
-    }
-
     fn entry_icon(&mut self, entry: &Entry, is_running: bool) -> AnyElement {
-        let icon = match entry.kind {
-            Kind::Application => self.images.file_icon(&entry.id, size::RESULT_ROW_ICON),
-            Kind::SystemAction => match SystemAction::for_entry_id(&entry.id) {
-                Some(action) => self.icon_tile(action.sf_symbol(), action.tint()),
-                None => self.icon_tile("questionmark", IconTint::Gray),
-            },
-            Kind::Command => self.icon_tile("command", IconTint::Graphite),
-        };
+        let icon = icon(&mut self.images, entry, size::RESULT_ROW_ICON);
         div()
             .relative()
             .flex_none()

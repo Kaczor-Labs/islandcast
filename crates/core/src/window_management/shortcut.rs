@@ -8,40 +8,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// Physical modifiers in a recorded chord.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
-pub struct Modifiers {
-    pub command: bool,
-    pub option: bool,
-    pub control: bool,
-    pub shift: bool,
-    pub function: bool,
-}
+use crate::chord::{self, Capture};
 
-impl Modifiers {
-    fn commanding(self) -> bool {
-        self.command || self.option || self.control || self.function
-    }
-}
-
-/// A physical macOS key code and its normalized modifier flags.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-pub struct Chord {
-    pub key_code: u16,
-    pub modifiers: Modifiers,
-}
-
-impl Chord {
-    /// Returns whether the key is bindable under the recorder's chord rules.
-    pub fn is_valid(self) -> bool {
-        // macOS virtual key codes for F1 through F20.
-        const FUNCTION_KEYS: [u16; 20] = [
-            122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80,
-            90,
-        ];
-        self.modifiers.commanding() || FUNCTION_KEYS.contains(&self.key_code)
-    }
-}
+pub use crate::chord::{Chord, Modifiers};
 
 /// A physical modifier, with the two sides distinguished where macOS reports them separately.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -128,17 +97,11 @@ pub enum CaptureKey {
 
 /// Applies the recorder's Escape, Delete and ordinary chord rules.
 pub fn capture_key(chord: Chord) -> CaptureKey {
-    if chord.modifiers == Modifiers::default() {
-        match chord.key_code {
-            53 => return CaptureKey::Cancel,
-            51 | 117 => return CaptureKey::Clear,
-            _ => {}
-        }
-    }
-    if chord.is_valid() {
-        CaptureKey::Bind(Shortcut::Chord(chord))
-    } else {
-        CaptureKey::Ignore
+    match chord::capture(chord) {
+        Capture::Ignore => CaptureKey::Ignore,
+        Capture::Cancel => CaptureKey::Cancel,
+        Capture::Clear => CaptureKey::Clear,
+        Capture::Bind(chord) => CaptureKey::Bind(Shortcut::Chord(chord)),
     }
 }
 
