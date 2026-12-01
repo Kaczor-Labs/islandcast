@@ -177,6 +177,7 @@ pub enum TapEvent {
 #[derive(Debug)]
 pub struct ModifierTaps {
     mode: TapMode,
+    single_bindings: HeldModifiers,
     double_bindings: HeldModifiers,
     held: HeldModifiers,
     pressed: Option<(ModifierKey, Duration)>,
@@ -189,10 +190,16 @@ impl ModifierTaps {
     const BETWEEN: Duration = Duration::from_millis(300);
     const SINGLE_DELAY: Duration = Duration::from_millis(570);
 
-    /// Starts with the keyboard released and the specified double tap dispatch bindings.
-    pub fn new(mode: TapMode, double_bindings: HeldModifiers) -> Self {
+    /// Starts with the keyboard released and the specified single and double tap dispatch
+    /// bindings.
+    pub fn new(
+        mode: TapMode,
+        single_bindings: HeldModifiers,
+        double_bindings: HeldModifiers,
+    ) -> Self {
         Self {
             mode,
+            single_bindings,
             double_bindings,
             held: HeldModifiers::default(),
             pressed: None,
@@ -268,7 +275,10 @@ impl ModifierTaps {
         } else if double && double_enabled {
             TapCount::Double
         } else if double_enabled {
-            self.pending = Some((key, now.saturating_add(Self::SINGLE_DELAY)));
+            // The source waits for a second tap only when the single tap runs something.
+            if capture || self.single_bindings.contains(key) {
+                self.pending = Some((key, now.saturating_add(Self::SINGLE_DELAY)));
+            }
             return None;
         } else {
             self.last_release = None;

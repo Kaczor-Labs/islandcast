@@ -4,10 +4,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use caseless::Caseless as _;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use serde_json::Value;
 use unicase::UniCase;
+use unicode_normalization::UnicodeNormalization as _;
 use uuid::Uuid;
 
 use super::{ActionId, BuiltIn, CustomSize, Settings, Shortcut, SizeDraft, SizeId};
@@ -162,11 +164,11 @@ impl WindowStore {
             let rows = query.query_map([id.to_string()], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;
-            let name = UniCase::new(draft.name.as_str());
+            let name = name_key(&draft.name);
             for row in rows {
                 let (other_id, record) = row?;
                 if decode_size(&other_id, &record)
-                    .is_some_and(|size| UniCase::new(size.draft.name.as_str()) == name)
+                    .is_some_and(|size| name_key(&size.draft.name) == name)
                 {
                     return Err(StoreError::DuplicateName);
                 }
@@ -402,6 +404,11 @@ fn decode_size(id: &str, record: &str) -> Option<CustomSize> {
     })
 }
 
+/// Case-insensitive and canonically equivalent names compare equal, as Swift strings do.
+fn name_key(name: &str) -> String {
+    name.chars().nfd().default_case_fold().nfd().collect()
+}
+
 fn clean_library(sizes: impl IntoIterator<Item = CustomSize>) -> Vec<CustomSize> {
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
@@ -410,7 +417,7 @@ fn clean_library(sizes: impl IntoIterator<Item = CustomSize>) -> Vec<CustomSize>
         let Ok(draft) = size.draft.cleaned() else {
             continue;
         };
-        let name = UniCase::new(draft.name.as_str()).to_folded_case();
+        let name = name_key(&draft.name);
         if ids.insert(size.id) && names.insert(name) {
             cleaned.push(CustomSize { draft, ..size });
         }

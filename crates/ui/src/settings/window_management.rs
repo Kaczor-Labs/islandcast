@@ -438,6 +438,9 @@ impl WindowManagement {
                     view.record(next, cx);
                 }),
             )
+            // A right click inside the field keeps it recording, as in the source
+            // (Tinycast/Features/WindowManagement/UI/ShortcutCaptureSession.swift:109).
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .test_support()
             .into_any_element()
     }
@@ -742,6 +745,11 @@ impl Render for WindowManagement {
             .size_full()
             .on_mouse_down(
                 MouseButton::Left,
+                cx.listener(|page, _, _, cx| page.stop_recording(cx)),
+            )
+            // The source ends recording on a right click too.
+            .on_mouse_down(
+                MouseButton::Right,
                 cx.listener(|page, _, _, cx| page.stop_recording(cx)),
             )
             .child(form::page(

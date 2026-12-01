@@ -242,6 +242,15 @@ impl WindowBackend for MacWindowBackend {
         }
     }
 
+    fn fullscreen(&mut self, window: &SelectedWindow) -> Option<bool> {
+        match &window.0 {
+            Surface::Own(window) => {
+                Some(window.styleMask().contains(NSWindowStyleMask::FullScreen))
+            }
+            Surface::External(window) => window.fullscreen(),
+        }
+    }
+
     fn exit_fullscreen(&mut self, window: &SelectedWindow) -> ExitFullscreen {
         request_fullscreen(window, false)
     }
