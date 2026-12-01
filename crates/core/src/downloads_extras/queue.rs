@@ -365,8 +365,15 @@ impl Queue {
         let result = self.enqueue(store, kind, &clipboard().unwrap_or_default(), now)?;
         let text = match result {
             Enqueued::NoLinks => "No Web Links in Clipboard".into(),
-            Enqueued::Added(count) if kind == JobKind::Distill => {
-                format!("Waiting for Distill: {count}")
+            // The notice counts every held link, not only the new ones
+            // (Tinycast/Features/Notchcast/Downloads/Service/DownloadsModule.swift:134).
+            Enqueued::Added(_) if kind == JobKind::Distill => {
+                let held = self
+                    .list(store)?
+                    .iter()
+                    .filter(|job| matches!(job.state, State::Held(_)))
+                    .count();
+                format!("Waiting for Distill: {held}")
             }
             Enqueued::Duplicates if kind == JobKind::Distill => "Already in Distill".into(),
             _ => return Ok(None),
@@ -993,6 +1000,33 @@ mod tests {
         let next = new.start(&mut store, &settings).unwrap();
         assert_eq!(next[0].job.source, "https://b.com");
         assert_eq!(new.list(&store).unwrap()[0].state, State::Interrupted);
+    }
+
+    #[test]
+    fn adding_to_distill_counts_every_held_link() {
+        let mut store = Store::memory();
+        let mut queue = Queue::open(&mut store, QueueKind::Distill, 1).unwrap();
+        let settings = Settings::default();
+        let mut add = |links: &str| {
+            queue
+                .dispatch(
+                    &mut store,
+                    Builtin::AddToDistill,
+                    &settings,
+                    || Some(links.into()),
+                    1,
+                )
+                .unwrap()
+                .map(|notice| notice.text)
+        };
+        assert_eq!(
+            add("https://a.com https://b.com https://c.com").as_deref(),
+            Some("Waiting for Distill: 3")
+        );
+        assert_eq!(
+            add("https://d.com").as_deref(),
+            Some("Waiting for Distill: 4")
+        );
     }
 
     #[test]
