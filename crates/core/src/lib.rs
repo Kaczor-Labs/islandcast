@@ -10,6 +10,7 @@ pub mod downloads_extras;
 pub mod emoji;
 pub mod fuzzy;
 pub mod island;
+pub mod hyper_key;
 pub mod keyboard_mouse;
 pub mod launcher;
 pub mod settings;
