@@ -1,0 +1,252 @@
+//! Bounded HTTP and local provider calls for webpage downloads.
+
+use std::io;
+use std::net::ToSocketAddrs;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use islandcast_core::downloads_extras::Cancellation;
+use islandcast_core::downloads_extras::media::Tool;
+use islandcast_core::downloads_extras::web::{self, Article, TOOL_OUTPUT_LIMIT};
+use tempfile::NamedTempFile;
+use url::Url;
+
+use super::{find_tool, process};
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum Error {
+    #[error(transparent)]
+    Process(#[from] process::Error),
+    #[error(transparent)]
+    Web(#[from] web::Error),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+impl Error {
+    pub fn article(self) -> islandcast_core::downloads_extras::media::Error {
+        match self {
+            Self::Process(process::Error::Cancelled) => {
+                islandcast_core::downloads_extras::media::Error::Cancelled
+            }
+            Self::Process(process::Error::Timeout) => web::Error::Timeout.into(),
+            Self::Process(process::Error::Limit) => web::Error::Size.into(),
+            Self::Web(error) => error.into(),
+            error => web::Error::Rendering(error.to_string()).into(),
+        }
+    }
+}
+
+pub(super) struct Response {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+pub(super) fn http(
+    url: &str,
+    timeout: Duration,
+    cap: usize,
+    cancel: &Cancellation,
+    extra: &[&str],
+) -> Result<Response, Error> {
+    let headers = NamedTempFile::new()?;
+    let result = process::run(
+        Command::new("/usr/bin/curl")
+            .args([
+                "--disable",
+                "--silent",
+                "--show-error",
+                "--noproxy",
+                "*",
+                "--proto",
+                "=http,https",
+                "--max-time",
+                &format!("{:.3}", timeout.as_secs_f64()),
+                "--max-filesize",
+                &cap.to_string(),
+                "--dump-header",
+            ])
+            .arg(headers.path())
+            .args(extra)
+            .args(["--", url]),
+        timeout,
+        cancel,
+        process::Capture::Limited(cap),
+        |_| {},
+    );
+    let status = result.status?;
+    if !status.success() {
+        return Err(match status.code() {
+            Some(28) => process::Error::Timeout.into(),
+            Some(63) => process::Error::Limit.into(),
+            _ => web::Error::Rendering(String::from_utf8_lossy(&result.stderr).trim().to_owned())
+                .into(),
+        });
+    }
+    let raw = std::fs::read_to_string(headers.path())?;
+    let mut response = Response {
+        status: 0,
+        body: result.stdout,
+    };
+    for line in raw.lines() {
+        if line.starts_with("HTTP/") {
+            response.status = line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|code| code.parse().ok())
+                .unwrap_or(0);
+        }
+    }
+    if response.status == 0 {
+        return Err(web::Error::Rendering("missing HTTP status".into()).into());
+    }
+    Ok(response)
+}
+
+fn pinned(
+    url: &Url,
+    deadline: Instant,
+    cap: usize,
+    cancel: &Cancellation,
+    options: &[&str],
+) -> Result<Response, Error> {
+    let host = url.host_str().ok_or(web::Error::Address)?;
+    let port = url.port_or_known_default().ok_or(web::Error::Address)?;
+    let addresses = resolve(host, port, deadline, cancel)?;
+    let addresses = addresses
+        .iter()
+        .map(|ip| {
+            if ip.is_ipv6() {
+                format!("[{ip}]")
+            } else {
+                ip.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let pin = format!("{host}:{port}:{addresses}");
+    let timeout = deadline
+        .checked_duration_since(Instant::now())
+        .ok_or(web::Error::Timeout)?;
+    let mut args = vec!["--resolve", &pin, "--compressed"];
+    args.extend(options);
+    http(url.as_str(), timeout, cap, cancel, &args)
+}
+
+pub(super) fn resolve(
+    host: &str,
+    port: u16,
+    deadline: Instant,
+    cancel: &Cancellation,
+) -> Result<Vec<std::net::IpAddr>, Error> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let name = host.to_owned();
+    std::thread::Builder::new().spawn(move || {
+        let result = (name.as_str(), port)
+            .to_socket_addrs()
+            .map(|addresses| addresses.map(|address| address.ip()).collect::<Vec<_>>());
+        let _ = sender.send(result);
+    })?;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(process::Error::Cancelled.into());
+        }
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(web::Error::Timeout)?;
+        match receiver.recv_timeout(remaining.min(Duration::from_millis(50))) {
+            Ok(Ok(addresses)) => {
+                web::validate_resolution(&addresses)?;
+                return Ok(addresses);
+            }
+            Ok(Err(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(web::Error::Unresolved.into());
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+pub(super) fn article(source: &str, cancel: &Cancellation) -> Result<Article, Error> {
+    let source = web::public_url(source)?;
+    if let Some((site, args)) = web::social(&source)
+        && let Some(tool) = find_tool(Tool::Rsrc)
+    {
+        let result = process::run(
+            super::tool_command(&tool).args(args),
+            Duration::from_secs(60),
+            cancel,
+            process::Capture::Limited(TOOL_OUTPUT_LIMIT),
+            |_| {},
+        );
+        if matches!(result.status, Err(process::Error::Cancelled)) {
+            return Err(process::Error::Cancelled.into());
+        }
+        if result.status.is_ok_and(|status| status.success())
+            && let Some(article) = web::social_reply(&result.stdout, site, &source)
+        {
+            return Ok(article);
+        }
+    }
+    if let Some(endpoint) = web::x_endpoint(&source) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let url = web::public_url(&endpoint)?;
+        let reply = pinned(&url, deadline, TOOL_OUTPUT_LIMIT, cancel, &[])?;
+        if reply.status == 404 {
+            return Err(web::Error::EmptyPost.into());
+        }
+        if reply.status != 200 {
+            return Err(web::Error::Http(reply.status).into());
+        }
+        return web::x_reply(&reply.body, &source).map_err(Into::into);
+    }
+    let (loaded, pdf_mime) = match super::renderer::render(&source, cancel)? {
+        super::renderer::Page::Article(article) => return Ok(article),
+        super::renderer::Page::Other { loaded, pdf_mime } => (loaded, pdf_mime),
+    };
+    let is_pdf = pdf_mime || {
+        let probe = pinned(
+            &loaded,
+            Instant::now() + Duration::from_secs(10),
+            4096,
+            cancel,
+            &["--range", "0-4"],
+        );
+        match probe {
+            Ok(probe) => (200..300).contains(&probe.status) && probe.body.starts_with(b"%PDF-"),
+            Err(Error::Process(process::Error::Cancelled)) => {
+                return Err(process::Error::Cancelled.into());
+            }
+            Err(error @ Error::Web(web::Error::Private)) => return Err(error),
+            _ => false,
+        }
+    };
+    if !is_pdf {
+        return Err(web::Error::Unsupported.into());
+    }
+    let tool = find_tool(Tool::Firecrawl).ok_or(web::Error::Unsupported)?;
+    let result = process::run(
+        super::tool_command(&tool)
+            .env_remove("FIRECRAWL_API_KEY")
+            .args([
+                "scrape",
+                loaded.as_str(),
+                "--public-only",
+                "--browser",
+                "never",
+                "--timeout",
+                "60000",
+            ]),
+        Duration::from_secs(60),
+        cancel,
+        process::Capture::Limited(TOOL_OUTPUT_LIMIT),
+        |_| {},
+    );
+    match result.status {
+        Err(process::Error::Cancelled) => Err(process::Error::Cancelled.into()),
+        Err(process::Error::Timeout) => Err(web::Error::Timeout.into()),
+        Err(process::Error::Limit) => Err(web::Error::Size.into()),
+        Err(_) => Err(web::Error::Unsupported.into()),
+        Ok(status) => web::pdf_reply(&result.stdout, &source, status.success()).map_err(Into::into),
+    }
+}

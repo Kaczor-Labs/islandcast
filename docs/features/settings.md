@@ -1,0 +1,38 @@
+# Settings
+
+Choose "Islandcast Settings" or "About Islandcast" in the launcher, pick Settings or About in the launcher's menu at the bottom left, or press Command–comma while the launcher is open. The launcher makes way and the pill grows into the Settings window. The red button at the top left or Command–W shrinks it back into the pill.
+
+The window is a port of [Tinycast](https://github.com/abue-ammar/tinycast)'s Settings: 900 by 700 points, a sidebar of grouped pages with their icons, a toolbar with back, forward and the page's title, and pages built as grouped forms. One thing differs: Tinycast's is an ordinary window, and this one grows out of the island pill and shrinks back into it.
+
+Pages:
+
+- **General**: the shortcut that summons the launcher, with a recorder; whether the launcher shows suggestions; how exact a match must be; and a button that forgets what ranking learned.
+- **Applications** and **System Actions**: a switch for the whole category, then every item with an alias field and a checkbox that hides it from the launcher. The field at the top narrows the list.
+- **About**: the name, the version, and links to the source and to Tinycast.
+
+Code: `crates/core/src/settings` (pages, groups, back and forward, the window's frame), `crates/core/src/chord.rs` (what a recorder takes), `crates/ui/src/settings` (the window, General and About), `crates/ui/src/launcher/settings.rs` (the two item pages, which belong to the launcher), `crates/ui/src/form.rs` (the grouped form every page is built from), `crates/mac/src/shortcut.rs` (the hot key and the recorder's key monitor), `crates/app` (the panel, the wiring and what is stored).
+
+## Invariants
+
+- The rules are ports. Each file names its Tinycast source and what the port changed.
+- A page holds no setting. General shows the values the app hands it and reports a `Change`; the app applies it, stores it and hands the new values back. The item pages change the launcher's own `Palette` and emit its `Effect::Save`. So every page is tested in a headless window and nothing is stored by a test.
+- A new page is one variant of `Tab` in `crates/core/src/settings/tab.rs`, placed in a `Section`, and one `(Tab, AnyView)` the app hands to `Settings::new`. The page's view lives in its own feature's folder in `ui`; `ui/src/settings` holds only the window and the pages no feature owns.
+- Every page is built from `crates/ui/src/form.rs`: `page`, `section`, `Row`, `switch`, `checkbox`, `field_well`. A new control goes there once, not into a page.
+- One surface grows out of the pill at a time. Opening Settings puts the launcher away at once, and summoning the launcher puts Settings away at once; the one that was opened grows from the pill.
+- The window is a non-activating panel, like the launcher's. Islandcast never becomes the active application. A click in the window gives it the keyboard back after the user has been elsewhere.
+- Settings stays open when the user clicks another application, and Escape does not close it. Only the close button and Command–W do.
+- While the recorder records, the launcher's hot key is unregistered, so the chord in force can be recorded again, and every key pressed in the window goes to the recorder. Bare Escape keeps the binding, bare Delete removes it, and a chord needs Command, Option or Control unless it is a function key. A click elsewhere or the window losing the keyboard ends the recording.
+- The recorded chord is kept in `settings.json` under Tinycast's key, `hotkey.togglePalette`. A missing key means the default chord; a stored empty one means the user removed it.
+- The application list builds only the rows in view. Keep it that way: every row draws an icon.
+- An alias is stored on Return, on Tab (which goes on to the item below) and on a click anywhere else. Escape puts the stored one back. A blank alias removes it.
+- Nothing runs on a timer. Frames are drawn for the grow and the shrink and then stop. A hidden Settings window draws nothing.
+- After a visible change, render the pages offscreen and look at them: `cargo run -p islandcast --example shots -- <folder>`.
+
+## Differences from Tinycast
+
+- The window has no title bar of its own, so its close button is drawn. The two buttons beside it are dimmed: a window that grows out of the pill is neither minimized nor zoomed.
+- The recorder has no callout. Its field's edge brightens while it waits, and a chord macOS refuses is explained under the row's title.
+- The Globe key is not recorded as a modifier, and a key is named by the ANSI layout, not the current one.
+- A category switched off shows no list.
+- Switches, checkboxes, the picker and buttons are GPUI Kit's, in its dark theme, where Tinycast's are the system's.
+- Not ported, because Islandcast has nothing behind them yet: the sidebar's search; the General page's launch at login, appearance, language and calculator rows; search scopes; a shortcut per item; iCloud, Permissions, System Settings, Backup and the feature pages; the About page's icon, updates and support.
