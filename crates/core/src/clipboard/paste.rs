@@ -396,8 +396,18 @@ impl PlainPaste {
         self.restore(host);
     }
 
-    /// Advances one scheduled step using the caller's monotonic clock.
-    pub fn advance(&mut self, host: &mut impl PlainPasteHost, now: i64) -> PlainPasteEffect {
+    /// Advances one scheduled step using the caller's monotonic clock. Switched off since the
+    /// run, it pastes nothing more and gives a lent board back.
+    pub fn advance(
+        &mut self,
+        settings: &super::Settings,
+        host: &mut impl PlainPasteHost,
+        now: i64,
+    ) -> PlainPasteEffect {
+        if !settings.switches.contains(&Switch::PastePlainText) {
+            self.stop(host);
+            return PlainPasteEffect::Idle;
+        }
         let Some(step) = self.step.take() else {
             return PlainPasteEffect::Idle;
         };

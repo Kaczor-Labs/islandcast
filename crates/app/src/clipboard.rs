@@ -88,8 +88,6 @@ struct NoticePanel {
 enum PlainStep {
     Run,
     Advance,
-    /// The command was switched off: nothing more is pasted and a lent board is given back.
-    Stop,
 }
 
 /// What a picture is for.
@@ -627,6 +625,7 @@ impl Clipboard {
             settings,
             refused: self.refused.borrow().clone(),
             is_trusted,
+            storage: self.history.borrow().storage(),
         };
         let _ = self.island.settings.window.update(cx, |_, window, cx| {
             for page in &self.pages {
@@ -737,13 +736,10 @@ impl Clipboard {
                         settings.switches.remove(&switch);
                     }
                 });
-                // A command switched off mid-way does nothing more.
-                match switch {
-                    Switch::PastePlainText if !is_on => {
-                        self.plain_step(PlainStep::Stop);
-                    }
-                    Switch::CopyPath if !is_on => self.copy_path.borrow_mut().cancel(),
-                    _ => {}
+                // Copy Path switched off mid-way writes nothing; Paste Plain Text stops at its
+                // next step.
+                if switch == Switch::CopyPath && !is_on {
+                    self.copy_path.borrow_mut().cancel();
                 }
             }
             Change::Links(links) => self.store(cx, |settings| settings.links = links),
@@ -873,6 +869,9 @@ pub(crate) fn end_secret_prompt(secret: Option<&str>, cx: &mut App) {
             .end_secret_prompt(&board, secret)
         {
             Ok(truncated) => clipboard.secret_checkpoint.set(!truncated),
+            Err(HistoryError::SecretKept) => {
+                clipboard.notify(notice::SECRET_KEPT, Tone::Danger, cx);
+            }
             Err(_) => clipboard.secret_checkpoint.set(true),
         }
         if clipboard.screen_is_open(cx) {
@@ -1549,11 +1548,7 @@ impl Clipboard {
         let mut plain = self.plain.borrow_mut();
         match step {
             PlainStep::Run => plain.run(&settings, &mut host, self.elapsed()),
-            PlainStep::Advance => plain.advance(&mut host, self.elapsed()),
-            PlainStep::Stop => {
-                plain.stop(&mut host);
-                PlainPasteEffect::Idle
-            }
+            PlainStep::Advance => plain.advance(&settings, &mut host, self.elapsed()),
         }
     }
 
