@@ -93,6 +93,8 @@ struct NoticePanel {
 enum PlainStep {
     Run,
     Advance,
+    /// The command was switched off: nothing more is pasted and a lent board is given back.
+    Stop,
 }
 
 /// What a picture is for.
@@ -727,6 +729,14 @@ impl Clipboard {
                         settings.switches.remove(&switch);
                     }
                 });
+                // A command switched off mid-way does nothing more.
+                match switch {
+                    Switch::PastePlainText if !is_on => {
+                        self.plain_step(PlainStep::Stop);
+                    }
+                    Switch::CopyPath if !is_on => self.copy_path.borrow_mut().cancel(),
+                    _ => {}
+                }
             }
             Change::Links(links) => self.store(cx, |settings| settings.links = links),
             Change::GrantAccess => {
@@ -1522,6 +1532,10 @@ impl Clipboard {
         match step {
             PlainStep::Run => plain.run(&settings, &mut host, self.elapsed()),
             PlainStep::Advance => plain.advance(&mut host, self.elapsed()),
+            PlainStep::Stop => {
+                plain.stop(&mut host);
+                PlainPasteEffect::Idle
+            }
         }
     }
 
