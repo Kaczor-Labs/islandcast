@@ -547,11 +547,10 @@ impl History {
     /// Carries out an action on the selected entry, or asks the app to.
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         if action == Action::DeleteAll {
-            if !self.entries.is_empty() {
-                self.menu = None;
-                self.dialog = Some(Dialog::DeleteAll);
-                cx.notify();
-            }
+            // History beyond the current query or filter is asked about too.
+            self.menu = None;
+            self.dialog = Some(Dialog::DeleteAll);
+            cx.notify();
             return;
         }
         let Some(entry) = self.selected_entry() else {

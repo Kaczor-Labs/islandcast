@@ -591,3 +591,14 @@ fn a_pinned_image_pastes_under_a_plain_text_default_as_return_does(cx: &mut Test
         ]
     );
 }
+
+#[gpui_kit::test]
+fn deleting_every_entry_is_offered_when_the_search_shows_none(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.act(cx, |window, cx| window.input("nothing matches", cx));
+    scene.show(cx, Vec::new());
+    scene.take();
+    scene.press(cx, "ctrl-shift-x");
+    scene.press(cx, "enter");
+    assert_eq!(scene.take(), [Request::DeleteAll]);
+}
