@@ -294,7 +294,7 @@ impl TextItemsSettings {
                     let dispatch = self.dispatch.clone();
                     let visible = !library.hidden_commands.contains(&command);
                     Row::new(command.name())
-                        .icon(self.images.tile(
+                        .icon(self.images.row_tile(
                             command.sf_symbol(),
                             command.tint(),
                             form::metrics::LIST_ICON,
@@ -349,7 +349,14 @@ impl TextItemsSettings {
             .map(|item| {
                 let key = item.key();
                 let mut row = Row::new(item.name().to_owned())
-                    .icon(item.icon(&mut self.images, form::metrics::LIST_ICON))
+                    .icon(match item {
+                        Item::Snippet(_) => self.images.row_tile(
+                            "text.quote",
+                            Tab::Snippets.tint(),
+                            form::metrics::LIST_ICON,
+                        ),
+                        Item::Link(_) => item.icon(&mut self.images, form::metrics::LIST_ICON),
+                    })
                     .height(form::metrics::TABLE_ROW_HEIGHT);
                 if let Item::Snippet(snippet) = item {
                     let file = snippet

@@ -920,6 +920,37 @@ fn color_and_link_classification_uses_exclusive_types() {
 }
 
 #[test]
+fn ocr_queue_sleeps_after_an_empty_scan_until_the_history_changes() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(&temp.path().join("store"), 0)?;
+    history.set_settings(
+        Settings {
+            index_text: true,
+            ..Settings::default()
+        },
+        1,
+    )?;
+    let scan = temp.path().join("scan.pdf");
+    fs::write(&scan, [])?;
+    history.create(captured(Captured::Files(vec![scan])), 2)?;
+    let idle = Duration::from_secs(2);
+    let mut queue = OcrQueue::default();
+    assert!(
+        queue
+            .next(&history, 10, idle, |_| FileKind::Other)?
+            .is_none()
+    );
+    // The file now reads as a PDF, but nothing in the history changed, so no scan runs.
+    assert!(queue.next(&history, 20, idle, |_| FileKind::Pdf)?.is_none());
+    add(&mut history, "a newer copy", 30);
+    let job = queue
+        .next(&history, 40, idle, |_| FileKind::Pdf)?
+        .expect("a change wakes the queue");
+    assert!(matches!(job.source, OcrSource::Pdf(_)));
+    Ok(())
+}
+
+#[test]
 fn ocr_runs_only_when_idle_and_keeps_recognition_out_of_the_payload() -> Result<(), HistoryError> {
     let temp = tempfile::tempdir()?;
     let mut history = History::open(temp.path(), 0)?;

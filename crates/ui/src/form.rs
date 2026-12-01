@@ -68,7 +68,7 @@ pub mod metrics {
     /// `Theme.Size.settingsRowIcon`.
     pub const ROW_ICON: f32 = 20.0;
     /// `SettingsListMetrics.iconSize`: a row's icon scaled so its body matches an app icon's.
-    pub const LIST_ICON: f32 = 24.0;
+    pub const LIST_ICON: f32 = 25.0;
     /// `SettingsListMetrics.featureIconSize`.
     pub const FEATURE_ICON: f32 = 30.0;
     /// `Theme.Size.shortcutRecorder` by the recorder's fixed height.

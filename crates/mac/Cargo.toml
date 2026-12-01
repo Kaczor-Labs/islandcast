@@ -86,6 +86,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSColor",
     "NSColorSampler",
     "NSColorSpace",
+    "NSGradient",
     "NSOpenPanel",
     "NSSavePanel",
     "objc2-uniform-type-identifiers",
@@ -230,7 +231,6 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
     "WKNavigationResponse", "WKPreferences", "WKUserContentController", "WKWebView",
     "WKWebViewConfiguration", "WKWebsiteDataStore", "WKUserScript",
 ] }
-notify-debouncer-mini = "0.8"
 uuid = { version = "1", features = ["v4"] }
 unicode-segmentation = "1"
 objc2-image-io = { version = "0.3", default-features = false, features = [

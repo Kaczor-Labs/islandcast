@@ -157,6 +157,14 @@ impl Builtin {
         }
     }
 
+    /// The tile colour: Tinycast's for Calculator History, the launcher's own otherwise.
+    pub fn tint(self) -> crate::IconTint {
+        match self {
+            Self::CalculatorHistory => crate::IconTint::Green,
+            _ => crate::IconTint::Cyan,
+        }
+    }
+
     /// Returns the launcher title and additional search terms.
     pub fn metadata(self) -> (&'static str, &'static [&'static str]) {
         match self {

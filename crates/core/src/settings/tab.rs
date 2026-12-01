@@ -1,5 +1,5 @@
 // Ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
-// ea30b309809b1337a7716c4239a28a119d831fc5,
+// ea30b309809b1337a7716c4239a28a119d831fc5 (icons and tints from v0.17.0),
 // Tinycast/Features/Settings/SettingsTab.swift. AGPL-3.0-or-later.
 //
 // Changed in the port: only the pages Islandcast has are kept, and its own pages join the
@@ -143,14 +143,14 @@ impl Tab {
             Self::KeyboardMouse => IconTint::Graphite,
             Self::DisplaySound => IconTint::Gray,
             Self::Emoji => IconTint::Orange,
-            Self::WindowManagement => IconTint::Cyan,
+            Self::WindowManagement => IconTint::Mint,
             Self::Capture => IconTint::Blue,
             Self::Quicklinks | Self::FileSearch => IconTint::Blue,
-            Self::Snippets => IconTint::Orange,
+            Self::Snippets => IconTint::Brown,
             Self::Clipboard | Self::ClipboardFiles => IconTint::Indigo,
             Self::Downloads => IconTint::Cyan,
             Self::SmallTools => IconTint::Gray,
-            Self::ScriptCommands => IconTint::Gray,
+            Self::ScriptCommands => IconTint::Graphite,
             Self::Island => IconTint::Gray,
         }
     }

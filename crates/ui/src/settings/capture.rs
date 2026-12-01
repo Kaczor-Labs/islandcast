@@ -509,7 +509,7 @@ impl CapturePage {
                         )
                     });
                 let mut row = Row::new(command.title())
-                    .icon(self.images.tile(symbol, tint, metrics::LIST_ICON))
+                    .icon(self.images.row_tile(symbol, tint, metrics::LIST_ICON))
                     .height(metrics::TABLE_ROW_HEIGHT);
                 if !settings.shown {
                     row = row.label_opacity(metrics::DISABLED_OPACITY);
