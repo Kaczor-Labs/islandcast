@@ -3,6 +3,7 @@
 mod applications;
 pub mod capture;
 pub mod clipboard;
+pub mod downloads_extras;
 mod shortcut;
 mod symbols;
 mod system_actions;
@@ -17,7 +18,6 @@ pub use symbols::{SymbolImage, SymbolWeight, symbol_image};
 pub use system_actions::{
     Failure, finder_warns_before_emptying_trash, open_url, run_system_action,
 };
-pub mod downloads_extras;
 pub use shortcut::FeatureShortcut;
 
 /// Marks every key and mouse event Islandcast posts, so its own event taps let them through.
