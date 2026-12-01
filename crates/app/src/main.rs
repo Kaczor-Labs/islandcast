@@ -410,7 +410,7 @@ fn open_settings(
     let values = general_values(launcher.read(cx).palette(), shortcut, None);
     let window_values = window_management.values();
     let views = Rc::new(OnceCell::new());
-    let (window, morph) = gpui_kit::open_window(panel_options(WINDOW_WIDTH, WINDOW_HEIGHT), cx, {
+    let (window, morph) = open_clear_window(panel_options(WINDOW_WIDTH, WINDOW_HEIGHT), cx, {
         let (views, launcher, island) = (views.clone(), launcher.clone(), island.clone());
         let display_sound = display_sound.clone();
         move |window, cx| {

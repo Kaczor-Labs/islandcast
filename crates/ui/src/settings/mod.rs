@@ -52,6 +52,8 @@ mod tests;
 pub const WINDOW: (f32, f32) = (WINDOW_WIDTH as f32, WINDOW_HEIGHT as f32);
 
 /// The band a title bar and its toolbar would take.
+/// The surface's corners inside its hairline edge.
+const SURFACE_RADIUS: f32 = theme::radius::PANEL - theme::size::HAIRLINE;
 const TOOLBAR_HEIGHT: f32 = 52.0;
 const SIDEBAR_ROW_HEIGHT: f32 = 30.0;
 const SIDEBAR_ROW_RADIUS: f32 = 8.0;
@@ -536,6 +538,7 @@ impl Settings {
             .flex_none()
             .w(px(SIDEBAR_WIDTH as f32))
             .h_full()
+            .rounded_l(px(SURFACE_RADIUS))
             .bg(theme::black(0.18))
             .border_r_1()
             .border_color(theme::separator())
@@ -638,6 +641,8 @@ impl Render for Settings {
             .size_full()
             .flex()
             // The window's surface: the blur shows through faintly, as a sidebar's material does.
+            // gpui cuts children off at a rectangle, so each fill rounds its own corners.
+            .rounded(px(SURFACE_RADIUS))
             .bg(theme::black(0.34))
             .text_color(theme::text_primary())
             .child(self.sidebar(cx))
