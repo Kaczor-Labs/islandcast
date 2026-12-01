@@ -522,14 +522,15 @@ impl Queue {
         Ok(())
     }
 
-    /// Records an outcome, holds matching waiting jobs when needed and returns new notices.
+    /// Records an outcome, holds matching waiting jobs when needed and returns new notices, each
+    /// with the file a click reveals: the saved file of a one-file summary, nothing otherwise.
     pub fn complete(
         &mut self,
         store: &mut Store,
         run: &Run,
         outcome: Outcome,
         now: i64,
-    ) -> Result<Vec<Notice>, StoreError> {
+    ) -> Result<Vec<(Notice, Option<PathBuf>)>, StoreError> {
         if !self.current(run) {
             return Ok(Vec::new());
         }
@@ -557,30 +558,42 @@ impl Queue {
         let mut notices = Vec::new();
         match outcome {
             Outcome::Saved(path) => self.saved.push(path),
-            Outcome::Failed(error) | Outcome::Hold(error) => notices.push(Notice {
-                text: format!("{} · {error}", shorten(&run.job.title, 40)),
-                failure: true,
-            }),
-            Outcome::Cancelled => notices.push(Notice {
-                text: "Cancelled".into(),
-                failure: false,
-            }),
+            Outcome::Failed(error) | Outcome::Hold(error) => notices.push((
+                Notice {
+                    text: format!("{} · {error}", shorten(&run.job.title, 40)),
+                    failure: true,
+                },
+                None,
+            )),
+            Outcome::Cancelled => notices.push((
+                Notice {
+                    text: "Cancelled".into(),
+                    failure: false,
+                },
+                None,
+            )),
         }
         if !pending {
             if let Some(path) = self.saved.first() {
-                let text = if self.saved.len() == 1 {
+                let (text, reveal) = if self.saved.len() == 1 {
                     let filename = path
                         .file_name()
                         .unwrap_or(path.as_os_str())
                         .to_string_lossy();
-                    format!("Saved {}", shorten(&filename, 40))
+                    (
+                        format!("Saved {}", shorten(&filename, 40)),
+                        Some(path.clone()),
+                    )
                 } else {
-                    format!("Saved {} items", self.saved.len())
+                    (format!("Saved {} items", self.saved.len()), None)
                 };
-                notices.push(Notice {
-                    text,
-                    failure: false,
-                });
+                notices.push((
+                    Notice {
+                        text,
+                        failure: false,
+                    },
+                    reveal,
+                ));
             }
             self.batch.clear();
             self.saved.clear();
@@ -860,6 +873,53 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_summary_reveals_only_its_own_single_saved_file() {
+        let settings = Settings {
+            downloads: true,
+            ..Settings::default()
+        };
+        for (outcomes, expected) in [
+            (
+                [
+                    Outcome::Saved("a.mp4".into()),
+                    Outcome::Failed("gone".into()),
+                ],
+                vec![("Example · gone", None), ("Saved a.mp4", Some("a.mp4"))],
+            ),
+            (
+                [
+                    Outcome::Saved("a.mp4".into()),
+                    Outcome::Saved("b.mp4".into()),
+                ],
+                vec![("Saved 2 items", None)],
+            ),
+        ] {
+            let mut store = Store::memory();
+            let mut queue = Queue::open(&mut store, QueueKind::Downloads, 1).unwrap();
+            queue
+                .enqueue(&mut store, JobKind::Video, "https://a.com https://b.com", 1)
+                .unwrap();
+            let runs = queue.start(&mut store, &settings).unwrap();
+            let mut notices = Vec::new();
+            for (run, outcome) in runs.iter().zip(outcomes) {
+                let mut run = run.clone();
+                run.job.title = "Example".into();
+                notices.extend(queue.complete(&mut store, &run, outcome, 2).unwrap());
+            }
+            let shown: Vec<_> = notices
+                .iter()
+                .map(|(notice, reveal)| {
+                    (
+                        notice.text.as_str(),
+                        reveal.as_deref().and_then(Path::to_str),
+                    )
+                })
+                .collect();
+            assert_eq!(shown, expected);
+        }
+    }
+
+    #[test]
     fn owns_three_regular_slots_and_only_one_transcript_slot() {
         let mut store = Store::memory();
         let mut queue = Queue::open(&mut store, QueueKind::Downloads, 1).unwrap();
@@ -975,7 +1035,8 @@ mod tests {
                 5,
             )
             .unwrap();
-        assert_eq!(notices[0].text, "Saved clip.txt");
+        assert_eq!(notices[0].0.text, "Saved clip.txt");
+        assert_eq!(notices[0].1.as_deref(), Some(Path::new("clip.txt")));
         assert_eq!(queue.distill_list(&store).unwrap().rows.len(), 1);
         drop(queue);
         let recovered = Queue::open(&mut store, QueueKind::Distill, 5 + RETAIN_SECONDS).unwrap();

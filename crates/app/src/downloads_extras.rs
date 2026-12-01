@@ -863,14 +863,10 @@ impl Runtime {
                         } else {
                             &mut runtime.distill
                         };
-                        let path = match &outcome {
-                            queue::Outcome::Saved(path) => Some(path.clone()),
-                            _ => None,
-                        };
                         match queue.complete(&mut runtime.store, &run, outcome, now()) {
                             Ok(notices) => {
-                                for notice in notices {
-                                    runtime.reveal_result(notice, path.clone(), cx);
+                                for (notice, reveal) in notices {
+                                    runtime.reveal_result(notice, reveal, cx);
                                 }
                             }
                             Err(error) => runtime.error(error, cx),
