@@ -564,7 +564,7 @@ impl Runtime {
                         if let Some(island) = runtime.island() {
                             island.display_sound.show_message(
                                 islandcast_core::launcher::system_action::Feedback {
-                                    title: format!("Exported {count} Quicklinks").into(),
+                                    title: format!("Exported {count} Quicklinks"),
                                     is_no_op: false,
                                 },
                                 cx,
