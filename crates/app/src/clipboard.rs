@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
@@ -127,6 +127,8 @@ struct Clipboard {
     plain_menu: RefCell<PlainPasteMenu>,
     copy_path: RefCell<CopyPath>,
     copy_text: RefCell<CopyText>,
+    /// Set to stop the Copy Text recognition in flight when a newer one replaces it.
+    copy_text_stop: RefCell<Arc<AtomicBool>>,
     ocr: RefCell<OcrQueue>,
     /// What the Excluded Applications list shows for each bundle identifier.
     applications: RefCell<HashMap<String, Excluded>>,
@@ -196,6 +198,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         plain_menu: RefCell::new(PlainPasteMenu::default()),
         copy_path: RefCell::new(CopyPath::default()),
         copy_text: RefCell::new(CopyText::default()),
+        copy_text_stop: RefCell::default(),
         ocr: RefCell::new(OcrQueue::default()),
         applications: RefCell::new(HashMap::new()),
         target: Cell::new(HistoryTarget::Session),
@@ -1304,11 +1307,21 @@ impl Clipboard {
             .borrow_mut()
             .begin(&entry, &board, now_ms(), mac::file_kind);
         let Some(job) = job else { return };
+        // The history makes way for the app the text goes to, and an older reading stops.
+        self.hide_now(cx);
+        let stop = Arc::new(AtomicBool::new(false));
+        self.copy_text_stop
+            .replace(stop.clone())
+            .store(true, Ordering::Relaxed);
         self.notify(notice::READING_TEXT, Tone::Info, cx);
         let (source, deadline) = (job.source.clone(), job.deadline);
         self.offload(
             cx,
-            move || mac::recognize(&source, || now_ms() < deadline),
+            move || {
+                mac::recognize(&source, || {
+                    !stop.load(Ordering::Relaxed) && now_ms() < deadline
+                })
+            },
             move |clipboard, result, cx| {
                 let Some(mut board) = MacBoard::main_thread() else {
                     return;
