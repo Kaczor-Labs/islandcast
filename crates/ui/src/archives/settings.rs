@@ -2,10 +2,11 @@
 // fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b, AGPL-3.0-or-later.
 
 use gpui_kit::component::Sizable;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, Context, Entity, EventEmitter, Global, Subscription, Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, Entity, EventEmitter, Global, Subscription, Window, div,
+    prelude::*, px,
 };
 use islandcast_core::archives::{Command, Settings};
 
@@ -85,7 +86,7 @@ impl SettingsSection {
         } else {
             current.clone()
         };
-        Button::new((command.id(), "alias"))
+        Button::new((ElementId::from(command.id()), "alias"))
             .label(label)
             .small()
             .outline()
@@ -131,7 +132,7 @@ impl SettingsSection {
         let mut row = Row::new(command.title())
             .trailing(self.alias(command, binding.alias, cx))
             .trailing(
-                Button::new((command.id(), "hotkey"))
+                Button::new((ElementId::from(command.id()), "hotkey"))
                     .label(hotkey)
                     .outline()
                     .small()
@@ -141,7 +142,7 @@ impl SettingsSection {
                     })),
             )
             .trailing(form::checkbox(
-                (command.id(), "shown"),
+                (ElementId::from(command.id()), "shown"),
                 "Show in Launcher",
                 binding.visible,
                 move |value, _, cx| {
@@ -157,7 +158,7 @@ impl SettingsSection {
         }
         if binding.hotkey.is_some() {
             row = row.trailing(
-                Button::new((command.id(), "clear-hotkey"))
+                Button::new((ElementId::from(command.id()), "clear-hotkey"))
                     .label("Clear")
                     .outline()
                     .small()

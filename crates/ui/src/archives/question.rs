@@ -104,7 +104,7 @@ impl Render for QuestionView {
             .child(
                 div()
                     .text_lg()
-                    .font_semibold()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(self.prompt.title.clone()),
             )
             .child(

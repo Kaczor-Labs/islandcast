@@ -31,6 +31,7 @@ const JOURNAL: &str = "archives.json";
 const ENTRY_PREFIX: &str = "archive:";
 
 type Dispatch = Box<dyn Fn(Vec<PathBuf>)>;
+type PromptAnswer = Box<dyn FnOnce(Option<String>, &mut App)>;
 
 #[derive(Default)]
 struct Incoming {
@@ -678,13 +679,7 @@ impl Runtime {
         );
     }
 
-    fn prompt(
-        &mut self,
-        work: Work,
-        prompt: Prompt,
-        answer: Box<dyn FnOnce(Option<String>, &mut App)>,
-        cx: &mut Context<Self>,
-    ) {
+    fn prompt(&mut self, work: Work, prompt: Prompt, answer: PromptAnswer, cx: &mut Context<Self>) {
         self.next_prompt += 1;
         let id = self.next_prompt;
         let secret = prompt.secret;
