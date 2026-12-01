@@ -72,7 +72,7 @@ struct Runtime {
     snapshot: RefCell<Rc<snippets::Snapshot>>,
     snippet_error: RefCell<Option<String>>,
     events: async_channel::Sender<Event>,
-    _workspace: Option<WorkspaceWatch>,
+    workspace: RefCell<Option<WorkspaceWatch>>,
     watch: RefCell<Option<SnippetWatch>>,
     tap: RefCell<Option<KeywordTap>>,
     keywords: RefCell<KeywordBuffer>,
@@ -97,12 +97,6 @@ impl Global for Feature {}
 pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
     let Some(data) = data_folder() else { return };
     let (events, receiver) = async_channel::unbounded();
-    let workspace = WorkspaceWatch::start({
-        let events = events.clone();
-        move |_| {
-            let _ = events.try_send(Event::Workspace);
-        }
-    });
     let runtime = Rc::new(Runtime {
         island: Rc::downgrade(island),
         library: cx.new(|_| Library::default()),
@@ -124,7 +118,7 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
         snapshot: RefCell::new(Rc::default()),
         snippet_error: RefCell::new(None),
         events,
-        _workspace: workspace,
+        workspace: RefCell::new(None),
         watch: RefCell::new(None),
         tap: RefCell::new(None),
         keywords: RefCell::new(KeywordBuffer::default()),
@@ -502,17 +496,6 @@ impl Runtime {
             let folder = preferences.folder(&self.data);
             match snippets::Snippets::open(&folder) {
                 Ok(library) => {
-                    let events = self.events.clone();
-                    match SnippetWatch::start(library.folder(), move |_| {
-                        let _ = events.try_send(Event::Reload);
-                    }) {
-                        Ok(watch) => {
-                            self.watch.replace(Some(watch));
-                        }
-                        Err(error) => {
-                            self.snippet_error.replace(Some(error.to_string()));
-                        }
-                    }
                     self.snippets.replace(Some(library));
                 }
                 Err(error) => {
@@ -766,7 +749,47 @@ impl Runtime {
         self.sync_shortcuts();
     }
 
+    /// Snippets watches its folder and app switches only while it is on
+    /// (Tinycast/Features/Snippets/UI/SnippetCoordinator.swift:106-119,
+    /// Tinycast/Features/Snippets/Service/SnippetKeywordListener.swift:169-188).
+    fn sync_watches(&self) {
+        if self.snippets_enabled() == Enabled::Off {
+            self.watch.take();
+            self.workspace.take();
+            return;
+        }
+        if self.workspace.borrow().is_none() {
+            let events = self.events.clone();
+            self.workspace.replace(WorkspaceWatch::start(move |_| {
+                let _ = events.try_send(Event::Workspace);
+            }));
+        }
+        if self.watch.borrow().is_some() {
+            return;
+        }
+        let Some(folder) = self
+            .snippets
+            .borrow()
+            .as_ref()
+            .map(|library| library.folder().to_owned())
+        else {
+            return;
+        };
+        let events = self.events.clone();
+        match SnippetWatch::start(&folder, move |_| {
+            let _ = events.try_send(Event::Reload);
+        }) {
+            Ok(watch) => {
+                self.watch.replace(Some(watch));
+            }
+            Err(error) => {
+                self.snippet_error.replace(Some(error.to_string()));
+            }
+        }
+    }
+
     fn sync_listener(self: &Rc<Self>, cx: &mut App) -> bool {
+        self.sync_watches();
         let enabled = self.snippets_enabled();
         let session = if session_active() && accessibility_granted() {
             ListenerState::Active

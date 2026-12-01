@@ -200,6 +200,7 @@ impl Runtime {
             }
             Request::Reload => {
                 self.open_snippets();
+                self.sync_listener(cx);
                 self.publish(cx);
                 Ok(())
             }
@@ -397,7 +398,8 @@ impl Runtime {
                 self.leave(cx);
             }
             Some(Confirmation::EnableSnippets) => {
-                self.snippet_preferences(|settings| settings.enabled = true, false, cx)?;
+                // Reopened, since nothing watched the folder while Snippets was off.
+                self.snippet_preferences(|settings| settings.enabled = true, true, cx)?;
                 islandcast_mac::text_items::request_accessibility();
                 self.sync_listener(cx);
                 self.publish(cx);
