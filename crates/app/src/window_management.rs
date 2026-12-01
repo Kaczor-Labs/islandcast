@@ -421,15 +421,31 @@ fn register(island: &Rc<Island>, cx: &mut AsyncApp) {
     }
     let app = cx.clone();
     match ModifierMonitor::start(move |event| {
-        let (owner, mut app) = (owner.clone(), app.clone());
         let Some(island) = owner.upgrade() else {
             return;
         };
         let timestamp = island.window_management.clock.elapsed();
+        // Fed in the tap's callback, so typing or a click that completes nothing and moves no
+        // deadline queues no work. A re-entrant event falls back to the queue.
+        let fed = match island.window_management.keys.try_borrow_mut() {
+            Ok(mut keys) if keys.generation == generation => {
+                Some(feed(&mut keys, event, timestamp))
+            }
+            Ok(_) => return,
+            Err(_) => None,
+        };
+        if fed == Some(Fed::default()) {
+            return;
+        }
+        let mut app = app.clone();
         executor
             .spawn(async move {
-                if current(&island, generation) {
-                    modifier_event(&island, event, timestamp, &mut app);
+                if !current(&island, generation) {
+                    return;
+                }
+                match fed {
+                    Some(fed) => finish_modifier(&island, fed, &mut app),
+                    None => modifier_event(&island, event, timestamp, &mut app),
                 }
             })
             .detach();
@@ -553,36 +569,66 @@ fn stop_recording(island: &Island, cx: &mut AsyncApp) {
         .update(cx, |page, cx| page.stop_recording(cx));
 }
 
-fn modifier_event(island: &Rc<Island>, event: TapEvent, timestamp: Duration, cx: &mut AsyncApp) {
-    let feature = &island.window_management;
-    let mut keys = feature.keys.borrow_mut();
-    let Some(taps) = &mut keys.taps else { return };
+/// What one modifier event leaves for the UI thread.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Fed {
+    binding: Option<Shortcut>,
+    /// The new single-tap deadline, only when it moved.
+    deadline: Option<Option<Duration>>,
+}
+
+fn feed(keys: &mut Keys, event: TapEvent, timestamp: Duration) -> Fed {
+    let Some(taps) = &mut keys.taps else {
+        return Fed::default();
+    };
+    let before = taps.deadline();
     let binding = taps.event(event, timestamp);
-    let at = taps.deadline();
-    keys.deadline = at.map(|at| {
-        let owner = Rc::downgrade(island);
-        let delay = at.saturating_sub(feature.clock.elapsed());
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(delay).await;
-            let Some(island) = owner.upgrade() else {
-                return;
-            };
-            let feature = &island.window_management;
-            let binding = feature
-                .keys
-                .borrow_mut()
-                .taps
-                .as_mut()
-                .and_then(|taps| taps.advance(feature.clock.elapsed()));
-            if let Some(binding) = binding {
-                use_modifier(&island, binding, cx);
-            }
-        })
-    });
-    drop(keys);
-    if let Some(binding) = binding {
+    let after = taps.deadline();
+    Fed {
+        binding,
+        deadline: (after != before).then_some(after),
+    }
+}
+
+fn modifier_event(island: &Rc<Island>, event: TapEvent, timestamp: Duration, cx: &mut AsyncApp) {
+    let fed = feed(
+        &mut island.window_management.keys.borrow_mut(),
+        event,
+        timestamp,
+    );
+    finish_modifier(island, fed, cx);
+}
+
+fn finish_modifier(island: &Rc<Island>, fed: Fed, cx: &mut AsyncApp) {
+    let feature = &island.window_management;
+    if let Some(at) = fed.deadline {
+        let deadline = at.map(|at| schedule_single_tap(island, at, cx));
+        feature.keys.borrow_mut().deadline = deadline;
+    }
+    if let Some(binding) = fed.binding {
         use_modifier(island, binding, cx);
     }
+}
+
+fn schedule_single_tap(island: &Rc<Island>, at: Duration, cx: &mut AsyncApp) -> Task<()> {
+    let owner = Rc::downgrade(island);
+    let delay = at.saturating_sub(island.window_management.clock.elapsed());
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(delay).await;
+        let Some(island) = owner.upgrade() else {
+            return;
+        };
+        let feature = &island.window_management;
+        let binding = feature
+            .keys
+            .borrow_mut()
+            .taps
+            .as_mut()
+            .and_then(|taps| taps.advance(feature.clock.elapsed()));
+        if let Some(binding) = binding {
+            use_modifier(&island, binding, cx);
+        }
+    })
 }
 
 fn use_modifier(island: &Rc<Island>, binding: Shortcut, cx: &mut AsyncApp) {
