@@ -834,7 +834,7 @@ pub(crate) fn dispatch(
         let island = island.clone();
         cx.spawn(async move |cx| {
             if let Some(level) = island.display_sound.volume().await {
-                if !island.launcher.is_visible() {
+                if !island.launcher_is_open(cx) {
                     island.show(cx);
                 }
                 island
