@@ -185,6 +185,7 @@ mod tests {
                 "Import Quicklinks",
                 "Islandcast Settings",
                 "Paste Plain Text",
+                "Paste Sequentially",
                 "Quit Islandcast",
                 "Rename in Finder",
                 "Search Emoji & Symbols",

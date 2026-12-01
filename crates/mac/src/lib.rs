@@ -9,6 +9,9 @@ mod settings_window;
 mod shortcut;
 mod symbols;
 mod system_actions;
+pub mod taildrop;
+
+use clipboard::taildrop_finder_selection;
 
 pub use applications::{
     abbreviate_path, choose_search_scopes, expand_path, file_icon_png, is_application_installed,

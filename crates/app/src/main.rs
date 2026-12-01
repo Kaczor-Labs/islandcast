@@ -661,6 +661,9 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 | Command::RenameInFinder),
             ) => clipboard::run(command),
             Some(_) => text_items::command(&id, cx),
+            None if islandcast_core::taildrop::owns_command(&id) => {
+                clipboard::run_taildrop(&id, cx)
+            }
             None => {
                 window_management::launch(island, &id, cx);
                 capture::run(island, &id, cx);
@@ -900,6 +903,7 @@ impl Island {
             self.launcher.place(frame.map(panel_frame));
         }
         display_sound::place_feedback(self, cx);
+        clipboard::place_notice();
     }
 
     fn launcher_is_open(&self, cx: &mut AsyncApp) -> bool {
@@ -931,6 +935,7 @@ impl Island {
         window_management::remember_focus(self);
         if !self.launcher.is_visible() {
             cx.update(text_items::launcher_opening);
+            cx.update(clipboard::launcher_opened);
         }
         let running = islandcast_mac::running_applications();
         let preserve_search = self
@@ -961,6 +966,7 @@ impl Island {
         self.launcher.place(Some(panel_frame(frame)));
         self.pill.place(None);
         display_sound::place_feedback(self, cx);
+        clipboard::place_notice();
         self.launcher.make_key();
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
@@ -1007,6 +1013,7 @@ impl Island {
         }
         island.launcher.place(None);
         display_sound::place_feedback(island, cx);
+        clipboard::place_notice();
         cx.update(text_items::launcher_closed);
         // The next summon lists what is installed now.
         Self::rescan(island, cx);
@@ -1063,6 +1070,7 @@ impl Island {
         settings.native.raise();
         self.display_sound.recheck_tap();
         display_sound::place_feedback(self, cx);
+        clipboard::place_notice();
         // Activating the application is asynchronous, so the window is raised again on the
         // next turn, unless it was closed in between.
         let island = self.clone();
@@ -1090,6 +1098,7 @@ impl Island {
         });
         settings.native.close();
         display_sound::place_feedback(self, cx);
+        clipboard::place_notice();
     }
 
     fn general_values(&self, cx: &mut AsyncApp) -> Values {

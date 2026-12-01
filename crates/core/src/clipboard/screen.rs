@@ -1124,7 +1124,6 @@ mod tests {
             assert_eq!(Command::for_id(command.id()), Some(command));
             assert!(!command.name().is_empty() && !command.symbol().is_empty());
         }
-        assert_eq!(Command::for_id("command:paste-sequentially"), None);
         let switches: Vec<Switch> = Switch::CLIPBOARD
             .into_iter()
             .chain(Switch::FINDER)
