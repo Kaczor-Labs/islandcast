@@ -25,6 +25,7 @@ const QUIT_MODES: [(QuitMode, &str); 2] = [
 
 /// What the app has saved and whether it needs an Accessibility grant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
 pub struct Values {
     settings: Settings,
     missing_accessibility: bool,
@@ -215,7 +216,7 @@ fn labels(feature: Feature) -> (&'static str, &'static str, &'static str) {
 #[cfg(test)]
 mod tests {
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AppContext, Bounds, TestAppContext, WindowBounds, WindowOptions, size};
+    use gpui_kit::{AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, size};
 
     use super::*;
 
@@ -227,7 +228,7 @@ mod tests {
                 gpui_kit::open_window(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                            Default::default(),
+                            Point::default(),
                             size(px(668.0), px(648.0)),
                         ))),
                         ..Default::default()
