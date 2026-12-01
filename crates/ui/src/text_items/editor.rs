@@ -29,6 +29,7 @@ const LINK_TOKENS: &[(&str, &str)] = &[
     ("Time", "{time}"),
     ("Date & Time", "{datetime}"),
     ("Custom Date Format", "{date format=\"yyyy-MM-dd\"}"),
+    ("UUID", "{uuid}"),
 ];
 
 const SNIPPET_TOKENS: &[(&str, &str)] = &[
