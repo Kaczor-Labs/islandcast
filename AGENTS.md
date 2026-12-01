@@ -59,4 +59,4 @@ A hook refuses a Rust edit or `gh pr create` until the session has loaded the sk
 ## Public repository
 
 - Write nothing that names a private machine, person, path, address or other project, in code, commits, pull requests or comments.
-- The repository has no licence by the owner's decision. All rights are reserved. Add no licence file.
+- The licence is AGPL-3.0-or-later (`LICENSE`, `NOTICE.md`, `license` in `Cargo.toml`). When you port from a new project, add it to `NOTICE.md` with its licence, as that file describes.
