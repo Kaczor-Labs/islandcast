@@ -50,9 +50,21 @@ pub struct StoredShortcut {
 }
 
 impl Stored {
-    /// Reads a settings file; text that is not one reads as the defaults.
+    /// Reads a settings file; text that is not one reads as the defaults. A key whose value
+    /// does not decode reads as its default and takes no other key with it, as each of
+    /// Tinycast's stores reads its own key (Tinycast/Features/Launcher/Service/FavoritesStore.swift:32-35).
     pub fn from_json(text: &str) -> Self {
-        serde_json::from_str(text).unwrap_or_default()
+        let Ok(serde_json::Value::Object(mut object)) = serde_json::from_str(text) else {
+            return Self::default();
+        };
+        if let Ok(stored) = serde_json::from_value(object.clone().into()) {
+            return stored;
+        }
+        object.retain(|key, value| {
+            let alone = serde_json::Map::from_iter([(key.clone(), value.clone())]);
+            serde_json::from_value::<Self>(alone.into()).is_ok()
+        });
+        serde_json::from_value(object.into()).unwrap_or_default()
     }
 
     pub fn to_json(&self) -> String {
@@ -122,6 +134,21 @@ impl Stored {
 mod tests {
     use super::*;
     use crate::launcher::index::Index;
+
+    #[test]
+    fn one_damaged_key_keeps_the_rest() {
+        let text = r#"{
+            "favoriteApps": ["com.example.notes"],
+            "launcherAliases": {"n": "com.example.notes"},
+            "hotkey.app": {"com.example.mail": "not a chord"},
+            "launcherSearchScopes": ["~/Applications", 7]
+        }"#;
+        let stored = Stored::from_json(text);
+        assert_eq!(stored.favorite_apps, ["com.example.notes"]);
+        assert_eq!(stored.launcher_aliases.len(), 1);
+        assert!(stored.application_hotkeys.is_empty());
+        assert_eq!(stored.launcher_search_scopes, None);
+    }
 
     #[test]
     fn settings_survive_a_round_trip_and_a_bad_file_reads_as_defaults() {
