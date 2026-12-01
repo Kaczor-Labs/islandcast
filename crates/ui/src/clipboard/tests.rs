@@ -523,3 +523,31 @@ fn row_pictures_out_of_view_go_once_their_budget_is_spent(cx: &mut TestAppContex
         );
     });
 }
+
+#[gpui_kit::test]
+fn a_new_query_lands_on_its_first_match_and_a_refresh_keeps_the_highlight(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "down");
+    scene.press(cx, "down");
+    assert_eq!(scene.selected(cx), Some(id(4)));
+    scene.act(cx, |window, cx| window.input("o", cx));
+    let found = |cx: &mut TestAppContext| {
+        let entries: Vec<_> = samples()
+            .into_iter()
+            .filter(|entry| entry.id != id(3))
+            .collect();
+        scene.act(cx, |_, cx| {
+            scene.view.update(cx, |view, cx| {
+                view.set_results(entries, Some(id(1)), calendar(), cx);
+            });
+        });
+    };
+    found(cx);
+    assert_eq!(scene.selected(cx), Some(id(1)));
+
+    // The same query answered again, as after a copy, leaves the highlight where it was.
+    scene.press(cx, "down");
+    assert_eq!(scene.selected(cx), Some(id(2)));
+    found(cx);
+    assert_eq!(scene.selected(cx), Some(id(2)));
+}

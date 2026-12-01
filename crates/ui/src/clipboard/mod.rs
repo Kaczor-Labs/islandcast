@@ -141,6 +141,9 @@ pub struct History {
     asked: HashSet<EntryId>,
     /// The image rows the last frame drew, whose pictures stay when the budget is spent.
     drawn: HashSet<EntryId>,
+    /// A new query or filter was asked for: its results land afresh instead of keeping the
+    /// highlight where it was.
+    relands: bool,
     menu: Option<(MenuKind, usize)>,
     dialog: Option<Dialog>,
     scroll: ScrollHandle,
@@ -206,6 +209,7 @@ impl History {
             thumbnails: HashMap::new(),
             asked: HashSet::new(),
             drawn: HashSet::new(),
+            relands: false,
             menu: None,
             dialog: None,
             scroll: ScrollHandle::new(),
@@ -286,7 +290,10 @@ impl History {
         calendar: Calendar,
         cx: &mut Context<Self>,
     ) {
-        let place = self.selected_index();
+        let place = self.selected_index().filter(|_| !self.relands);
+        if std::mem::take(&mut self.relands) {
+            self.selected = None;
+        }
         let moved = self.landing.is_some() && self.landing != landing;
         self.rows = list_rows(&entries, calendar);
         self.entries = entries;
@@ -404,6 +411,7 @@ impl History {
     fn search(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().to_string();
         self.hovered = None;
+        self.relands = true;
         cx.emit(Request::Search {
             query,
             filter: self.filter,
