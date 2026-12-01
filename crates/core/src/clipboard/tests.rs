@@ -434,6 +434,45 @@ fn corrupt_disk_rebuilds_and_unwritable_location_falls_back_to_session() -> Resu
 }
 
 #[test]
+fn a_store_that_cannot_open_keeps_the_saved_exclusions_or_records_nothing()
+-> Result<(), HistoryError> {
+    let folder = tempfile::tempdir()?;
+    let mut history = History::open(folder.path(), 0)?;
+    let mut settings = history.settings().clone();
+    settings.excluded_apps.insert("com.example.vault".into());
+    history.set_settings(settings, 1)?;
+    drop(history);
+    // The store cannot open its image folder, but its database can still be read.
+    let images = folder.path().join("images");
+    fs::remove_dir_all(&images)?;
+    fs::write(&images, b"in the way")?;
+    let session = History::open(folder.path(), 2)?;
+    assert_eq!(session.storage(), Storage::Session);
+    assert!(
+        session
+            .settings()
+            .excluded_apps
+            .contains("com.example.vault")
+    );
+
+    // A saved database that cannot be read either: the session records nothing, and its
+    // changes never write defaults over what was saved.
+    fs::write(folder.path().join("clipboard.sqlite3"), b"unreadable")?;
+    let mut closed = History::open(folder.path(), 3)?;
+    assert_eq!(closed.storage(), Storage::Disabled);
+    assert!(!closed.settings().history_enabled);
+    let mut settings = closed.settings().clone();
+    settings.history_enabled = true;
+    closed.set_settings(settings, 4)?;
+    assert!(!closed.settings().history_enabled);
+    assert_eq!(
+        fs::read(folder.path().join("clipboard.sqlite3"))?,
+        b"unreadable"
+    );
+    Ok(())
+}
+
+#[test]
 fn command_visibility_and_reopening_keep_the_users_preferences() -> Result<(), HistoryError> {
     let folder = tempfile::tempdir()?;
     let mut store = History::open(folder.path(), 0)?;
