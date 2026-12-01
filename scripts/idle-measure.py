@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Measure what an app costs while the Mac is left alone.
+
+Launches the app once per config, lets it settle, then reads the kernel's own per-process
+counters (proc_pid_rusage) once a second for each run: CPU time, idle wake-ups (the times the
+process woke the CPU package from idle, top's IDLEW), all interrupt wake-ups and the physical
+footprint. Prints one JSON line per config on stdout; progress goes to stderr.
+
+Islandcast runs with HOME and TMPDIR pointed at a fresh folder that is removed afterwards, so
+it never reads or writes the real app data, and with no launcher shortcut. Stock Tinycast
+(--app tinycast) cannot be isolated: it uses its real data, and its History switch is set
+with `defaults` and put back afterwards.
+
+A result is marked invalid when the Mac was not quiet: input arrived after launch, another
+copy of the app was running, or the CPU was less than QUIET_IDLE_PCT idle before or after a run.
+"""
+
+import argparse
+import ctypes
+import datetime
+import json
+import os
+import platform
+import resource
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+QUIET_IDLE_PCT = 85.0
+"""Whole-Mac CPU idle share, from `top`, below which a run is marked invalid."""
+
+CONFIGS = {
+    # name: (Islandcast clipboard preferences, Tinycast clipboardEnabled)
+    "history-on": ({}, True),
+    "history-off": ({"history_enabled": False}, False),
+    "history-on-index": ({"index_text": True}, None),
+}
+
+TINYCAST = "/Applications/Tinycast.app"
+
+_libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+
+
+class _Timebase(ctypes.Structure):
+    _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]
+
+
+_timebase = _Timebase()
+_libc.mach_timebase_info(ctypes.byref(_timebase))
+
+
+def rusage(pid):
+    """CPU ns, idle wake-ups, interrupt wake-ups and footprint bytes of `pid` (RUSAGE_INFO_V4)."""
+    buffer = (ctypes.c_uint64 * 64)()
+    if _libc.proc_pid_rusage(pid, 4, ctypes.byref(buffer)) != 0:
+        return None
+    # After a 16-byte UUID: user, system, pkg_idle_wkups, interrupt_wkups, pageins, wired,
+    # resident, phys_footprint. CPU times are mach absolute time units.
+    ticks = buffer[2] + buffer[3]
+    return {
+        "cpu_ns": ticks * _timebase.numer // _timebase.denom,
+        "idle_wakeups": buffer[4],
+        "wakeups": buffer[5],
+        "footprint": buffer[9],
+    }
+
+
+def output(*command):
+    return subprocess.run(command, capture_output=True, text=True).stdout.strip()
+
+
+def input_idle_seconds():
+    """Seconds since the last keyboard or pointer input, from IOHIDSystem (no permission)."""
+    for line in output("ioreg", "-c", "IOHIDSystem", "-d", "4", "-r").splitlines():
+        if '"HIDIdleTime"' in line:
+            return int(line.split("=")[-1]) / 1e9
+    return None
+
+
+def cpu_idle_pct():
+    """Whole-Mac CPU idle share over one second."""
+    lines = [l for l in output("top", "-l", "2", "-n", "0", "-s", "1").splitlines() if l.startswith("CPU usage")]
+    return float(lines[-1].split(",")[-1].strip().split("%")[0]) if lines else None
+
+
+def hardware():
+    gb = int(output("sysctl", "-n", "hw.memsize") or 0) / 2**30
+    return {
+        "macos": f"{platform.mac_ver()[0]} ({output('sw_vers', '-buildVersion')})",
+        "model": output("sysctl", "-n", "hw.model"),
+        "chip": output("sysctl", "-n", "machdep.cpu.brand_string"),
+        "ram_gb": round(gb),
+    }
+
+
+def build_of(app, binary):
+    if app == "tinycast":
+        plist = os.path.join(binary, "Contents/Info.plist")
+        return "Tinycast " + output("defaults", "read", plist, "CFBundleShortVersionString")
+    commit = output("git", "-C", os.path.dirname(os.path.abspath(binary)), "rev-parse", "--short", "HEAD")
+    return commit or "unknown"
+
+
+def running(name):
+    return [int(p) for p in output("pgrep", "-x", name).split()]
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def prepare_islandcast(home, config):
+    """Writes the config into a fresh data folder: no launcher shortcut, clipboard preferences."""
+    data = os.path.join(home, "Library/Application Support/Islandcast")
+    os.makedirs(os.path.join(data, "Clipboard"))
+    os.makedirs(os.path.join(home, "tmp"))
+    with open(os.path.join(data, "settings.json"), "w") as file:
+        json.dump({"launcherShortcut": {"chord": None}}, file)
+    preferences = CONFIGS[config][0]
+    if preferences:
+        with sqlite3.connect(os.path.join(data, "Clipboard/clipboard.sqlite3")) as db:
+            db.execute("CREATE TABLE preferences (id INTEGER PRIMARY KEY CHECK(id = 1), value TEXT)")
+            db.execute("INSERT INTO preferences VALUES(1, ?)", (json.dumps(preferences),))
+
+
+def launch(app, binary, config, home):
+    if app == "tinycast":
+        enabled = CONFIGS[config][1]
+        if enabled is None:
+            raise SystemExit(f"config {config} has no Tinycast equivalent")
+        previous = output("defaults", "read", "com.abueammar.tinycast", "clipboardEnabled") or None
+        subprocess.run(["defaults", "write", "com.abueammar.tinycast", "clipboardEnabled", "-bool", str(enabled).lower()])
+        subprocess.run(["open", "-g", "-a", binary])
+        for _ in range(50):
+            pids = running("Tinycast")
+            if pids:
+                return pids[0], previous
+            time.sleep(0.2)
+        raise SystemExit("Tinycast did not start")
+    prepare_islandcast(home, config)
+    env = dict(os.environ, HOME=home, TMPDIR=os.path.join(home, "tmp") + "/")
+    with open(os.path.join(home, "app.log"), "w") as log_file:
+        process = subprocess.Popen([binary], env=env, stdout=log_file, stderr=log_file, start_new_session=True)
+    return process.pid, None
+
+
+def stop(app, pid, previous):
+    if app == "tinycast":
+        subprocess.run(["osascript", "-e", 'quit app "Tinycast"'], capture_output=True)
+        time.sleep(2)
+        if previous is None:
+            subprocess.run(["defaults", "delete", "com.abueammar.tinycast", "clipboardEnabled"], capture_output=True)
+        else:
+            subprocess.run(["defaults", "write", "com.abueammar.tinycast", "clipboardEnabled", "-bool", "true" if previous == "1" else "false"])
+    try:
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(25):
+            os.kill(pid, 0)
+            time.sleep(0.2)
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
+
+
+def measure_run(pid, duration):
+    """Samples once a second; returns the run's figures."""
+    first = previous = rusage(pid)
+    start = last_time = time.monotonic()
+    peak = 0.0
+    for second in range(1, duration + 1):
+        time.sleep(max(0.0, start + second - time.monotonic()))
+        now, sample = time.monotonic(), rusage(pid)
+        if sample is None:
+            return None
+        peak = max(peak, (sample["cpu_ns"] - previous["cpu_ns"]) / ((now - last_time) * 1e9) * 100)
+        previous, last_time = sample, now
+    minutes = (last_time - start) / 60
+    return {
+        "cpu_mean_pct": (previous["cpu_ns"] - first["cpu_ns"]) / ((last_time - start) * 1e9) * 100,
+        "cpu_max_pct": peak,
+        "idle_wakeups_per_min": (previous["idle_wakeups"] - first["idle_wakeups"]) / minutes,
+        "wakeups_per_min": (previous["wakeups"] - first["wakeups"]) / minutes,
+        "memory_mb": previous["footprint"] / 2**20,
+    }
+
+
+def measure(args, config, machine):
+    name = "Tinycast" if args.app == "tinycast" else os.path.basename(args.binary)
+    problems = []
+    others = running(name)
+    if others:
+        problems.append(f"another {name} was running")
+    home = tempfile.mkdtemp(prefix="idle-measure-")
+    pid, previous = launch(args.app, args.binary, config, home)
+    launched = time.monotonic()
+    log(f"{config}: pid {pid}, settling {args.settle} s")
+    runs = []
+    try:
+        time.sleep(args.settle)
+        for n in range(args.runs):
+            idle = cpu_idle_pct()
+            if idle is not None and idle < QUIET_IDLE_PCT:
+                problems.append(f"CPU {idle:.0f}% idle before run {n + 1}")
+            run = measure_run(pid, args.duration)
+            if run is None:
+                problems.append("the app exited")
+                break
+            idle = cpu_idle_pct()
+            if idle is not None and idle < QUIET_IDLE_PCT:
+                problems.append(f"CPU {idle:.0f}% idle after run {n + 1}")
+            runs.append(run)
+            log(f"{config}: run {n + 1}: {json.dumps({k: round(v, 4) for k, v in run.items()})}")
+        since_input = input_idle_seconds()
+        if since_input is not None and since_input < time.monotonic() - launched - 5:
+            problems.append(f"input {since_input:.0f} s before the end")
+    finally:
+        stop(args.app, pid, previous)
+        shutil.rmtree(home, ignore_errors=True)
+    mean = lambda key: sum(r[key] for r in runs) / len(runs) if runs else None
+    rounded = lambda value, places: None if value is None else round(value, places)
+    return {
+        "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "app": args.app,
+        "build": build_of(args.app, args.binary),
+        "config": config,
+        "duration_s": args.duration,
+        "runs": len(runs),
+        "settle_s": args.settle,
+        "cpu_mean_pct": rounded(mean("cpu_mean_pct"), 4),
+        "cpu_max_pct": rounded(max((r["cpu_max_pct"] for r in runs), default=None), 2),
+        "idle_wakeups_per_min": rounded(mean("idle_wakeups_per_min"), 2),
+        "wakeups_per_min": rounded(mean("wakeups_per_min"), 1),
+        "memory_mb": rounded(max((r["memory_mb"] for r in runs), default=None), 1),
+        "memory_figure": "phys_footprint, max over runs",
+        **machine,
+        "isolated": args.app == "islandcast",
+        "valid": not problems and len(runs) == args.runs,
+        "problems": problems,
+        "per_run": [{k: round(v, 4) for k, v in r.items()} for r in runs],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--app", choices=["islandcast", "tinycast"], default="islandcast")
+    parser.add_argument("--binary", help="Islandcast executable, or the Tinycast .app (default /Applications/Tinycast.app)")
+    parser.add_argument("--config", action="append", choices=sorted(CONFIGS), help="repeat for several; default history-off and history-on")
+    parser.add_argument("--duration", type=int, default=60, help="seconds per run (default 60)")
+    parser.add_argument("--runs", type=int, default=3, help="runs per config (default 3)")
+    parser.add_argument("--settle", type=int, default=60, help="seconds between launch and the first run (default 60)")
+    args = parser.parse_args()
+    if args.app == "tinycast":
+        args.binary = args.binary or TINYCAST
+    elif not args.binary:
+        parser.error("--binary is required for Islandcast")
+    machine = hardware()
+    start = resource.getrusage(resource.RUSAGE_SELF)
+    for config in args.config or ["history-off", "history-on"]:
+        print(json.dumps(measure(args, config, machine)), flush=True)
+    end = resource.getrusage(resource.RUSAGE_SELF)
+    cpu = end.ru_utime + end.ru_stime - start.ru_utime - start.ru_stime
+    log(f"sampler: {cpu:.2f} s CPU, peak RSS {end.ru_maxrss / 2**20:.0f} MB")
+
+
+if __name__ == "__main__":
+    main()
