@@ -269,7 +269,7 @@ fn command_request(command: Command) -> Option<Request> {
         Command::ImportQuicklinks => Request::Import,
         Command::ExportQuicklinks => Request::Export,
         Command::SearchSnippets => Request::Browse(LibraryKind::Snippets),
-        Command::CreateSnippet => Request::Create(LibraryKind::Snippets),
+        Command::CreateSnippet => Request::CreateSnippetFromSelection,
         _ => return None,
     })
 }

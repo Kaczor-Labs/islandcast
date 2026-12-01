@@ -144,6 +144,23 @@ impl Editor {
             .as_ref()
             .map(|row| row.draft.clone())
             .unwrap_or_default();
+        Self::snippet_draft(original, draft, window, cx)
+    }
+
+    pub fn new_snippet(body: String, window: &mut Window, cx: &mut Context<TextItems>) -> Self {
+        let draft = snippets::Draft {
+            body,
+            ..snippets::Draft::default()
+        };
+        Self::snippet_draft(None, draft, window, cx)
+    }
+
+    fn snippet_draft(
+        original: Option<snippets::Snippet>,
+        draft: snippets::Draft,
+        window: &mut Window,
+        cx: &mut Context<TextItems>,
+    ) -> Self {
         let name = input(&draft.name, "Snippet name", window, cx);
         let keyword = input(
             draft.keyword.as_deref().unwrap_or_default(),

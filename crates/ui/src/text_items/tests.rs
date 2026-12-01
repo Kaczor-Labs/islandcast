@@ -315,3 +315,27 @@ fn the_browser_highlight_follows_a_snippet_the_library_moves(cx: &mut TestAppCon
     };
     assert_eq!(item.name(), "Gamma");
 }
+
+#[gpui_kit::test]
+fn a_snippet_created_from_a_selection_saves_that_text(cx: &mut TestAppContext) {
+    let (window, view, events) = open(Screen::CreateSnippet("Kind regards,\nAda".into()), cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let Page::Edit(Editor::Snippet { name, .. }) = &view.read(cx).page else {
+            panic!("the snippet editor is open");
+        };
+        let name = name.clone();
+        name.update(cx, |input, cx| input.focus(window, cx));
+        window.input("Sign-off", cx);
+        window.press("cmd-enter", cx);
+    })
+    .expect("the editor is open");
+    let events = events.borrow();
+    let [Request::SaveSnippet(None, draft), ..] = events.as_slice() else {
+        panic!(
+            "the new snippet should be saved, got {} requests",
+            events.len()
+        );
+    };
+    assert_eq!(draft.body, "Kind regards,\nAda");
+}

@@ -193,6 +193,8 @@ pub enum Request {
     Back,
     Browse(LibraryKind),
     Create(LibraryKind),
+    /// The Create Snippet command, which starts from the text selected in the app in front.
+    CreateSnippetFromSelection,
     Item(Item, ItemAction),
     OpenBrowserLink(quicklinks::Id, quicklinks::Handler, Arguments),
     RecordCommand(Command),
@@ -245,6 +247,8 @@ pub enum Screen {
     Browse(LibraryKind),
     EditLink(Option<quicklinks::Quicklink>),
     EditSnippet(Option<snippets::Snippet>),
+    /// A new snippet whose template starts as the given text.
+    CreateSnippet(String),
     Arguments(String, Vec<Argument>, Arguments, &'static str),
     Confirm(String, String, &'static str),
     Notice(String, String, Option<&'static str>),
@@ -310,6 +314,9 @@ impl TextItems {
             }
             Screen::EditLink(row) => Page::Edit(editor::Editor::link(row, window, cx)),
             Screen::EditSnippet(row) => Page::Edit(editor::Editor::snippet(row, window, cx)),
+            Screen::CreateSnippet(body) => {
+                Page::Edit(editor::Editor::new_snippet(body, window, cx))
+            }
             Screen::Arguments(title, fields, values, verb) => {
                 Page::Arguments(title, editor::arguments(fields, &values, window, cx), verb)
             }

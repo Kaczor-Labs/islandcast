@@ -45,6 +45,17 @@ impl Runtime {
                 self.present(screen, cx);
                 Ok(())
             }
+            Request::CreateSnippetFromSelection => {
+                // Read through Accessibility, never with a copy
+                // (Tinycast/Features/Snippets/UI/SnippetCoordinator.swift:136-140).
+                let selection = self
+                    .current_target()
+                    .and_then(|target| target.selection().ok().flatten())
+                    .unwrap_or_default();
+                self.remember_browser();
+                self.present(Screen::CreateSnippet(selection), cx);
+                Ok(())
+            }
             Request::Item(item, action) => self.item(item, action, cx),
             Request::OpenBrowserLink(id, handler, arguments) => {
                 self.remember_browser();
