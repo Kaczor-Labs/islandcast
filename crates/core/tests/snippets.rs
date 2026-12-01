@@ -632,3 +632,65 @@ fn keyword_delivery_waits_for_the_key_and_cancels_on_new_input() {
     assert_eq!(delivery.step(&editor, &buffer), Err(DeliveryError::Changed));
     assert_eq!(editor.writes.get(), 1);
 }
+
+// Token boundaries and spellings from Tinycast/Features/Snippets/Model/SnippetTemplateEngine.swift:
+// a token ends at the first `}` (:358), `cursor` and `snippet:` are exact (:390-397), a quoted
+// value may touch the next key (:585-609), and a bare value runs to the next `key=` (:613-634).
+#[test]
+fn placeholder_syntax_matches_the_source_engine() {
+    let spaces = " ".repeat(100_000);
+    let long = format!("{{argument default=a{spaces}b}}");
+    let long_expected = format!("a{spaces}b");
+    let cases: &[(&str, &str)] = &[
+        (
+            "{argument default=\"{uuid}\"}",
+            "{argument default=\"id-1\"}",
+        ),
+        (
+            "{\"generated\":\"{date}\"}",
+            "{\"generated\":\"captured time\"}",
+        ),
+        ("struct { value: {uuid} }", "struct { value: id-1 }"),
+        ("{CURSOR}|{Cursor}", "{CURSOR}|{Cursor}"),
+        ("{Snippet:Other}", "{Snippet:Other}"),
+        ("{argument name=\"Name\"default=\"World\"}", "World"),
+        (
+            "{argument default=hello extra_key=world}",
+            "{argument default=hello extra_key=world}",
+        ),
+        ("{argument default=hello\"world\"}", "hello\"world\""),
+        ("{argument name=“Say \"hi\"” default=x}", "x"),
+        ("{argument default=“a\\”b”}", "{argument default=“a\\”b”}"),
+        ("{date format=“yyyy}", "{date format=“yyyy}"),
+        (
+            "{date offset=\"+1d\" offset=\"+2d\"}",
+            "{date offset=\"+1d\" offset=\"+2d\"}",
+        ),
+        ("{uuid offset=1}", "{uuid offset=1}"),
+        ("{date format=MMM d offset=+1d}", "captured time"),
+        ("{{uuid}", "{id-1"),
+        (&long, &long_expected),
+    ];
+    let history = Vec::new();
+    let context = TextContext::new(None, &history, String::new());
+    for (source, expected) in cases {
+        // A path template inserts values without percent-encoding them.
+        let path = format!("~/{source}");
+        let template = Template::quicklink(&path);
+        let text = template
+            .expand(
+                &context,
+                &Arguments::new(),
+                BlankArgument::UseDefault,
+                &Values::default(),
+            )
+            .unwrap()
+            .text;
+        assert_eq!(
+            text.strip_prefix("~/"),
+            Some(*expected),
+            "{}",
+            &source[..source.len().min(60)]
+        );
+    }
+}
