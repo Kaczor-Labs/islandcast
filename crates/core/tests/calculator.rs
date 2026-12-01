@@ -339,6 +339,9 @@ fn follows_source_rules_the_port_once_missed() {
         (FRIDAY, "2/3 to 3 dp", Some("0.667")),
         (FRIDAY, "pi to 2 decimal places", Some("3.14")),
         (FRIDAY, "1.15 to the nearest tenth", Some("1.1")),
+        // CalcDateTime.swift:630 divides days by seven as a fraction.
+        (FRIDAY, "weeks until tomorrow", Some("0.1428571429 weeks")),
+        (FRIDAY, "weeks till 9april", Some("37 weeks")),
     ] {
         let env = Environment {
             unix_seconds: now,

@@ -820,7 +820,7 @@ fn measure(start: DateTime<Utc>, end: DateTime<Utc>, zone: Zone, unit: Unit) -> 
     let days = (last - first).num_days();
     match unit {
         Unit::Day => days as f64,
-        Unit::Week => (days / 7) as f64,
+        Unit::Week => days as f64 / 7.0,
         Unit::Weekday => {
             let (first, last, sign) = if first <= last {
                 (first, last, 1)
@@ -1077,11 +1077,7 @@ fn interval_words(
         }
         unit => {
             let unit = unit.unwrap_or(Unit::Day);
-            let amount = if unit == Unit::Week {
-                measure(from.instant, to.instant, zone, Unit::Day) / 7.0
-            } else {
-                measure(from.instant, to.instant, zone, unit)
-            };
+            let amount = measure(from.instant, to.instant, zone, unit);
             let amount = if whole { amount.trunc() } else { amount };
             let (one, many) = if unit == Unit::Weekday {
                 ("workday", "workdays")
@@ -1420,11 +1416,7 @@ fn period_count(
         zone.instant(start.and_time(NaiveTime::MIN))?
     };
     let to = zone.instant(end.and_time(NaiveTime::MIN))?;
-    let count = if unit == Unit::Week {
-        measure(from, to, zone, Unit::Day) / 7.0
-    } else {
-        measure(from, to, zone, unit)
-    };
+    let count = measure(from, to, zone, unit);
     let pattern = match months {
         0 => "%A, %-d %B",
         12 => "%Y",
