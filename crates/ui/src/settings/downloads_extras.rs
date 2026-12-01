@@ -154,7 +154,10 @@ impl Page {
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |_, _, _, cx| cx.emit(Intent::Record(binding))),
+                cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(Intent::Record(binding));
+                }),
             )
             .child(form::recorder_label(caps.as_deref(), listening))
             .children(clear)
@@ -691,8 +694,16 @@ impl Render for Page {
             Tab::ScriptCommands => self.scripts(state, cx),
             _ => Vec::new(),
         };
+        let recording = state.recording.is_some();
         div()
             .size_full()
+            // A click anywhere else ends a recording, then goes on to what it landed on.
+            .when(recording, |body| {
+                body.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.emit(Intent::StopRecording)),
+                )
+            })
             .child(form::page(self.tab.slug(), &self.scroll, sections))
     }
 }
@@ -713,5 +724,62 @@ impl Render for ExchangeRates {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Intent::RefreshRates))),
             )
             .build()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{TestAppContext, WindowOptions};
+
+    use super::*;
+
+    const HISTORY: Binding = Binding::Builtin(Builtin::CalculatorHistory);
+
+    #[gpui_kit::test]
+    fn a_click_elsewhere_on_the_page_ends_a_recording(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            cx.set_global(Snapshot {
+                recording: Some(HISTORY),
+                ..Snapshot::default()
+            })
+        });
+        let (window, page) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| Page::new(Tab::SmallTools, window, cx))
+                })
+            })
+            .expect("the window opens");
+        let intents = Rc::new(RefCell::new(Vec::new()));
+        cx.update(|cx| {
+            let seen = intents.clone();
+            cx.subscribe(&page, move |_, intent: &Intent, _| {
+                seen.borrow_mut().push(format!("{intent:?}"));
+            })
+            .detach();
+        });
+        let click = |cx: &mut TestAppContext, id: &'static str| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+            })
+            .expect("the window is open");
+        };
+
+        // The recorder's own well starts a recording and does not end it.
+        click(cx, "Builtin(CalculatorHistory)-shortcut");
+        assert_eq!(
+            intents.take(),
+            ["Record(Builtin(CalculatorHistory))".to_owned()]
+        );
+
+        click(cx, "Builtin(CalculatorHistory)-shown");
+        let seen = intents.take();
+        assert_eq!(seen.first().map(String::as_str), Some("StopRecording"));
     }
 }

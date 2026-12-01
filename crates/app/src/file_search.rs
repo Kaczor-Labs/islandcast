@@ -17,6 +17,7 @@ use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
 use islandcast_core::file_search::{self, Action, Filter, Hit, Policy, Preferences, Status};
 use islandcast_core::launcher::{command::Command, palette::Effect};
+use islandcast_core::settings::general::EscapeKeyBehavior;
 use islandcast_core::settings::tab::Tab;
 use islandcast_mac::emoji::PasteTarget;
 use islandcast_mac::file_search::{
@@ -466,18 +467,14 @@ fn finish_build(island: &Rc<Island>, generation: u64, index: Option<Index>, cx: 
                             build(&island, &prefs, true, Duration::ZERO, cx);
                         }
                     }
-                    Change::Updated {
-                        items,
-                        recent_changed,
-                    } => {
+                    Change::Updated { items, .. } => {
                         let mut state = island.file_search.status.borrow_mut();
                         if let Status::Ready { items: count, .. } = &mut state.status {
                             *count = items;
                         }
                         drop(state);
-                        if recent_changed {
-                            island.file_search.search.borrow_mut().recent.clear();
-                        }
+                        // Recent rows stay as the seed for the next open, which searches
+                        // again and replaces them, so the list does not open empty.
                         publish(&island, cx);
                     }
                 }
@@ -695,6 +692,22 @@ fn screen_request(island: &Rc<Island>, request: Request, cx: &mut AsyncApp) {
             platform::open_privacy_settings();
         }
         Request::Close => close_to_root(island, cx),
+        Request::Escape => {
+            close_to_root(island, cx);
+            // Close and Pop to Root hides the whole window, as on every other launcher page.
+            let behavior = cx.update(|cx| {
+                island
+                    .view
+                    .read(cx)
+                    .palette()
+                    .preferences
+                    .escape_key_behavior
+            });
+            if behavior == EscapeKeyBehavior::CloseAndPopToRoot {
+                island.hide(cx);
+                island.launcher_search_expires.set(None);
+            }
+        }
     }
 }
 
@@ -718,6 +731,9 @@ fn inspect(island: &Rc<Island>, hit: Option<Hit>, cx: &mut AsyncApp) {
     };
     if hit.directory {
         feature.preview.borrow_mut().clear();
+    } else {
+        // The last file's native view stays hidden until this file's inspection mounts it.
+        feature.preview.borrow().hide();
     }
     let Some(screen) = feature.screen.borrow().as_ref().map(Entity::downgrade) else {
         return;
@@ -908,13 +924,17 @@ pub(super) fn perform(island: &Rc<Island>, hit: Hit, action: Action, cx: &mut As
                     screen.update(cx, |screen, cx| screen.remove(&hit, cx));
                 } else {
                     let mut search = island.file_search.search.borrow_mut();
-                    if let Some((Query::Root(_), hits)) = &mut search.last {
+                    if let Some((Query::Root(query), hits)) = &mut search.last {
                         hits.retain(|file| file.path != hit.path);
-                        let results = hits.clone();
+                        let (query, results) = (query.clone(), hits.clone());
                         drop(search);
+                        // Rows for an older launcher text stay out of the new text's results.
                         island.view.update(cx, |view, cx| {
-                            view.palette_mut().set_file_results(results);
-                            cx.notify();
+                            let palette = view.palette_mut();
+                            if palette.query() == query {
+                                palette.set_file_results(results);
+                                cx.notify();
+                            }
                         });
                     }
                 }

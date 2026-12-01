@@ -248,6 +248,13 @@ impl Launcher {
         self.page.is_some()
     }
 
+    /// Whether the feature screen on show is this one.
+    pub fn shows_page(&self, page: gpui_kit::EntityId) -> bool {
+        self.page
+            .as_ref()
+            .is_some_and(|shown| shown.entity_id() == page)
+    }
+
     fn shows_compact_bar(&self) -> bool {
         self.page.is_none()
             && !self.emoji_is_open()

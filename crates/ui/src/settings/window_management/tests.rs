@@ -65,6 +65,15 @@ fn the_recorder_and_size_editor_report_the_actions_the_user_picked(cx: &mut Test
             BuiltIn::LeftHalf
         )))]
     ));
+    // A right click elsewhere in the page ends recording, as in the source.
+    act(cx, &|window, cx| window.right_click("new-custom-size", cx));
+    assert!(matches!(
+        received.borrow().last(),
+        Some(Change::Recording(None))
+    ));
+    act(cx, &|window, cx| {
+        window.click("record-window-command:left-half", cx)
+    });
     act(cx, &|window, cx| window.click("new-custom-size", cx));
     assert!(matches!(
         received.borrow().last(),

@@ -65,7 +65,6 @@ impl ExternalWindow {
                     .filter_map(|window| window.downcast::<AXUIElement>().ok())
                     .find(|window| eligible(window))
             })?;
-        set_timeout(&element, NORMAL_TIMEOUT);
         Some(Self { app, element })
     }
 
@@ -210,6 +209,8 @@ fn write(element: &AXUIElement, name: &str, value: &CFType) -> bool {
 }
 
 fn eligible(element: &AXUIElement) -> bool {
+    // A window does not inherit its application's timeout, so set it before the first request.
+    set_timeout(element, NORMAL_TIMEOUT);
     let role = attribute(element, "AXRole");
     role.as_deref()
         .and_then(CFType::downcast_ref::<CFString>)

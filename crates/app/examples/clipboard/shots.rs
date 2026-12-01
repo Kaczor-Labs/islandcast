@@ -18,7 +18,7 @@ use islandcast_core::clipboard::{
 use islandcast_core::settings::tab::Tab;
 use islandcast_mac::clipboard as mac;
 use islandcast_ui::clipboard::notice::{Notice, SIZE as NOTICE, Tone};
-use islandcast_ui::clipboard::{History, Inspection, Presented, Request};
+use islandcast_ui::clipboard::{History, Inspection, Presented, Request, decode};
 use islandcast_ui::island::Outline;
 use islandcast_ui::settings::Settings as SettingsView;
 use islandcast_ui::settings::clipboard::{Excluded, Kind, Page, Values};
@@ -149,7 +149,9 @@ fn history(cx: &mut HeadlessAppContext, folder: &Path) {
     let scene = launcher(cx, palette());
     let (window, morph, view) = (scene.window, scene.morph, scene.view);
     // A picture this example drew itself stands in for a copied image.
-    let picture = std::fs::read(folder.join("01-pill.png")).unwrap_or_default();
+    let picture = std::fs::read(folder.join("01-pill.png"))
+        .ok()
+        .and_then(|png| cx.update(|cx| decode(png, cx.svg_renderer())));
     let screen: Entity<History> = cx
         .update_window(window, |_, window, cx| {
             view.update(cx, |view, cx| view.present(window, cx));
@@ -185,15 +187,18 @@ fn history(cx: &mut HeadlessAppContext, folder: &Path) {
                         let is_image = matches!(entry.content, Content::Image(_));
                         screen.update(cx, |screen, cx| {
                             screen.set_inspection(id, details(entry), cx);
-                            if is_image {
+                            if let Some(picture) = picture.filter(|_| is_image) {
                                 screen.set_preview(id, picture, cx);
                             }
                         });
                     }
                     Request::Thumbnails(ids) => {
                         for id in ids {
-                            let picture = picture.clone();
-                            screen.update(cx, |screen, cx| screen.set_thumbnail(*id, picture, cx));
+                            if let Some(picture) = picture.clone() {
+                                screen.update(cx, |screen, cx| {
+                                    screen.set_thumbnail(*id, picture, cx)
+                                });
+                            }
                         }
                     }
                     _ => {}

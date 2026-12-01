@@ -19,6 +19,7 @@ pub(super) fn output_blocks(size: u64) -> u64 {
 struct Item {
     path: String,
     size: u64,
+    directory: bool,
     symlink: bool,
     hard_link: Option<String>,
 }
@@ -54,10 +55,25 @@ pub(super) fn validate(engine: Engine, output: &str, size: u64) -> Result<(), Er
 
     let mut paths = Vec::with_capacity(listing.entries.len());
     let mut links = HashSet::new();
+    let mut files = HashSet::new();
+    // (folder, link) per output path. Repeated files are allowed, as a tar update writes them.
+    let mut kinds = HashMap::new();
     for item in &listing.entries {
         let path = safe_path(&item.path)?;
-        if item.symlink || item.hard_link.is_some() {
-            links.insert(fold(&path));
+        let key = fold(&path);
+        let kind = (item.directory, item.symlink || item.hard_link.is_some());
+        if let Some(other) = kinds.insert(key.clone(), kind)
+            && (other != kind || kind.1)
+        {
+            return Err(Error::Unsafe(format!(
+                "{} is listed twice as different items.",
+                item.path
+            )));
+        }
+        if kind.1 {
+            links.insert(key);
+        } else if !item.directory {
+            files.insert(key);
         }
         paths.push(path);
     }
@@ -74,6 +90,11 @@ pub(super) fn validate(engine: Engine, output: &str, size: u64) -> Result<(), Er
         }
         for prefix in prefixes(&path) {
             let key = fold(prefix);
+            if prefix != path && files.contains(&key) {
+                return Err(Error::Unsafe(format!(
+                    "{prefix} is both a file and a folder."
+                )));
+            }
             if prefix != path && links.contains(&key) {
                 return Err(Error::Unsafe(format!(
                     "{} is inside a linked folder.",
@@ -153,6 +174,7 @@ fn hatchzip(output: &str) -> Result<Listing, Error> {
         }
         let mut item = Item {
             size: byte_count(size.trim()).unwrap_or_default(),
+            directory: path.ends_with('/'),
             ..Item::default()
         };
         let path = if let Some(path) = path.strip_suffix(" (symlink)") {
@@ -218,6 +240,7 @@ fn bsdtar(output: &str) -> Result<Listing, Error> {
         listing.entries.push(Item {
             path: path.to_owned(),
             size,
+            directory: mode.starts_with('d'),
             symlink,
             hard_link,
         });
@@ -235,8 +258,11 @@ fn lsar(output: &str) -> Result<Listing, Error> {
     struct Entry {
         #[serde(rename = "XADFileName")]
         path: String,
+        // lsar prints null for a size it does not know; the source counts it as zero.
         #[serde(default, rename = "XADFileSize")]
-        size: u64,
+        size: Option<u64>,
+        #[serde(rename = "XADIsDirectory")]
+        directory: Option<Flag>,
         #[serde(rename = "XADIsLink")]
         link: Option<Flag>,
     }
@@ -246,18 +272,20 @@ fn lsar(output: &str) -> Result<Listing, Error> {
         Bool(bool),
         Int(i64),
     }
+    let set = |flag: Option<Flag>| match flag {
+        Some(Flag::Bool(value)) => value,
+        Some(Flag::Int(value)) => value != 0,
+        None => false,
+    };
     let document: Document = serde_json::from_str(output).map_err(|_| Error::Listing)?;
     let entries = document
         .contents
         .into_iter()
         .map(|entry| Item {
             path: entry.path,
-            size: entry.size,
-            symlink: match entry.link {
-                Some(Flag::Bool(value)) => value,
-                Some(Flag::Int(value)) => value != 0,
-                None => false,
-            },
+            size: entry.size.unwrap_or_default(),
+            directory: set(entry.directory),
+            symlink: set(entry.link),
             hard_link: None,
         })
         .collect();

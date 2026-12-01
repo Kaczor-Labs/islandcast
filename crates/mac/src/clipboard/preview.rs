@@ -6,7 +6,9 @@ use std::path::Path;
 use block2::RcBlock;
 use objc2::AnyThread;
 use objc2_app_kit::NSWorkspace;
+use objc2_core_foundation::CFData;
 use objc2_foundation::{NSBundle, NSError, NSFileManager, NSString};
+use objc2_image_io::CGImageSource;
 use objc2_quick_look_thumbnailing::{
     QLThumbnailGenerationRequest,
     QLThumbnailGenerationRequestRepresentationTypes as Representations, QLThumbnailGenerator,
@@ -61,6 +63,14 @@ pub fn image_size(path: &Path) -> Option<(u32, u32)> {
 /// Renders a thumbnail of an owned image with its orientation applied.
 pub fn owned_thumbnail(path: &Path, max_side: u32) -> Option<Vec<u8>> {
     let source = image_source(path)?;
+    png_bytes(thumbnail(&source, max_side as usize)?.as_ref())
+}
+
+/// Renders a smaller copy of PNG bytes, as a row draws a cached picture at its tile's size.
+pub fn png_thumbnail(png: &[u8], max_side: u32) -> Option<Vec<u8>> {
+    let data = CFData::from_bytes(png);
+    // SAFETY: the source is backed by retained data and no options are passed.
+    let source = unsafe { CGImageSource::with_data(&data, None) }?;
     png_bytes(thumbnail(&source, max_side as usize)?.as_ref())
 }
 
