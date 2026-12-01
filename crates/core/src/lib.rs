@@ -3,6 +3,8 @@
 //! Geometry is in AppKit's global coordinates: points, y grows upward, and the primary display's
 //! bottom-left corner is the origin.
 
+#[cfg(feature = "storage")]
+pub mod backup;
 pub mod capture;
 pub mod chord;
 pub mod clipboard;

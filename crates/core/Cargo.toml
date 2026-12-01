@@ -15,7 +15,7 @@ storage = ["dep:rusqlite", "dep:unicase", "dep:time"]
 
 [dependencies]
 caseless = "0.2"
-rusqlite = { version = "0.43", default-features = false, optional = true, features = ["bundled"] }
+rusqlite = { version = "0.43", default-features = false, optional = true, features = ["backup", "bundled"] }
 serde = { version = "1", features = ["derive"] }
 # The launcher keeps its ranking and settings as JSON, with or without `storage`.
 serde_json = "1"
