@@ -164,6 +164,12 @@ fn run(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
         let _ = island.window.update(cx, |_, _, cx| {
             island.morph.update(cx, |morph, cx| morph.close_now(cx));
         });
+        // The clean-up of an ordinary launcher close: File Search, previews and the kept search.
+        island.file_search.close();
+        island
+            .view
+            .update(cx, |view, cx| view.clear_file_images(cx));
+        island.remember_launcher_search(cx);
         Island::finish_hide(island, cx);
         if let Some(focus) = focus.filter(|_| !switches_space) {
             backend.restore_focus(focus);
