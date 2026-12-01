@@ -34,7 +34,7 @@ fn open(cx: &mut TestAppContext) -> Scene {
                 cx.new(|cx| {
                     let applications = ["Calendar", "Mail", "Notes", "Safari"].map(application);
                     let mut palette = Palette::new(Index::new(applications.to_vec(), Vec::new()));
-                    palette.compact_mode = false;
+                    palette.set_compact_mode(false);
                     Launcher::new(
                         palette,
                         Images::none(),

@@ -322,7 +322,7 @@ fn wrapped_row(
         .flex_1()
         .min_w_0()
         .gap(px(spacing::XXS))
-        .child(text(title, metrics::TITLE_FONT, theme::text_primary()))
+        .child(form::row_title(title))
         .children(subtitle.map(|(subtitle, lines)| {
             text(subtitle, metrics::SUBTITLE_FONT, theme::text_secondary())
                 .whitespace_normal()

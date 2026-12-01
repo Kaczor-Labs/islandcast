@@ -129,6 +129,31 @@ impl Hit {
     }
 }
 
+/// The path and folder flag of an exactly typed location, or `None` when it names nothing.
+///
+/// Folders on the way are resolved by the filesystem, but a symbolic link named last stays the
+/// link, as the source's canonical path does, so Trash and the other actions reach the link and
+/// never its target (`Tinycast/Features/FileSearch/Service/FileIndex.swift:132`).
+pub fn typed_location(location: &str, home: &Path) -> Option<(PathBuf, bool)> {
+    let path = if location == "~" {
+        home.to_owned()
+    } else if let Some(tail) = location.strip_prefix("~/") {
+        home.join(tail)
+    } else {
+        PathBuf::from(location)
+    };
+    let wants_folder = location.ends_with('/');
+    if !wants_folder && path.symlink_metadata().ok()?.is_symlink() {
+        // A broken link names nothing.
+        path.metadata().ok()?;
+        let parent = path.parent()?.canonicalize().ok()?;
+        return Some((parent.join(path.file_name()?), false));
+    }
+    let path = path.canonicalize().ok()?;
+    let directory = path.metadata().ok()?.is_dir();
+    (directory || !wants_folder).then_some((path, directory))
+}
+
 /// Actions shared by the dedicated screen and the root launcher's file rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -199,5 +224,97 @@ pub fn actions(
     MenuContent {
         header: Some(hit.name.clone()),
         items,
+    }
+}
+
+/// Reads up to `limit` bytes from the start of a regular file. A pipe, socket or device
+/// gives `None` without waiting for a writer.
+pub fn read_head(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
+        .open(path)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(limit as u64).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn a_preview_reads_the_head_of_a_file_and_skips_a_pipe_without_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.txt");
+        fs::write(&file, "hello world").unwrap();
+        assert_eq!(read_head(&file, 5).as_deref(), Some(&b"hello"[..]));
+        let pipe = dir.path().join("pipe");
+        // mkfifo(1) exists on macOS and Linux; rustix has no mknod on Apple targets.
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        // A hang is a failure: the read runs on a thread, capped at five seconds.
+        let (done, read) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(read_head(&pipe, 5)));
+        assert_eq!(
+            read.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(None)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_typed_symlink_stays_the_link_while_folders_on_the_way_resolve() {
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path().canonicalize().unwrap();
+        let nested = dir.join("Actual/Nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(dir.join("Actual/Report.txt"), b"r").unwrap();
+        fs::write(dir.join("Report.txt"), b"r").unwrap();
+        let link = dir.join("Link");
+        std::os::unix::fs::symlink(&nested, &link).unwrap();
+        let file_link = dir.join("FileLink");
+        std::os::unix::fs::symlink(dir.join("Report.txt"), &file_link).unwrap();
+        std::os::unix::fs::symlink(dir.join("Gone"), dir.join("Broken")).unwrap();
+        let typed = |location: &Path| typed_location(location.to_str().unwrap(), &dir);
+
+        assert_eq!(
+            typed(&link),
+            Some((link.clone(), false)),
+            "a folder link stays the link"
+        );
+        assert_eq!(typed(&file_link), Some((file_link.clone(), false)));
+        assert_eq!(
+            typed(&dir.join("Link/../Report.txt")),
+            Some((dir.join("Actual/Report.txt"), false)),
+            "the filesystem follows the link before taking its parent"
+        );
+        assert_eq!(
+            typed(&dir.join("Link/")),
+            Some((nested.clone(), true)),
+            "a trailing slash asks for the folder behind the link"
+        );
+        assert_eq!(
+            typed(&dir.join("Broken")),
+            None,
+            "a broken link names nothing"
+        );
+        assert_eq!(typed(&dir.join("Missing/../Report.txt")), None);
+        assert_eq!(
+            typed(&dir.join("Report.txt/")),
+            None,
+            "a trailing slash needs a folder"
+        );
+        assert_eq!(typed_location("~", &dir), Some((dir.clone(), true)));
     }
 }

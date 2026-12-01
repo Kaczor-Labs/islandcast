@@ -22,13 +22,24 @@ pub fn tools() -> Tools {
     Tools::new(crate::locate_executable, copy_item, move_item)
 }
 
+/// Reads Finder's selection through the reader Taildrop uses, like the source's shared
+/// Apple Events service: an item whose URL times out is skipped, the rest are kept.
 pub fn finder_selection() -> Result<Vec<PathBuf>, Error> {
-    use islandcast_core::downloads_extras::{Cancellation, small_tools::Error as DesktopError};
+    use islandcast_core::taildrop::Failure;
 
-    crate::finder_paths(&Cancellation::default()).map_err(|error| match error {
-        DesktopError::FinderAutomation => Error::FinderAutomation,
+    let urls = crate::taildrop_finder_selection(|| Ok(())).map_err(|error| match error {
+        Failure::FinderAutomation => Error::FinderAutomation,
         _ => Error::EmptySelection,
-    })
+    })?;
+    let paths: Vec<PathBuf> = urls
+        .iter()
+        .filter_map(|url| url::Url::parse(url).ok()?.to_file_path().ok())
+        .collect();
+    if paths.is_empty() {
+        Err(Error::EmptySelection)
+    } else {
+        Ok(paths)
+    }
 }
 
 pub struct Picker(objc2::rc::Retained<NSOpenPanel>);

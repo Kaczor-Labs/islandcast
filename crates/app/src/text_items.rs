@@ -702,14 +702,21 @@ impl Runtime {
                         .map(|row| entry(row, Kind::Snippet, snippet_settings.copy_by_default))
                         .collect(),
                 );
+                // A feature that is on but kept out of the lists still gives the compact bar its
+                // command (Tinycast/Features/Snippets/UI/SnippetCoordinator.swift:101-102).
+                let mut unlisted = Vec::new();
                 let entries: Vec<Entry> = commands
                     .clone()
                     .filter(|command| {
-                        let enabled = if LINKS.contains(command) {
-                            preferences.enabled && preferences.show_in_launcher
+                        let (on, listed) = if LINKS.contains(command) {
+                            (preferences.enabled, preferences.show_in_launcher)
                         } else {
-                            snippet_settings.enabled && snippet_settings.show_in_launcher
+                            (snippet_settings.enabled, snippet_settings.show_in_launcher)
                         };
+                        if on && !listed {
+                            unlisted.push(command.id().to_owned());
+                        }
+                        let enabled = on && listed;
                         if !palette.visibility.is_item_visible(command.id()) {
                             hidden_commands.push(*command);
                         }
@@ -724,6 +731,7 @@ impl Runtime {
                 palette
                     .index
                     .replace_commands(|id| owned.contains(&id), entries);
+                palette.replace_unlisted_commands(|id| owned.contains(&id), unlisted);
                 palette.replace_hotkey_caps(
                     |id| {
                         owned.contains(&id)

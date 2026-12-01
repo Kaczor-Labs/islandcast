@@ -10,6 +10,19 @@ const OFFLINE: &str = "command:nc-taildrop-to-test-tablet";
 const LISTING: &str =
     "100.64.0.2\tTest Laptop\n100.64.0.3\tTest Phone\nfd7a:115c:a1e0::2\tTest Tablet\toffline\n";
 
+/// The device the user picked from the standard listing, or one that is no longer listed.
+fn listed(id: &str) -> Device {
+    parse_devices(LISTING)
+        .into_iter()
+        .find(|device| device.id == id)
+        .unwrap_or_else(|| Device {
+            address: "100.64.0.99".into(),
+            id: id.into(),
+            name: "Gone".into(),
+            online: true,
+        })
+}
+
 #[test]
 fn parses_devices_in_order_without_allowing_cli_options_or_duplicate_ids() {
     let devices = parse_devices(&format!(
@@ -247,7 +260,8 @@ fn sends_in_finder_order_with_one_argument_per_path_and_progress_per_item() {
     ]);
     let mut steps = Vec::new();
     assert_eq!(
-        send(LAPTOP, &world, |done, total| steps.push((done, total))),
+        send(&listed(LAPTOP), &world, |done, total| steps
+            .push((done, total))),
         Ok(3)
     );
     assert_eq!(steps, [(0, 3), (1, 3), (2, 3)]);
@@ -281,7 +295,7 @@ fn sends_in_finder_order_with_one_argument_per_path_and_progress_per_item() {
 #[test]
 fn unavailable_device_or_selection_prevents_sending() {
     let mut world = World::default().with_selection(&["/gone"]);
-    let send_to = |id, world: &World| send(id, world, |_, _| {});
+    let send_to = |id, world: &World| send(&listed(id), world, |_, _| {});
     assert_eq!(
         send_to(OFFLINE, &world),
         Err(Failure::DeviceOffline("Test Tablet".into()))
@@ -311,7 +325,7 @@ fn zip_error_cli_refusal_and_cancellation_stop_and_clean_up() {
         ..World::default()
     }
     .with_selection(&["/work/Docs", "/work/a.txt"]);
-    let run = |world: &World| send(LAPTOP, world, |_, _| {});
+    let run = |world: &World| send(&listed(LAPTOP), world, |_, _| {});
     assert_eq!(run(&world), Err(Failure::ZipFailed("Docs".into())));
     assert_eq!(world.calls.take().len(), 2);
     world.scratch_was_removed();
@@ -326,4 +340,25 @@ fn zip_error_cli_refusal_and_cancellation_stop_and_clean_up() {
         assert_eq!(world.calls.take().len(), 3);
         world.scratch_was_removed();
     }
+}
+
+#[test]
+fn a_different_device_with_the_same_id_does_not_receive_the_selection() {
+    let mut world = World::default().with_selection(&["/work/a.txt"]);
+    let chosen = listed(LAPTOP);
+    world.listing = "100.64.0.9\ttest-laptop\n100.64.0.2\tTest Laptop\n";
+    assert_eq!(send(&chosen, &world, |_, _| {}), Err(Failure::DeviceGone));
+    assert_eq!(
+        world.reads.get(),
+        0,
+        "Finder is not read for a vanished target"
+    );
+    assert!(
+        world
+            .calls
+            .borrow()
+            .iter()
+            .all(|(_, args)| args == &["file", "cp", "--targets"]),
+        "nothing is sent to the other device"
+    );
 }

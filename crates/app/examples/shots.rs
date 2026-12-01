@@ -302,7 +302,7 @@ struct Scene {
 fn launcher(cx: &mut HeadlessAppContext, (palette, running): (Palette, HashSet<String>)) -> Scene {
     let slot = Rc::new(Cell::new(None));
     let mut palette = palette;
-    palette.compact_mode = false;
+    palette.set_compact_mode(false);
     downloads_extras::calculator(&mut palette);
     let (window, _) = cx
         .update(|cx| {
@@ -370,6 +370,9 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     sensitivity: 1,
                     ranking_is_empty: false,
                     shows_suggestions: false,
+                    compact_mode: true,
+                    compact_bar: Default::default(),
+                    off_commands: vec![command::Command::SearchFiles],
                     preferences: Default::default(),
                     launch_at_login: false,
                     login_note: None,
