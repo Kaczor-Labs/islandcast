@@ -20,7 +20,7 @@ use islandcast_core::window_management::{
 use islandcast_mac::ActionShortcut;
 use islandcast_mac::window_management::{
     FocusSnapshot, MacWindowBackend, Recorder, RecorderEvent, SelectedWindow,
-    shortcuts::{ChordRegistration, ModifierMonitor},
+    shortcuts::ModifierMonitor,
 };
 use islandcast_ui::settings::window_management::{Change, Values};
 
@@ -220,7 +220,7 @@ fn run(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
 #[derive(Default)]
 struct Keys {
     generation: u64,
-    chords: Vec<ChordRegistration>,
+    chords: Vec<ActionShortcut>,
     modifier_monitor: Option<ModifierMonitor>,
     recorder: Option<(ActionId, Recorder)>,
     modifier_bindings: Vec<(ActionId, Shortcut)>,
@@ -390,7 +390,8 @@ fn register(island: &Rc<Island>, cx: &mut AsyncApp) {
                 continue;
             }
             let (owner, executor, app) = (owner.clone(), executor.clone(), cx.clone());
-            match ChordRegistration::register(chord, move || {
+            // Through the shared Carbon handler, as the launcher's and the apps' chords are.
+            match ActionShortcut::register(chord, move || {
                 let (owner, mut app) = (owner.clone(), app.clone());
                 executor
                     .spawn(async move {
