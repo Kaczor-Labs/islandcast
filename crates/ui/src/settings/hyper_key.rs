@@ -175,31 +175,7 @@ impl Section {
             }
             ("Taken Over", Some(detail), Tone::Invalid)
         } else {
-            match status {
-                Status::Off => ("Off", None, Tone::Invalid),
-                Status::Active => ("Active", None, Tone::Valid),
-                Status::NeedsAccessibility => ("Needs Accessibility", None, Tone::Warning),
-                Status::Blocked(app) => (
-                    "Blocked",
-                    Some(format!(
-                        "{app} runs its own Hyper Key. Quit it to use this one."
-                    )),
-                    Tone::Invalid,
-                ),
-                Status::RemapUnavailable => (
-                    "Unavailable",
-                    Some("macOS refused to remap the keyboard.".into()),
-                    Tone::Invalid,
-                ),
-                Status::Paused => (
-                    "Paused",
-                    Some(
-                        "The key works normally during sleep, screen lock or user switching."
-                            .into(),
-                    ),
-                    Tone::Warning,
-                ),
-            }
+            status_text(status)
         };
         let controls = div()
             .flex()
@@ -207,14 +183,16 @@ impl Section {
             .gap(px(spacing::SM))
             .child(dot(tone.color(cx)))
             .child(text(title, metrics::TITLE_FONT, theme::text_secondary()))
-            .children((*status == Status::NeedsAccessibility).then(|| {
-                button(
-                    "hyper-grant-access",
-                    "Grant Access…",
-                    Change::GrantAccess,
-                    cx,
-                )
-            }))
+            .children(
+                matches!(status, Status::NeedsAccessibility | Status::TapRefused).then(|| {
+                    button(
+                        "hyper-grant-access",
+                        "Grant Access…",
+                        Change::GrantAccess,
+                        cx,
+                    )
+                }),
+            )
             .child(button(
                 "hyper-diagnostics",
                 if expanded {
@@ -226,6 +204,49 @@ impl Section {
                 cx,
             ));
         wrapped_row("Status", detail.map(|detail| (detail, 3)), controls, false)
+    }
+}
+
+/// The Status row's title, detail line and colour for a runtime status.
+fn status_text(status: &Status) -> (&'static str, Option<String>, Tone) {
+    match status {
+        Status::Off => ("Off", None, Tone::Invalid),
+        Status::Active => ("Active", None, Tone::Valid),
+        Status::NeedsAccessibility => (
+            "Needs Accessibility",
+            Some(
+                "Turn on Islandcast in Accessibility. If it is already on, macOS holds the grant \
+                 for an older copy: remove Islandcast with −, then add this one."
+                    .to_owned(),
+            ),
+            Tone::Warning,
+        ),
+        Status::TapRefused => (
+            "Key Tap Refused",
+            Some(
+                "Accessibility is on, but macOS refused the keyboard tap: remove Islandcast \
+                 from Accessibility with −, then add it again."
+                    .to_owned(),
+            ),
+            Tone::Warning,
+        ),
+        Status::Blocked(app) => (
+            "Blocked",
+            Some(format!(
+                "{app} runs its own Hyper Key. Quit it to use this one."
+            )),
+            Tone::Invalid,
+        ),
+        Status::RemapUnavailable => (
+            "Unavailable",
+            Some("macOS refused to remap the keyboard.".to_owned()),
+            Tone::Invalid,
+        ),
+        Status::Paused => (
+            "Paused",
+            Some("The key works normally during sleep, screen lock or user switching.".to_owned()),
+            Tone::Warning,
+        ),
     }
 }
 
@@ -625,5 +646,28 @@ fn joined(items: &[String], conjunction: &str) -> String {
             format!("{}, {conjunction} {last}", first.join(", "))
         }
         _ => items.join(""),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use islandcast_core::hyper_key::Status;
+
+    use super::status_text;
+
+    #[test]
+    fn a_tap_that_cannot_start_says_what_to_do_when_access_already_looks_granted() {
+        for status in [Status::NeedsAccessibility, Status::TapRefused] {
+            let (title, detail, _) = status_text(&status);
+            let detail = detail.unwrap_or_default();
+            assert!(
+                detail.contains("Accessibility") && detail.contains("remove"),
+                "{title}: {detail:?}"
+            );
+        }
+        assert_ne!(
+            status_text(&Status::TapRefused).0,
+            status_text(&Status::NeedsAccessibility).0
+        );
     }
 }

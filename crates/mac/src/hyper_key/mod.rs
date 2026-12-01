@@ -318,7 +318,7 @@ impl Inner {
             self.tap = Tap::start(self.prefs, route);
         }
         if self.tap.is_none() {
-            return self.wait(Status::NeedsAccessibility);
+            return self.wait(Status::TapRefused);
         }
         if route.key == PhysicalKey::CapsLock && self.remapper.mapping.is_none() {
             self.caps_lock.set(false);
@@ -404,7 +404,10 @@ impl Inner {
                 self.retry_pending = false;
                 if matches!(
                     self.status,
-                    Status::NeedsAccessibility | Status::Blocked(_) | Status::RemapUnavailable
+                    Status::NeedsAccessibility
+                        | Status::TapRefused
+                        | Status::Blocked(_)
+                        | Status::RemapUnavailable
                 ) {
                     self.apply();
                 }

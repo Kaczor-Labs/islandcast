@@ -302,7 +302,6 @@ struct Scene {
 fn launcher(cx: &mut HeadlessAppContext, (palette, running): (Palette, HashSet<String>)) -> Scene {
     let slot = Rc::new(Cell::new(None));
     let mut palette = palette;
-    palette.set_compact_mode(false);
     downloads_extras::calculator(&mut palette);
     let (window, _) = cx
         .update(|cx| {
@@ -370,9 +369,6 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     sensitivity: 1,
                     ranking_is_empty: false,
                     shows_suggestions: false,
-                    compact_mode: true,
-                    compact_bar: Default::default(),
-                    off_commands: vec![command::Command::SearchFiles],
                     preferences: Default::default(),
                     launch_at_login: false,
                     login_note: None,
@@ -455,6 +451,18 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 .scroll_handle()
                 .set_offset(point(px(0.0), px(-410.0)));
             cx.notify();
+        });
+    });
+    act(cx, "11c-settings-hyper-tap-refused.png", &|window, cx| {
+        general.update(cx, |general, cx| {
+            let snapshot = Snapshot {
+                status: Status::TapRefused,
+                ..hyper_snapshot(false)
+            };
+            general.set_hyper_key(snapshot, window, cx);
+            general
+                .scroll_handle()
+                .set_offset(point(px(0.0), px(-400.0)));
         });
     });
     cx.update_window(window, |_, window, cx| {
@@ -624,8 +632,14 @@ fn main() {
 
     let scene = launcher(&mut cx, palette());
     let (window, morph, view) = (scene.window, scene.morph, scene.view);
+    // The app's glue keeps the surface as tall as the launcher; these shots do it by hand.
+    let fit = |cx: &mut App| {
+        let height = view.read(cx).panel_height();
+        morph.update(cx, |morph, cx| morph.set_panel_height(height, cx));
+    };
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| view.present(window, cx));
+        fit(cx);
         morph.update(cx, |morph, cx| morph.open(cx));
     })
     .expect("the window is open");
@@ -655,6 +669,7 @@ fn main() {
             view.update(cx, |view, cx| view.present(window, cx));
             window.render_frame(cx);
             window.input(query, cx);
+            fit(cx);
         })
         .expect("the window is open");
         capture(cx, window, &folder, name);

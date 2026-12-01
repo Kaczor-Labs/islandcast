@@ -8,7 +8,7 @@ Search: type in the field at the top of the sidebar, or press Command–F to put
 
 Pages:
 
-- **General**: the launcher shortcut, launch at login, pop-to-root delay, Escape behavior, animation, window mode, the compact shortcuts (shown only in compact mode), calculator number format, suggestions, search sensitivity and learned ranking.
+- **General**: the launcher shortcut, launch at login, pop-to-root delay, Escape behavior, animation, calculator number format, suggestions, search sensitivity and learned ranking.
 - **Applications** and **System Actions**: a switch for the whole category, then every item with an alias field, a hot key recorder and a checkbox that hides it from the launcher. The filter narrows the list. Applications also has Search Scopes for adding or removing folders or individual application bundles and restoring defaults. Changes rescan only the application entries. Missing-location warnings refresh when Settings regains focus. A feature's own page lists that feature's commands the same way.
 - **Backup**: export settings and local feature data, or validate and restore an Islandcast backup. See [Backup](backup.md).
 - **Island**: choose whether Islandcast makes its windows available to capture tools. The island has a fixed appearance and position.
@@ -52,7 +52,7 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - The recorder has no callout. Its field's edge brightens while it waits, and a chord macOS refuses is explained under the row's title.
 - The Globe key is not recorded as a modifier, and a key is named by the ANSI layout, not the current one.
 - A category switched off shows no list.
-- Switches, checkboxes, the picker and buttons are GPUI Kit's, in its dark theme, where Tinycast's are the system's. Window mode is a two-button group where Tinycast shows two preview pictures, and the compact shortcut menus list names without glyphs.
+- Switches, checkboxes, the picker and buttons are GPUI Kit's, in its dark theme, where Tinycast's are the system's. General has no Window mode row and no Compact Shortcuts section, which Tinycast 0.17.0 has; see [Not planned](../not-planned.md).
 - General includes the Islandcast launcher and calculator preferences. Language selection, menu bar visibility, input-source switching, updates, the welcome guide and allowed deep links fall outside the current app scope.
 - The search field is GPUI Kit's and always shown, where Tinycast's is the system's. The jump to a result is made in one frame, not animated. A breadcrumb too long for its row is cut at its end, not in its middle. The pill is the theme's primary colour, where Tinycast's is the system accent.
 - Each feature registers its own hot keys, where Tinycast has one manager. So a recorder names the holder of a taken chord only for the launcher, the window commands and the applications, and the other features' recorders say only that macOS refused it.

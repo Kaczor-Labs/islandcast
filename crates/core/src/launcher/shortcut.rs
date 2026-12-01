@@ -3,7 +3,7 @@
 // Tinycast/Palette/PaletteShortcut.swift, with the tests from Tests/PaletteShortcutTests.swift.
 // AGPL-3.0-or-later.
 //
-// Changed in the port: `requiresExpanded` is left out, because Islandcast has no compact bar.
+// Changed in the port: `requiresExpanded` is left out, because the compact bar has no shortcut slots.
 
 //! A chord aimed at the selected row. The palette recognises it; the screen decides what it does.
 
