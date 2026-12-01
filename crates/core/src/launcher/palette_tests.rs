@@ -525,7 +525,7 @@ fn settings_lists_one_row_for_two_copies_of_an_app() {
             .into_iter()
             .map(|index| palette.index.entries()[index].id.clone())
             .collect();
-        assert_eq!(listed, [mail.id.clone()], "query {query:?}");
+        assert_eq!(listed, std::slice::from_ref(&mail.id), "query {query:?}");
     }
 }
 
