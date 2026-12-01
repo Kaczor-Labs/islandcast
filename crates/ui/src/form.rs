@@ -279,19 +279,42 @@ pub fn field_well(filled: bool) -> gpui_kit::Div {
         .text_size(px(theme::font::KEY_CAP))
 }
 
-/// One key of a recorded shortcut, as the recorder draws it.
-pub fn recorder_key_cap(glyph: &str) -> gpui_kit::Div {
+/// A recorded shortcut's keys, as the recorder draws them: at full size when they fit the
+/// well, else packed tighter.
+pub fn recorder_key_caps(caps: &[String]) -> gpui_kit::Div {
+    /// What a glyph of the key cap font takes, near enough to choose between the two sizes.
+    const GLYPH_WIDTH: f32 = 6.5;
+    const COMPACT_KEY_CAP: f32 = 12.0;
+    let extent = |spacing: f32, minimum: f32| {
+        let keys: f32 = caps
+            .iter()
+            .map(|cap| (cap.chars().count() as f32 * GLYPH_WIDTH + spacing * 2.0).max(minimum))
+            .sum();
+        keys + spacing * caps.len().saturating_sub(1) as f32
+    };
+    let room = metrics::FIELD_WIDTH - 2.0 * (spacing::SM + 1.0);
+    let (spacing, minimum) = if extent(spacing::XS, metrics::RECORDER_KEY_CAP) <= room {
+        (spacing::XS, metrics::RECORDER_KEY_CAP)
+    } else {
+        (spacing::XXS, COMPACT_KEY_CAP)
+    };
     div()
         .flex()
-        .flex_none()
         .items_center()
-        .justify_center()
-        .min_w(px(metrics::RECORDER_KEY_CAP))
-        .h(px(metrics::RECORDER_KEY_CAP))
-        .px(px(spacing::XS))
-        .rounded(px(metrics::RECORDER_KEY_CAP_RADIUS))
-        .bg(theme::white(0.08))
-        .text_size(px(theme::font::KEY_CAP))
-        .text_color(theme::text_secondary())
-        .child(SharedString::from(glyph.to_owned()))
+        .gap(px(spacing))
+        .children(caps.iter().map(|cap| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .min_w(px(minimum))
+                .h(px(metrics::RECORDER_KEY_CAP))
+                .px(px(spacing))
+                .rounded(px(metrics::RECORDER_KEY_CAP_RADIUS))
+                .bg(theme::white(0.08))
+                .text_size(px(theme::font::KEY_CAP))
+                .text_color(theme::text_secondary())
+                .child(SharedString::from(cap.clone()))
+        }))
 }
