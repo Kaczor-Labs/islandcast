@@ -8,10 +8,12 @@ use islandcast_core::Rect;
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH};
 use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
 use islandcast_core::settings::{WINDOW_HEIGHT, WINDOW_WIDTH};
-use islandcast_mac::{Panel, capture};
+use islandcast_mac::{Panel, SettingsWindow, capture};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSBackingStoreType, NSColor, NSPanel, NSResponder, NSView, NSWindowStyleMask};
+use objc2_app_kit::{
+    NSBackingStoreType, NSColor, NSPanel, NSResponder, NSView, NSWindow, NSWindowStyleMask,
+};
 use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
@@ -61,6 +63,11 @@ fn window(thread: MainThreadMarker, width: f64, height: f64) -> (Retained<NSPane
         // Allocate the window number that capture::surface needs, without ordering it onscreen.
         false,
     );
+    let view = attach_view(&panel, frame, thread);
+    (panel, view)
+}
+
+fn attach_view(window: &NSWindow, frame: NSRect, thread: MainThreadMarker) -> Window {
     // SAFETY: `initWithFrame:` is NSView's designated initializer, and KeyView adds no state.
     let view: Retained<KeyView> =
         unsafe { msg_send![KeyView::alloc(thread), initWithFrame: frame] };
@@ -69,11 +76,11 @@ fn window(thread: MainThreadMarker, width: f64, height: f64) -> (Retained<NSPane
         objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable
             | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
     );
-    panel
+    window
         .contentView()
         .expect("a new panel has a content view")
         .addSubview(&view);
-    (panel, Window(view))
+    Window(view)
 }
 
 fn main() {
@@ -97,10 +104,24 @@ fn main() {
     assert!(!panel.isVisible(), "the launcher stays offscreen");
     grow("launcher", &launcher, &view, PANEL_WIDTH, PANEL_HEIGHT);
 
-    let (panel, view) = window(thread, WINDOW_WIDTH, WINDOW_HEIGHT);
-    let settings = Panel::adopt_settings(&view).expect("Settings is a panel");
-    assert!(!panel.isVisible(), "Settings stays offscreen");
-    grow("Settings", &settings, &view, WINDOW_WIDTH, WINDOW_HEIGHT);
+    let frame = NSRect::new(NSPoint::ZERO, NSSize::new(WINDOW_WIDTH, WINDOW_HEIGHT));
+    let style = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Resizable
+        | NSWindowStyleMask::FullSizeContentView;
+    let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+        NSWindow::alloc(thread),
+        frame,
+        style,
+        NSBackingStoreType::Buffered,
+        false,
+    );
+    // SAFETY: Rust, rather than AppKit's close handler, owns this test window's lifetime.
+    unsafe { window.setReleasedWhenClosed(false) };
+    let view = attach_view(&window, frame, thread);
+    let settings = SettingsWindow::adopt(&view).expect("Settings is a titled window");
+    assert!(!settings.is_open(), "Settings stays offscreen");
+    assert_eq!(window.styleMask(), style);
+    assert_eq!(window.level(), 0, "Settings is at the normal window level");
 
     let (width, height) = (640.0, 480.0);
     let (panel, view) = window(thread, width, height);

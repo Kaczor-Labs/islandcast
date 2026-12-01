@@ -2,6 +2,8 @@
 
 Open **Settings → Backup** to export settings and local feature data as one `.islandcast` file. Choose that file to validate it and see what will be restored. **Restore and Restart** replaces the current settings and covered feature data.
 
+The Not Included rows separate external files, rebuildable caches and macOS permissions, with an explanation on each row’s info button.
+
 ## Invariants
 
 - The file is an AppleArchive with LZFSE compression. `manifest.json` names the Islandcast payload, format version, app version, creation date and file counts. The reader accepts exactly format 2 and checks the manifest against the staged files. App version is informational.
