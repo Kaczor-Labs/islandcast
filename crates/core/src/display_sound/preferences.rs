@@ -5,7 +5,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{Switch, Toggle};
+use super::{LastPlayer, Switch, Toggle};
 use crate::chord::{Chord, Modifiers};
 use crate::launcher::system_action::SystemAction;
 
@@ -63,6 +63,10 @@ impl Preferences {
                 key TEXT PRIMARY KEY NOT NULL,
                 enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
             );
+            CREATE TABLE IF NOT EXISTS playback (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                last_player TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS monitor_speakers (
                 uuid TEXT PRIMARY KEY NOT NULL,
                 volume REAL NOT NULL CHECK (volume BETWEEN 0 AND 1),
@@ -98,7 +102,7 @@ impl Preferences {
         })
     }
 
-    /// Persists one setting without altering the others, including a hidden Extra dimming setting.
+    /// Persists one setting without altering the others, including hidden settings.
     ///
     /// # Errors
     ///
@@ -114,6 +118,36 @@ impl Preferences {
 }
 
 impl Preferences {
+    /// Loads the last player that announced playback, if one has been recorded.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an error reading the SQLite database.
+    pub fn last_player(&self) -> Result<Option<LastPlayer>, PreferencesError> {
+        let bundle = self
+            .0
+            .query_row("SELECT last_player FROM playback WHERE id = 1", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()?;
+        Ok(bundle.as_deref().and_then(LastPlayer::from_bundle_id))
+    }
+
+    /// Saves the player that most recently announced playback across app restarts.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an error writing to the SQLite database.
+    pub fn write_last_player(&self, player: LastPlayer) -> Result<(), PreferencesError> {
+        self.0.execute(
+            "INSERT INTO playback (id, last_player) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET last_player = excluded.last_player
+             WHERE last_player != excluded.last_player",
+            [player.bundle_id()],
+        )?;
+        Ok(())
+    }
+
     /// Loads remembered monitor speaker levels by display UUID.
     pub fn speaker_levels(
         &self,
@@ -232,6 +266,26 @@ mod tests {
         assert_eq!(prefs.read_shortcut(SystemAction::VolumeDown)?, None);
         prefs.write_shortcut(action, None)?;
         assert_eq!(prefs.read_shortcut(action)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn last_player_persists_across_reopening_and_resume_has_its_own_setting()
+    -> Result<(), PreferencesError> {
+        let directory = tempfile::tempdir().map_err(PreferencesError::Directory)?;
+        let prefs = Preferences::open(directory.path())?;
+        assert_eq!(prefs.last_player()?, None);
+        prefs.write(Toggle::ResumeLastPlayer, Switch::Off)?;
+        prefs.write(Toggle::StopMusicOpening, Switch::Off)?;
+        prefs.write_last_player(LastPlayer::Spotify)?;
+        drop(prefs);
+
+        let prefs = Preferences::open(directory.path())?;
+        assert_eq!(prefs.last_player()?, Some(LastPlayer::Spotify));
+        prefs.write(Toggle::StopMusicOpening, Switch::On)?;
+        assert_eq!(prefs.read(Toggle::ResumeLastPlayer)?, Switch::Off);
+        prefs.write_last_player(LastPlayer::AppleMusic)?;
+        assert_eq!(prefs.last_player()?, Some(LastPlayer::AppleMusic));
         Ok(())
     }
 
