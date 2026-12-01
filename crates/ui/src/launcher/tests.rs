@@ -205,6 +205,38 @@ fn the_footer_button_fills_an_empty_argument_before_opening(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn an_ime_composition_keeps_the_arrows(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler;
+    use islandcast_core::launcher::palette::Environment;
+
+    let scene = open(cx);
+    let selection = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let palette = scene.view.read(cx).palette();
+            let running = Default::default();
+            let screen = palette.screen(Environment {
+                now: 1_800_000_000.0,
+                running: &running,
+                version: "1.0",
+            });
+            palette.selection(&screen)
+        })
+    };
+    let before = selection(cx);
+    scene.update(cx, |view, window, cx| {
+        view.input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "ka", None, window, cx)
+        })
+    });
+    scene.press(cx, "down");
+    assert_eq!(
+        selection(cx),
+        before,
+        "an arrow meant for the IME moved the list"
+    );
+}
+
+#[gpui_kit::test]
 fn the_arrows_move_the_selection_the_return_key_opens(cx: &mut TestAppContext) {
     let scene = open(cx);
     scene.press(cx, "down");
