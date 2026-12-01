@@ -2,6 +2,8 @@
 // and Tinycast/Features/Quicklinks/UI/QuicklinkArgumentsAccessory.swift,
 // ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
 
+use std::collections::BTreeMap;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -14,7 +16,7 @@ use gpui_kit::{
 use islandcast_core::fuzzy;
 use islandcast_core::launcher::shortcut::{Modifiers, PaletteShortcut};
 use islandcast_core::text_items::{
-    placeholders::{Argument, BlankArgument},
+    placeholders::{Argument, Arguments, BlankArgument},
     quicklinks,
 };
 
@@ -37,6 +39,9 @@ pub(super) struct Browser {
     /// The selected row's key, so the highlight follows it when the library reorders.
     selected_key: Option<String>,
     arguments: Option<(String, Vec<editor::ArgumentField>)>,
+    /// Values typed for other rows this session, given back when the row is selected again
+    /// (Tinycast/Features/Quicklinks/UI/QuicklinkArgumentsAccessory.swift:52-67).
+    typed: BTreeMap<String, Arguments>,
     actions: Option<Entity<PopupMenu>>,
 }
 
@@ -58,6 +63,7 @@ impl Browser {
             selected: 0,
             selected_key: None,
             arguments: None,
+            typed: BTreeMap::new(),
             actions: None,
         };
         browser.select(0, library, window, cx);
@@ -94,14 +100,18 @@ impl Browser {
             Item::Link(link) => Some((row.key(), link.template().arguments())),
             _ => None,
         });
+        if self
+            .arguments
+            .as_ref()
+            .zip(arguments.as_ref())
+            .is_some_and(|((previous, _), (key, _))| previous == key)
+        {
+            return;
+        }
+        if let Some((previous, fields)) = self.arguments.take() {
+            self.typed.insert(previous, editor::values(&fields, cx));
+        }
         if let Some((key, fields)) = arguments {
-            if self
-                .arguments
-                .as_ref()
-                .is_some_and(|(previous, _)| *previous == key)
-            {
-                return;
-            }
             // Fields start blank and a blank one takes each occurrence's own default, as on the
             // root strip (Tinycast/Features/Quicklinks/UI/QuicklinkArgumentsAccessory.swift:52-67).
             let fields = fields
@@ -111,12 +121,8 @@ impl Browser {
                     ..field
                 })
                 .collect();
-            self.arguments = Some((
-                key,
-                editor::argument_fields(fields, &Default::default(), window, cx),
-            ));
-        } else {
-            self.arguments = None;
+            let typed = self.typed.get(&key).cloned().unwrap_or_default();
+            self.arguments = Some((key, editor::argument_fields(fields, &typed, window, cx)));
         }
     }
 
