@@ -680,7 +680,20 @@ fn shortcut_uses_selection_for_first_text_argument_and_can_resume_after_empty_co
         Ok(Launch::Arguments { .. })
     ));
 
-    context.selection = "selected value".into();
+    context.selection = " \n".into();
+    let attempt = Attempt {
+        source: Source::Shortcut,
+        handler: Handler::Configured,
+        arguments: &arguments,
+        context: &context,
+        home: Path::new("/"),
+    };
+    assert!(matches!(
+        request_open_after_selection(&mut store, &row.id, &attempt, &Fixed),
+        Ok(Launch::Arguments { .. })
+    ));
+
+    context.selection = "  selected value\n".into();
     let attempt = Attempt {
         source: Source::Shortcut,
         handler: Handler::Configured,

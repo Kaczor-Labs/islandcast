@@ -238,9 +238,14 @@ fn open_with_selection(
                 return Ok(Launch::SelectionRequired);
             }
         } else {
-            let mut values = attempt.arguments.clone();
-            values.insert(field.name, attempt.context.selection.clone());
-            seeded = Some(values);
+            // Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:129-134 trims the seed and
+            // seeds nothing from a blank selection; `{selection}` keeps the raw text.
+            let text = attempt.context.selection.trim();
+            if !text.is_empty() {
+                let mut values = attempt.arguments.clone();
+                values.insert(field.name, text.to_owned());
+                seeded = Some(values);
+            }
         }
     }
     let arguments = seeded.as_ref().unwrap_or(attempt.arguments);
