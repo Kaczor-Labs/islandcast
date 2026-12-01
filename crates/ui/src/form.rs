@@ -20,12 +20,15 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::base::{Switch, SwitchThumb, SwitchTrack, spring};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::component::searchable_list::{SearchableListDelegate, SearchableListItem};
+use gpui_kit::component::select::{Select, SelectState};
+use gpui_kit::component::{ActiveTheme, IconName, Sizable};
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, ElementId, FontWeight,
-    Global, Hsla, Pixels, ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px,
+    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, ElementId, Entity,
+    FontWeight, Global, Hsla, Pixels, ScrollHandle, SharedString, Window, canvas, div, point,
+    prelude::*, px,
 };
 
 use crate::theme::{self, spacing};
@@ -34,13 +37,22 @@ use crate::theme::{self, spacing};
 pub mod metrics {
     /// Space around a page's sections and between them.
     pub const PAGE_PADDING: f32 = 20.0;
-    pub const SECTION_SPACING: f32 = 20.0;
+    pub const SECTION_SPACING: f32 = 30.0;
+    /// The widest a page's column of sections gets; a wider window centres it.
+    pub const CONTENT_WIDTH: f32 = 704.0;
     /// A section's title, set in from the card's edge like the rows' text.
     pub const HEADER_FONT: f32 = 13.0;
-    pub const HEADER_BOTTOM: f32 = 8.0;
+    pub const HEADER_BOTTOM: f32 = 10.0;
     pub const CARD_RADIUS: f32 = 10.0;
     pub const ROW_PADDING: f32 = 10.0;
-    pub const ROW_MIN_HEIGHT: f32 = 38.0;
+    pub const ROW_MIN_HEIGHT: f32 = 36.0;
+    /// A switch's track, and the capsule that travels in it.
+    pub const SWITCH_WIDTH: f32 = 36.0;
+    pub const SWITCH_HEIGHT: f32 = 16.0;
+    pub const SWITCH_THUMB_WIDTH: f32 = 21.0;
+    pub const SWITCH_THUMB_HEIGHT: f32 = 12.0;
+    /// The round control at a pop-up's trailing edge.
+    pub const POPUP_CONTROL: f32 = 20.0;
     pub const TITLE_FONT: f32 = 13.0;
     pub const SUBTITLE_FONT: f32 = 11.0;
     /// `Theme.Size.settingsRowIcon`.
@@ -267,10 +279,18 @@ impl RenderOnce for Page {
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(metrics::SECTION_SPACING))
+                    .justify_center()
                     .p(px(metrics::PAGE_PADDING))
-                    .children(self.sections),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .max_w(px(metrics::CONTENT_WIDTH))
+                            .gap(px(metrics::SECTION_SPACING))
+                            .children(self.sections),
+                    ),
             )
     }
 }
@@ -410,7 +430,9 @@ impl Row {
             .px(px(metrics::ROW_PADDING))
             .map(|this| match self.height {
                 Some(height) => this.h(px(height)),
-                None => this.min_h(px(metrics::ROW_MIN_HEIGHT)).py(px(spacing::MD)),
+                None => this
+                    .min_h(px(metrics::ROW_MIN_HEIGHT))
+                    .py(px(metrics::ROW_PADDING)),
             })
             .children(
                 self.icon
@@ -437,12 +459,109 @@ pub fn switch(
     checked: bool,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    Switch::new(id)
-        .checked(checked)
-        .small()
+    Toggle {
+        id: id.into(),
+        label: label.into(),
+        checked,
+        on_change: Rc::new(on_change),
+    }
+    .into_any_element()
+}
+
+/// A switch in the system's shape: a short track with a capsule for a thumb. GPUI Kit's own
+/// switch has a round thumb in a narrower track, so this draws one on the Kit's switch behaviour
+/// and in the Kit's colours.
+#[derive(IntoElement)]
+struct Toggle {
+    id: ElementId,
+    label: SharedString,
+    checked: bool,
+    on_change: Rc<dyn Fn(bool, &mut Window, &mut App)>,
+}
+
+impl RenderOnce for Toggle {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let inset = (metrics::SWITCH_HEIGHT - metrics::SWITCH_THUMB_HEIGHT) / 2.0;
+        let travel = metrics::SWITCH_WIDTH - metrics::SWITCH_THUMB_WIDTH - 2.0 * inset;
+        let focus = window
+            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let offset = spring(
+            (self.id.clone(), "thumb"),
+            px(if self.checked { travel } else { 0.0 }),
+            cx.theme().motion_tokens().spring_move,
+            window,
+            cx,
+        );
+        let tokens = &cx.theme().tokens;
+        let track = if self.checked {
+            tokens.primary
+        } else {
+            tokens.switch
+        };
+        let thumb = tokens.switch_thumb;
+        // Always a border, so the focus ring tints it and moves nothing.
+        let ring = if focus.is_focused(window) {
+            cx.theme().ring
+        } else {
+            cx.theme().transparent
+        };
+        let on_change = self.on_change;
+        Switch::new(self.id.clone())
+            .checked(self.checked)
+            .accessibility_label(self.label)
+            .on_change(move |next, _, window, cx| on_change(next, window, cx))
+            .track_focus(&focus)
+            .flex_none()
+            .child(
+                SwitchTrack::new((self.id, "track"))
+                    .checked(self.checked)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .w(px(metrics::SWITCH_WIDTH))
+                    .h(px(metrics::SWITCH_HEIGHT))
+                    .px(px(inset - 1.0))
+                    .rounded_full()
+                    .bg(track)
+                    .border_1()
+                    .border_color(ring)
+                    .child(
+                        SwitchThumb::new(self.checked)
+                            .relative()
+                            .left(offset)
+                            .w(px(metrics::SWITCH_THUMB_WIDTH))
+                            .h(px(metrics::SWITCH_THUMB_HEIGHT))
+                            .rounded_full()
+                            .bg(thumb),
+                    ),
+            )
+    }
+}
+
+/// A pop-up button as a grouped form draws it: the chosen value at the row's trailing edge with
+/// an up-and-down control after it, and no box around the two. `menu_width` is the width of the
+/// list it opens, which the value's own width would make too narrow.
+pub fn popup<D>(
+    state: &Entity<SelectState<D>>,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    menu_width: f32,
+) -> Select<D>
+where
+    D: SearchableListDelegate + 'static,
+    <D::Item as SearchableListItem>::Value: PartialEq + Clone,
+{
+    Select::new(state)
+        .id(id)
         .accessibility_label(label)
-        .on_click(move |checked, window, cx| on_change(*checked, window, cx))
-        .into_any_element()
+        .appearance(false)
+        .icon(IconName::ChevronsUpDown)
+        .menu_width(px(menu_width))
+        .small()
+        .px_0()
+        .text_size(px(metrics::TITLE_FONT))
 }
 
 /// The checkbox a list row is shown in the launcher with.

@@ -41,7 +41,7 @@ impl HyperKey {
                 changed_executor
                     .spawn(async move {
                         if let Some(island) = island.get()
-                            && island.settings.panel.is_visible()
+                            && island.settings.native.is_open()
                         {
                             island.hyper_key.refresh(
                                 island.settings.window,

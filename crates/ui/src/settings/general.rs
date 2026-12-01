@@ -10,11 +10,11 @@
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
-use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
+use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::{Disableable, IndexPath, Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    Subscription, Window, div, prelude::*,
 };
 use islandcast_core::chord::{self, Capture, Chord};
 
@@ -331,22 +331,20 @@ impl General {
         }
         let pop = Row::new("Pop to Root Search")
             .subtitle("After the launcher closes.")
-            .trailing(
-                Select::new(&self.pop_to_root)
-                    .id("pop-to-root")
-                    .accessibility_label("Pop to Root Search")
-                    .small()
-                    .w(px(metrics::FIELD_WIDTH * 2.0)),
-            );
+            .trailing(form::popup(
+                &self.pop_to_root,
+                "pop-to-root",
+                "Pop to Root Search",
+                metrics::FIELD_WIDTH * 2.0,
+            ));
         let escape = Row::new("Escape Key Behavior")
             .subtitle("When the search field is empty.")
-            .trailing(
-                Select::new(&self.escape_behavior)
-                    .id("escape-behavior")
-                    .accessibility_label("Escape Key Behavior")
-                    .small()
-                    .w(px(metrics::FIELD_WIDTH * 2.0 + metrics::ROW_PADDING)),
-            );
+            .trailing(form::popup(
+                &self.escape_behavior,
+                "escape-behavior",
+                "Escape Key Behavior",
+                metrics::FIELD_WIDTH * 2.0 + metrics::ROW_PADDING,
+            ));
         form::section(
             Some("General"),
             vec![login.build(), pop.build(), escape.build()],
@@ -405,13 +403,12 @@ impl Render for General {
         }
         let sensitivity = Row::new("Search sensitivity")
             .subtitle("A lower value allows less exact matches.")
-            .trailing(
-                Select::new(&self.sensitivity)
-                    .id("search-sensitivity")
-                    .accessibility_label("Search sensitivity")
-                    .small()
-                    .w(px(metrics::FIELD_WIDTH)),
-            );
+            .trailing(form::popup(
+                &self.sensitivity,
+                "search-sensitivity",
+                "Search sensitivity",
+                metrics::FIELD_WIDTH,
+            ));
         let animations = self.toggle(
             "show-animations",
             "Show animations",
@@ -421,13 +418,12 @@ impl Render for General {
         );
         let format = Row::new("Number format")
             .subtitle("With a decimal comma, use ; to separate arguments.")
-            .trailing(
-                Select::new(&self.number_style)
-                    .id("calculator-number-style")
-                    .accessibility_label("Number format")
-                    .small()
-                    .w(px(metrics::FIELD_WIDTH * 2.0)),
-            );
+            .trailing(form::popup(
+                &self.number_style,
+                "calculator-number-style",
+                "Number format",
+                metrics::FIELD_WIDTH * 2.0,
+            ));
         let ranking = Row::new("Learned ranking")
             .subtitle("Learned privately from the results you pick.")
             .trailing(self.reset_button(cx));

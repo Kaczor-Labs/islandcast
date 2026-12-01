@@ -3,22 +3,22 @@
 // Tinycast/Features/Settings/SettingsRootView.swift, SettingsSidebarView.swift and
 // SettingsDetailView.swift. AGPL-3.0-or-later.
 //
-// Changed in the port: the source is a SwiftUI split view in a titled window, which macOS draws:
-// the sidebar list, the toolbar with its back and forward buttons and the page's title. Here
-// one gpui view draws them, in a window that grows out of the island pill and has no title bar
-// of its own, so the close button is drawn too. The search field is GPUI Kit's and always shown
-// above the list, where the source's is the system's; a breadcrumb too long for its row is cut
-// at its end, not in its middle.
+// Changed in the port: the source is a SwiftUI split view, which macOS draws: the sidebar list,
+// the toolbar with its back and forward buttons and the page's title. Here one gpui view draws
+// them at the sizes macOS gives them, under the title bar of the same kind of window; the three
+// window buttons are the system's. The search field is GPUI Kit's and always shown above the
+// list, where the source's is the system's; a breadcrumb too long for its row is cut at its end,
+// not in its middle.
 
 //! The Settings window: a sidebar of pages and the page chosen in it.
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Sizable, TitleBar};
 use gpui_kit::{
     AnyElement, AnyView, AnyWindowHandle, Context, Entity, EventEmitter, Focusable, FontWeight,
-    KeystrokeEvent, ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*, px,
-    rgb,
+    KeystrokeEvent, MouseButton, ScrollHandle, SharedString, Subscription, Task, Window, div,
+    prelude::*, px, transparent_black,
 };
 use islandcast_core::settings::anchor::{ScrollRequest, Target};
 use islandcast_core::settings::navigation::Navigation;
@@ -48,26 +48,42 @@ pub mod clipboard;
 #[cfg(test)]
 mod tests;
 
-/// The window's size in points.
+/// The window's size in points when it first opens, which is also the smallest it gets.
 pub const WINDOW: (f32, f32) = (WINDOW_WIDTH as f32, WINDOW_HEIGHT as f32);
+/// Where the first of the system's three window buttons sits, from the window's top left
+/// corner: centred in the toolbar's band.
+pub const TRAFFIC_LIGHTS: (f32, f32) = (19.0, 19.0);
 
-/// The band a title bar and its toolbar would take.
-/// The surface's corners inside its hairline edge.
-const SURFACE_RADIUS: f32 = theme::radius::PANEL - theme::size::HAIRLINE;
+/// The band the title bar and its toolbar take, across the sidebar too.
 const TOOLBAR_HEIGHT: f32 = 52.0;
-const SIDEBAR_ROW_HEIGHT: f32 = 30.0;
-const SIDEBAR_ROW_RADIUS: f32 = 8.0;
+const SIDEBAR_ROW_HEIGHT: f32 = 32.0;
+const SIDEBAR_ROW_RADIUS: f32 = 10.0;
 const SIDEBAR_PADDING: f32 = 10.0;
+/// From a row's edge to its icon, and from the icon to the title.
+const SIDEBAR_ROW_INSET: f32 = 6.0;
 const SIDEBAR_HEADER_FONT: f32 = 11.0;
+/// A group's title, set in from the rows' edge: the band it takes above the first group and
+/// above every later one, and the room under its text.
+const SIDEBAR_HEADER_INSET: f32 = 4.0;
+const SIDEBAR_FIRST_HEADER_HEIGHT: f32 = 28.0;
+const SIDEBAR_HEADER_HEIGHT: f32 = 32.0;
+const SIDEBAR_HEADER_BOTTOM: f32 = 3.0;
+/// The search field: a capsule under the title bar's band.
+const SEARCH_FIELD_TOP: f32 = 9.0;
+const SEARCH_FIELD_HEIGHT: f32 = 28.0;
+const SEARCH_GLYPH: f32 = 13.0;
 /// A search result's row: a title over its breadcrumb.
 const RESULT_ROW_HEIGHT: f32 = 40.0;
 const EMPTY_GLYPH: f32 = 28.0;
 const TITLE_FONT: f32 = 15.0;
-const TRAFFIC_LIGHT: f32 = 12.0;
-const TRAFFIC_LIGHT_SPACING: f32 = 8.0;
-/// The toolbar's back and forward buttons.
-const NAVIGATION_BUTTON: f32 = 28.0;
+/// The toolbar's back and forward buttons, two halves of one capsule, and the hairline between
+/// them.
+const NAVIGATION_BUTTON: f32 = 36.0;
 const NAVIGATION_GLYPH: f32 = 14.0;
+const NAVIGATION_DIVIDER_HEIGHT: f32 = 20.0;
+/// From the sidebar's edge to the capsule, and from the capsule to the title.
+const TOOLBAR_LEADING: f32 = 8.0;
+const TOOLBAR_SPACING: f32 = 12.0;
 
 /// The user asked for the window to be put away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,31 +298,6 @@ impl Settings {
         }
     }
 
-    fn traffic_lights(&self, cx: &mut Context<Self>) -> AnyElement {
-        let light = |color: gpui_kit::Hsla| {
-            div()
-                .flex_none()
-                .size(px(TRAFFIC_LIGHT))
-                .rounded_full()
-                .bg(color)
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap(px(TRAFFIC_LIGHT_SPACING))
-            .child(
-                light(rgb(0x00FF_5F57).into())
-                    .id("settings-close")
-                    .cursor_pointer()
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Close)))
-                    .test_support(),
-            )
-            // A window that grows out of the pill is neither minimized nor zoomed.
-            .child(light(theme::white(0.16)))
-            .child(light(theme::white(0.16)))
-            .into_any_element()
-    }
-
     fn sidebar_row(&mut self, tab: Tab, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.navigation.tab() == tab;
         let icon = self
@@ -316,9 +307,10 @@ impl Settings {
             .id(SharedString::from(format!("settings-tab-{}", tab.slug())))
             .flex()
             .items_center()
+            .flex_none()
             .gap(px(spacing::MD))
             .h(px(SIDEBAR_ROW_HEIGHT))
-            .px(px(spacing::MD))
+            .px(px(SIDEBAR_ROW_INSET))
             .rounded(px(SIDEBAR_ROW_RADIUS))
             .map(|this| {
                 if selected {
@@ -351,8 +343,7 @@ impl Settings {
             .overflow_y_scroll()
             .track_scroll(&self.sidebar_scroll)
             .px(px(SIDEBAR_PADDING))
-            .pb(px(SIDEBAR_PADDING))
-            .gap(px(spacing::XXS));
+            .pb(px(SIDEBAR_PADDING));
         // A section with no pages is not drawn, as in the source's sidebar.
         let sections = Section::ALL
             .into_iter()
@@ -360,11 +351,7 @@ impl Settings {
         let current = self.navigation.tab();
         let mut children = 0;
         for (position, section) in sections.enumerate() {
-            list = list.child(
-                Self::list_header(section.title()).when(position > 0, |header| {
-                    header.mt(px(spacing::XL - spacing::XXS))
-                }),
-            );
+            list = list.child(Self::list_header(section.title(), position == 0));
             children += 1;
             for &tab in section.tabs() {
                 if tab == current && self.revealed != Some(current) {
@@ -378,11 +365,23 @@ impl Settings {
         list.test_support().into_any_element()
     }
 
-    fn list_header(title: &'static str) -> gpui_kit::Div {
-        text(title, SIDEBAR_HEADER_FONT, theme::text_secondary())
-            .font_weight(FontWeight::SEMIBOLD)
-            .px(px(spacing::MD))
-            .pb(px(spacing::XS))
+    fn list_header(title: &'static str, first: bool) -> gpui_kit::Div {
+        let height = if first {
+            SIDEBAR_FIRST_HEADER_HEIGHT
+        } else {
+            SIDEBAR_HEADER_HEIGHT
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_end()
+            .h(px(height))
+            .px(px(SIDEBAR_HEADER_INSET))
+            .pb(px(SIDEBAR_HEADER_BOTTOM))
+            .child(
+                text(title, SIDEBAR_HEADER_FONT, theme::text_secondary())
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
     }
 
     fn result_row(&mut self, entry: Entry, cx: &mut Context<Self>) -> AnyElement {
@@ -399,7 +398,7 @@ impl Settings {
             .items_center()
             .gap(px(spacing::MD))
             .h(px(RESULT_ROW_HEIGHT))
-            .px(px(spacing::MD))
+            .px(px(SIDEBAR_ROW_INSET))
             .rounded(px(SIDEBAR_ROW_RADIUS))
             .map(|this| {
                 if selected {
@@ -490,8 +489,7 @@ impl Settings {
             .track_scroll(&self.results_scroll)
             .px(px(SIDEBAR_PADDING))
             .pb(px(SIDEBAR_PADDING))
-            .gap(px(spacing::XXS))
-            .child(Self::list_header("Results"))
+            .child(Self::list_header("Results", true))
             .children(
                 results
                     .into_iter()
@@ -505,22 +503,23 @@ impl Settings {
     fn search_field(&mut self) -> AnyElement {
         let glass = self.images.symbol(
             "magnifyingglass",
-            12.0,
+            SEARCH_GLYPH,
             Weight::Regular,
             theme::text_secondary(),
-            16.0,
+            SEARCH_GLYPH + spacing::XS,
         );
         div()
             .flex_none()
             .px(px(SIDEBAR_PADDING))
-            .pb(px(spacing::LG))
             .child(
                 Input::new(&self.search)
                     .id("settings-search")
                     .aria_label("Search Settings")
                     .prefix(glass)
                     .cleanable(true)
-                    .small(),
+                    .small()
+                    .h(px(SEARCH_FIELD_HEIGHT))
+                    .rounded_full(),
             )
             .into_any_element()
     }
@@ -538,19 +537,10 @@ impl Settings {
             .flex_none()
             .w(px(SIDEBAR_WIDTH as f32))
             .h_full()
-            .rounded_l(px(SURFACE_RADIUS))
+            .pt(px(TOOLBAR_HEIGHT + SEARCH_FIELD_TOP))
             .bg(theme::black(0.18))
             .border_r_1()
             .border_color(theme::separator())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h(px(TOOLBAR_HEIGHT))
-                    .px(px(metrics::PAGE_PADDING))
-                    .child(self.traffic_lights(cx)),
-            )
             .child(self.search_field())
             .child(list)
             .into_any_element()
@@ -580,7 +570,9 @@ impl Settings {
             .id(id)
             .flex_none()
             .size(px(NAVIGATION_BUTTON))
-            .rounded(px(SIDEBAR_ROW_RADIUS))
+            // A press on a button is the button's; without this the title bar under it would
+            // start moving the window.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .when(enabled, |this| {
                 this.hover(|style| style.bg(theme::row_hover()))
                     .on_click(cx.listener(move |view, _, _, cx| {
@@ -609,21 +601,52 @@ impl Settings {
             cx,
             Navigation::go_forward,
         );
-        div()
+        let navigation = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(spacing::XL))
-            .h(px(TOOLBAR_HEIGHT))
-            .px(px(metrics::PAGE_PADDING - spacing::MD))
-            .child(div().flex().items_center().child(back).child(forward))
+            .rounded_full()
+            .bg(theme::row_hover())
+            .overflow_hidden()
+            .child(back)
             .child(
-                text(
-                    self.navigation.tab().title(),
-                    TITLE_FONT,
-                    theme::text_primary(),
-                )
-                .font_weight(FontWeight::SEMIBOLD),
+                div()
+                    .flex_none()
+                    .w(px(theme::size::HAIRLINE))
+                    .h(px(NAVIGATION_DIVIDER_HEIGHT))
+                    .bg(theme::separator()),
+            )
+            .child(forward);
+        let title = text(
+            self.navigation.tab().title(),
+            TITLE_FONT,
+            theme::text_primary(),
+        )
+        .font_weight(FontWeight::SEMIBOLD);
+        // The Kit's title bar moves the window and zooms it on a double click. It spans the
+        // sidebar too, whose top is the band the window buttons sit in.
+        div()
+            .id("settings-title-bar")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .child(
+                TitleBar::new()
+                    .h(px(TOOLBAR_HEIGHT))
+                    .pl_0()
+                    .border_b_0()
+                    .bg(transparent_black())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .h_full()
+                            .pl(px(SIDEBAR_WIDTH as f32 + TOOLBAR_LEADING))
+                            .gap(px(TOOLBAR_SPACING))
+                            .child(navigation)
+                            .child(title),
+                    ),
             )
             .into_any_element()
     }
@@ -639,10 +662,9 @@ impl Render for Settings {
             .map(|(_, pane)| pane.clone());
         div()
             .size_full()
+            .relative()
             .flex()
             // The window's surface: the blur shows through faintly, as a sidebar's material does.
-            // gpui cuts children off at a rectangle, so each fill rounds its own corners.
-            .rounded(px(SURFACE_RADIUS))
             .bg(theme::black(0.34))
             .text_color(theme::text_primary())
             .child(self.sidebar(cx))
@@ -653,8 +675,9 @@ impl Render for Settings {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(self.toolbar(cx))
+                    .pt(px(TOOLBAR_HEIGHT))
                     .child(div().flex_1().min_h_0().children(pane)),
             )
+            .child(self.toolbar(cx))
     }
 }

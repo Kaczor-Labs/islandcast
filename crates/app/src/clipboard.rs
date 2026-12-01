@@ -227,13 +227,11 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
 
     // A recording ends when the Settings window is put away or its page is left, so its key
     // capture never outlives the recorder on show.
-    cx.observe(&island.settings.morph, {
+    cx.subscribe(&island.settings.view, {
         let pages = clipboard.pages.clone();
-        move |morph, cx| {
-            if !morph.read(cx).is_opening_or_open() {
-                for page in &pages {
-                    page.update(cx, |page, cx| page.stop_recording(cx));
-                }
+        move |_, _: &islandcast_ui::settings::Close, cx| {
+            for page in &pages {
+                page.update(cx, |page, cx| page.stop_recording(cx));
             }
         }
     })

@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{IndexPath, Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
@@ -619,13 +619,12 @@ impl Page {
                 settings.history_enabled,
                 Self::emitting(cx, Change::HistoryEnabled),
             ));
-        let retention = Row::new("Keep history for").trailing(
-            Select::new(&self.retention)
-                .id("clipboard-retention")
-                .accessibility_label("Keep history for")
-                .small()
-                .w(px(metrics::FIELD_WIDTH)),
-        );
+        let retention = Row::new("Keep history for").trailing(form::popup(
+            &self.retention,
+            "clipboard-retention",
+            "Keep history for",
+            metrics::FIELD_WIDTH,
+        ));
         let index_text = Row::new("Search text in images and PDFs")
             .subtitle("Recognized on this Mac while idle.")
             .trailing(form::switch(
@@ -636,13 +635,12 @@ impl Page {
             ));
         let default_action = Row::new("Default action")
             .subtitle("↵ does this, and Paste takes its shortcut.")
-            .trailing(
-                Select::new(&self.default_action)
-                    .id("clipboard-default-action")
-                    .accessibility_label("Default action")
-                    .small()
-                    .w(px(metrics::FIELD_WIDTH + 30.0)),
-            );
+            .trailing(form::popup(
+                &self.default_action,
+                "clipboard-default-action",
+                "Default action",
+                metrics::FIELD_WIDTH + 30.0,
+            ));
         let clear = Row::new("Clear history")
             .subtitle("Removes every item in the history.")
             .trailing(self.clear_button(cx));

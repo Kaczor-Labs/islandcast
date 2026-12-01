@@ -3,7 +3,7 @@
 // Tinycast/Features/Settings/SettingsTab.swift. AGPL-3.0-or-later.
 //
 // Changed in the port: only the pages Islandcast has are kept, and its own pages are added in
-// a section of their own.
+// a section of their own, before the source's last one.
 
 //! The Settings pages and the sidebar sections that group them.
 
@@ -12,8 +12,6 @@ use crate::IconTint;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     General,
-    Backup,
-    About,
     Applications,
     SystemActions,
     Quicklinks,
@@ -30,13 +28,13 @@ pub enum Tab {
     Downloads,
     SmallTools,
     ScriptCommands,
+    Backup,
+    About,
 }
 
 impl Tab {
     pub const ALL: [Self; 19] = [
         Self::General,
-        Self::Backup,
-        Self::About,
         Self::Applications,
         Self::SystemActions,
         Self::Quicklinks,
@@ -53,6 +51,8 @@ impl Tab {
         Self::Downloads,
         Self::SmallTools,
         Self::ScriptCommands,
+        Self::Backup,
+        Self::About,
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
@@ -111,7 +111,7 @@ impl Tab {
     pub fn system_image(self) -> &'static str {
         match self {
             Self::General => "switch.2",
-            Self::Backup => "arrow.up.arrow.down",
+            Self::Backup => "arrow.up.arrow.down.circle.fill",
             Self::Applications => "square.grid.2x2.fill",
             Self::SystemActions => "bolt.fill",
             Self::About => "info.circle.fill",
@@ -185,7 +185,7 @@ impl Section {
 
     pub fn tabs(self) -> &'static [Tab] {
         match self {
-            Self::General => &[Tab::General, Tab::Backup, Tab::About],
+            Self::General => &[Tab::General],
             Self::Launcher => &[Tab::Applications, Tab::SystemActions, Tab::Quicklinks],
             Self::Features => &[
                 Tab::Clipboard,
@@ -204,7 +204,7 @@ impl Section {
                 Tab::SmallTools,
                 Tab::ScriptCommands,
             ],
-            Self::Advanced => &[],
+            Self::Advanced => &[Tab::Backup, Tab::About],
         }
     }
 }

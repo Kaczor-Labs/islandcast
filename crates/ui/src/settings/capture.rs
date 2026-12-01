@@ -4,7 +4,7 @@
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{IndexPath, Sizable};
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
@@ -306,12 +306,12 @@ impl CapturePage {
                 ))
                 .build(),
             Row::new("Screenshot destination")
-                .trailing(
-                    Select::new(&self.destination)
-                        .id("screenshot-destination")
-                        .small()
-                        .w(px(metrics::FIELD_WIDTH + size::MENU_BUTTON)),
-                )
+                .trailing(form::popup(
+                    &self.destination,
+                    "screenshot-destination",
+                    "Screenshot destination",
+                    metrics::FIELD_WIDTH + size::MENU_BUTTON,
+                ))
                 .build(),
         ];
         if preferences.destination != Destination::Clipboard || preferences.edit_after_capture {
@@ -365,20 +365,20 @@ impl CapturePage {
                     .build(),
                 Row::new("Video codec")
                     .subtitle("HEVC files are smaller; H.264 plays everywhere.")
-                    .trailing(
-                        Select::new(&self.codec)
-                            .id("recording-codec")
-                            .small()
-                            .w(px(metrics::FIELD_WIDTH)),
-                    )
+                    .trailing(form::popup(
+                        &self.codec,
+                        "recording-codec",
+                        "Video codec",
+                        metrics::FIELD_WIDTH,
+                    ))
                     .build(),
                 Row::new("File format")
-                    .trailing(
-                        Select::new(&self.container)
-                            .id("recording-format")
-                            .small()
-                            .w(px(metrics::FIELD_WIDTH)),
-                    )
+                    .trailing(form::popup(
+                        &self.container,
+                        "recording-format",
+                        "File format",
+                        metrics::FIELD_WIDTH,
+                    ))
                     .build(),
                 Row::new("Recording folder")
                     .subtitle(path)
@@ -396,12 +396,12 @@ impl CapturePage {
     fn colors(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = vec![
             Row::new("Color format")
-                .trailing(
-                    Select::new(&self.format)
-                        .id("color-format")
-                        .small()
-                        .w(px(metrics::FIELD_WIDTH)),
-                )
+                .trailing(form::popup(
+                    &self.format,
+                    "color-format",
+                    "Color format",
+                    metrics::FIELD_WIDTH,
+                ))
                 .build(),
         ];
         if !self.values.recent.is_empty() {

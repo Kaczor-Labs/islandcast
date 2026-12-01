@@ -5,11 +5,11 @@
 //! The Keyboard & Mouse page and its requests to the app.
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable};
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, ScrollHandle, SharedString, Subscription, Window,
-    prelude::*, px,
+    prelude::*,
 };
 use islandcast_core::keyboard_mouse::{Feature, QuitMode, Settings, Switch};
 
@@ -164,13 +164,12 @@ impl Render for KeyboardMouse {
         let mut sections = vec![form::section(None, rows)];
         if self.values.settings.switch(Feature::QuitProtection) == Switch::On {
             let mode = Row::new("Confirm by")
-                .trailing(
-                    Select::new(&self.quit_mode)
-                        .id("quit-confirmation-mode")
-                        .accessibility_label("Confirm by")
-                        .small()
-                        .w(px(QUIT_PICKER_WIDTH)),
-                )
+                .trailing(form::popup(
+                    &self.quit_mode,
+                    "quit-confirmation-mode",
+                    "Confirm by",
+                    QUIT_PICKER_WIDTH,
+                ))
                 .build();
             sections.push(form::section(Some("Quit Protection"), vec![mode]));
         }
@@ -216,7 +215,9 @@ fn labels(feature: Feature) -> (&'static str, &'static str, &'static str) {
 #[cfg(test)]
 mod tests {
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, size};
+    use gpui_kit::{
+        AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
+    };
 
     use super::*;
 

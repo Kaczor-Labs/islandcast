@@ -175,6 +175,7 @@ pub fn pill(cx: &mut HeadlessAppContext, folder: &Path) {
                     outline: Rc::new(Cell::new(outline)),
                     surface: pill.into(),
                     surface_size: size,
+                    window_buttons: None,
                 })
             })
         })

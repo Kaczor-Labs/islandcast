@@ -17,11 +17,11 @@ use islandcast_core::settings::tab::Tab;
 use islandcast_mac::clipboard as mac;
 use islandcast_ui::clipboard::notice::{Notice, SIZE as NOTICE, Tone};
 use islandcast_ui::clipboard::{History, Inspection, Presented, Request};
-use islandcast_ui::island::{Morph, Outline};
+use islandcast_ui::island::Outline;
+use islandcast_ui::settings::Settings as SettingsView;
 use islandcast_ui::settings::clipboard::{Excluded, Kind, Page, Values};
-use islandcast_ui::settings::{Settings as SettingsView, WINDOW};
 
-use super::{PILL, SETTINGS_STAGE, STAGE, Stage, capture, choose_tab, launcher, options, palette};
+use super::{SETTINGS_STAGE, STAGE, Stage, capture, choose_tab, launcher, options, palette};
 
 const HOUR: i64 = 3_600_000;
 /// A fixed moment, so the sections never depend on the day the shots are taken.
@@ -283,6 +283,7 @@ fn notice(cx: &mut HeadlessAppContext, folder: &Path) {
                             height: NOTICE.1,
                             radius: NOTICE.1 / 2.0,
                         })),
+                        window_buttons: None,
                         surface: notice.into(),
                         surface_size: NOTICE,
                     })
@@ -347,13 +348,6 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path) {
         .update(|cx| {
             let slot = slot.clone();
             gpui_kit::open_window(options(SETTINGS_STAGE), cx, move |window, cx| {
-                let outline = Rc::new(Cell::new(Outline {
-                    x: (WINDOW.0 - PILL.0) / 2.0,
-                    y: 0.0,
-                    width: PILL.0,
-                    height: PILL.1,
-                    radius: PILL.1 / 2.0,
-                }));
                 let mut page = |kind| cx.new(|cx| Page::new(kind, values(), images(), window, cx));
                 let (history, files) = (page(Kind::History), page(Kind::Files));
                 let panes = vec![
@@ -361,33 +355,13 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path) {
                     (Tab::ClipboardFiles, files.into()),
                 ];
                 let view = cx.new(|cx| SettingsView::new(panes, images(), window, cx));
-                let report = outline.clone();
-                let morph = cx.new(|_| {
-                    Morph::new(
-                        view.into(),
-                        PILL,
-                        WINDOW,
-                        move |outline, _: &mut App| report.set(outline),
-                        |_| {},
-                    )
-                });
-                slot.set(Some((morph.clone(), history)));
-                cx.new(|_| Stage {
-                    size: SETTINGS_STAGE,
-                    outline,
-                    surface: morph.into(),
-                    surface_size: WINDOW,
-                })
+                slot.set(Some(history));
+                cx.new(|_| Stage::settings(view.into()))
             })
         })
         .expect("the stage opens");
     cx.simulate_window_scale_factor_change(window, 2.0);
-    let (morph, history): (Entity<Morph>, Entity<Page>) = slot.take().expect("the views exist");
-    cx.update_window(window, |_, _, cx| {
-        morph.update(cx, |morph, cx| morph.open(cx))
-    })
-    .expect("the window is open");
-    cx.advance_clock(Duration::from_millis(400));
+    let history: Entity<Page> = slot.take().expect("the views exist");
 
     let act = |cx: &mut HeadlessAppContext, name: &str, act: &dyn Fn(&mut Window, &mut App)| {
         cx.update_window(window, |_, window, cx| act(window, cx))

@@ -13,7 +13,7 @@ use super::{Confirmation, ReturnTo, Runtime, activation::LinkSource, epoch, shor
 impl Runtime {
     pub(super) fn handle(self: &Rc<Self>, request: Request, cx: &mut App) {
         if let Some(island) = self.island()
-            && island.settings.panel.is_visible()
+            && island.settings.native.is_key()
         {
             let tab = island.settings.view.read(cx).tab();
             let kind = if tab == islandcast_core::settings::tab::Tab::Snippets {

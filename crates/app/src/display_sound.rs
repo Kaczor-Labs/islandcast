@@ -773,9 +773,7 @@ pub(crate) fn observe_feedback(island: &Rc<crate::Island>, cx: &mut App) {
 
 pub(crate) fn place_feedback(island: &crate::Island) {
     let resting = crate::Island::resting_frame();
-    let open = if island.settings.panel.is_visible() {
-        resting.map(crate::window_frame)
-    } else if island.launcher.is_visible() {
+    let open = if island.launcher.is_visible() {
         resting.map(crate::panel_frame)
     } else {
         None

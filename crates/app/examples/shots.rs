@@ -64,6 +64,28 @@ struct Stage {
     outline: Rc<Cell<Outline>>,
     surface: AnyView,
     surface_size: (f32, f32),
+    /// Where the system would draw a titled window's three buttons, if the surface is one.
+    window_buttons: Option<(f32, f32)>,
+}
+
+impl Stage {
+    /// The Settings window: a titled window, whose whole frame is its backdrop and whose three
+    /// buttons the system would draw.
+    fn settings(view: AnyView) -> Self {
+        Self {
+            size: SETTINGS_STAGE,
+            outline: Rc::new(Cell::new(Outline {
+                x: 0.0,
+                y: 0.0,
+                width: WINDOW.0,
+                height: WINDOW.1,
+                radius: 0.0,
+            })),
+            surface: view,
+            surface_size: WINDOW,
+            window_buttons: Some(islandcast_ui::settings::TRAFFIC_LIGHTS),
+        }
+    }
 }
 
 impl Render for Stage {
@@ -105,6 +127,25 @@ impl Render for Stage {
                     .h(px(self.surface_size.1))
                     .child(self.surface.clone()),
             )
+            .children(self.window_buttons.map(|(x, y)| {
+                // Stand-ins for the buttons macOS draws: 14 points across, 23 apart.
+                let button = |color: u32| {
+                    div()
+                        .flex_none()
+                        .size(px(14.0))
+                        .rounded_full()
+                        .bg(rgb(color))
+                };
+                div()
+                    .absolute()
+                    .left(px(left + x))
+                    .top(px(TOP + y))
+                    .flex()
+                    .gap(px(9.0))
+                    .child(button(0x00FF_5F57))
+                    .child(button(0x00FE_BC2E))
+                    .child(button(0x0028_C840))
+            }))
     }
 }
 
@@ -241,6 +282,7 @@ fn pill(cx: &mut HeadlessAppContext, folder: &Path) {
                     outline: Rc::new(Cell::new(outline)),
                     surface: pill.into(),
                     surface_size: PILL,
+                    window_buttons: None,
                 })
             })
         })
@@ -291,6 +333,7 @@ fn launcher(cx: &mut HeadlessAppContext, (palette, running): (Palette, HashSet<S
                     outline,
                     surface: morph.into(),
                     surface_size: PANEL,
+                    window_buttons: None,
                 })
             })
         })
@@ -314,13 +357,6 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
             let (slot, launcher, backup) = (slot.clone(), launcher.clone(), backup.clone());
             let application_page = application_page.clone();
             gpui_kit::open_window(options(SETTINGS_STAGE), cx, move |window, cx| {
-                let outline = Rc::new(Cell::new(Outline {
-                    x: (WINDOW.0 - PILL.0) / 2.0,
-                    y: 0.0,
-                    width: PILL.0,
-                    height: PILL.1,
-                    radius: PILL.1 / 2.0,
-                }));
                 let values = Values {
                     shortcut: Some(DEFAULT_SHORTCUT),
                     shortcut_note: None,
@@ -385,37 +421,13 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 panes.extend(text_items::panes(window, cx));
                 panes.extend(downloads_extras::panes(window, cx));
                 let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
-                let report = outline.clone();
-                let morph = cx.new(|_| {
-                    Morph::new(
-                        view.into(),
-                        PILL,
-                        WINDOW,
-                        move |outline, _: &mut App| report.set(outline),
-                        |_| {},
-                    )
-                });
-                slot.set(Some((morph.clone(), general)));
-                cx.new(|_| Stage {
-                    size: SETTINGS_STAGE,
-                    outline,
-                    surface: morph.into(),
-                    surface_size: WINDOW,
-                })
+                slot.set(Some(general));
+                cx.new(|_| Stage::settings(view.into()))
             })
         })
         .expect("the stage opens");
     cx.simulate_window_scale_factor_change(window, 2.0);
-    let (morph, general): (Entity<Morph>, Entity<General>) =
-        slot.take().expect("the views were built");
-    cx.update_window(window, |_, _, cx| {
-        morph.update(cx, |morph, cx| morph.open(cx))
-    })
-    .expect("the window is open");
-    capture(cx, window, folder, "09-settings-pill.png");
-    cx.advance_clock(Duration::from_millis(80));
-    capture(cx, window, folder, "10-settings-growing.png");
-    cx.advance_clock(Duration::from_millis(300));
+    let general: Entity<General> = slot.take().expect("the views were built");
     capture(cx, window, folder, "11-settings-general.png");
     let act = |cx: &mut HeadlessAppContext, name: &str, act: &dyn Fn(&mut Window, &mut App)| {
         cx.update_window(window, |_, window, cx| act(window, cx))
@@ -744,6 +756,7 @@ fn level_shots(cx: &mut HeadlessAppContext, folder: &Path) {
                     outline: Rc::new(Cell::new(outline)),
                     surface: pill.into(),
                     surface_size: (width, PILL.1),
+                    window_buttons: None,
                 })
             })
         })

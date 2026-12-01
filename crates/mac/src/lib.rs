@@ -5,6 +5,7 @@ pub mod backup;
 pub mod capture;
 pub mod clipboard;
 pub mod downloads_extras;
+mod settings_window;
 mod shortcut;
 mod symbols;
 mod system_actions;
@@ -14,6 +15,7 @@ pub use applications::{
     on_running_applications_changed, open_application, quit_all_target_count, quit_application,
     running_applications, scan_applications, show_in_finder, toggle_application,
 };
+pub use settings_window::SettingsWindow;
 pub use shortcut::{
     ActionShortcut, KeyCapture, ShortcutError, on_launcher_shortcut, set_launcher_shortcut,
 };
@@ -139,15 +141,6 @@ impl Panel {
     pub fn adopt_launcher(window: &impl HasWindowHandle) -> Option<Self> {
         let mut panel = Self::adopt(window)?;
         panel.blur = Some(add_blur(&*panel.window.contentView()?));
-        Some(panel)
-    }
-
-    /// Turns an existing panel into the Settings window's. It grows out of the pill like the
-    /// launcher's, and a click anywhere in it gives it the keyboard back, so its fields can be
-    /// typed in after the user has been to another application.
-    pub fn adopt_settings(window: &impl HasWindowHandle) -> Option<Self> {
-        let panel = Self::adopt_launcher(window)?;
-        panel.window.setBecomesKeyOnlyIfNeeded(false);
         Some(panel)
     }
 
