@@ -186,6 +186,26 @@ fn typed_spaces_leave_the_arrows_to_the_field() {
     assert_eq!(palette.compact_selection(), None);
 }
 
+// Tinycast v0.17.0, Palette/PalettePanel.swift:95-108 and PaletteWindowController.swift:456-458.
+#[test]
+fn control_letters_move_like_arrows_and_command_w_hides() {
+    let nothing = HashSet::new();
+    let control = Modifiers {
+        control: true,
+        ..BARE
+    };
+    let mut palette = palette();
+    let first = selected(&palette, &nothing);
+    press(&mut palette, Key::Character('n'), control, &nothing);
+    assert_ne!(selected(&palette, &nothing), first);
+    press(&mut palette, Key::Character('p'), control, &nothing);
+    assert_eq!(selected(&palette, &nothing), first);
+    assert_eq!(
+        press(&mut palette, Key::Character('w'), COMMAND, &nothing).effects,
+        [Effect::Hide]
+    );
+}
+
 #[test]
 fn a_query_lists_its_matches_as_results() {
     let nothing = HashSet::new();

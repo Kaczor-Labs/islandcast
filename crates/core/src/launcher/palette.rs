@@ -996,6 +996,23 @@ impl Palette {
         environment: Environment<'_>,
         effects: &mut Vec<Effect>,
     ) -> bool {
+        // ⌃N/⌃P/⌃F/⌃B are the arrows (Tinycast/Palette/PalettePanel.swift:95-108).
+        let only_control = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        if modifiers == only_control
+            && let Key::Character(character) = key
+            && let Some(arrow) = match character.to_ascii_lowercase() {
+                'n' => Some(Key::Down),
+                'p' => Some(Key::Up),
+                'f' => Some(Key::Right),
+                'b' => Some(Key::Left),
+                _ => None,
+            }
+        {
+            return self.palette_key(arrow, Modifiers::default(), environment, effects);
+        }
         let Modifiers {
             command,
             shift,
@@ -1074,6 +1091,12 @@ impl Palette {
                     {
                         self.toggle_actions(environment);
                     }
+                    return true;
+                }
+                // ⌘W hides (Tinycast/Palette/PaletteWindowController.swift:456-458).
+                if command && !shift && !option && !modifiers.control && character == 'w' {
+                    self.menu = None;
+                    effects.push(Effect::Hide);
                     return true;
                 }
                 // ⌘, opens Settings, as it does from an application's own menu.
