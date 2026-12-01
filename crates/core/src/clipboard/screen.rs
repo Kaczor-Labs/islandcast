@@ -674,6 +674,8 @@ pub struct Details {
     pub home: String,
     /// When the entry was copied, as the system writes a date and a time.
     pub copied: String,
+    /// The region's format for counts in the preview.
+    pub numbers: crate::downloads_extras::inline::NumberFormat,
 }
 
 /// The Information block's rows, each a label and its value.
@@ -689,8 +691,11 @@ pub fn info_rows(entry: &Entry, details: &Details) -> Vec<(&'static str, String)
             rows.push(("Type", if is_color { "Color" } else { "Text" }.to_owned()));
             // A colour's length is not what you came for.
             if let Some((characters, words)) = entry.text_counts().filter(|_| !is_color) {
-                rows.push(("Characters", grouped(characters as u64)));
-                rows.push(("Words", grouped(words as u64)));
+                rows.push((
+                    "Characters",
+                    details.numbers.localized(&grouped(characters as u64)),
+                ));
+                rows.push(("Words", details.numbers.localized(&grouped(words as u64))));
             }
         }
         Content::Image(_) => {
@@ -1051,6 +1056,7 @@ mod tests {
             file_kind: FileKind::Pdf,
             home: "/Users/sam".into(),
             copied: "Today at 10:00:00".into(),
+            numbers: Default::default(),
         };
         let labels = |entry: &Entry| -> Vec<String> {
             info_rows(entry, &details)
