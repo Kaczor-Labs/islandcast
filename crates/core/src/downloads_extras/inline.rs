@@ -606,7 +606,7 @@ impl Swatch {
         ]
         .into_iter()
         .filter(|format| {
-            self.0.a < 1.0
+            self.has_alpha()
                 || !matches!(
                     format,
                     ColorFormat::HexWithAlpha | ColorFormat::HslWithAlpha
@@ -614,9 +614,15 @@ impl Swatch {
         })
     }
 
+    /// Every notation states 8 bits, so alpha that rounds back to opaque is opaque
+    /// (Tinycast/Features/Clipboard/Model/ColorValue.swift:24).
+    fn has_alpha(&self) -> bool {
+        (self.0.a * 255.0).round() < 255.0
+    }
+
     /// Copies the shortest hex notation preserving alpha.
     pub fn primary(&self) -> String {
-        self.format(if self.0.a < 1.0 {
+        self.format(if self.has_alpha() {
             ColorFormat::HexWithAlpha
         } else {
             ColorFormat::Hex
@@ -699,6 +705,13 @@ mod tests {
                 .any(|format| format == ColorFormat::HslWithAlpha)
         );
         assert!(Swatch::parse("oklch(50% 0.1 40)").is_some());
+        let nearly_opaque = Swatch::parse("rgba(10, 20, 30, 0.999)").unwrap();
+        assert_eq!(nearly_opaque.primary(), "#0A141E");
+        assert!(
+            !nearly_opaque
+                .formats()
+                .any(|format| format == ColorFormat::HexWithAlpha)
+        );
         assert!(Swatch::parse("red").is_none());
         let value = calculate("12*4.5", &env, None).unwrap();
         let mut store = Store::memory();
