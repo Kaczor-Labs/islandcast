@@ -9,10 +9,11 @@ use std::time::SystemTime;
 use block2::RcBlock;
 use islandcast_core::file_search::{Filter, Hit};
 use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{
-    NSApplication, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSRunningApplication,
-    NSSharingServicePicker, NSWorkspace, NSWorkspaceOpenConfiguration,
+    NSApplication, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardItem,
+    NSRunningApplication, NSSharingServicePicker, NSWorkspace, NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{
     NSArray, NSError, NSFileManager, NSItemProvider, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
@@ -100,18 +101,22 @@ pub fn trash(hit: &Hit) -> Result<(), String> {
         .map_err(|error| error.localizedDescription().to_string())
 }
 
-pub fn copy_file(hit: &Hit) {
-    let Some(url) = NSURL::from_path(&hit.path, hit.directory, None) else {
-        return;
-    };
-    let text = NSString::from_str(&hit.path.to_string_lossy());
+pub fn copy_file(hit: &Hit) -> Option<isize> {
+    let url = NSURL::from_path(&hit.path, hit.directory, None)?;
+    let item = NSPasteboardItem::new();
+    let absolute_url = url.absoluteString()?;
+    if !item.setString_forType(&absolute_url, &NSString::from_str("public.file-url"))
+        || !item.setString_forType(
+            &NSString::from_str(&hit.path.to_string_lossy()),
+            &NSString::from_str("public.utf8-plain-text"),
+        )
+    {
+        return None;
+    }
     let board = NSPasteboard::generalPasteboard();
-    board.clearContents();
-    board.setString_forType(
-        &url.absoluteString().unwrap_or_else(|| text.clone()),
-        &NSString::from_str("public.file-url"),
-    );
-    board.setString_forType(&text, &NSString::from_str("public.utf8-plain-text"));
+    let generation = board.clearContents();
+    let objects = NSArray::from_retained_slice(&[ProtocolObject::from_retained(item)]);
+    board.writeObjects(&objects).then_some(generation)
 }
 
 /// Retains the operating system's share popover until the next share or palette close.

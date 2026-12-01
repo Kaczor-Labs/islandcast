@@ -132,21 +132,22 @@ impl Build {
                 progress(count);
             }
         }
-        let mut state = self.0.lock().expect("file index build lock");
-        let success = state
+        let mut child = self
+            .0
+            .lock()
+            .expect("file index build lock")
             .child
             .take()
-            .expect("the helper remains until reaped")
-            .wait()?
-            .success();
-        if state.cancelled {
-            return Err(io::Error::from(io::ErrorKind::Interrupted));
-        }
-        if !success {
+            .expect("the helper remains until reaped");
+        if !child.wait()?.success() {
             return Err(io::Error::other("file index helper failed"));
         }
         let index = Index::load(partial.path(), policy)
             .ok_or_else(|| io::Error::other("invalid file index"))?;
+        let state = self.0.lock().expect("file index build lock");
+        if state.cancelled {
+            return Err(io::Error::from(io::ErrorKind::Interrupted));
+        }
         // The lock also gates cancellation. The app may delete the index as soon as cancel returns.
         partial.persist(path)?;
         Ok(index)

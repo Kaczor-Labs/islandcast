@@ -635,11 +635,16 @@ pub(super) fn show(island: &Rc<Island>, query: String, cx: &mut AsyncApp) {
         island.file_search.screen.replace(Some(screen.clone()));
         cx.subscribe(&screen, {
             let weak = Rc::downgrade(island);
-            move |_, request: &Request, cx| {
+            move |screen, request: &Request, cx| {
                 let Some(island) = weak.upgrade() else { return };
                 let request = request.clone();
-                cx.spawn(async move |cx| screen_request(&island, request, cx))
-                    .detach();
+                cx.spawn(async move |cx| {
+                    let active = island.file_search.screen.borrow().as_ref() == Some(&screen);
+                    if active {
+                        screen_request(&island, request, cx);
+                    }
+                })
+                .detach();
             }
         })
         .detach();
@@ -807,7 +812,11 @@ pub(super) fn perform(island: &Rc<Island>, hit: Hit, action: Action, cx: &mut As
                 });
             }
         }
-        Action::CopyFile => platform::copy_file(&hit),
+        Action::CopyFile => {
+            if platform::copy_file(&hit).is_some() {
+                message(island, "Copied file", cx);
+            }
+        }
         Action::PasteFile => {
             island.hide(cx);
             let target = island.file_search.target.borrow();
@@ -820,6 +829,15 @@ pub(super) fn perform(island: &Rc<Island>, hit: Hit, action: Action, cx: &mut As
                 hit.path.to_string_lossy().into_owned()
             };
             cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(value)));
+            message(
+                island,
+                if action == Action::CopyName {
+                    "Copied name"
+                } else {
+                    "Copied path"
+                },
+                cx,
+            );
         }
         Action::Trash => {
             let weak = Rc::downgrade(island);
@@ -838,6 +856,7 @@ pub(super) fn perform(island: &Rc<Island>, hit: Hit, action: Action, cx: &mut As
                     );
                     return;
                 }
+                message(&island, "Moved to Trash", cx);
                 island
                     .file_search
                     .search
@@ -862,6 +881,16 @@ pub(super) fn perform(island: &Rc<Island>, hit: Hit, action: Action, cx: &mut As
             .detach();
         }
     }
+}
+
+fn message(island: &Island, title: &'static str, cx: &mut AsyncApp) {
+    island.display_sound.show_message(
+        islandcast_core::launcher::system_action::Feedback {
+            title: title.into(),
+            is_no_op: false,
+        },
+        cx,
+    );
 }
 
 fn failure(island: &Rc<Island>, title: String, message: String, cx: &mut AsyncApp) {
@@ -957,7 +986,12 @@ fn apply_preferences(island: &Rc<Island>, prefs: Preferences, cx: &mut AsyncApp)
     if !prefs.enabled {
         feature.status.borrow_mut().clear();
         feature.status.borrow_mut().status = Status::Off;
-        close_to_root(island, cx);
+        let screen_open = feature.screen.borrow().is_some();
+        if screen_open {
+            close_to_root(island, cx);
+        } else {
+            feature.close();
+        }
         feature.search.borrow_mut().recent.clear();
         if let Some(folder) = data_folder() {
             let _ = std::fs::remove_dir_all(folder.join("FileIndex"));

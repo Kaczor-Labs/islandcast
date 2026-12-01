@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use islandcast_core::file_search::Hit;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSApplication, NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession,
     NSDraggingSource, NSEventType, NSWorkspace,
@@ -63,7 +63,7 @@ impl Drag {
         let url = NSURL::from_path(&hit.path, hit.directory, None)?;
         let item = NSDraggingItem::initWithPasteboardWriter(
             NSDraggingItem::alloc(),
-            ProtocolObject::from_ref(url.as_ref()),
+            ProtocolObject::from_ref(&*url),
         );
         let icon = NSWorkspace::sharedWorkspace()
             .iconForFile(&NSString::from_str(&hit.path.to_string_lossy()));
@@ -86,7 +86,7 @@ impl Drag {
         let session = view.beginDraggingSessionWithItems_event_source(
             &items,
             &event,
-            ProtocolObject::from_ref(source.as_ref()),
+            ProtocolObject::from_ref(&*source),
         );
         session.setAnimatesToStartingPositionsOnCancelOrFail(true);
         Some(Self {

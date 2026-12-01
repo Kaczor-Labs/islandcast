@@ -172,23 +172,17 @@ impl Index {
                         }
                     }
                 }
-                for (name, entry) in previous {
-                    let current = updated.get(&name);
+                for (name, entry) in &previous {
+                    let current = updated.get(name);
                     if entry.directory && (recursive || !current.is_some_and(|item| item.directory))
                     {
-                        live.remove_live_tree(&folder.join(&name));
+                        live.remove_live_tree(&folder.join(name));
                     }
-                    if !entry.directory && entry.prior == 2 && current != Some(&entry) {
-                        live.recent_revision += 1;
-                    }
-                    if !recursive
-                        && current.is_some_and(|item| item.directory == entry.directory)
-                        && let Some(current) = updated.get_mut(&name)
+                    if !entry.directory
+                        && entry.prior == 2
+                        && current.is_none_or(|current| current.directory)
                     {
-                        // The old directory's children already have their own overlay.
-                        if current.directory {
-                            current.modified = entry.modified;
-                        }
+                        live.recent_revision += 1;
                     }
                 }
                 for child in updated.values() {
@@ -197,7 +191,7 @@ impl Index {
                         if !live.folders.contains_key(&path) {
                             pending.push((path, None, false));
                         }
-                    } else if child.prior == 2 {
+                    } else if child.prior == 2 && previous.get(&child.name) != Some(child) {
                         live.recent_revision += 1;
                     }
                 }

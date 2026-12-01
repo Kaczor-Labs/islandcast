@@ -181,13 +181,10 @@ pub fn deliver(
 /// Pastes a file selection using the same saved process identity and clipboard checks.
 pub fn paste_file(hit: &islandcast_core::file_search::Hit, target: Option<&PasteTarget>) {
     main_thread();
-    crate::file_search::copy_file(hit);
-    if let Some(target) = target {
-        schedule_paste(
-            Paste::Close,
-            target.process,
-            NSPasteboard::generalPasteboard().changeCount(),
-        );
+    if let Some(generation) = crate::file_search::copy_file(hit)
+        && let Some(target) = target
+    {
+        schedule_paste(Paste::Close, target.process, generation);
     }
 }
 
