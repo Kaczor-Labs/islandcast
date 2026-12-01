@@ -236,6 +236,7 @@ impl DisplaySound {
                 "Brightness keys dim past the lowest backlight level until sleep, reconnect or quit."
             }
             Toggle::StopMusicOpening => "",
+            Toggle::ResumeLastPlayer => Toggle::RESUME_DESCRIPTION,
             Toggle::VolumeInIsland => {
                 "Replaces the macOS volume overlay. Volume keys also reach a monitor's own speakers."
             }
@@ -322,10 +323,11 @@ impl Render for DisplaySound {
                 brightness,
             ));
         }
-        let sound = vec![
-            self.toggle(Toggle::StopMusicOpening, &options),
-            self.toggle(Toggle::VolumeInIsland, &options),
-        ];
+        let mut sound = vec![self.toggle(Toggle::StopMusicOpening, &options)];
+        if options.get(Toggle::StopMusicOpening).enabled() {
+            sound.push(self.toggle(Toggle::ResumeLastPlayer, &options));
+        }
+        sound.push(self.toggle(Toggle::VolumeInIsland, &options));
         sections.push(form::section(Some("Sound"), sound));
         form::page("display-sound-settings", &self.scroll, sections)
     }

@@ -4,7 +4,7 @@
 use std::{ptr::NonNull, sync::Arc, time::Duration};
 
 use block2::RcBlock;
-use islandcast_core::display_sound::{MusicApp, MusicApplications, MusicProcess};
+use islandcast_core::display_sound::{LastPlayer, MusicApp, MusicApplications, MusicProcess};
 use objc2::{rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSRunningApplication, NSWorkspace,
@@ -14,8 +14,8 @@ use objc2_app_kit::{
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{
-    NSNotification, NSNotificationCenter, NSNotificationName, NSOperationQueue, NSProcessInfo,
-    NSString, ns_string,
+    NSDistributedNotificationCenter, NSNotification, NSNotificationCenter, NSNotificationName,
+    NSOperationQueue, NSProcessInfo, NSString, ns_string,
 };
 
 use crate::main_thread;
@@ -161,9 +161,10 @@ impl WorkspaceEvents {
         Self(observers)
     }
 
-    /// Watches system player launches and lends their original AppKit handle for an immediate quit.
+    /// Watches system player launches, exits and distributed playback announcements on the main queue.
     pub fn watch_music(
         callback: impl Fn(MusicEvent, &WorkspaceMusic) + Send + Sync + 'static,
+        playback: impl Fn(LastPlayer) + Send + Sync + 'static,
     ) -> Self {
         main_thread();
         let callback = Arc::new(callback);
@@ -200,6 +201,22 @@ impl WorkspaceEvents {
                         }
                     };
                     callback(event, &WorkspaceMusic(Some(app)));
+                }
+            }));
+        }
+        let distributed = NSDistributedNotificationCenter::defaultCenter().into_super();
+        let playback = Arc::new(playback);
+        for player in LastPlayer::ALL {
+            let playback = playback.clone();
+            let name = NSString::from_str(player.announcement());
+            observers.push(observe(&distributed, &name, move |notification| {
+                let state = notification
+                    .userInfo()
+                    .and_then(|data| data.objectForKey(ns_string!("Player State")))
+                    .and_then(|value| value.downcast::<NSString>().ok())
+                    .map(|state| state.to_string());
+                if let Some(player) = LastPlayer::playing(player.announcement(), state.as_deref()) {
+                    playback(player);
                 }
             }));
         }

@@ -4,6 +4,7 @@ mod audio;
 mod brightness;
 mod ddc;
 mod input;
+mod last_player;
 mod music;
 #[cfg(feature = "storage")]
 mod preferences;
@@ -15,6 +16,7 @@ pub use audio::*;
 pub use brightness::*;
 pub use ddc::*;
 pub use input::*;
+pub use last_player::LastPlayer;
 pub use music::*;
 #[cfg(feature = "storage")]
 pub use preferences::*;
