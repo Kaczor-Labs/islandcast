@@ -124,10 +124,9 @@ impl Morph {
             // A shrink that is under way turns around from where it is.
             Phase::Closing(started) => {
                 let left = 1.0 - fraction(now, started, theme::duration::EXIT);
-                Phase::Opening(
-                    now - theme::duration::ENTER
-                        .mul_f32(ease_out_inverse(1.0 - ease_in(1.0 - left))),
-                )
+                let elapsed =
+                    theme::duration::ENTER.mul_f32(ease_out_inverse(1.0 - ease_in(1.0 - left)));
+                Phase::Opening(now.checked_sub(elapsed).unwrap_or(now))
             }
             Phase::Closed => Phase::Opening(now),
         };
@@ -145,7 +144,8 @@ impl Morph {
             }
             Phase::Opening(started) => {
                 let done = ease_out(fraction(now, started, theme::duration::ENTER));
-                Phase::Closing(now - theme::duration::EXIT.mul_f32(ease_in_inverse(1.0 - done)))
+                let elapsed = theme::duration::EXIT.mul_f32(ease_in_inverse(1.0 - done));
+                Phase::Closing(now.checked_sub(elapsed).unwrap_or(now))
             }
             Phase::Open => Phase::Closing(now),
         };

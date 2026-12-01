@@ -463,3 +463,71 @@ const CASES: &[(Expect, &str, &str)] = &[
     (Nil, "1 cup of unicorn in grams", ""),
     (Nil, "honey", ""),
 ];
+
+/// What a person can type must never stop the app, whatever it is.
+#[test]
+fn no_query_panics() {
+    let nines = "9".repeat(400);
+    let nested = format!("{}1{}", "(".repeat(200), ")".repeat(200));
+    let queries = [
+        "1e999",
+        "1e999 -",
+        "1e999 + 1",
+        "-1e999 *",
+        "1e-999",
+        "1e-999 +",
+        "0/0",
+        "0/0 +",
+        "1/0",
+        "(1/0) -",
+        "0x",
+        "0xffffffffffffffffffff",
+        "0b",
+        "0o9",
+        "1e",
+        "1e+",
+        ".",
+        "..",
+        "1..2",
+        "170!",
+        "171!",
+        "1000!",
+        "(-1)!",
+        "2^2^2^2^2^2",
+        "sqrt(-1)",
+        "sqrt(-1) to hex",
+        "1e300*1e300 to hex",
+        "-5 to binary",
+        "1.5 to hex",
+        "2^64 to hex",
+        "255 to base 1",
+        "255 to base 0",
+        "255 to base 37",
+        "255 to base 99999999999999999999",
+        "1 << 64",
+        "1 << -1",
+        "1 >> 1000",
+        "5 mod 0",
+        "5 % 0",
+        "é + 1",
+        "１２＋３",
+        "1 + ",
+        "((((",
+        "))))",
+        ",,,",
+        "->",
+        "→ →",
+        "max()",
+        "max(,)",
+        "log(0)",
+        "9223372036854775807 + 1",
+        "9223372036854775808",
+        "-9223372036854775809",
+        "18446744073709551616 to hex",
+        nines.as_str(),
+        nested.as_str(),
+    ];
+    for query in queries {
+        let _ = evaluate(query);
+    }
+}

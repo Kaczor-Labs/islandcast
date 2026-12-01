@@ -255,6 +255,12 @@ fn token_query(tokens: &[Token]) -> String {
 /// shortest form, which turns to an exponent below 0.0001 and above 2^63.
 fn number_text(value: f64) -> String {
     const INT_LIMIT: f64 = 9_223_372_036_854_775_808.0;
+    if value.is_nan() {
+        return "nan".to_owned();
+    }
+    if value.is_infinite() {
+        return if value < 0.0 { "-inf" } else { "inf" }.to_owned();
+    }
     if value.fract() == 0.0 && (-INT_LIMIT..INT_LIMIT).contains(&value) {
         return (value as i64).to_string();
     }
