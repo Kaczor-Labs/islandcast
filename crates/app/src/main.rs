@@ -34,6 +34,8 @@ use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
 use islandcast_ui::settings::{Close, Settings};
 
+mod keyboard_mouse;
+
 fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -312,6 +314,10 @@ fn open_settings(
                     items(Kind::SystemAction, window, cx).into(),
                 ),
                 (Tab::About, about.clone().into()),
+                (
+                    Tab::KeyboardMouse,
+                    keyboard_mouse::start(data_folder().as_deref(), window, cx).into(),
+                ),
             ];
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
             let _ = views.set((view.clone(), general, about));

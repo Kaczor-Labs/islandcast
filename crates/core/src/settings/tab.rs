@@ -15,14 +15,16 @@ pub enum Tab {
     Applications,
     SystemActions,
     About,
+    KeyboardMouse,
 }
 
 impl Tab {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::General,
         Self::Applications,
         Self::SystemActions,
         Self::About,
+        Self::KeyboardMouse,
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
@@ -36,6 +38,7 @@ impl Tab {
             Self::Applications => "applications",
             Self::SystemActions => "system-actions",
             Self::About => "about",
+            Self::KeyboardMouse => "keyboard-mouse",
         }
     }
 
@@ -45,6 +48,7 @@ impl Tab {
             Self::Applications => "Applications",
             Self::SystemActions => "System Actions",
             Self::About => "About",
+            Self::KeyboardMouse => "Keyboard & Mouse",
         }
     }
 
@@ -54,6 +58,7 @@ impl Tab {
             Self::Applications => "square.grid.2x2.fill",
             Self::SystemActions => "bolt.fill",
             Self::About => "info.circle.fill",
+            Self::KeyboardMouse => "keyboard",
         }
     }
 
@@ -62,6 +67,7 @@ impl Tab {
             Self::General | Self::About => IconTint::Gray,
             Self::Applications => IconTint::Cyan,
             Self::SystemActions => IconTint::Orange,
+            Self::KeyboardMouse => IconTint::Graphite,
         }
     }
 }
@@ -72,16 +78,23 @@ pub enum Section {
     General,
     Launcher,
     Advanced,
+    Features,
 }
 
 impl Section {
-    pub const ALL: [Self; 3] = [Self::General, Self::Launcher, Self::Advanced];
+    pub const ALL: [Self; 4] = [
+        Self::General,
+        Self::Launcher,
+        Self::Advanced,
+        Self::Features,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Launcher => "Launcher",
             Self::Advanced => "Advanced",
+            Self::Features => "Features",
         }
     }
 
@@ -90,6 +103,7 @@ impl Section {
             Self::General => &[Tab::General],
             Self::Launcher => &[Tab::Applications, Tab::SystemActions],
             Self::Advanced => &[Tab::About],
+            Self::Features => &[Tab::KeyboardMouse],
         }
     }
 }
