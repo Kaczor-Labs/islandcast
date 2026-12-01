@@ -11,7 +11,9 @@ use islandcast_core::text_items::{
     },
     snippets::{self, Insertion, KeywordMatch},
 };
-use islandcast_mac::text_items::{Clock, MacLinks, TextTarget, clipboard_text};
+use islandcast_mac::text_items::{
+    Clock, MacLinks, TextTarget, accessibility_granted, clipboard_text, request_accessibility,
+};
 use islandcast_ui::text_items::{ItemAction, Screen};
 
 use super::{Confirmation, ReturnTo, Runtime, epoch};
@@ -21,6 +23,8 @@ pub(super) enum LinkSource {
     Browser,
     Shortcut,
 }
+
+const ACCESSIBILITY: &str = "Allow Islandcast to use Accessibility in System Settings.";
 
 pub(super) enum Pending {
     Link(LinkRun),
@@ -217,6 +221,10 @@ impl Runtime {
             }
             Ok(Launch::Internal(route)) => self.internal(&route, cx),
             Ok(Launch::Open(request)) => self.open_link(request, cx),
+            // Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:204-209.
+            Err(OpenError::MissingSelection) if !accessibility_granted() => {
+                self.error(ACCESSIBILITY, cx);
+            }
             Err(error) => self.error(error, cx),
         }
     }
@@ -286,7 +294,14 @@ impl Runtime {
             None => (None, self.current_target()),
         };
         if !copy && target.is_none() {
-            self.error("Click into a text field first.", cx);
+            // A paste asks for the grant it needs instead of blaming the field
+            // (Tinycast/Features/TextInjection/Service/TextInjector.swift:123-129).
+            if accessibility_granted() {
+                self.error("Click into a text field first.", cx);
+            } else {
+                request_accessibility();
+                self.error(ACCESSIBILITY, cx);
+            }
             return;
         }
         let snapshot = self.snapshot.borrow().clone();
