@@ -168,6 +168,30 @@ fn listings_refuse_malformed_rows_and_excessive_expansion() {
     );
 }
 
+#[test]
+fn listings_tell_folders_from_files_in_every_engine() {
+    let tar = "drwxr-xr-x  0 me staff 0 Jan  1 12:00 one/\n\
+               -rw-r--r--  0 me staff 6 Jan  1 12:00 one/a.txt\n";
+    assert!(listing::validate(Engine::Bsdtar, tar, 400).is_ok());
+    let clash = "-rw-r--r--  0 me staff 6 Jan  1 12:00 one\n\
+                 -rw-r--r--  0 me staff 6 Jan  1 12:00 one/a.txt\n";
+    assert!(matches!(
+        listing::validate(Engine::Bsdtar, clash, 400),
+        Err(Error::Unsafe(_))
+    ));
+    let lsar = |folder| {
+        format!(
+            r#"{{"lsarContents":[{{"XADFileName":"one","XADIsDirectory":{folder}}},
+               {{"XADFileName":"one/a.txt","XADFileSize":null}}]}}"#
+        )
+    };
+    assert!(listing::validate(Engine::Unar, &lsar("1"), 400).is_ok());
+    assert!(matches!(
+        listing::validate(Engine::Unar, &lsar("false"), 400),
+        Err(Error::Unsafe(_))
+    ));
+}
+
 fn hatch_listing(names: &[&str]) -> String {
     let mut listing = String::new();
     for name in names {
@@ -192,6 +216,17 @@ fn test_tools(tool: &str) -> Option<PathBuf> {
             temp.path(),
             "hatchzip",
             r#"#!/bin/sh
+case "$1:${2##*/}" in
+list:*.listed.zip) cat "$2"; exit 0 ;;
+extract:*.listed.zip)
+  # A naive tool: it writes every listed name under the output folder, and a half-way
+  # failure stops after the first one.
+  sed '$d' "$2" | cut -c13- | while IFS= read -r entry; do
+    mkdir -p "$(dirname "$4/$entry")" && printf x > "$4/$entry"
+    case "$2" in *half*) exit 4 ;; esac
+  done
+  exit $? ;;
+esac
 case "$1" in
 list)
   case "${2##*/}" in
@@ -285,6 +320,79 @@ fn extraction_asks_up_to_three_passwords_and_places_beside_the_archive() {
     assert_eq!(asked, 3);
     assert!(matches!(end.result, Err(Error::Password)));
     assert!(!job.staging().exists());
+}
+
+/// Builds an archive whose listing is its own content, for the naive test tool.
+fn listed_archive(dir: &Path, name: &str, entries: &[&str]) -> PathBuf {
+    let path = dir.join(format!("{name}.listed.zip"));
+    fs::write(&path, hatch_listing(entries)).unwrap();
+    path
+}
+
+fn left_in(dir: &Path) -> Vec<String> {
+    let mut left: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    left
+}
+
+#[test]
+fn hostile_archives_write_nothing_and_a_half_way_failure_leaves_only_the_archive() {
+    for (name, entries) in [
+        ("climb", &["notes.txt", "../escape"][..]),
+        ("absolute", &["/escape"]),
+        ("through-link", &["inside (symlink)", "inside/escape"]),
+        ("case-clash", &["Report", "report"]),
+        ("link-then-file", &["escape (symlink)", "escape"]),
+        ("file-and-folder", &["item", "item/child"]),
+        ("half", &["a.txt", "b/c.txt"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = listed_archive(dir.path(), name, entries);
+        let job = Job::new(archive.clone(), false);
+        let tools = Tools::new(test_tools, copy, placement::exclusive);
+        let end = tools.extract(&job, None, &Cancellation::default(), |_| None);
+        if name == "half" {
+            assert!(
+                matches!(end.result, Err(Error::Tool(_))),
+                "{:?}",
+                end.result
+            );
+        } else {
+            assert!(
+                matches!(end.result, Err(Error::Unsafe(_))),
+                "{name}: {:?}",
+                end.result
+            );
+        }
+        assert_eq!(
+            left_in(dir.path()),
+            [name_of(&archive)],
+            "{name}: only the archive is left"
+        );
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+#[test]
+fn compatible_repeats_and_folder_markers_extract() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = listed_archive(dir.path(), "fine", &["one/", "one/a.txt", "one/a.txt"]);
+    let tools = Tools::new(test_tools, copy, placement::exclusive);
+    let end = tools.extract(
+        &Job::new(archive, false),
+        None,
+        &Cancellation::default(),
+        |_| None,
+    );
+    let placed = end.result.unwrap().unwrap();
+    assert_eq!(placed, dir.path().join("one"));
+    assert_eq!(fs::read(placed.join("a.txt")).unwrap(), b"x");
 }
 
 #[test]
