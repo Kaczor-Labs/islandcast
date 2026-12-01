@@ -1149,5 +1149,17 @@ mod tests {
             store.read::<String>("downloads.bad").unwrap().as_deref(),
             Some("invalid")
         );
+        drop(queue);
+        store.write("downloads", &"invalid again").unwrap();
+        Queue::open(&mut store, QueueKind::Downloads, 0).unwrap();
+        for (name, payload) in [
+            ("downloads.bad", "invalid again"),
+            ("downloads.bad.1", "invalid"),
+        ] {
+            assert_eq!(
+                store.read::<String>(name).unwrap().as_deref(),
+                Some(payload)
+            );
+        }
     }
 }
