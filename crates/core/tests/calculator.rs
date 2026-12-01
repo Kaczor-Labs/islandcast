@@ -377,6 +377,19 @@ fn follows_source_rules_the_port_once_missed() {
         ),
         (FRIDAY, "30 mpg to l/100km", Some("7.840486111 L/100km")),
         (FRIDAY, "10 km/h to min/km", Some("6 min/km")),
+        // CalcTimestamp.swift:67 accepts these timestamp targets.
+        (
+            FRIDAY,
+            "1970-01-01T00:00:01Z to timestamp ms",
+            Some("1,000"),
+        ),
+        (
+            FRIDAY,
+            "1970-01-01T00:00:01Z to timestamp milliseconds",
+            Some("1,000"),
+        ),
+        (FRIDAY, "1970-01-01T00:00:01Z to unix timestamp", Some("1")),
+        (FRIDAY, "1970-01-01T00:00:01Z to unix s", Some("1")),
     ] {
         let env = Environment {
             unix_seconds: now,

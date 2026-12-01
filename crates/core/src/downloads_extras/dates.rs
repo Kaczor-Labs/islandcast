@@ -1165,9 +1165,13 @@ fn timestamp(
         target,
         "unix"
             | "unix ms"
+            | "unix s"
             | "unix seconds"
             | "unix milliseconds"
+            | "unix timestamp"
             | "timestamp"
+            | "timestamp ms"
+            | "timestamp milliseconds"
             | "epoch"
             | "iso"
             | "iso8601"
@@ -1224,7 +1228,8 @@ fn timestamp(
             local.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
         ),
         "date" => ("Date", moment_text(moment, today, zone, env, false)),
-        "unix ms" | "unix milliseconds" => (
+        // Tinycast/Features/Calculator/Model/CalcTimestamp.swift:67 lists every scale's spelling.
+        "unix ms" | "unix milliseconds" | "timestamp ms" | "timestamp milliseconds" => (
             "Unix Milliseconds",
             display(moment.instant.timestamp_millis() as f64),
         ),
