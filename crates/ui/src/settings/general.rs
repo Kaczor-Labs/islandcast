@@ -4,14 +4,13 @@
 // Tinycast/Features/HotKeys/UI/ShortcutRecorder.swift. AGPL-3.0-or-later.
 //
 // Changed in the port: only the rows Islandcast has a setting behind are kept: the launcher's
-// shortcut and the Search section. The recorder has no callout, so the field itself says it is
-// waiting, also when it already holds a shortcut, and a shortcut macOS refuses is explained
-// under the row's title. The page holds no setting itself: it shows the values the app gives
+// shortcut and the Search section. The recorder has no callout, so the field's brighter edge
+// says it is waiting, and a shortcut macOS refuses is explained under the row's title. The page holds no setting itself: it shows the values the app gives
 // it and reports each change.
 
 //! The General page: the launcher's shortcut and how the launcher searches.
 
-use gpui_kit::TestSupportExt;
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{Disableable, IndexPath, Sizable, WindowExt};
@@ -23,7 +22,7 @@ use islandcast_core::chord::{self, Capture, Chord};
 
 use crate::form::{self, Row, metrics, text};
 use crate::images::{Images, Weight};
-use crate::theme::{self, font, spacing};
+use crate::theme::{self, font};
 
 /// What the page shows. The app owns every value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,23 +160,13 @@ impl General {
 
     fn recorder(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let content: AnyElement = match self.values.shortcut {
-            _ if self.recording => text(
-                "Waiting for a shortcut…",
-                font::KEY_CAP,
-                theme::text_secondary(),
-            )
-            .into_any_element(),
             Some(chord) => {
-                let caps = chord
-                    .keycaps()
-                    .into_iter()
-                    .map(|cap| form::recorder_key_cap(&cap));
                 let clear = self.images.symbol(
                     "xmark.circle.fill",
                     11.0,
                     Weight::Regular,
                     theme::text_tertiary(),
-                    14.0,
+                    metrics::RECORDER_KEY_CAP,
                 );
                 div()
                     .relative()
@@ -185,13 +174,14 @@ impl General {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .gap(px(spacing::XS))
-                    .children(caps)
+                    .child(form::recorder_key_caps(&chord.keycaps()))
                     .child(
                         div()
                             .id("clear-show-launcher")
                             .absolute()
                             .right_0()
+                            .rounded_full()
+                            .bg(theme::menu_surface())
                             .invisible()
                             .group_hover("recorder", |style| style.visible())
                             .on_mouse_down(
@@ -201,19 +191,29 @@ impl General {
                                     cx.emit(Change::Shortcut(None));
                                 }),
                             )
-                            .child(clear),
+                            .child(clear)
+                            .test_support(),
                     )
                     .into_any_element()
             }
-            None => {
-                text("Record Hotkey", font::KEY_CAP, theme::text_secondary()).into_any_element()
-            }
+            None => text(
+                if self.recording {
+                    "Waiting for a shortcut…"
+                } else {
+                    "Record Hotkey"
+                },
+                font::KEY_CAP,
+                theme::text_secondary(),
+            )
+            .into_any_element(),
         };
         form::field_well(true)
             .id("record-show-launcher")
-            .test_support()
             .group("recorder")
             .cursor_pointer()
+            // The source says it is waiting in a callout beside the field; here the field's
+            // own edge does.
+            .when(self.recording, |this| this.border_color(theme::white(0.45)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _, _, cx| {
@@ -224,6 +224,7 @@ impl General {
                 }),
             )
             .child(content)
+            .test_support()
             .into_any_element()
     }
 

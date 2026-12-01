@@ -7,7 +7,10 @@ use gpui_kit::{App, AsyncApp, Entity};
 use islandcast_core::{
     chord::{self, Capture, Chord},
     display_sound::Preferences,
-    launcher::system_action::{ALL, SystemAction},
+    launcher::{
+        index::Kind,
+        system_action::{ALL, SystemAction},
+    },
 };
 use islandcast_mac::{ActionShortcut, KeyCapture, ShortcutError, set_launcher_shortcut};
 use islandcast_ui::display_sound::shortcuts::{Record, Shortcuts};
@@ -65,6 +68,23 @@ impl Bindings {
             },
         )
         .detach();
+        let weak = Rc::downgrade(island);
+        let mut revision = island.view.read(cx).palette().visibility.revision();
+        cx.observe(&island.view, move |view, cx| {
+            let current = view.read(cx).palette().visibility.revision();
+            if current == revision {
+                return;
+            }
+            revision = current;
+            let weak = weak.clone();
+            cx.spawn(async move |cx| {
+                if let Some(island) = weak.upgrade() {
+                    island.display_sound.bindings.register_all(&island, cx);
+                }
+            })
+            .detach();
+        })
+        .detach();
         let island = island.clone();
         cx.spawn(async move |cx| {
             island.display_sound.bindings.register_all(&island, cx);
@@ -79,24 +99,22 @@ impl Bindings {
         island: &Rc<Island>,
         cx: &AsyncApp,
     ) -> Result<(), ShortcutError> {
+        if !cx.update(|cx| Self::is_enabled(island, action, cx)) {
+            return Ok(());
+        }
         let weak = Rc::downgrade(island);
         let executor = cx.foreground_executor().clone();
         let app = cx.clone();
         let registered = ActionShortcut::register(chord, move || {
-            let (weak, mut app) = (weak.clone(), app.clone());
+            let (weak, app) = (weak.clone(), app.clone());
             executor
                 .spawn(async move {
                     let Some(island) = weak.upgrade() else { return };
-                    let allowed = island.view.update(&mut app, |view, _| {
-                        let palette = view.palette();
-                        palette.visibility.is_item_visible(&action.entry_id())
-                            && palette.visibility.is_kind_enabled(
-                                islandcast_core::launcher::index::Kind::SystemAction,
-                            )
+                    app.update(|cx| {
+                        if Self::is_enabled(&island, action, cx) {
+                            crate::run_system_action(&island, action, cx);
+                        }
                     });
-                    if allowed {
-                        app.update(|cx| crate::run_system_action(&island, action, cx));
-                    }
                 })
                 .detach();
         })?;
@@ -104,9 +122,24 @@ impl Bindings {
         Ok(())
     }
 
+    fn is_enabled(island: &Island, action: SystemAction, cx: &App) -> bool {
+        let visibility = &island.view.read(cx).palette().visibility;
+        visibility.is_kind_enabled(Kind::SystemAction)
+            && visibility.is_item_visible(&action.entry_id())
+    }
+
     fn register_all(&self, island: &Rc<Island>, cx: &AsyncApp) {
+        if self.capture.borrow().is_some() {
+            return;
+        }
+        cx.update(|cx| {
+            self.registered
+                .borrow_mut()
+                .retain(|action, _| Self::is_enabled(island, *action, cx));
+        });
         for action in ALL {
-            if let Some(chord) = self.stored.borrow().get(&action).copied()
+            if !self.registered.borrow().contains_key(&action)
+                && let Some(chord) = self.stored.borrow().get(&action).copied()
                 && let Err(error) = self.register(action, chord, island, cx)
             {
                 eprintln!("Could not register {}: {error}", action.name());

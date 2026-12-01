@@ -3,6 +3,7 @@
 mod applications;
 pub mod capture;
 pub mod clipboard;
+pub mod downloads_extras;
 mod shortcut;
 mod symbols;
 mod system_actions;

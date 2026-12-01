@@ -1,1 +1,283 @@
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, Window, WindowOptions, prelude::*};
+use islandcast_core::chord::{Chord, Modifiers};
+use islandcast_core::settings::tab::Tab;
+
+use super::about::{About, OpenLink};
+use super::general::{Change, General, Values};
+use super::{Close, Settings};
+use crate::images::Images;
+
+struct Scene {
+    window: AnyWindowHandle,
+    settings: Entity<Settings>,
+    general: Entity<General>,
+    changes: Rc<RefCell<Vec<Change>>>,
+    closes: Rc<Cell<usize>>,
+    links: Rc<RefCell<Vec<&'static str>>>,
+}
+
+const COMMAND_K: Chord = Chord {
+    key_code: 40,
+    modifiers: Modifiers {
+        command: true,
+        option: false,
+        control: false,
+        shift: false,
+        function: false,
+    },
+};
+
+fn bare(key_code: u16) -> Chord {
+    Chord {
+        key_code,
+        modifiers: Modifiers::default(),
+    }
+}
+
+fn values() -> Values {
+    Values {
+        shortcut: Some(COMMAND_K),
+        shortcut_note: None,
+        shows_suggestions: true,
+        sensitivities: vec!["Low".into(), "Medium".into(), "High".into()],
+        sensitivity: 1,
+        ranking_is_empty: false,
+    }
+}
+
+fn open(cx: &mut TestAppContext) -> Scene {
+    cx.update(gpui_kit::init);
+    let views = Rc::new(RefCell::new(None));
+    let (window, settings) = cx
+        .update(|cx| {
+            let views = views.clone();
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                let general = cx.new(|cx| General::new(values(), Images::none(), window, cx));
+                let about = cx.new(|_| About::new("1.0", Images::none()));
+                views.replace(Some((general.clone(), about.clone())));
+                let panes = vec![(Tab::General, general.into()), (Tab::About, about.into())];
+                cx.new(|cx| Settings::new(panes, Images::none(), window, cx))
+            })
+        })
+        .expect("the window opens");
+    let (general, about) = views.take().expect("the pages were built");
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let closes = Rc::new(Cell::new(0));
+    let links = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let seen = changes.clone();
+        cx.subscribe(&general, move |_, change: &Change, _| {
+            seen.borrow_mut().push(*change);
+        })
+        .detach();
+        let seen = closes.clone();
+        cx.subscribe(&settings, move |_, _: &Close, _| seen.set(seen.get() + 1))
+            .detach();
+        let seen = links.clone();
+        cx.subscribe(&about, move |_, link: &OpenLink, _| {
+            seen.borrow_mut().push(link.0);
+        })
+        .detach();
+    });
+    let scene = Scene {
+        window,
+        settings,
+        general,
+        changes,
+        closes,
+        links,
+    };
+    scene.act(cx, |_, _| {});
+    scene
+}
+
+impl Scene {
+    fn act(&self, cx: &mut TestAppContext, act: impl FnOnce(&mut Window, &mut App)) {
+        cx.update_window(self.window, |_, window, cx| {
+            act(window, cx);
+            window.render_frame(cx);
+        })
+        .expect("the window is open");
+    }
+
+    fn click(&self, cx: &mut TestAppContext, id: &'static str) {
+        self.act(cx, |window, cx| window.click(id, cx));
+    }
+
+    fn tab(&self, cx: &mut TestAppContext) -> Tab {
+        cx.update(|cx| self.settings.read(cx).tab())
+    }
+
+    /// Hands the recorder a key, as the app does while it records.
+    fn key(&self, cx: &mut TestAppContext, chord: Chord) -> bool {
+        let taken = cx.update(|cx| {
+            self.general
+                .update(cx, |general, cx| general.key_pressed(chord, cx))
+        });
+        self.act(cx, |_, _| {});
+        taken
+    }
+
+    fn take_changes(&self) -> Vec<Change> {
+        self.changes.take()
+    }
+}
+
+#[gpui_kit::test]
+fn the_sidebar_moves_between_pages_and_the_toolbar_goes_back_and_forward(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    assert_eq!(scene.tab(cx), Tab::General);
+
+    scene.click(cx, "settings-tab-about");
+    assert_eq!(scene.tab(cx), Tab::About);
+    scene.click(cx, "settings-tab-applications");
+    assert_eq!(scene.tab(cx), Tab::Applications);
+
+    scene.click(cx, "settings-back");
+    assert_eq!(scene.tab(cx), Tab::About);
+    scene.click(cx, "settings-back");
+    assert_eq!(scene.tab(cx), Tab::General);
+    // Nowhere further back: the button does nothing.
+    scene.click(cx, "settings-back");
+    assert_eq!(scene.tab(cx), Tab::General);
+
+    scene.click(cx, "settings-forward");
+    assert_eq!(scene.tab(cx), Tab::About);
+}
+
+#[gpui_kit::test]
+fn a_window_being_opened_starts_over_and_an_open_one_moves_to_the_page(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.click(cx, "settings-tab-about");
+
+    cx.update(|cx| {
+        scene
+            .settings
+            .update(cx, |settings, cx| settings.present(None, true, cx));
+    });
+    assert_eq!(scene.tab(cx), Tab::About, "an open window lost its page");
+
+    cx.update(|cx| {
+        scene
+            .settings
+            .update(cx, |settings, cx| settings.present(None, false, cx));
+    });
+    assert_eq!(scene.tab(cx), Tab::General);
+
+    cx.update(|cx| {
+        scene.settings.update(cx, |settings, cx| {
+            settings.present(Some(Tab::About), false, cx);
+        });
+    });
+    assert_eq!(scene.tab(cx), Tab::About);
+}
+
+#[gpui_kit::test]
+fn command_w_and_the_close_button_ask_for_the_window_to_be_put_away(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.act(cx, |window, cx| window.press("cmd-w", cx));
+    assert_eq!(scene.closes.get(), 1);
+
+    scene.click(cx, "settings-close");
+    assert_eq!(scene.closes.get(), 2);
+
+    scene.act(cx, |window, cx| window.press("escape", cx));
+    assert_eq!(scene.closes.get(), 2, "Escape put the window away");
+}
+
+#[gpui_kit::test]
+fn the_recorder_binds_a_chord_keeps_the_binding_on_escape_and_clears_on_delete(
+    cx: &mut TestAppContext,
+) {
+    let scene = open(cx);
+    assert!(!scene.key(cx, COMMAND_K), "a key was taken while idle");
+    assert!(scene.take_changes().is_empty());
+
+    scene.click(cx, "record-show-launcher");
+    assert_eq!(scene.take_changes(), [Change::Recording(true)]);
+
+    // A bare letter is no shortcut: it goes nowhere and the recorder keeps waiting.
+    assert!(scene.key(cx, bare(0)));
+    assert!(scene.take_changes().is_empty());
+
+    assert!(scene.key(cx, bare(53)));
+    assert_eq!(scene.take_changes(), [Change::Recording(false)]);
+
+    scene.click(cx, "record-show-launcher");
+    assert!(scene.key(cx, COMMAND_K));
+    assert_eq!(
+        scene.take_changes(),
+        [
+            Change::Recording(true),
+            Change::Shortcut(Some(COMMAND_K)),
+            Change::Recording(false)
+        ]
+    );
+
+    scene.click(cx, "record-show-launcher");
+    assert!(scene.key(cx, bare(51)));
+    assert_eq!(
+        scene.take_changes(),
+        [
+            Change::Recording(true),
+            Change::Shortcut(None),
+            Change::Recording(false)
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn a_second_click_or_a_click_elsewhere_ends_a_recording(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.click(cx, "record-show-launcher");
+    scene.click(cx, "record-show-launcher");
+    assert_eq!(
+        scene.take_changes(),
+        [Change::Recording(true), Change::Recording(false)]
+    );
+
+    scene.click(cx, "record-show-launcher");
+    scene.click(cx, "show-suggestions");
+    let changes = scene.take_changes();
+    assert!(changes.contains(&Change::Recording(false)), "{changes:?}");
+    assert!(
+        changes.contains(&Change::ShowsSuggestions(false)),
+        "{changes:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_page_shows_what_it_is_given_and_reports_a_switch(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.click(cx, "show-suggestions");
+    assert_eq!(scene.take_changes(), [Change::ShowsSuggestions(false)]);
+
+    // The page holds no setting itself: until the app answers, the switch still reads on.
+    scene.click(cx, "show-suggestions");
+    assert_eq!(scene.take_changes(), [Change::ShowsSuggestions(false)]);
+
+    scene.act(cx, |window, cx| {
+        scene.general.update(cx, |general, cx| {
+            let mut values = values();
+            values.shows_suggestions = false;
+            general.set_values(values, window, cx);
+        });
+    });
+    scene.click(cx, "show-suggestions");
+    assert_eq!(scene.take_changes(), [Change::ShowsSuggestions(true)]);
+}
+
+#[gpui_kit::test]
+fn a_link_on_the_about_page_asks_for_its_address(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.click(cx, "settings-tab-about");
+    scene.click(cx, "about-link-source");
+    assert_eq!(
+        scene.links.borrow().as_slice(),
+        ["https://github.com/Kaczor-Labs/islandcast"]
+    );
+}

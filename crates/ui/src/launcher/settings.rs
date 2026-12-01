@@ -12,6 +12,7 @@
 
 //! The Settings pages that list what the launcher finds: Applications and System Actions.
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, Context, Entity, KeystrokeEvent, MouseButton, ScrollHandle,
@@ -25,6 +26,9 @@ use super::{Launcher, icon};
 use crate::form::{self, Row, metrics, text};
 use crate::images::{Images, Weight};
 use crate::theme::{self, font, spacing};
+
+#[cfg(test)]
+mod tests;
 
 /// Rows built beyond each edge of what is in view, so a fast scroll does not show a gap.
 const OVERSCAN_ROWS: usize = 8;
@@ -274,6 +278,7 @@ impl Items {
                 }),
             )
             .child(glyph)
+            .test_support()
             .into_any_element()
     }
 
@@ -292,6 +297,11 @@ impl Items {
             well
                 // The page takes a click outside a field as leaving it; this one is inside.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                // A click anywhere else stores the alias, whatever that click lands on.
+                .on_mouse_down_out(cx.listener(|view, _, window, cx| {
+                    view.commit(cx);
+                    window.blur(cx);
+                }))
                 .child(
                     Input::new(&self.alias)
                         .id("alias-editor")
@@ -321,7 +331,7 @@ impl Items {
         };
         let clear = (!alias.is_empty())
             .then(|| self.clear_button(format!("clear-alias-{key}").into(), key, cx));
-        well.children(clear).into_any_element()
+        well.children(clear).test_support().into_any_element()
     }
 
     fn row(&mut self, entry: &Entry, is_visible: bool, cx: &mut Context<Self>) -> Row {
@@ -430,6 +440,7 @@ impl Items {
                     });
                 })
                 .child(glyph)
+                .test_support()
         });
         div()
             .flex()

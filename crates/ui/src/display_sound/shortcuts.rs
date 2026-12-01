@@ -16,8 +16,8 @@ use islandcast_core::{
 };
 
 use crate::{
-    form::{field_well, metrics, recorder_key_cap, text},
-    theme::{self, font, spacing},
+    form::{field_well, metrics, recorder_key_caps, text},
+    theme::{self, font},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -95,12 +95,7 @@ pub(crate) fn field(entry: &Entry, visible: bool, cx: &App) -> Option<AnyElement
         "Record Hotkey"
     };
     let content = match keys {
-        Some(keys) if !recording && !failed => div()
-            .flex()
-            .items_center()
-            .gap(px(spacing::XXS))
-            .children(keys.iter().map(|key| recorder_key_cap(key)))
-            .into_any_element(),
+        Some(keys) if !recording && !failed => recorder_key_caps(&keys).into_any_element(),
         _ => text(label, font::KEY_CAP, theme::text_secondary()).into_any_element(),
     };
     let button = Button::new(SharedString::from(format!(
