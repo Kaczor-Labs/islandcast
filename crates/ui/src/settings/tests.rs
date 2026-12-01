@@ -1,11 +1,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{ElementSnapshot, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, Window, WindowOptions, prelude::*};
 use islandcast_core::chord::{Chord, Modifiers};
 use islandcast_core::launcher::command::Command;
-use islandcast_core::launcher::compact_bar::{CompactBar, Edit};
+use islandcast_core::launcher::compact_bar::CompactBar;
+use islandcast_core::launcher::index::Index;
+use islandcast_core::launcher::palette::Palette;
 use islandcast_core::settings::tab::Tab;
 
 use super::about::{About, OpenLink};
@@ -366,43 +368,92 @@ fn a_link_on_the_about_page_asks_for_its_address(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
-fn window_mode_reports_its_choice_and_compact_shortcuts_show_only_in_compact_mode(
-    cx: &mut TestAppContext,
-) {
-    let scene = open(cx);
-    let finds = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(scene.window, |_, window, _| window.try_find(id).is_some())
-            .expect("the window is open")
-    };
-    assert!(finds(cx, "compact-shortcut-add"));
-    scene.click(cx, "window-mode-expanded");
-    assert_eq!(scene.take_changes(), [Change::CompactMode(false)]);
-
-    scene.click(cx, "compact-shortcut-up:command:search-emoji");
-    // The first shortcut has nowhere higher to go.
-    scene.click(cx, "compact-shortcut-up:command:clipboard-history");
-    scene.click(cx, "compact-shortcut-remove:command:search-quicklinks");
-    assert_eq!(
-        scene.take_changes(),
-        [
-            Change::CompactShortcut(Edit::MoveUp(Command::SearchEmoji)),
-            Change::CompactShortcut(Edit::Remove(Command::SearchQuicklinks)),
-        ]
-    );
-
+/// Does with General's changes what the app does: keeps them in a launcher, then shows the
+/// page what the launcher now holds.
+fn settle(scene: &Scene, cx: &mut TestAppContext, launcher: &mut Palette) {
+    for change in scene.take_changes() {
+        match change {
+            Change::CompactMode(compact) => launcher.set_compact_mode(compact),
+            Change::CompactShortcut(edit) => launcher.edit_compact_bar(edit),
+            other => panic!("General sent {other:?}"),
+        }
+    }
+    let mut values = values();
+    values.compact_mode = launcher.compact_mode();
+    values.compact_bar = launcher.compact_bar().clone();
     scene.act(cx, |window, cx| {
-        scene.general.update(cx, |general, cx| {
-            let mut values = values();
-            values.compact_mode = false;
-            general.set_values(values, window, cx);
-        });
+        scene
+            .general
+            .update(cx, |general, cx| general.set_values(values, window, cx));
     });
-    assert!(!finds(cx, "compact-shortcut-add"));
+}
+
+impl Scene {
+    fn finds(&self, cx: &mut TestAppContext, id: &'static str) -> Option<ElementSnapshot> {
+        cx.update_window(self.window, |_, window, _| window.try_find(id))
+            .expect("the window is open")
+    }
+
+    fn press(&self, cx: &mut TestAppContext, key: &str) {
+        self.act(cx, |window, cx| window.press(key, cx));
+    }
+
+    /// Presses `key` until the control `id` has the keyboard focus.
+    fn focus_with(&self, cx: &mut TestAppContext, key: &str, id: &'static str) {
+        for _ in 0..200 {
+            if self.finds(cx, id).and_then(|control| control.focused()) == Some(true) {
+                return;
+            }
+            self.press(cx, key);
+        }
+        panic!("{key} never reached {id}");
+    }
+}
+
+#[gpui_kit::test]
+fn window_mode_changes_from_the_keyboard_and_compact_shortcuts_follow_it(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    let mut launcher = Palette::new(Index::default());
+    assert!(scene.finds(cx, "compact-shortcut-add").is_some());
+
+    scene.focus_with(cx, "tab", "window-mode-expanded");
+    scene.press(cx, "enter");
+    settle(&scene, cx, &mut launcher);
+    assert!(!launcher.compact_mode(), "Return chose Expanded");
+    assert!(scene.finds(cx, "compact-shortcut-add").is_none());
     assert!(
-        finds(cx, "show-suggestions"),
+        scene.finds(cx, "show-suggestions").is_some(),
         "suggestions stay in both modes"
     );
-    scene.click(cx, "window-mode-compact");
-    assert_eq!(scene.take_changes(), [Change::CompactMode(true)]);
+
+    scene.focus_with(cx, "shift-tab", "window-mode-compact");
+    scene.press(cx, "space");
+    settle(&scene, cx, &mut launcher);
+    assert!(launcher.compact_mode(), "Space chose Compact");
+    assert!(scene.finds(cx, "compact-shortcut-add").is_some());
+}
+
+#[gpui_kit::test]
+fn compact_shortcuts_move_and_go_in_the_launcher(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    let mut launcher = Palette::new(Index::default());
+    scene.click(cx, "compact-shortcut-up:command:search-emoji");
+    settle(&scene, cx, &mut launcher);
+    // The first shortcut has nowhere higher to go.
+    scene.click(cx, "compact-shortcut-up:command:search-emoji");
+    scene.click(cx, "compact-shortcut-remove:command:search-quicklinks");
+    settle(&scene, cx, &mut launcher);
+    assert_eq!(
+        launcher.compact_bar().commands(),
+        [
+            Command::SearchEmoji,
+            Command::ClipboardHistory,
+            Command::SearchFiles,
+        ]
+    );
+    assert!(
+        scene
+            .finds(cx, "compact-shortcut-remove:command:search-quicklinks")
+            .is_none()
+    );
 }

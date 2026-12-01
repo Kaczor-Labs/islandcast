@@ -1,5 +1,7 @@
 //! The island's rules: where the resting pill goes.
 
+pub mod notice;
+
 use crate::{Display, Rect};
 
 /// The resting pill's size, measured from the reference island.

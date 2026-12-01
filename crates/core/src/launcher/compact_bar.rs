@@ -147,7 +147,10 @@ mod tests {
 
     #[test]
     fn stored_lists_keep_their_order_and_invalid_ones_are_rejected_whole() {
-        assert_eq!(CompactBar::from_ids(&[]).map(|bar| bar.0), Some(Vec::new()));
+        assert_eq!(
+            CompactBar::from_ids(&[]).map(|bar| bar.commands().to_vec()),
+            Some(Vec::new())
+        );
         let chosen = [
             Command::SearchSnippets,
             Command::SearchEmoji,

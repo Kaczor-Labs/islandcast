@@ -23,7 +23,7 @@ use super::aliases::Aliases;
 use super::app_hotkeys::AppHotkeys;
 
 use super::command::Command;
-use super::compact_bar::CompactBar;
+use super::compact_bar::{CompactBar, Edit};
 use super::escape::EscapeAction;
 use super::favorites::{self, Favorites};
 use super::index::{Entry, Index, Kind, Stores};
@@ -373,9 +373,13 @@ pub struct Palette {
     /// entry's row spells, and why it leaves the suggestions. Each feature keeps and registers
     /// its own hot keys and reports them with [`Palette::replace_hotkey_caps`].
     hotkey_caps: HashMap<String, Vec<String>>,
-    pub compact_mode: bool,
+    compact_mode: bool,
     /// The compact bar's shortcuts as the user arranged them.
-    pub compact_bar: CompactBar,
+    compact_bar: CompactBar,
+    /// The commands, by entry id, whose feature is on but kept out of the launcher's lists. The
+    /// compact bar still offers them: the source keeps a command's switch apart from its listing
+    /// (Tinycast/Features/Snippets/UI/SnippetCoordinator.swift:101-102).
+    unlisted_commands: HashSet<String>,
     pub shows_suggestions: bool,
     /// Where applications are looked for, as `search_scopes` stores them.
     pub search_scopes: Vec<String>,
@@ -408,6 +412,7 @@ impl Palette {
             hotkey_caps: HashMap::new(),
             compact_mode: true,
             compact_bar: CompactBar::default(),
+            unlisted_commands: HashSet::new(),
             shows_suggestions: true,
             search_scopes: super::search_scopes::defaults(),
             sensitivity: SearchSensitivity::default(),
@@ -458,9 +463,58 @@ impl Palette {
             .filter(|&command| self.is_command_enabled(command))
     }
 
-    /// Whether `command` is in the launcher: a command whose feature is off is not.
+    /// Whether `command` is in the launcher: a command whose feature is off is not, one only
+    /// kept out of the lists is.
     pub fn is_command_enabled(&self, command: Command) -> bool {
-        self.index.entry(command.id()).is_some()
+        self.index.entry(command.id()).is_some() || self.unlisted_commands.contains(command.id())
+    }
+
+    /// Replaces the commands one feature keeps out of the lists while it is on.
+    pub fn replace_unlisted_commands(
+        &mut self,
+        owns: impl Fn(&str) -> bool,
+        ids: impl IntoIterator<Item = String>,
+    ) {
+        self.unlisted_commands.retain(|id| !owns(id));
+        self.unlisted_commands.extend(ids);
+    }
+
+    /// Whether the launcher opens as the compact bar.
+    pub fn compact_mode(&self) -> bool {
+        self.compact_mode
+    }
+
+    /// Switches the window mode. A shortcut picked on the bar does not outlive it, as the
+    /// source resets the pick whenever the palette folds or unfolds
+    /// (Tinycast/Palette/RootPaletteView.swift:530-531).
+    pub fn set_compact_mode(&mut self, compact: bool) {
+        if self.compact_mode != compact {
+            self.compact_mode = compact;
+            self.compact_selection = None;
+        }
+    }
+
+    pub fn compact_bar(&self) -> &CompactBar {
+        &self.compact_bar
+    }
+
+    /// Changes the bar's shortcuts. A picked shortcut the change took off the bar is dropped,
+    /// as the source reconciles the pick with the bar
+    /// (Tinycast/Features/Launcher/Model/CompactBarSelection.swift:12-14).
+    pub fn edit_compact_bar(&mut self, edit: Edit) {
+        self.compact_bar.apply(edit);
+        if self
+            .compact_selection
+            .is_some_and(|picked| !self.compact_bar.commands().contains(&picked))
+        {
+            self.compact_selection = None;
+        }
+    }
+
+    /// Puts back a stored bar.
+    pub fn set_compact_bar(&mut self, bar: CompactBar) {
+        self.compact_bar = bar;
+        self.compact_selection = None;
     }
 
     pub fn compact_selection(&self) -> Option<Command> {

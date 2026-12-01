@@ -389,27 +389,24 @@ impl General {
     /// Compact or Expanded. While expanded, a search for the Compact Shortcuts section, which
     /// is not drawn then, lands here.
     fn window_mode(&self, cx: &mut Context<Self>) -> AnyElement {
-        let this = cx.weak_entity();
         let compact = self.values.compact_mode;
+        // Each option carries its own action, as in the source: GPUI Kit's group callback
+        // misses a press of Return or Space.
+        let mode = |id: &'static str, label: &'static str, choose: bool| {
+            let this = cx.weak_entity();
+            Button::new(id)
+                .label(label)
+                .selected(compact == choose)
+                .on_click(move |_, _, cx| {
+                    this.update(cx, |_, cx| cx.emit(Change::CompactMode(choose)))
+                        .ok();
+                })
+        };
         let modes = ButtonGroup::new("window-mode")
             .outline()
             .small()
-            .child(
-                Button::new("window-mode-compact")
-                    .label("Compact")
-                    .selected(compact),
-            )
-            .child(
-                Button::new("window-mode-expanded")
-                    .label("Expanded")
-                    .selected(!compact),
-            )
-            .on_click(move |selected, _, cx| {
-                if let Some(&index) = selected.first() {
-                    this.update(cx, |_, cx| cx.emit(Change::CompactMode(index == 0)))
-                        .ok();
-                }
-            });
+            .child(mode("window-mode-compact", "Compact", true))
+            .child(mode("window-mode-expanded", "Expanded", false));
         Row::new("Window mode")
             .subtitle("Choose how the launcher opens.")
             .stands_for((!compact).then_some(Anchor::GENERAL_COMPACT_SHORTCUTS.title()))

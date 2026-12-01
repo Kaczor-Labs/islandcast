@@ -144,17 +144,22 @@ fn general_values(
             .unwrap_or_default(),
         ranking_is_empty: palette.ranking.is_empty(),
         shows_suggestions: palette.shows_suggestions,
-        compact_mode: palette.compact_mode,
-        compact_bar: palette.compact_bar.clone(),
-        off_commands: compact_bar::OPTIONS
-            .into_iter()
-            .filter(|&command| !palette.is_command_enabled(command))
-            .collect(),
+        compact_mode: palette.compact_mode(),
+        compact_bar: palette.compact_bar().clone(),
+        off_commands: off_commands(palette),
         preferences: palette.preferences.clone(),
         launch_at_login: app_settings::launch_at_login(),
         login_note: None,
         system_number_format: palette.system_number_format(),
     }
+}
+
+/// The Compact Shortcuts whose feature is off, which General marks Off.
+fn off_commands(palette: &Palette) -> Vec<Command> {
+    compact_bar::OPTIONS
+        .into_iter()
+        .filter(|&command| !palette.is_command_enabled(command))
+        .collect()
 }
 
 fn start(cx: &mut App) {
@@ -308,6 +313,13 @@ fn start(cx: &mut App) {
             let Some(island) = island.upgrade() else {
                 return;
             };
+            // A feature went on or off: General's Compact Shortcuts say so while it is open.
+            let off = off_commands(view.read(cx).palette());
+            if island.settings.general.read(cx).values().off_commands != off {
+                let island = island.clone();
+                cx.spawn(async move |cx| island.refresh_general(cx))
+                    .detach();
+            }
             if !island.morph.read(cx).is_opening_or_open() {
                 return;
             }
@@ -1080,19 +1092,24 @@ impl Island {
             height
         });
         let Ok(height) = presented else { return };
-        if self.launcher.is_visible() {
+        let reopened = self.launcher.is_visible();
+        if reopened {
+            // Opened again while it was still closing: it keeps its place and takes the new
+            // height, and the notices under it follow.
             self.launcher.resize_from_top(f64::from(height));
-            self.launcher.make_key();
-            return;
+        } else {
+            self.launcher
+                .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
+            self.launcher
+                .place(Some(frame.grown_from_top(PANEL_WIDTH, f64::from(height))));
+            self.pill.place(None);
         }
-        self.launcher
-            .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
-        self.launcher
-            .place(Some(frame.grown_from_top(PANEL_WIDTH, f64::from(height))));
-        self.pill.place(None);
         display_sound::place_feedback(self, cx);
         clipboard::place_notice(cx);
         self.launcher.make_key();
+        if reopened {
+            return;
+        }
         cx.update(|cx| file_search::root_query(self, cx));
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
@@ -1348,10 +1365,10 @@ impl Island {
                 self.edit_palette(cx, |palette| palette.shows_suggestions = shows);
             }
             Change::CompactMode(compact) => {
-                self.edit_palette(cx, |palette| palette.compact_mode = compact);
+                self.edit_palette(cx, |palette| palette.set_compact_mode(compact));
             }
             Change::CompactShortcut(edit) => {
-                self.edit_palette(cx, |palette| palette.compact_bar.apply(edit));
+                self.edit_palette(cx, |palette| palette.edit_compact_bar(edit));
             }
             Change::LaunchAtLogin(enabled) => {
                 let note = app_settings::set_launch_at_login(enabled)
