@@ -941,15 +941,22 @@ impl Clipboard {
         self.offload(
             cx,
             move || mac::recognize(&source, || now_ms() < deadline),
-            move |clipboard, result, _| {
-                let mut history = clipboard.history.borrow_mut();
-                let finished =
+            move |clipboard, result, cx| {
+                let finished = {
+                    let mut history = clipboard.history.borrow_mut();
                     clipboard
                         .ocr
                         .borrow_mut()
-                        .finish(&mut history, job, result, now_ms());
+                        .finish(&mut history, job, result, now_ms())
+                };
                 if let Err(error) = finished {
                     eprintln!("Islandcast could not save recognized text: {error}");
+                    return;
+                }
+                // Newly read text can make an image match the search on screen.
+                let screen = clipboard.screen.read(cx);
+                if screen.is_shown() && !screen.query(cx).trim().is_empty() {
+                    clipboard.refresh(cx);
                 }
             },
         );
