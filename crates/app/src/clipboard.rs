@@ -196,13 +196,21 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
 
     cx.subscribe(&screen, {
         let clipboard = clipboard.clone();
-        move |_, request: &Request, cx| clipboard.handle(request.clone(), cx)
+        // In a task of its own, as the app does for every view: a request may reach into a
+        // window that is still being updated when it is emitted.
+        move |_, request: &Request, _| {
+            let request = request.clone();
+            clipboard.later(move |clipboard, cx| clipboard.handle(request, cx));
+        }
     })
     .detach();
     for page in &clipboard.pages {
         cx.subscribe(page, {
             let clipboard = clipboard.clone();
-            move |_, change: &Change, cx| clipboard.apply(change.clone(), cx)
+            move |_, change: &Change, _| {
+                let change = change.clone();
+                clipboard.later(move |clipboard, cx| clipboard.apply(change, cx));
+            }
         })
         .detach();
     }
@@ -212,6 +220,32 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         move |launcher, cx| {
             if !launcher.read(cx).has_page() && screen.read(cx).is_shown() {
                 screen.update(cx, |screen, cx| screen.dismiss(cx));
+            }
+        }
+    })
+    .detach();
+
+    // A recording ends when the Settings window is put away or its page is left, so its key
+    // capture never outlives the recorder on show.
+    cx.observe(&island.settings.morph, {
+        let pages = clipboard.pages.clone();
+        move |morph, cx| {
+            if !morph.read(cx).is_opening_or_open() {
+                for page in &pages {
+                    page.update(cx, |page, cx| page.stop_recording(cx));
+                }
+            }
+        }
+    })
+    .detach();
+    cx.observe(&island.settings.view, {
+        let pages = clipboard.pages.clone();
+        move |settings, cx| {
+            let shown = settings.read(cx).tab();
+            for (page, tab) in pages.iter().zip([Tab::Clipboard, Tab::ClipboardFiles]) {
+                if shown != tab {
+                    page.update(cx, |page, cx| page.stop_recording(cx));
+                }
             }
         }
     })
@@ -236,7 +270,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
 }
 
 /// Runs one of the feature's launcher commands.
-pub(crate) fn run(command: LauncherCommand, cx: &mut App) {
+pub(crate) fn run(command: LauncherCommand) {
     let command = match command {
         LauncherCommand::ClipboardHistory => Command::History,
         LauncherCommand::PastePlainText => Command::PastePlainText,
@@ -245,7 +279,7 @@ pub(crate) fn run(command: LauncherCommand, cx: &mut App) {
         _ => return,
     };
     if let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) {
-        clipboard.run(command, Origin::Launcher, cx);
+        clipboard.later(move |clipboard, cx| clipboard.run(command, Origin::Launcher, cx));
     }
 }
 

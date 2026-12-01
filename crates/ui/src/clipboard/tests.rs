@@ -1,1 +1,361 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, Window, WindowOptions, prelude::*};
+use islandcast_core::clipboard::{
+    Action, Calendar, Content, Entry, EntryId, FileKind, PasteAction, TypeFilter,
+};
+
+use super::notice::{Notice, Tone};
+use super::{History, Presented, Request};
+use crate::images::Images;
+
+const HOUR: i64 = 3_600_000;
+const NOW: i64 = 1_700_000_000_000;
+
+fn id(number: i64) -> EntryId {
+    EntryId::detached(number)
+}
+
+fn entry(number: i64, content: Content, age: i64, pinned: bool) -> Entry {
+    Entry {
+        id: id(number),
+        content,
+        copied_at: NOW - age,
+        source: None,
+        pinned_at: pinned.then_some(NOW - age),
+    }
+}
+
+/// A pin, two texts and a file that is gone, in the order the history lists them.
+fn samples() -> Vec<Entry> {
+    vec![
+        entry(
+            1,
+            Content::Text("hello@example.com".into()),
+            50 * HOUR,
+            true,
+        ),
+        entry(2, Content::Text("The quick brown fox".into()), HOUR, false),
+        entry(3, Content::Text("#4F46E5".into()), 2 * HOUR, false),
+        entry(
+            4,
+            Content::File("/Users/sam/Documents/plan.pdf".into()),
+            3 * HOUR,
+            false,
+        ),
+    ]
+}
+
+fn calendar() -> Calendar {
+    Calendar {
+        today: NOW - 6 * HOUR,
+        yesterday: NOW - 30 * HOUR,
+        this_week: NOW - 72 * HOUR,
+        this_month: NOW - 400 * HOUR,
+    }
+}
+
+struct Scene {
+    window: AnyWindowHandle,
+    view: Entity<History>,
+    requests: Rc<RefCell<Vec<Request>>>,
+}
+
+/// The screen, presented and showing the samples with the newest copy highlighted.
+fn open(cx: &mut TestAppContext) -> Scene {
+    cx.update(gpui_kit::init);
+    let (window, view) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| History::new(Images::none(), |_| FileKind::Pdf, window, cx))
+            })
+        })
+        .expect("the window opens");
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let seen = requests.clone();
+        cx.subscribe(&view, move |_, request: &Request, _| {
+            seen.borrow_mut().push(request.clone());
+        })
+        .detach();
+    });
+    let scene = Scene {
+        window,
+        view,
+        requests,
+    };
+    scene.act(cx, |window, cx| {
+        scene.view.update(cx, |view, cx| {
+            view.present(Presented::default(), window, cx);
+        });
+    });
+    assert_eq!(
+        scene.take(),
+        [Request::Search {
+            query: String::new(),
+            filter: TypeFilter::All
+        }]
+    );
+    scene.show(cx, samples());
+    assert_eq!(scene.take(), [Request::Inspect(id(2))]);
+    scene
+}
+
+impl Scene {
+    fn act(&self, cx: &mut TestAppContext, act: impl FnOnce(&mut Window, &mut App)) {
+        cx.update_window(self.window, |_, window, cx| {
+            act(window, cx);
+            window.render_frame(cx);
+        })
+        .expect("the window is open");
+    }
+
+    fn press(&self, cx: &mut TestAppContext, key: &str) {
+        self.act(cx, |window, cx| window.press(key, cx));
+    }
+
+    /// Answers a search the way the app does.
+    fn show(&self, cx: &mut TestAppContext, entries: Vec<Entry>) {
+        let landing = entries
+            .iter()
+            .find(|entry| entry.pinned_at.is_none())
+            .map(|entry| entry.id);
+        self.act(cx, |_, cx| {
+            self.view.update(cx, |view, cx| {
+                view.set_results(entries, landing, calendar(), cx);
+            });
+        });
+    }
+
+    fn selected(&self, cx: &mut TestAppContext) -> Option<EntryId> {
+        cx.update(|cx| self.view.read(cx).selected())
+    }
+
+    fn take(&self) -> Vec<Request> {
+        self.requests.take()
+    }
+}
+
+fn run(number: i64, action: Action) -> Request {
+    Request::Run {
+        id: id(number),
+        action,
+    }
+}
+
+#[gpui_kit::test]
+fn the_arrows_move_the_highlight_and_each_return_runs_its_action(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "down");
+    assert_eq!(scene.selected(cx), Some(id(3)));
+    assert_eq!(scene.take(), [Request::Inspect(id(3))]);
+
+    scene.press(cx, "up");
+    scene.press(cx, "up");
+    // The top row stops the highlight.
+    scene.press(cx, "up");
+    assert_eq!(scene.selected(cx), Some(id(1)));
+    scene.take();
+
+    scene.press(cx, "enter");
+    scene.press(cx, "cmd-enter");
+    scene.press(cx, "alt-enter");
+    assert_eq!(
+        scene.take(),
+        [
+            run(1, Action::Reuse(PasteAction::Paste)),
+            run(1, Action::Reuse(PasteAction::Copy)),
+            run(1, Action::PasteKeepingOpen),
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn typing_searches_and_escape_clears_the_query_before_it_leaves(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.act(cx, |window, cx| window.input("fox", cx));
+    // One search a letter; each reads the field as it stands when it is answered.
+    assert_eq!(
+        scene.take().last(),
+        Some(&Request::Search {
+            query: "fox".into(),
+            filter: TypeFilter::All
+        })
+    );
+
+    scene.press(cx, "escape");
+    assert_eq!(
+        scene.take(),
+        [Request::Search {
+            query: String::new(),
+            filter: TypeFilter::All
+        }]
+    );
+    scene.press(cx, "escape");
+    assert_eq!(scene.take(), [Request::Leave]);
+}
+
+#[gpui_kit::test]
+fn the_filter_menu_searches_again_with_the_chosen_type(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "cmd-p");
+    scene.press(cx, "down");
+    scene.press(cx, "enter");
+    assert_eq!(
+        scene.take(),
+        [Request::Search {
+            query: String::new(),
+            filter: TypeFilter::ALL[1]
+        }]
+    );
+    assert_eq!(
+        cx.update(|cx| scene.view.read(cx).filter()),
+        TypeFilter::ALL[1]
+    );
+
+    // Escape closes an open menu and leaves the screen where it is.
+    scene.press(cx, "cmd-p");
+    scene.press(cx, "escape");
+    assert!(scene.take().is_empty());
+}
+
+#[gpui_kit::test]
+fn the_actions_menu_runs_the_row_it_is_left_on(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "cmd-k");
+    scene.press(cx, "down");
+    scene.press(cx, "enter");
+    assert_eq!(scene.take(), [run(2, Action::Reuse(PasteAction::Copy))]);
+
+    // A query narrows the rows; Return runs the first one left.
+    scene.press(cx, "cmd-k");
+    scene.act(cx, |window, cx| window.input("pin", cx));
+    scene.press(cx, "enter");
+    assert_eq!(scene.take(), [run(2, Action::TogglePin)]);
+}
+
+#[gpui_kit::test]
+fn the_shortcuts_act_on_the_highlighted_entry(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "cmd-.");
+    scene.press(cx, "ctrl-x");
+    assert_eq!(
+        scene.take(),
+        [run(2, Action::TogglePin), run(2, Action::Delete)]
+    );
+
+    // A text entry has no file to reveal or open.
+    scene.press(cx, "cmd-f");
+    assert!(scene.take().is_empty());
+
+    // ⌘1 reuses the first pin wherever the highlight is.
+    scene.press(cx, "cmd-1");
+    assert_eq!(
+        scene.take(),
+        [
+            Request::Inspect(id(1)),
+            run(1, Action::Reuse(PasteAction::Paste))
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn deleting_every_entry_asks_first(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "ctrl-shift-x");
+    assert!(scene.take().is_empty());
+    scene.press(cx, "escape");
+    assert!(scene.take().is_empty(), "declining deleted or left");
+
+    scene.press(cx, "ctrl-shift-x");
+    scene.press(cx, "enter");
+    assert_eq!(scene.take(), [Request::DeleteAll]);
+}
+
+#[gpui_kit::test]
+fn an_edit_is_saved_with_command_return_and_dropped_with_escape(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "cmd-e");
+    scene.act(cx, |window, cx| window.input("!", cx));
+    // Return alone is a line break in the editor.
+    scene.press(cx, "cmd-enter");
+    let requests = scene.take();
+    let [Request::Edit { id: edited, text }] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(*edited, id(2));
+    assert!(
+        text.contains("The quick brown fox") && text.contains('!'),
+        "{text}"
+    );
+
+    scene.press(cx, "cmd-e");
+    scene.press(cx, "escape");
+    assert!(scene.take().is_empty());
+
+    // A file has no text to edit.
+    scene.press(cx, "down");
+    scene.press(cx, "down");
+    scene.take();
+    scene.press(cx, "cmd-e");
+    scene.press(cx, "cmd-enter");
+    assert_eq!(scene.take(), [run(4, Action::Reuse(PasteAction::Copy))]);
+}
+
+#[gpui_kit::test]
+fn the_highlight_follows_a_new_copy_and_survives_a_deleted_row(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "down");
+    scene.take();
+
+    // The highlighted row is deleted: the one that took its place gets the highlight.
+    let mut entries = samples();
+    entries.retain(|entry| entry.id != id(3));
+    scene.show(cx, entries.clone());
+    assert_eq!(scene.selected(cx), Some(id(4)));
+
+    // A new copy lands while nothing is typed: the highlight goes to it.
+    entries.insert(1, entry(5, Content::Text("new".into()), 0, false));
+    scene.show(cx, entries);
+    assert_eq!(scene.selected(cx), Some(id(5)));
+}
+
+#[gpui_kit::test]
+fn a_screen_put_away_leaves_the_keys_alone(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.act(cx, |_, cx| {
+        scene.view.update(cx, |view, cx| view.dismiss(cx))
+    });
+    scene.press(cx, "down");
+    scene.press(cx, "enter");
+    scene.press(cx, "escape");
+    assert!(scene.take().is_empty());
+    assert_eq!(scene.selected(cx), Some(id(2)));
+}
+
+#[gpui_kit::test]
+fn a_notice_keeps_the_last_message_it_was_given(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (_, notice) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| Notice::new(Images::none()))
+            })
+        })
+        .expect("the window opens");
+    assert!(cx.update(|cx| notice.read(cx).message().is_none()));
+    cx.update(|cx| {
+        notice.update(cx, |notice, cx| {
+            notice.show("Copied path", Tone::Info, cx);
+            notice.show("Couldn’t copy", Tone::Danger, cx);
+        });
+    });
+    cx.update(|cx| {
+        assert_eq!(
+            notice.read(cx).message(),
+            Some(("Couldn’t copy", Tone::Danger))
+        );
+    });
+}

@@ -1,7 +1,7 @@
 // Ported from Tinycast ea30b309809b1337a7716c4239a28a119d831fc5 (AGPL-3.0-or-later).
 // Tinycast/Features/HotKeys/Service/HotKeyCenter.swift.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::{c_ulong, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -71,6 +71,8 @@ type Press = Rc<dyn Fn(Command)>;
 
 thread_local! {
     static PRESS: RefCell<Option<Press>> = const { RefCell::new(None) };
+    /// Carbon keeps the handler for the life of the thread, so it is installed once.
+    static INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
 
 const COMMANDS: [Command; 4] = [
@@ -92,8 +94,8 @@ impl CommandHotkeys {
     /// the main thread. `None` off the main thread or when the handler cannot be installed.
     pub fn install(press: impl Fn(Command) + 'static) -> Option<Self> {
         let main_thread = MainThreadMarker::new()?;
-        let installed = PRESS.with(|slot| slot.replace(Some(Rc::new(press))).is_some());
-        if !installed {
+        PRESS.with(|slot| slot.replace(Some(Rc::new(press))));
+        if !INSTALLED.get() {
             let mut handler = ptr::null_mut();
             // SAFETY: Carbon is called on the main thread, copies the event type and writes the
             // handler reference into a live slot. The handler reads a thread-local callback.
@@ -108,9 +110,10 @@ impl CommandHotkeys {
                 )
             };
             if status != 0 {
-                PRESS.with(|slot| slot.take());
+                PRESS.with(RefCell::take);
                 return None;
             }
+            INSTALLED.set(true);
         }
         Some(Self {
             registered: BTreeMap::new(),
@@ -163,7 +166,7 @@ impl Drop for CommandHotkeys {
             // SAFETY: each reference came from `RegisterEventHotKey` and is released once.
             unsafe { UnregisterEventHotKey(registered) };
         }
-        PRESS.with(|slot| slot.take());
+        PRESS.with(RefCell::take);
     }
 }
 

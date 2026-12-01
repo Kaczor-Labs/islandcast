@@ -446,7 +446,7 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 | Command::PastePlainText
                 | Command::CopyPath
                 | Command::RenameInFinder),
-            ) => clipboard::run(command, cx),
+            ) => clipboard::run(command),
             None => {}
         },
         Effect::QuitIslandcast => cx.quit(),

@@ -1,6 +1,6 @@
 # Clipboard history and files
 
-`crates/core/src/clipboard` owns the history, saved preferences and command policies. `crates/mac/src/clipboard` supplies the native clipboard, keyboard, Finder, document, preview and recognition operations. Callers own the launcher lifecycle and command registration.
+`crates/core/src/clipboard` owns the history, saved preferences and command policies. `crates/mac/src/clipboard` supplies the native clipboard, keyboard, Finder, document, preview and recognition operations. `crates/ui/src/clipboard` draws the History screen and the notice, `crates/ui/src/settings/clipboard.rs` the two Settings pages, and `crates/app/src/clipboard.rs` owns the history in the running app and carries out what they ask.
 
 ## History
 
@@ -22,7 +22,19 @@
 - Finder cut saves only the version created by Finder Copy. A matching later Finder paste becomes Move Item Here and consumes the cut. Native controls own rename, conflict handling and file moves. Text focus, stale versions and uncertain focus preserve or replay native input according to the action.
 - Finder image paste yields to file URLs and checks foreground and focused element before reading pixels. Both input and encoded PNG have a 64 MiB limit. It saves the first image frame without overwriting existing names and leaves the clipboard intact. Selection failure leaves the PNG in place.
 
+## In the app
+
+- One owner in `crates/app/src/clipboard.rs` holds the history. The History screen and the Settings pages hold none of it: the app pushes what they show and they report requests and changes.
+- The History screen is a page inside the launcher's window. While it shows, the launcher's own keys do nothing; when the launcher is summoned again or the page is closed, the screen stops taking keys. Escape closes a menu, then clears the query, then leaves: back to the launcher's list from a launcher row, away with the launcher when the screen was summoned by its shortcut.
+- The target of a paste is the application in front when the screen opens. A paste that activates the target puts the launcher away at once, without its shrink, so the posted keys reach the target; a paste that keeps the window open leaves the launcher where it is.
+- Delete All Entries and an edit ask in a dialog that owns the keyboard. An edit is saved with ⌘↵ and dropped with Escape.
+- The four commands are launcher rows and may each have a global shortcut. A command whose switch is off, or History while history is off, has neither. A shortcut macOS refuses is said under the command's row in Settings. While a recorder records, every clipboard shortcut and the launcher's are out of macOS.
+- A command run by its shortcut has no launcher to speak in, so a result or a failure is one line in a panel of its own under the island, gone after two seconds.
+- The Clipboard page shows its switch alone while history is off. The Clipboard & Files page shows a command's row, or the link rules, only while its switch is on, and a Grant Access row under a switch that is on and needs Accessibility access the app lacks.
+- Capture, recognition and thumbnails never block the main thread: encoding an image, recognizing text, reading details and drawing a picture run on a background thread and report back.
+- The key tap exists only while Finder cut and paste or Finder image paste is on and Accessibility access is granted. It answers before Finder's focus is read.
+
 ## Scope
 
-- The backend exposes timers, commands, preview data and result states. Launcher views, Settings views, key registration, application or preview window management, playback and notices belong to integration.
+- The backend exposes timers, commands, preview data and result states; the app wires them to the launcher, Settings, the shortcuts and the notice. Dragging a row out, playing audio or video in the preview and Quick Look thumbnails in file rows are not wired.
 - Sequential paste, cloud sync, sending files, archive features and removed Finder launcher commands are excluded. Retained rows and owned paths are available for the app's backup integration.
