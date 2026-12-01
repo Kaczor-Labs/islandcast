@@ -8,6 +8,11 @@ license.workspace = true
 [lints]
 workspace = true
 
+# AppKit needs the main thread, which the test harness keeps for itself.
+[[test]]
+name = "panel_keyboard"
+harness = false
+
 [dependencies]
 islandcast-core = { workspace = true }
 block2 = "0.6"

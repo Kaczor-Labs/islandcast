@@ -164,6 +164,9 @@ impl Panel {
 
         // A title bar keeps the panel below the menu bar and changes its frame.
         window.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
+        // Losing the title bar hands the keyboard to the window itself: shortcuts would still
+        // reach the view, typed text would not.
+        window.makeFirstResponder(Some(view));
         window.setLevel(ISLAND_LEVEL);
         window.setCollectionBehavior(
             NSWindowCollectionBehavior::CanJoinAllSpaces
