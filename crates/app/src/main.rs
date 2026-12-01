@@ -803,7 +803,7 @@ impl SystemActionRequest {
                 island.quit_targets.set(targets);
                 prompt
             }
-            _ => action.prompt(islandcast_mac::finder_warns_before_emptying_trash()),
+            _ => action.prompt(islandcast_mac::finder_warns_before_emptying_trash),
         };
         match prompt {
             Some(prompt) => Self::Ask(Dialog {
