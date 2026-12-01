@@ -1,0 +1,61 @@
+//! What the app and its screenshot tool share: the clock, the scan and the pictures.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use islandcast_core::launcher::index::{self, Index};
+use islandcast_mac::SymbolWeight;
+use islandcast_ui::images::{Images, Picture, Request, Weight};
+
+/// Seconds since the Unix epoch, the clock the launcher's ranking reads.
+pub fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+/// Reads the installed applications into a fresh index.
+pub fn scan() -> Index {
+    let applications = index::scan(islandcast_mac::scan_applications(), islandcast_mac::abbreviate_path);
+    Index::new(applications, Vec::new())
+}
+
+/// Draws the pictures the views ask for, at two pixels per point.
+pub fn images() -> Images {
+    const SCALE: f64 = 2.0;
+    Images::new(|request| match request {
+        Request::Symbol {
+            name,
+            size,
+            weight,
+            color,
+        } => {
+            let weight = match weight {
+                Weight::Regular => SymbolWeight::Regular,
+                Weight::Medium => SymbolWeight::Medium,
+                Weight::Semibold => SymbolWeight::Semibold,
+            };
+            let symbol = islandcast_mac::symbol_image(
+                name,
+                f64::from(*size) / 10.0,
+                weight,
+                color.map(|channel| f64::from(channel) / 255.0),
+                SCALE,
+            )?;
+            Some(Picture {
+                png: symbol.png,
+                width: symbol.width as f32,
+                height: symbol.height as f32,
+            })
+        }
+        Request::FileIcon { path, points } => {
+            let png = islandcast_mac::file_icon_png(path, f64::from(*points) * SCALE)?;
+            let side = *points as f32;
+            Some(Picture {
+                png,
+                width: side,
+                height: side,
+            })
+        }
+    })
+}
+

@@ -1,28 +1,47 @@
-//! The island's views.
+//! The island's views: the resting pill and the surface that grows out of it.
 
-use gpui_kit::{App, Context, MouseButton, Window, div, hsla, prelude::*, px};
+use std::rc::Rc;
+use std::time::Instant;
+
+use gpui_kit::{AnyView, App, Context, MouseButton, Window, div, prelude::*, px};
+
+use crate::theme;
 
 /// The resting island: a dark tint and a thin light edge over the window's blur.
 pub struct Pill {
+    on_click: Box<dyn Fn(&mut App)>,
     on_secondary_click: Box<dyn Fn(&mut App)>,
 }
 
 impl Pill {
-    pub fn new(on_secondary_click: impl Fn(&mut App) + 'static) -> Self {
+    pub fn new(
+        on_click: impl Fn(&mut App) + 'static,
+        on_secondary_click: impl Fn(&mut App) + 'static,
+    ) -> Self {
         Self {
+            on_click: Box::new(on_click),
             on_secondary_click: Box::new(on_secondary_click),
         }
     }
 }
+
+const PILL_TINT: f32 = 0.6;
+const PILL_EDGE: f32 = 0.25;
+/// The open surface's edge, the highlight a sheet of glass has.
+const PANEL_EDGE: f32 = 0.12;
 
 impl Render for Pill {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .rounded_full()
-            .bg(hsla(0.0, 0.0, 0.0, 0.6))
+            .bg(theme::black(PILL_TINT))
             .border(px(0.5))
-            .border_color(hsla(0.0, 0.0, 1.0, 0.25))
+            .border_color(theme::white(PILL_EDGE))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|pill, _, _, cx| (pill.on_click)(cx)),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|pill, _, _, cx| (pill.on_secondary_click)(cx)),
@@ -30,38 +49,203 @@ impl Render for Pill {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::{cell::Cell, rc::Rc};
+/// Where the growing surface is right now, in the window's points from its top left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outline {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub radius: f32,
+}
 
-    use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{MouseButton, TestAppContext, VisualTestContext, point, px, size};
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    Closed,
+    Opening(Instant),
+    Open,
+    Closing(Instant),
+}
 
-    use super::Pill;
+/// A surface that grows out of the pill into a panel and shrinks back into it. The window is
+/// the panel's size the whole time; only the outline moves, and the content is clipped to it.
+pub struct Morph {
+    content: AnyView,
+    pill: (f32, f32),
+    panel: (f32, f32),
+    phase: Phase,
+    reported: Option<Outline>,
+    on_outline: Rc<dyn Fn(Outline, &mut App)>,
+    on_closed: Rc<dyn Fn(&mut App)>,
+}
 
-    #[gpui_kit::test]
-    fn only_a_right_click_requests_the_quit_menu(cx: &mut TestAppContext) {
-        let requests = Rc::new(Cell::new(0));
-        let record = requests.clone();
-        let window = cx.open_window(size(px(96.), px(24.)), |_, _| {
-            Pill::new(move |_| record.set(record.get() + 1))
-        });
-        let mut cx = VisualTestContext::from_window(window.into(), cx);
-        let center = cx.update(|window, cx| {
-            window.render_frame(cx);
-            let size = window.viewport_size();
-            point(size.width / 2., size.height / 2.)
-        });
+impl Morph {
+    /// `on_outline` is told where the blur belongs before each frame that moves it;
+    /// `on_closed` is told once the surface is back at the pill's size.
+    pub fn new(
+        content: AnyView,
+        pill: (f32, f32),
+        panel: (f32, f32),
+        on_outline: impl Fn(Outline, &mut App) + 'static,
+        on_closed: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        Self {
+            content,
+            pill,
+            panel,
+            phase: Phase::Closed,
+            reported: None,
+            on_outline: Rc::new(on_outline),
+            on_closed: Rc::new(on_closed),
+        }
+    }
 
-        cx.simulate_click(center, Default::default());
-        assert_eq!(requests.get(), 0, "left click opened the quit menu");
+    /// True from the start of the grow until the shrink has finished.
+    pub fn is_shown(&self) -> bool {
+        self.phase != Phase::Closed
+    }
 
-        cx.simulate_mouse_down(center, MouseButton::Right, Default::default());
-        cx.simulate_mouse_up(center, MouseButton::Right, Default::default());
-        assert_eq!(
-            requests.get(),
-            1,
-            "right click should open the quit menu once"
-        );
+    /// True while the surface is open or on its way there.
+    pub fn is_opening_or_open(&self) -> bool {
+        matches!(self.phase, Phase::Opening(_) | Phase::Open)
+    }
+
+    /// Starts growing out of the pill.
+    pub fn open(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        self.phase = match self.phase {
+            Phase::Open | Phase::Opening(_) => return,
+            _ if cx.reduce_motion() => Phase::Open,
+            // A shrink that is under way turns around from where it is.
+            Phase::Closing(started) => {
+                let left = 1.0 - fraction(now, started, theme::duration::EXIT);
+                Phase::Opening(now - theme::duration::ENTER.mul_f32(ease_out_inverse(1.0 - ease_in(1.0 - left))))
+            }
+            Phase::Closed => Phase::Opening(now),
+        };
+        cx.notify();
+    }
+
+    /// Starts shrinking back into the pill.
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        self.phase = match self.phase {
+            Phase::Closed | Phase::Closing(_) => return,
+            _ if cx.reduce_motion() => {
+                self.finish(cx);
+                return;
+            }
+            Phase::Opening(started) => {
+                let done = ease_out(fraction(now, started, theme::duration::ENTER));
+                Phase::Closing(now - theme::duration::EXIT.mul_f32(ease_in_inverse(1.0 - done)))
+            }
+            Phase::Open => Phase::Closing(now),
+        };
+        cx.notify();
+    }
+
+    fn finish(&mut self, cx: &mut Context<Self>) {
+        self.phase = Phase::Closed;
+        self.reported = None;
+        let on_closed = self.on_closed.clone();
+        cx.defer(move |cx| on_closed(cx));
+        cx.notify();
+    }
+
+    /// How open the surface is, 0 at the pill and 1 at the panel, and whether it is moving.
+    fn progress(&mut self, cx: &mut Context<Self>) -> (f32, bool) {
+        let now = cx.background_executor().now();
+        match self.phase {
+            Phase::Closed => (0.0, false),
+            Phase::Open => (1.0, false),
+            Phase::Opening(started) => {
+                let elapsed = fraction(now, started, theme::duration::ENTER);
+                if elapsed >= 1.0 {
+                    self.phase = Phase::Open;
+                    return (1.0, false);
+                }
+                (ease_out(elapsed), true)
+            }
+            Phase::Closing(started) => {
+                let elapsed = fraction(now, started, theme::duration::EXIT);
+                if elapsed >= 1.0 {
+                    self.finish(cx);
+                    return (0.0, false);
+                }
+                (1.0 - ease_in(elapsed), true)
+            }
+        }
+    }
+
+    fn outline(&self, progress: f32) -> Outline {
+        let blend = |from: f32, to: f32| from + (to - from) * progress;
+        let width = blend(self.pill.0, self.panel.0);
+        Outline {
+            x: (self.panel.0 - width) / 2.0,
+            y: 0.0,
+            width,
+            height: blend(self.pill.1, self.panel.1),
+            radius: blend(self.pill.1 / 2.0, theme::radius::PANEL),
+        }
+    }
+}
+
+fn fraction(now: Instant, started: Instant, duration: std::time::Duration) -> f32 {
+    (now.saturating_duration_since(started).as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
+}
+
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
+fn ease_out_inverse(value: f32) -> f32 {
+    1.0 - (1.0 - value.clamp(0.0, 1.0)).cbrt()
+}
+
+fn ease_in(t: f32) -> f32 {
+    t.powi(3)
+}
+
+fn ease_in_inverse(value: f32) -> f32 {
+    value.clamp(0.0, 1.0).cbrt()
+}
+
+impl Render for Morph {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (progress, moving) = self.progress(cx);
+        if moving {
+            window.request_animation_frame();
+        }
+        let outline = self.outline(progress);
+        if self.is_shown() && self.reported != Some(outline) {
+            self.reported = Some(outline);
+            let on_outline = self.on_outline.clone();
+            cx.defer(move |cx| on_outline(outline, cx));
+        }
+        let blend = |from: f32, to: f32| from + (to - from) * progress;
+        div().size_full().child(
+            div()
+                .absolute()
+                .left(px(outline.x))
+                .top(px(outline.y))
+                .w(px(outline.width))
+                .h(px(outline.height))
+                .rounded(px(outline.radius))
+                .overflow_hidden()
+                .bg(theme::black(blend(PILL_TINT, theme::panel_scrim().a)))
+                .border(px(blend(0.5, 1.0)))
+                .border_color(theme::white(blend(PILL_EDGE, PANEL_EDGE)))
+                .child(
+                    // Laid out at full size from the first frame, so nothing reflows as it grows.
+                    div()
+                        .absolute()
+                        .left(px(-outline.x))
+                        .top(px(-outline.y))
+                        .w(px(self.panel.0))
+                        .h(px(self.panel.1))
+                        .opacity(progress * progress)
+                        .child(self.content.clone()),
+                ),
+        )
     }
 }

@@ -3848,6 +3848,7 @@ name = "islandcast"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "image",
  "islandcast-core",
  "islandcast-mac",
  "islandcast-ui",

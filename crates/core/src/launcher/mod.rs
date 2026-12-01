@@ -20,6 +20,7 @@ pub mod reveal;
 pub mod romanization;
 pub mod search_text;
 pub mod shortcut;
+pub mod stored;
 pub mod suggestions;
 pub mod system_action;
 pub mod visibility;

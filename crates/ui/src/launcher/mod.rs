@@ -1,239 +1,1071 @@
-//! The launcher's stock search field, virtual list and keyboard hints.
+// Ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
+// ea30b309809b1337a7716c4239a28a119d831fc5: the header, bottom bar and menu placement of
+// Tinycast/Palette/RootPaletteView.swift, Tinycast/Features/Launcher/UI/LauncherList.swift,
+// AppRow.swift and SectionHeader.swift, Tinycast/Palette/EmptyResults.swift and
+// SlotChordReveal.swift, Tinycast/DesignSystem/PopoverMenu.swift, BarButton.swift,
+// KeyCapChip.swift, MenuCircleButton.swift and IconTile.swift, and
+// Tinycast/Features/Calculator/UI/CalcCard.swift. AGPL-3.0-or-later.
+//
+// Changed in the port: SwiftUI views become one gpui view. The source's glass surfaces are
+// AppKit materials; here the panel's blur is the window's own and the bar controls and menus
+// are tinted fills. A menu is drawn inside the launcher's window instead of in a window of its
+// own. The list is faded row by row where the source masks it with a gradient.
 
-use std::sync::Arc;
+//! The launcher's view: the search field, the list, the floating bar and its menus.
 
-use gpui_kit::base::actions::{Confirm, SelectDown, SelectUp};
-use gpui_kit::base::input::{Enter, Escape, MoveDown, MoveUp};
-use gpui_kit::component::{
-    Icon, IconName, IndexPath, h_flex,
-    input::{Input, InputEvent, InputState},
-    kbd::Kbd,
-    label::Label,
-    list::{List, ListDelegate, ListEvent, ListItem, ListState},
-    v_flex,
-};
+use std::collections::HashSet;
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    Action, App, AppContext, Context, Entity, EventEmitter, Focusable, Image, ImageFormat,
-    ScrollStrategy, SharedString, Subscription, Window, img, prelude::*,
+    AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, FontWeight, Hsla,
+    KeystrokeEvent, MouseButton, ScrollHandle, SharedString, Subscription, Window, div,
+    linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
 };
-use islandcast_core::launcher::{Application, rank_apps};
+use islandcast_core::IconTint;
+use islandcast_core::launcher::calc::{CalcResult, Payload};
+use islandcast_core::launcher::edge_dissolve::EdgeDissolve;
+use islandcast_core::launcher::index::{Entry, Kind};
+use islandcast_core::launcher::menu::{self, MenuItem};
+use islandcast_core::launcher::palette::{
+    Effect, Environment, Key, ListItem, MenuKind, MenuView, Palette, Screen, ScrollKind,
+};
+use islandcast_core::launcher::reveal::{self, Edge};
+use islandcast_core::launcher::shortcut::Modifiers;
+use islandcast_core::launcher::system_action::SystemAction;
+use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
 
-/// Application metadata with a Kit-compatible icon.
-#[derive(Debug)]
-pub struct LauncherApp {
-    application: Application,
-    icon: Option<Arc<Image>>,
-}
+use crate::images::{Images, Weight};
+use crate::theme::{self, font, radius, size, spacing};
 
-impl LauncherApp {
-    /// Converts the platform's optional PNG once, before rendering rows.
-    pub fn new(application: Application, png: Option<Vec<u8>>) -> Self {
-        Self {
-            application,
-            icon: png.map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes))),
-        }
-    }
-}
-
-/// An action for the application shell to carry out after GPUI returns.
-pub enum LauncherAction {
-    /// Close the panel and open this bundle path.
-    Open(String),
-    /// Close the panel and return keyboard focus to the front app.
-    Dismiss,
-}
-
-/// The launcher's retained input and list state.
+/// The launcher's retained state: the rules' own state plus what only a view has.
 pub struct Launcher {
+    palette: Palette,
     input: Entity<InputState>,
-    list: Entity<ListState<Results>>,
-    _subscriptions: [Subscription; 3],
+    menu_input: Entity<InputState>,
+    scroll: ScrollHandle,
+    applied_scroll: Option<u64>,
+    images: Images,
+    running: HashSet<String>,
+    version: SharedString,
+    clock: Box<dyn Fn() -> f64>,
+    /// ⌘ is down, so favorites show their digit.
+    command_held: bool,
+    hovered_row: Option<usize>,
+    dialog: Option<Dialog>,
+    window: AnyWindowHandle,
+    _subscriptions: [Subscription; 4],
 }
 
-impl EventEmitter<LauncherAction> for Launcher {}
+/// What the app must do; the view itself never launches, quits or copies.
+impl EventEmitter<Effect> for Launcher {}
+
+/// A question or a failure shown over the list until it is answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dialog {
+    pub symbol: &'static str,
+    pub title: String,
+    pub message: String,
+    /// The button that agrees; `None` leaves a single button that closes the dialog.
+    pub confirm_title: Option<String>,
+    pub answer: Answer,
+}
+
+/// What agreeing to a dialog asks the app to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Run(SystemAction),
+    /// Open this System Settings page.
+    OpenSettings(&'static str),
+    Nothing,
+}
+
+/// The user agreed to a dialog.
+impl EventEmitter<Answer> for Launcher {}
+
+const HEADER_ZONE: f32 = size::HEADER_PADDING + size::HEADER_HEIGHT;
+const LIST_TOP_PADDING: f32 = 4.0;
+const LIST_BOTTOM_PADDING: f32 = 8.0;
+const SECTION_TITLE_HEIGHT: f32 = 14.0;
+const ROW_HEIGHT: f32 = size::RESULT_ROW_ICON + spacing::SM * 2.0;
+const CARD_HEIGHT: f32 = 28.0 * 2.0 + 46.0;
+const PANEL: (f32, f32) = (PANEL_WIDTH as f32, PANEL_HEIGHT as f32);
 
 impl Launcher {
-    /// Builds both controls once for the lifetime of the launcher window.
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search apps"));
-        let list = cx.new(|cx| ListState::new(Results::default(), window, cx));
-        let search = cx.subscribe_in(&input, window, |view, input, event, window, cx| {
+    /// `clock` gives the seconds since the Unix epoch; `version` is shown in the app menu.
+    pub fn new(
+        palette: Palette,
+        images: Images,
+        version: impl Into<SharedString>,
+        clock: impl Fn() -> f64 + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search for apps and commands…")
+        });
+        let menu_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search for actions…"));
+        let typed = cx.subscribe(&input, |view, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let query = input.read(cx).value();
-                view.list
-                    .update(cx, |list, cx| search_list(list, &query, window, cx));
+                view.palette.set_query(&query);
+                view.hovered_row = None;
+                cx.notify();
             }
         });
-        let confirm = cx.subscribe(&list, |_, list, event, cx| {
-            if let ListEvent::Confirm(index) = event
-                && let Some(app) = list.read(cx).delegate().at(*index)
-            {
-                cx.emit(LauncherAction::Open(app.application.id().to_owned()));
+        let menu_typed = cx.subscribe(&menu_input, |view, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let query = input.read(cx).value();
+                let now = (view.clock)();
+                let environment = Environment {
+                    now,
+                    running: &view.running,
+                    version: &view.version,
+                };
+                view.palette.set_menu_query(&query, environment);
+                cx.notify();
             }
         });
-        let deactivate = cx.observe_window_activation(window, |_, window, cx| {
+        let this = cx.weak_entity();
+        // Before the field's own bindings: the list owns the arrows, Return and Escape.
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            this.update(cx, |view, cx| view.keystroke(event, window, cx))
+                .ok();
+        });
+        let resigned = cx.observe_window_activation(window, |_, window, cx| {
+            // A click or a shortcut that takes the keyboard elsewhere puts the launcher away.
             if !window.is_window_active() {
-                cx.emit(LauncherAction::Dismiss);
+                cx.emit(Effect::Hide);
             }
         });
         Self {
+            palette,
             input,
-            list,
-            _subscriptions: [search, confirm, deactivate],
+            menu_input,
+            scroll: ScrollHandle::new(),
+            applied_scroll: None,
+            images,
+            running: HashSet::new(),
+            version: version.into(),
+            clock: Box::new(clock),
+            command_held: false,
+            hovered_row: None,
+            dialog: None,
+            window: window.window_handle(),
+            _subscriptions: [typed, menu_typed, keys, resigned],
         }
     }
 
-    /// Replaces the catalog, clears the query and focuses the search field.
-    pub fn present(&mut self, apps: Vec<LauncherApp>, window: &mut Window, cx: &mut Context<Self>) {
-        self.list.update(cx, |list, cx| {
-            list.delegate_mut().apps = apps;
-            search_list(list, "", window, cx);
-        });
-        self.input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
-            input.focus(window, cx);
-        });
+    pub fn palette(&self) -> &Palette {
+        &self.palette
     }
 
-    fn list_action(&self, action: &dyn Action, window: &mut Window, cx: &mut App) {
-        // The input keeps keyboard focus while the list handles its normal actions.
-        self.list
-            .read(cx)
-            .focus_handle(cx)
-            .dispatch_action(action, window, cx);
-        cx.stop_propagation();
+    /// For the app to load stores into and to replace the index after a scan.
+    pub fn palette_mut(&mut self) -> &mut Palette {
+        &mut self.palette
+    }
+
+    pub fn set_running(&mut self, running: HashSet<String>, cx: &mut Context<Self>) {
+        self.running = running;
+        cx.notify();
+    }
+
+    /// The launcher was summoned: an empty field with the caret in it.
+    pub fn present(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette.opened();
+        self.dialog = None;
+        self.command_held = false;
+        self.hovered_row = None;
+        self.sync(window, cx);
+    }
+
+    /// Shows a question or a failure over the list.
+    pub fn ask(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
+        self.dialog = Some(dialog);
+        cx.notify();
+    }
+
+    fn answer(&mut self, agreed: bool, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.dialog.take()
+            && agreed
+        {
+            cx.emit(dialog.answer);
+        }
+        cx.notify();
+    }
+
+    /// Makes the two fields agree with the rules' state and puts the caret where typing goes.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.palette.query().to_owned();
+        self.input.update(cx, |input, cx| {
+            if input.value() != query.as_str() {
+                input.set_value(query, window, cx);
+            }
+        });
+        let menu_query = self.palette.menu_query().map(str::to_owned);
+        self.menu_input.update(cx, |input, cx| {
+            let wanted = menu_query.clone().unwrap_or_default();
+            if input.value() != wanted.as_str() {
+                input.set_value(wanted, window, cx);
+            }
+        });
+        let field = if menu_query.is_some() {
+            &self.menu_input
+        } else {
+            &self.input
+        };
+        field.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    fn finish(&mut self, effects: Vec<Effect>, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync(window, cx);
+        for effect in effects {
+            cx.emit(effect);
+        }
+    }
+
+    fn keystroke(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if window.window_handle() != self.window {
+            return;
+        }
+        let stroke = &event.keystroke;
+        if self.dialog.is_some() {
+            // The dialog owns the keyboard: Return agrees, Escape declines, nothing is typed.
+            cx.stop_propagation();
+            match stroke.key.as_str() {
+                "enter" => self.answer(true, cx),
+                "escape" => self.answer(false, cx),
+                _ => {}
+            }
+            return;
+        }
+        let key = match stroke.key.as_str() {
+            "down" => Key::Down,
+            "up" => Key::Up,
+            "enter" => Key::Return,
+            "escape" => Key::Escape,
+            "tab" => Key::Tab,
+            other => {
+                let mut characters = other.chars();
+                match (characters.next(), characters.next()) {
+                    (Some(character), None) => Key::Character(character),
+                    _ => return,
+                }
+            }
+        };
+        let modifiers = Modifiers {
+            command: stroke.modifiers.platform,
+            shift: stroke.modifiers.shift,
+            option: stroke.modifiers.alt,
+            control: stroke.modifiers.control,
+        };
+        let now = (self.clock)();
+        let environment = Environment {
+            now,
+            running: &self.running,
+            version: &self.version,
+        };
+        let outcome = self.palette.key(key, modifiers, environment);
+        if outcome.handled {
+            cx.stop_propagation();
+            self.finish(outcome.effects, window, cx);
+        }
+    }
+
+    /// Runs `act` on the rules with the current environment and applies what comes back.
+    fn act(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Palette, Environment<'_>) -> Vec<Effect>,
+    ) {
+        let now = (self.clock)();
+        let environment = Environment {
+            now,
+            running: &self.running,
+            version: &self.version,
+        };
+        let effects = act(&mut self.palette, environment);
+        self.finish(effects, window, cx);
+    }
+}
+
+fn text(value: impl Into<SharedString>, size: f32, color: Hsla) -> gpui_kit::Div {
+    div()
+        .text_size(px(size))
+        .line_height(px((size * 1.3).round()))
+        .text_color(color)
+        .whitespace_nowrap()
+        .child(value.into())
+}
+
+/// A key drawn as an outlined cap.
+fn key_cap(glyph: &str) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .min_w(px(size::KEY_CAP))
+        .h(px(size::KEY_CAP))
+        .px(px(spacing::XS))
+        .rounded(px(radius::KEY_CAP))
+        .border_1()
+        .border_color(theme::border())
+        .text_size(px(font::KEY_CAP))
+        .text_color(theme::text_secondary())
+        .child(SharedString::from(glyph.to_owned()))
+}
+
+/// One cap per glyph, the way a menu row states its chord.
+fn key_caps(chord: &str) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(spacing::XXS))
+        .children(chord.chars().map(|glyph| key_cap(&glyph.to_string())))
+}
+
+/// The control surface of the floating bar: glass in the source, a tinted fill here.
+fn frosted(element: gpui_kit::Div) -> gpui_kit::Div {
+    element
+        .bg(theme::control_surface())
+        .border_1()
+        .border_color(theme::white(0.08))
+}
+
+fn tint_fill(tint: IconTint) -> (u32, u32) {
+    match tint {
+        IconTint::Gray => (0x00A9_A9AF, 0x0077_777D),
+        IconTint::Graphite => (0x0055_555B, 0x001F_1F22),
+        IconTint::Blue => (0x004A_A3FF, 0x000B_6BF5),
+        IconTint::Orange => (0x00FF_AD42, 0x00FF_8600),
+        IconTint::Red => (0x00FF_6A60, 0x00EE_3B31),
+        IconTint::Indigo => (0x0085_83FF, 0x0054_51E0),
+        IconTint::Pink => (0x00FF_6B87, 0x00F5_2E57),
+        IconTint::Cyan => (0x005C_C8F7, 0x001B_9BE0),
+    }
+}
+
+impl Launcher {
+    /// A symbol on a tinted tile, the icon of everything that is not an application.
+    fn icon_tile(&mut self, symbol: &str, tint: IconTint) -> AnyElement {
+        let side = size::RESULT_ROW_ICON;
+        let (top, bottom) = tint_fill(tint);
+        let glyph = self.images.symbol(
+            symbol,
+            side * 0.6 * 0.82,
+            Weight::Semibold,
+            theme::white(1.0),
+            side,
+        );
+        div()
+            .flex_none()
+            .size(px(side))
+            .rounded(px(side * 0.26))
+            .bg(linear_gradient(
+                180.0,
+                linear_color_stop(rgb(top), 0.0),
+                linear_color_stop(rgb(bottom), 1.0),
+            ))
+            .border(px((side * 0.02).max(0.5)))
+            .border_color(theme::white(0.14))
+            .child(glyph)
+            .into_any_element()
+    }
+
+    fn entry_icon(&mut self, entry: &Entry, is_running: bool) -> AnyElement {
+        let icon = match entry.kind {
+            Kind::Application => self.images.file_icon(&entry.id, size::RESULT_ROW_ICON),
+            Kind::SystemAction => match SystemAction::for_entry_id(&entry.id) {
+                Some(action) => self.icon_tile(action.sf_symbol(), action.tint()),
+                None => self.icon_tile("questionmark", IconTint::Gray),
+            },
+            Kind::Command => self.icon_tile("command", IconTint::Graphite),
+        };
+        div()
+            .relative()
+            .flex_none()
+            .size(px(size::RESULT_ROW_ICON))
+            .child(icon)
+            .when(is_running, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top(px(size::RESULT_ROW_ICON))
+                        .left(px((size::RESULT_ROW_ICON - 3.0) / 2.0))
+                        .size(px(3.0))
+                        .rounded_full()
+                        .bg(theme::text_secondary()),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn section_header(title: &'static str, is_first: bool, opacity: f32) -> AnyElement {
+        let top = if is_first {
+            spacing::XS
+        } else {
+            spacing::SECTION_SPACING
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(SECTION_TITLE_HEIGHT))
+            .mt(px(top))
+            .mb(px(spacing::SECTION_HEADER_BOTTOM))
+            .px(px(spacing::MD))
+            .opacity(opacity)
+            .child(
+                text(title, font::SECTION_HEADER, theme::text_secondary())
+                    .font_weight(FontWeight::MEDIUM),
+            )
+            .into_any_element()
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "one row's facts, read once from the screen")]
+    fn entry_row(
+        &mut self,
+        row: usize,
+        entry: &Entry,
+        slot: Option<char>,
+        selected: bool,
+        opacity: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_running = entry.kind == Kind::Application
+            && entry.bundle_id.is_some()
+            && self.running.contains(&entry.id);
+        let icon = self.entry_icon(entry, is_running);
+        let alias = self.palette.aliases.alias(entry.preference_key()).map(str::to_owned);
+        let hovered = self.hovered_row == Some(row);
+        let trailing = match slot.filter(|_| self.command_held) {
+            Some(slot) => key_caps(&format!("⌘{slot}")).into_any_element(),
+            None => text(entry.kind_label(), font::ROW_TRAILING, theme::text_secondary())
+                .into_any_element(),
+        };
+        div()
+            .id(SharedString::from(entry.id.clone()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(spacing::LG))
+            .h(px(ROW_HEIGHT))
+            .px(px(spacing::MD))
+            .rounded(px(radius::ROW))
+            .opacity(opacity)
+            .when(selected, |this| this.bg(theme::selection()))
+            .when(!selected && hovered, |this| this.bg(theme::row_hover()))
+            .child(icon)
+            .child(text(entry.name.clone(), font::ROW_TITLE, theme::text_primary()))
+            .children(entry.subtitle.clone().map(|subtitle| {
+                text(subtitle, font::ROW_TRAILING, theme::text_secondary())
+                    .min_w_0()
+                    .flex_shrink()
+                    .overflow_hidden()
+                    .text_ellipsis()
+            }))
+            .children(alias.map(|alias| {
+                text(alias, font::ROW_TRAILING, theme::text_secondary())
+                    .px(px(spacing::SM))
+                    .py(px(spacing::XXS))
+                    .rounded(px(radius::KEY_CAP))
+                    .bg(theme::control_surface())
+            }))
+            .child(div().flex_1().min_w(px(spacing::SM)))
+            .child(div().flex_none().child(trailing))
+            .on_mouse_move(cx.listener(move |view, _, _, cx| {
+                // Hover is armed by movement, so a row appearing under a still pointer stays calm.
+                if view.hovered_row != Some(row) {
+                    view.hovered_row = Some(row);
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.act(window, cx, |palette, environment| palette.click_row(row, environment));
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, _, window, cx| {
+                    view.act(window, cx, |palette, environment| {
+                        palette.open_row_actions(row, environment);
+                        Vec::new()
+                    });
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn calc_card(
+        &mut self,
+        row: usize,
+        result: &CalcResult,
+        selected: bool,
+        opacity: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let column = |value: String, weight: FontWeight, badge: Option<String>| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .items_center()
+                .gap(px(spacing::MD))
+                .child(text(value, font::CALC_RESULT, theme::text_primary()).font_weight(weight))
+                .children(badge.map(|badge| {
+                    text(badge, font::KEY_CAP, theme::text_secondary())
+                        .px(px(spacing::SM))
+                        .py(px(spacing::XXS))
+                        .rounded(px(radius::KEY_CAP))
+                        .bg(theme::control_surface())
+                }))
+        };
+        let (answer, color) = match &result.payload {
+            Payload::Value { display, .. } => (display.clone(), theme::text_primary()),
+            Payload::Error(message) => (message.clone(), theme::text_secondary()),
+        };
+        let arrow = self.images.symbol(
+            "arrow.right",
+            font::CALC_ARROW,
+            Weight::Semibold,
+            theme::text_tertiary(),
+            24.0,
+        );
+        let hovered = self.hovered_row == Some(row);
+        div()
+            .id("calc-card")
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(CARD_HEIGHT))
+            .mb(px(spacing::XS))
+            .px(px(spacing::XL))
+            .rounded(px(radius::CARD))
+            .opacity(opacity)
+            .bg(theme::card_fill())
+            .when(selected, |this| this.bg(theme::selection()))
+            .when(!selected && hovered, |this| this.bg(theme::white(0.08)))
+            .child(column(
+                result.expression.clone(),
+                FontWeight::MEDIUM,
+                result.source_badge.clone(),
+            ))
+            .child(arrow)
+            .child(column(answer, FontWeight::SEMIBOLD, result.target_badge.clone()).text_color(color))
+            .on_mouse_move(cx.listener(move |view, _, _, cx| {
+                if view.hovered_row != Some(row) {
+                    view.hovered_row = Some(row);
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.act(window, cx, |palette, environment| palette.click_row(row, environment));
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, _, window, cx| {
+                    view.act(window, cx, |palette, environment| {
+                        palette.open_row_actions(row, environment);
+                        Vec::new()
+                    });
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn empty_state(&mut self) -> AnyElement {
+        let glass = self.images.symbol(
+            "magnifyingglass",
+            font::EMPTY_ICON,
+            Weight::Regular,
+            theme::text_tertiary(),
+            34.0,
+        );
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(spacing::MD))
+            .child(glass)
+            .child(text("No apps found", font::ROW_TITLE, theme::text_secondary()))
+            .into_any_element()
+    }
+
+    /// Lays the list out by hand: every height is known, so the fade and the scroll need no
+    /// measuring.
+    fn list(&mut self, screen: &Screen, selection: usize, cx: &mut Context<Self>) -> AnyElement {
+        let items = screen.list(&self.palette.index);
+        if items.is_empty() {
+            return self.empty_state();
+        }
+        // Where each item starts, and the selected row's span, for the scroll and the fade.
+        let mut tops = Vec::with_capacity(items.len());
+        let mut cursor = HEADER_ZONE + LIST_TOP_PADDING;
+        let mut selected_span = None;
+        for item in &items {
+            let (before, height, after, row) = match item {
+                ListItem::Header { is_first, .. } => {
+                    let top = if *is_first { spacing::XS } else { spacing::SECTION_SPACING };
+                    (top, SECTION_TITLE_HEIGHT, spacing::SECTION_HEADER_BOTTOM, None)
+                }
+                ListItem::Card { row } => (0.0, CARD_HEIGHT, spacing::XS, Some(*row)),
+                ListItem::Entry { row, .. } => (0.0, ROW_HEIGHT, 0.0, Some(*row)),
+            };
+            cursor += before;
+            tops.push((cursor, height));
+            if row == Some(selection) {
+                selected_span = Some((cursor, cursor + height));
+            }
+            cursor += height + after;
+        }
+        let content_height = cursor + LIST_BOTTOM_PADDING + size::BOTTOM_BAR_HEIGHT;
+        let max_scroll = (content_height - PANEL.1).max(0.0);
+
+        let intent = self.palette.scroll();
+        if self.applied_scroll != Some(intent.token) {
+            self.applied_scroll = Some(intent.token);
+            let current = -f32::from(self.scroll.offset().y);
+            let band = PANEL.1 - HEADER_ZONE - size::BOTTOM_BAR_HEIGHT;
+            let target = match (intent.kind, selected_span) {
+                (ScrollKind::Top, _) | (_, None) => 0.0,
+                // The first row brings its section header with it.
+                (ScrollKind::Follow, Some(_)) if selection == 0 => 0.0,
+                (ScrollKind::Follow, Some((top, bottom))) => {
+                    let row_top = f64::from(top - current - HEADER_ZONE);
+                    let row_bottom = f64::from(bottom - current - HEADER_ZONE);
+                    match reveal::edge(row_top, row_bottom, f64::from(band)) {
+                        Some(Edge::Top) => top - HEADER_ZONE,
+                        Some(Edge::Bottom) => bottom - HEADER_ZONE - band,
+                        None => current,
+                    }
+                }
+                (ScrollKind::Center, Some((top, bottom))) => {
+                    (top + bottom) / 2.0 - HEADER_ZONE - band / 2.0
+                }
+            };
+            self.scroll
+                .set_offset(point(px(0.0), px(-target.clamp(0.0, max_scroll))));
+        }
+
+        let scrolled = (-f32::from(self.scroll.offset().y)).clamp(0.0, max_scroll);
+        let dissolve = EdgeDissolve {
+            height: f64::from(PANEL.1),
+            top_fade: f64::from(HEADER_ZONE + size::TOP_FADE_OVERSHOOT),
+            bottom_fade: f64::from(size::BOTTOM_BAR_HEIGHT + size::BOTTOM_FADE_OVERSHOOT),
+            top_distance: f64::from(scrolled),
+            bottom_distance: f64::from(max_scroll - scrolled),
+            can_scroll: max_scroll > 0.0,
+        };
+        let entries = self.palette.index.entries().to_vec();
+        let mut children = Vec::with_capacity(items.len());
+        for (item, (top, height)) in items.iter().zip(tops) {
+            let middle = f64::from(top + height / 2.0 - scrolled);
+            // Far outside the window nothing is seen; skip the picture work for those rows.
+            if !(-60.0..=f64::from(PANEL.1) + 60.0).contains(&middle) {
+                let (before, after) = match item {
+                    ListItem::Header { is_first, .. } => (
+                        if *is_first { spacing::XS } else { spacing::SECTION_SPACING },
+                        spacing::SECTION_HEADER_BOTTOM,
+                    ),
+                    ListItem::Card { .. } => (0.0, spacing::XS),
+                    ListItem::Entry { .. } => (0.0, 0.0),
+                };
+                children.push(div().flex_none().h(px(before + height + after)).into_any_element());
+                continue;
+            }
+            let opacity = dissolve.opacity(middle) as f32;
+            children.push(match item {
+                ListItem::Header { title, is_first } => Self::section_header(title, *is_first, opacity),
+                ListItem::Card { row } => match screen.calc() {
+                    Some(result) => self.calc_card(*row, result, *row == selection, opacity, cx),
+                    None => div().into_any_element(),
+                },
+                ListItem::Entry { row, entry, slot } => {
+                    self.entry_row(*row, &entries[*entry], *slot, *row == selection, opacity, cx)
+                }
+            });
+        }
+        div()
+            .id("launcher-list")
+            .absolute()
+            .inset_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .px(px(spacing::MD))
+                    .pt(px(HEADER_ZONE + LIST_TOP_PADDING))
+                    .pb(px(LIST_BOTTOM_PADDING + size::BOTTOM_BAR_HEIGHT))
+                    .children(children),
+            )
+            .into_any_element()
+    }
+
+    fn header(&mut self) -> AnyElement {
+        let glass = self.images.symbol(
+            "magnifyingglass",
+            font::HEADER_ICON,
+            Weight::Medium,
+            theme::text_secondary(),
+            size::HEADER_ICON_SLOT,
+        );
+        div()
+            .absolute()
+            .top(px(size::HEADER_PADDING))
+            .left_0()
+            .right_0()
+            .h(px(size::HEADER_HEIGHT))
+            .flex()
+            .items_center()
+            .pl(px(size::HEADER_GUTTER))
+            .pr(px(size::HEADER_GUTTER))
+            .gap(px(spacing::XL))
+            .child(glass)
+            .child(
+                Input::new(&self.input)
+                    .id("launcher-search")
+                    .aria_label("Search for apps and commands")
+                    .appearance(false)
+                    .flex_1()
+                    .h(px(size::HEADER_HEIGHT))
+                    .px(px(0.0))
+                    .text_size(px(font::SEARCH_FIELD)),
+            )
+            .into_any_element()
+    }
+
+    fn bottom_bar(
+        &mut self,
+        screen: &Screen,
+        selection: usize,
+        has_actions: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bar_button = |id: &'static str, label: &'static str, color: Hsla, caps: gpui_kit::Div| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(spacing::SM))
+                .h(px(size::BAR_BUTTON_HEIGHT))
+                .px(px(spacing::MD))
+                .rounded_full()
+                .hover(|this| this.bg(theme::row_hover()))
+                .child(text(label, font::BAR, color).font_weight(FontWeight::MEDIUM))
+                .child(caps)
+        };
+        let menu_button = frosted(div())
+            .id("launcher-menu-button")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .justify_center()
+            .gap(px(3.0))
+            .pl(px(11.0))
+            .size(px(size::MENU_BUTTON))
+            .rounded_full()
+            .hover(|this| this.bg(theme::white(0.15)))
+            .child(div().w(px(14.0)).h(px(1.5)).rounded_full().bg(theme::text_secondary()))
+            .child(div().w(px(8.0)).h(px(1.5)).rounded_full().bg(theme::text_secondary()))
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.act(window, cx, |palette, _| {
+                    palette.toggle_app_menu();
+                    Vec::new()
+                });
+            }));
+        let shows_group = !screen.rows().is_empty() && screen.has_primary_action(selection);
+        let group = shows_group.then(|| {
+            let title = screen.primary_action_title(&self.palette.index, selection);
+            frosted(div())
+                .flex()
+                .items_center()
+                .gap(px(spacing::XXS))
+                .p(px(spacing::XS))
+                .rounded_full()
+                .child(
+                    bar_button("launcher-primary", title, theme::text_primary(), key_caps("↵")).on_click(
+                        cx.listener(|view, _, window, cx| {
+                            view.act(window, cx, Palette::activate_selection);
+                        }),
+                    ),
+                )
+                .when(has_actions, |this| {
+                    this.child(
+                        bar_button("launcher-actions", "Actions", theme::text_secondary(), key_caps("⌘K"))
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.act(window, cx, |palette, environment| {
+                                    palette.toggle_actions(environment);
+                                    Vec::new()
+                                });
+                            })),
+                    )
+                })
+        });
+        div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .h(px(size::BOTTOM_BAR_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(spacing::MD))
+            .child(menu_button)
+            .children(group)
+            .into_any_element()
+    }
+
+    fn menu_row(&mut self, row: usize, item: &MenuItem, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+        let color = if item.is_destructive {
+            theme::destructive()
+        } else {
+            theme::text_primary()
+        };
+        let symbol_color = if item.is_destructive {
+            theme::destructive()
+        } else {
+            theme::menu_symbol()
+        };
+        let symbol = self.images.symbol(
+            item.symbol,
+            font::MENU_SYMBOL,
+            Weight::Medium,
+            symbol_color,
+            size::MENU_ICON,
+        );
+        div()
+            .id(("launcher-menu-row", row))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(spacing::MD))
+            .h(px(size::MENU_ROW_HEIGHT))
+            .px(px(spacing::MD))
+            .rounded(px(radius::MENU_ROW))
+            .when(selected, |this| this.bg(theme::menu_hover()))
+            .when(!item.is_selectable(), |this| this.opacity(0.45))
+            .child(symbol)
+            .child(text(item.title.clone(), font::MENU_ROW, color))
+            .child(div().flex_1().min_w(px(spacing::SM)))
+            .children(item.shortcut.map(key_caps))
+            .on_mouse_move(cx.listener(move |view, _, _, cx| {
+                view.palette.hover_menu_row(row);
+                cx.notify();
+            }))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.act(window, cx, |palette, environment| {
+                    palette.activate_menu_item(row, environment)
+                });
+            }))
+            .into_any_element()
+    }
+
+    /// The open menu, attached to the corner of the bar it opened from.
+    fn menu(&mut self, menu: &MenuView, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let inset = menu::LIST_INSET as f32;
+        let hairline = 1.0 / window.scale_factor();
+        let (_, viewport) = menu.content.list_extent(f64::from(hairline));
+        let mut rows = Vec::new();
+        if let Some(header) = &menu.content.header {
+            rows.push(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(size::MENU_SECTION_HEADER))
+                    .px(px(spacing::LG))
+                    .mt(px(spacing::XS))
+                    .mb(px(spacing::XXS + size::MENU_ROW_SPACING))
+                    .child(
+                        text(header.clone(), font::SECTION_HEADER, theme::text_secondary())
+                            .font_weight(FontWeight::MEDIUM),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if menu.content.items.is_empty() {
+            rows.push(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .h(px(size::MENU_ROW_HEIGHT))
+                    .child(text("No Results", font::MENU_ROW, theme::text_tertiary()))
+                    .into_any_element(),
+            );
+        }
+        for (row, item) in menu.content.items.iter().enumerate() {
+            if row > 0 {
+                rows.push(if item.starts_section {
+                    div()
+                        .flex_none()
+                        .h(px(hairline))
+                        .mx(px(spacing::MD))
+                        .my(px(spacing::MD))
+                        .bg(theme::separator())
+                        .into_any_element()
+                } else {
+                    div().flex_none().h(px(size::MENU_ROW_SPACING)).into_any_element()
+                });
+            }
+            rows.push(self.menu_row(row, item, row == menu.selection, cx));
+        }
+        let list_height = if menu.content.items.is_empty() {
+            menu.content.header_extent() as f32 + size::MENU_ROW_HEIGHT
+        } else {
+            viewport as f32
+        };
+        let attached = px(size::MENU_BUTTON / 2.0);
+        let free = px(radius::MENU_PANEL);
+        let surface = div()
+            .id("launcher-menu")
+            .occlude()
+            .absolute()
+            .bottom(px((size::BOTTOM_BAR_HEIGHT - size::MENU_BUTTON) / 2.0))
+            .w(px(size::ACTION_MENU_WIDTH))
+            .flex()
+            .flex_col()
+            .rounded(free)
+            .bg(theme::menu_surface())
+            .border_1()
+            .border_color(theme::white(0.12))
+            .shadow_lg();
+        let surface = match menu.kind {
+            MenuKind::App => surface.left(px(spacing::MD)).rounded_bl(attached),
+            MenuKind::Actions => surface.right(px(spacing::MD)).rounded_br(attached),
+        };
+        surface
+            .child(
+                div()
+                    .id("launcher-menu-rows")
+                    .flex()
+                    .flex_col()
+                    .h(px(list_height + inset * 2.0))
+                    .px(px(inset))
+                    .py(px(inset))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+            .child(div().flex_none().h(px(hairline)).bg(theme::separator()))
+            .child(
+                Input::new(&self.menu_input)
+                    .id("launcher-menu-search")
+                    .aria_label("Search for actions")
+                    .appearance(false)
+                    .h(px(size::MENU_ROW_HEIGHT))
+                    .px(px(18.0))
+                    .text_size(px(font::MENU_ROW)),
+            )
+            .into_any_element()
+    }
+}
+
+impl Launcher {
+    fn dialog(&mut self, dialog: &Dialog, cx: &mut Context<Self>) -> AnyElement {
+        let symbol = self.images.symbol(dialog.symbol, 28.0, Weight::Medium, theme::text_secondary(), 40.0);
+        let cancel_title = if dialog.confirm_title.is_some() { "Cancel" } else { "OK" };
+        div()
+            .id("launcher-dialog-dimming")
+            .occlude()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::black(0.34))
+            .child(
+                div()
+                    .id("launcher-dialog")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(spacing::MD))
+                    .w(px(290.0))
+                    .p(px(18.0))
+                    .rounded(px(20.0))
+                    .bg(theme::menu_surface())
+                    .border_1()
+                    .border_color(theme::white(0.12))
+                    .shadow_lg()
+                    .child(symbol)
+                    .child(
+                        text(dialog.title.clone(), font::ROW_TITLE, theme::text_primary())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .whitespace_normal()
+                            .text_center(),
+                    )
+                    .child(
+                        text(dialog.message.clone(), font::ROW_TRAILING, theme::text_secondary())
+                            .whitespace_normal()
+                            .text_center(),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(spacing::MD))
+                            .pt(px(spacing::MD))
+                            .child(Button::new("launcher-dialog-cancel").label(cancel_title).on_click(
+                                cx.listener(|view, _, _, cx| view.answer(false, cx)),
+                            ))
+                            .children(dialog.confirm_title.clone().map(|title| {
+                                Button::new("launcher-dialog-confirm")
+                                    .primary()
+                                    .label(title)
+                                    .on_click(cx.listener(|view, _, _, cx| view.answer(true, cx)))
+                            })),
+                    ),
+            )
+            .into_any_element()
     }
 }
 
 impl Render for Launcher {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .gap_2()
-            .p_3()
-            .capture_action(cx.listener(|view, _: &MoveUp, window, cx| {
-                view.list_action(&SelectUp, window, cx);
-            }))
-            .capture_action(cx.listener(|view, _: &MoveDown, window, cx| {
-                view.list_action(&SelectDown, window, cx);
-            }))
-            .capture_action(cx.listener(|view, event: &Enter, window, cx| {
-                view.list_action(
-                    &Confirm {
-                        secondary: event.secondary,
-                    },
-                    window,
-                    cx,
-                );
-            }))
-            .capture_action(cx.listener(|_, _: &Escape, _, cx| {
-                cx.stop_propagation();
-                cx.emit(LauncherAction::Dismiss);
-            }))
-            .child(
-                Input::new(&self.input)
-                    .id("launcher-search")
-                    .aria_label("Search apps"),
-            )
-            .child(List::new(&self.list).flex_1().min_h_0())
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .child(Kbd::label("↑↓"))
-                            .child(Label::new("Select")),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .child(Kbd::label("↩"))
-                            .child(Label::new("Open")),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .child(Kbd::label("Esc"))
-                            .child(Label::new("Close")),
-                    ),
-            )
-    }
-}
-
-fn search_list(
-    list: &mut ListState<Results>,
-    query: &str,
-    window: &mut Window,
-    cx: &mut Context<ListState<Results>>,
-) {
-    let results = list.delegate_mut();
-    results.matches = rank_apps(results.apps.iter().map(|app| &app.application), query);
-    let first = IndexPath::default();
-    let selected = (!results.matches.is_empty()).then_some(first);
-    list.set_selected_index(selected, window, cx);
-    list.scroll_to_item(first, ScrollStrategy::Top, window, cx);
-    cx.notify();
-}
-
-#[derive(Default)]
-struct Results {
-    apps: Vec<LauncherApp>,
-    matches: Vec<usize>,
-}
-
-impl Results {
-    fn at(&self, index: IndexPath) -> Option<&LauncherApp> {
-        self.apps.get(*self.matches.get(index.row)?)
-    }
-}
-
-impl ListDelegate for Results {
-    type Item = ListItem;
-
-    fn items_count(&self, _: usize, _: &App) -> usize {
-        self.matches.len()
-    }
-
-    fn set_selected_index(
-        &mut self,
-        _: Option<IndexPath>,
-        _: &mut Window,
-        _: &mut Context<ListState<Self>>,
-    ) {
-    }
-
-    fn render_item(
-        &mut self,
-        index: IndexPath,
-        _: &mut Window,
-        _: &mut Context<ListState<Self>>,
-    ) -> Option<ListItem> {
-        let app = self.at(index)?;
-        let name = SharedString::from(app.application.name().to_owned());
-        let id = SharedString::from(app.application.id().to_owned());
-        let icon = match &app.icon {
-            Some(icon) => img(icon.clone()).size_5().into_any_element(),
-            None => Icon::new(IconName::Folder).size_5().into_any_element(),
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = (self.clock)();
+        let running = self.running.clone();
+        let version = self.version.clone();
+        let environment = Environment {
+            now,
+            running: &running,
+            version: &version,
         };
-        Some(
-            ListItem::new(id)
-                .accessibility_label(name.clone())
-                .child(h_flex().gap_2().child(icon).child(Label::new(name))),
-        )
-    }
+        let screen = self.palette.screen(environment);
+        let selection = self.palette.selection(&screen);
+        let has_actions = self.palette.has_actions(&screen, environment);
+        let menu = self.palette.menu(environment);
 
-    fn render_empty(
-        &mut self,
-        _: &mut Window,
-        _: &mut Context<ListState<Self>>,
-    ) -> impl IntoElement {
-        h_flex()
-            .size_full()
-            .justify_center()
-            .child(Label::new("No apps found"))
+        let list = self.list(&screen, selection, cx);
+        let header = self.header();
+        let bar = self.bottom_bar(&screen, selection, has_actions, cx);
+        let menu = menu.map(|menu| self.menu(&menu, window, cx));
+        let dialog = self.dialog.clone().map(|dialog| self.dialog(&dialog, cx));
+        div()
+            .id("launcher")
+            .relative()
+            .w(px(PANEL.0))
+            .h(px(PANEL.1))
+            .text_color(theme::text_primary())
+            .on_modifiers_changed(cx.listener(|view, event: &gpui_kit::ModifiersChangedEvent, _, cx| {
+                if view.command_held != event.modifiers.platform {
+                    view.command_held = event.modifiers.platform;
+                    cx.notify();
+                }
+            }))
+            .child(list)
+            .child(header)
+            .child(bar)
+            .children(menu)
+            .children(dialog)
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -13,3 +13,7 @@ gpui-kit.workspace = true
 islandcast-core.workspace = true
 islandcast-mac.workspace = true
 islandcast-ui.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
