@@ -17,6 +17,7 @@ use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
 use islandcast_core::file_search::{self, Action, Filter, Hit, Policy, Preferences, Status};
 use islandcast_core::launcher::{command::Command, palette::Effect};
+use islandcast_core::settings::general::EscapeKeyBehavior;
 use islandcast_core::settings::tab::Tab;
 use islandcast_mac::emoji::PasteTarget;
 use islandcast_mac::file_search::{
@@ -691,6 +692,22 @@ fn screen_request(island: &Rc<Island>, request: Request, cx: &mut AsyncApp) {
             platform::open_privacy_settings();
         }
         Request::Close => close_to_root(island, cx),
+        Request::Escape => {
+            close_to_root(island, cx);
+            // Close and Pop to Root hides the whole window, as on every other launcher page.
+            let behavior = cx.update(|cx| {
+                island
+                    .view
+                    .read(cx)
+                    .palette()
+                    .preferences
+                    .escape_key_behavior
+            });
+            if behavior == EscapeKeyBehavior::CloseAndPopToRoot {
+                island.hide(cx);
+                island.launcher_search_expires.set(None);
+            }
+        }
     }
 }
 

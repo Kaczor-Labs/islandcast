@@ -138,7 +138,10 @@ pub enum Request {
     Action(Hit, Action),
     Drag(Hit),
     Privacy,
+    /// The Back control.
     Close,
+    /// Escape with nothing left to clear; the general Escape setting decides.
+    Escape,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -440,7 +443,7 @@ impl Screen {
                     self.input
                         .update(cx, |input, cx| input.set_value("", window, cx));
                 } else {
-                    cx.emit(Request::Close);
+                    cx.emit(Request::Escape);
                 }
             }
             "enter" if mods.platform => self.activate(Action::Reveal, cx),

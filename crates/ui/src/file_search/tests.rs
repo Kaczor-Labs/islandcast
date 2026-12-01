@@ -83,4 +83,13 @@ fn the_screen_requests_latest_query_and_dispatches_row_shortcuts(cx: &mut TestAp
         requests.borrow().last(),
         Some(Request::Inspect(None))
     ));
+
+    // Escape clears the query first, then leaves it to the general Escape setting.
+    cx.update_window(window, |_, window, cx| {
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window.press("escape", cx);
+    })
+    .expect("press Escape twice");
+    assert!(matches!(requests.borrow().last(), Some(Request::Escape)));
 }
