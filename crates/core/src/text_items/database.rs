@@ -33,10 +33,18 @@ pub(super) fn open(folder: &Path) -> Result<Connection, Failure> {
         }
         tx.commit()?;
     }
+    validate(&connection)?;
+    Ok(connection)
+}
+
+pub(super) fn validate(connection: &Connection) -> Result<(), Failure> {
+    if version(connection)? != VERSION {
+        return Err(std::io::Error::other("unrecognized quicklinks database").into());
+    }
     // A user-version alone does not establish that the database is readable.
     connection.prepare("SELECT id, name, data FROM quicklinks")?;
     connection.prepare("SELECT name, data FROM preferences")?;
-    Ok(connection)
+    Ok(())
 }
 
 fn version(connection: &Connection) -> rusqlite::Result<i32> {

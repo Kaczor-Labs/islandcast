@@ -31,7 +31,7 @@ pub(super) fn take(cx: &mut HeadlessAppContext, folder: &Path) {
                         window,
                         cx,
                     );
-                    settings.present(Some(Tab::KeyboardMouse), false, cx);
+                    settings.present(Some(Tab::KeyboardMouse), false, window, cx);
                     settings
                 });
                 let outline = Rc::new(Cell::new(Outline {

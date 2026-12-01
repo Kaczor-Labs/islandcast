@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chord::{Chord, Modifiers};
 
+pub const PREFERENCES_FILE_NAME: &str = "hyper-key.json";
 pub const COMMAND_KEY: u16 = 55;
 pub const CAPS_LOCK_KEY: u16 = 57;
 pub const RIGHT_CONTROL_KEY: u16 = 62;
