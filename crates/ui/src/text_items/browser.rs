@@ -3,13 +3,13 @@
 // ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, DismissEvent, Entity, Focusable, Keystroke, ScrollHandle,
-    Window, div, prelude::*, px,
+    Anchor, AnyElement, App, Context, DismissEvent, Entity, Focusable, Keystroke, MouseButton,
+    ScrollHandle, Window, div, prelude::*, px,
 };
 use islandcast_core::fuzzy;
 use islandcast_core::launcher::shortcut::{Modifiers, PaletteShortcut};
@@ -21,6 +21,7 @@ use super::{
 };
 use crate::form::{self, Row};
 use crate::images::{Images, Weight};
+use crate::launcher::{frosted, key_caps, page_search};
 use crate::theme::{self, font, size, spacing};
 
 const LIST_WIDTH: f32 = 290.0;
@@ -51,10 +52,6 @@ impl Browser {
         };
         browser.select(0, library, window, cx);
         browser
-    }
-
-    pub fn kind(&self) -> LibraryKind {
-        self.kind
     }
 
     fn rows<'a>(
@@ -103,6 +100,16 @@ impl Browser {
         } else {
             self.arguments = None;
         }
+    }
+
+    /// Escape clears the text before leaving the library.
+    pub fn clear_query(&mut self, window: &mut Window, cx: &mut Context<TextItems>) -> bool {
+        if self.query.read(cx).value().is_empty() {
+            return false;
+        }
+        self.query
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        true
     }
 
     pub fn navigate(
@@ -243,30 +250,54 @@ impl Browser {
 
     pub fn render(
         &self,
+        header: gpui_kit::Div,
         library: &Entity<Library>,
         images: &mut Images,
         scroll: &ScrollHandle,
-        dispatch: &Dispatch,
         cx: &Context<TextItems>,
-    ) -> (AnyElement, AnyElement) {
+    ) -> (AnyElement, AnyElement, AnyElement) {
         let library = library.read(cx);
         let selected = self.rows(library, cx).nth(self.selected).cloned();
+        let mut previous_group = None;
         let rows = self
             .rows(library, cx)
             .enumerate()
             .map(|(index, row)| {
+                let pinned = match row {
+                    Item::Link(row) => row.draft.pinned,
+                    Item::Snippet(row) => row.draft.pinned,
+                };
+                let heading = (previous_group != Some(pinned)).then(|| {
+                    let title = if pinned { "Pinned" } else { self.kind.title() };
+                    form::text(title, font::SECTION_HEADER, theme::text_secondary())
+                        .px(px(spacing::MD))
+                        .mt(px(if index == 0 {
+                            spacing::XS
+                        } else {
+                            spacing::SECTION_SPACING
+                        }))
+                        .mb(px(spacing::SECTION_HEADER_BOTTOM))
+                });
+                previous_group = Some(pinned);
                 let key = row.key();
                 let row_item = row.clone();
                 let mut label = Row::new(row.name().to_owned())
                     .icon(row.icon(images, size::RESULT_ROW_ICON))
                     .height(form::metrics::ROW_MIN_HEIGHT);
                 if let Some(detail) = row.detail() {
-                    label = label.subtitle(detail.to_owned());
+                    label = match row {
+                        Item::Link(_) => label.subtitle(detail.to_owned()),
+                        Item::Snippet(_) => label.trailing(form::text(
+                            detail.to_owned(),
+                            font::KEY_CAP,
+                            theme::text_tertiary(),
+                        )),
+                    };
                 }
                 if let Some(shortcut) = library.shortcuts.get(&key) {
                     label = label.trailing(form::recorder_key_caps(&shortcut_caps(*shortcut)));
                 }
-                div()
+                let row = div()
                     .id(key)
                     .rounded(px(theme::radius::ROW))
                     .when(index == self.selected, |row| row.bg(theme::selection()))
@@ -285,31 +316,32 @@ impl Browser {
                             }
                         }),
                     )
-                    .child(label.build())
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |view, _, window, cx| {
+                            if let Page::Browse(browser) = &mut view.page {
+                                browser.select(index, &view.library, window, cx);
+                                view.set_browser_actions(true, window, cx);
+                            }
+                        }),
+                    )
+                    .child(label.build());
+                div().flex().flex_col().children(heading).child(row)
             })
             .collect::<Vec<_>>();
-        let search = div()
-            .flex()
-            .items_center()
-            .gap(px(spacing::MD))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(LIST_WIDTH / 2.0))
-                    .child(Input::new(&self.query).appearance(false)),
-            )
+        let label = match self.kind {
+            LibraryKind::Quicklinks => "Search quicklinks",
+            LibraryKind::Snippets => "Search snippets",
+        };
+        let header = header
+            .child(page_search(&self.query, "text-items-search", label))
             .children(
                 self.arguments
                     .as_ref()
                     .filter(|(_, fields)| !fields.is_empty())
                     .map(|(_, fields)| editor::render_inline(fields)),
             );
-        let mut result = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .gap(px(spacing::MD))
-            .child(search);
+        let mut result = div().flex().flex_col().size_full();
         if rows.is_empty() {
             let empty = !library.items(self.kind).iter().any(Item::enabled);
             let message = match (self.kind, empty) {
@@ -333,6 +365,9 @@ impl Browser {
                             .w(px(LIST_WIDTH))
                             .h_full()
                             .flex_none()
+                            .px(px(spacing::MD))
+                            .pt(px(spacing::XS))
+                            .pb(px(spacing::MD))
                             .overflow_y_scroll()
                             .track_scroll(scroll)
                             .children(rows),
@@ -341,17 +376,7 @@ impl Browser {
                     .children(selected.as_ref().map(|row| preview(row, library, images))),
             );
         }
-        let kind = self.kind;
-        let mut bar = div()
-            .flex()
-            .items_center()
-            .gap(px(spacing::MD))
-            .child(super::button(
-                "add-text-item",
-                kind.add(),
-                dispatch,
-                move || Request::Create(kind),
-            ));
+        let mut bar = div().flex().items_center();
         if let Some(row) = selected {
             let menu = row.menu(library.copy_by_default);
             let view = cx.weak_entity();
@@ -364,19 +389,23 @@ impl Browser {
                     Button::new("text-item-actions")
                         .small()
                         .ghost()
-                        .label("Actions"),
+                        .label("Actions")
+                        .child(key_caps("⌘K")),
                 )
                 .on_open_change(move |open, window, cx| {
                     view.update(cx, |view, cx| view.set_browser_actions(*open, window, cx))
                         .ok();
                 })
                 .content(move |_, _, _| div().children(popup.clone()));
-            bar = bar
+            bar = frosted(bar)
+                .p(px(spacing::XS))
+                .rounded_full()
                 .child(
                     Button::new("open-text-item")
                         .label(menu.primary_title())
                         .small()
-                        .primary()
+                        .ghost()
+                        .child(key_caps("↵"))
                         .disabled(!row.enabled())
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if let Page::Browse(browser) = &view.page {
@@ -386,7 +415,11 @@ impl Browser {
                 )
                 .child(actions);
         }
-        (result.into_any_element(), bar.into_any_element())
+        (
+            header.into_any_element(),
+            result.into_any_element(),
+            bar.into_any_element(),
+        )
     }
 }
 

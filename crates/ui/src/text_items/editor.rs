@@ -17,7 +17,7 @@ use islandcast_core::text_items::{
 };
 
 use super::{Library, Request, TextItems};
-use crate::form::{self, Row};
+use crate::form;
 use crate::theme::{self, font, spacing};
 
 const LINK_TOKENS: &[(&str, &str)] = &[
@@ -120,9 +120,11 @@ impl Editor {
             |row| (Some(row.id), row.draft),
         );
         let name = input(&draft.name, "Search GitHub", window, cx);
-        let link = input(&draft.link, "https://", window, cx);
+        let link = input(&draft.link, "", window, cx);
         link.update(cx, |input, cx| input.focus(window, cx));
         cx.subscribe(&link, |_, _, _: &InputEvent, cx| cx.notify())
+            .detach();
+        cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
         Self::Link {
             id,
@@ -150,23 +152,14 @@ impl Editor {
         );
         let body = cx.new(|cx| TextareaState::new(window, cx).default_value(draft.body.clone()));
         body.update(cx, |body, cx| body.focus(window, cx));
+        cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify())
+            .detach();
         Self::Snippet {
             original,
             draft: Rc::new(RefCell::new(draft)),
             name,
             keyword,
             body,
-        }
-    }
-
-    pub fn title(&self) -> &'static str {
-        match self {
-            Self::Link { id: Some(_), .. } => "Edit Quicklink",
-            Self::Link { .. } => "Create Quicklink",
-            Self::Snippet {
-                original: Some(_), ..
-            } => "Edit Snippet",
-            Self::Snippet { .. } => "Create Snippet",
         }
     }
 
@@ -197,6 +190,15 @@ impl Editor {
                 draft.body = body.read(cx).value().to_string();
                 Request::SaveSnippet(original.clone(), draft)
             }
+        }
+    }
+
+    pub fn can_save(&self, cx: &App) -> bool {
+        match self {
+            Self::Link { name, link, .. } => {
+                !name.read(cx).value().trim().is_empty() && !link.read(cx).value().trim().is_empty()
+            }
+            Self::Snippet { name, .. } => !name.read(cx).value().trim().is_empty(),
         }
     }
 
@@ -256,15 +258,48 @@ impl Editor {
                             .map(|(name, id)| (name.clone(), Some(id.clone()))),
                     )
                     .collect();
-                form.child(field("Link", Input::new(link).small()))
-                    .child(div().flex().justify_end().child(menu))
-                    .when(!preview.is_empty(), |form| {
-                        form.child(
-                            form::text(preview, font::ROW_TRAILING, theme::text_secondary())
-                                .text_ellipsis(),
-                        )
-                    })
-                    .child(field(
+                form.mx_auto()
+                    .w(px(480.0))
+                    .pt(px(spacing::MD))
+                    .gap(px(20.0))
+                    .child(link_field(
+                        "Link",
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(spacing::MD))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .h(px(90.0))
+                                    .rounded(px(theme::radius::ROW))
+                                    .border_1()
+                                    .border_color(theme::border())
+                                    .bg(theme::control_surface())
+                                    .child(Input::new(link).appearance(false).small())
+                                    .child(div().flex_1())
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .justify_end()
+                                            .px(px(spacing::SM))
+                                            .pb(px(spacing::XS))
+                                            .child(menu),
+                                    ),
+                            )
+                            .when(!preview.is_empty(), |field| {
+                                field.child(
+                                    form::text(
+                                        preview,
+                                        font::ROW_TRAILING,
+                                        theme::text_secondary(),
+                                    )
+                                    .text_ellipsis(),
+                                )
+                            }),
+                    ))
+                    .child(link_field(
                         "Name & Icon",
                         div()
                             .flex()
@@ -283,7 +318,7 @@ impl Editor {
                                 },
                             )),
                     ))
-                    .child(field(
+                    .child(link_field(
                         "Open With",
                         choice("quicklink-app", app_name, apps, {
                             let (owner, draft) = (owner.clone(), draft.clone());
@@ -293,31 +328,38 @@ impl Editor {
                             }
                         }),
                     ))
-                    .child(toggle(
-                        "quicklink-in-root",
-                        "Show in root search",
-                        "List this quicklink alongside apps and commands.",
-                        shown,
-                        {
-                            let (owner, draft) = (owner.clone(), draft.clone());
-                            move |value, _, cx| {
-                                draft.borrow_mut().show_in_root = value;
-                                owner.update(cx, |_, cx| cx.notify());
-                            }
-                        },
-                    ))
-                    .child(toggle(
-                        "quicklink-pin",
-                        "Pin to top",
-                        "Keep it above the other quicklinks.",
-                        pinned,
-                        {
-                            let draft = draft.clone();
-                            move |value, _, cx| {
-                                draft.borrow_mut().pinned = value;
-                                owner.update(cx, |_, cx| cx.notify());
-                            }
-                        },
+                    .child(link_field(
+                        "",
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(spacing::LG))
+                            .child(toggle(
+                                "quicklink-in-root",
+                                "Show in root search",
+                                "List this quicklink alongside apps and commands.",
+                                shown,
+                                {
+                                    let (owner, draft) = (owner.clone(), draft.clone());
+                                    move |value, _, cx| {
+                                        draft.borrow_mut().show_in_root = value;
+                                        owner.update(cx, |_, cx| cx.notify());
+                                    }
+                                },
+                            ))
+                            .child(toggle(
+                                "quicklink-pin",
+                                "Pin to top",
+                                "Keep it above the other quicklinks.",
+                                pinned,
+                                {
+                                    let draft = draft.clone();
+                                    move |value, _, cx| {
+                                        draft.borrow_mut().pinned = value;
+                                        owner.update(cx, |_, cx| cx.notify());
+                                    }
+                                },
+                            )),
                     ))
             }
             Self::Snippet {
@@ -333,32 +375,79 @@ impl Editor {
                 };
                 let owner = cx.entity();
                 let insert = body.clone();
-                form.child(field("Snippet", Textarea::new(body).h(px(96.0))))
-                    .child(div().flex().justify_between().items_center()
-                        .child(form::text("Use placeholders for the clipboard, current date, arguments and more.",
-                            font::ROW_TRAILING, theme::text_secondary()))
-                        .child(token_menu(SNIPPET_TOKENS, move |token, window, cx| {
-                            insert.update(cx, |input, cx| {
-                                input.replace(token, window, cx);
-                                input.focus(window, cx);
-                            });
-                        })))
+                let template = div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(spacing::MD))
+                    .child(field(
+                        "Snippet",
+                        div()
+                            .flex()
+                            .flex_col()
+                            .rounded(px(theme::radius::ROW))
+                            .border_1()
+                            .border_color(theme::border())
+                            .bg(theme::control_surface())
+                            .child(Textarea::new(body).appearance(false).h(px(246.0)))
+                            .child(div().px(px(spacing::SM)).pb(px(spacing::XS)).child(
+                                token_menu(SNIPPET_TOKENS, move |token, window, cx| {
+                                    insert.update(cx, |input, cx| {
+                                        input.replace(token, window, cx);
+                                        input.focus(window, cx);
+                                    });
+                                }),
+                            )),
+                    ))
+                    .child(
+                        form::text(
+                            "Use placeholders for the clipboard, current date, arguments and more.",
+                            font::ROW_TRAILING,
+                            theme::text_secondary(),
+                        )
+                        .whitespace_normal(),
+                    );
+                let properties = form
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(20.0))
                     .child(field("Name", Input::new(name).small()))
                     .child(field("Keyword", Input::new(keyword).small()))
-                    .child(toggle("snippet-enabled", "Enabled", "Disabled snippets cannot be expanded.", enabled, {
-                        let (owner, draft) = (owner.clone(), draft.clone());
-                        move |value, _, cx| {
-                            draft.borrow_mut().enabled = value;
-                            owner.update(cx, |_, cx| cx.notify());
-                        }
-                    }))
-                    .child(toggle("snippet-confirm", "Show confirmation", "Confirm on screen after this snippet is inserted.", confirm, {
-                        let draft = draft.clone();
-                        move |value, _, cx| {
-                            draft.borrow_mut().confirm = value;
-                            owner.update(cx, |_, cx| cx.notify());
-                        }
-                    }))
+                    .child(toggle(
+                        "snippet-enabled",
+                        "Enabled",
+                        "Disabled snippets cannot be expanded.",
+                        enabled,
+                        {
+                            let (owner, draft) = (owner.clone(), draft.clone());
+                            move |value, _, cx| {
+                                draft.borrow_mut().enabled = value;
+                                owner.update(cx, |_, cx| cx.notify());
+                            }
+                        },
+                    ))
+                    .child(toggle(
+                        "snippet-confirm",
+                        "Show confirmation",
+                        "Confirm on screen after this snippet is inserted.",
+                        confirm,
+                        {
+                            let draft = draft.clone();
+                            move |value, _, cx| {
+                                draft.borrow_mut().confirm = value;
+                                owner.update(cx, |_, cx| cx.notify());
+                            }
+                        },
+                    ));
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(20.0))
+                    .px(px(48.0))
+                    .pt(px(spacing::MD))
+                    .child(template)
+                    .child(properties)
             }
         };
         content.into_any_element()
@@ -369,9 +458,29 @@ fn field(label: impl Into<gpui_kit::SharedString>, control: impl IntoElement) ->
     div()
         .flex()
         .flex_col()
-        .gap(px(spacing::XS))
-        .child(form::text(label, font::ROW_TITLE, theme::text_primary()))
+        .gap(px(spacing::MD))
+        .child(form::text(
+            label,
+            font::SECTION_HEADER,
+            theme::text_secondary(),
+        ))
         .child(control)
+        .into_any_element()
+}
+
+fn link_field(label: &'static str, control: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(20.0))
+        .child(
+            form::text(label, font::SECTION_HEADER, theme::text_secondary())
+                .w(px(100.0))
+                .flex_none()
+                .text_right()
+                .pt(px(spacing::MD)),
+        )
+        .child(div().flex_1().min_w_0().child(control))
         .into_any_element()
 }
 
@@ -382,11 +491,23 @@ fn toggle(
     checked: bool,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    Row::new(title)
-        .subtitle(detail)
-        .height(form::metrics::TABLE_ROW_HEIGHT)
-        .trailing(form::switch(id, title, checked, on_change))
-        .build()
+    div()
+        .flex()
+        .items_start()
+        .gap(px(spacing::XS))
+        .child(form::checkbox(id, title, checked, on_change))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXS))
+                .child(form::text(title, font::ROW_TITLE, theme::text_primary()))
+                .child(
+                    form::text(detail, font::ROW_TRAILING, theme::text_secondary())
+                        .whitespace_normal(),
+                ),
+        )
+        .into_any_element()
 }
 
 fn token_menu(

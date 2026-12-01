@@ -8,9 +8,9 @@ mod editor;
 use std::rc::Rc;
 use std::{collections::BTreeMap, path::PathBuf};
 
-use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputEvent;
+use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{
     App, Context, Entity, KeystrokeEvent, ScrollHandle, Subscription, Window, div, prelude::*, px,
 };
@@ -22,6 +22,7 @@ use islandcast_core::text_items::{
 
 use crate::form;
 use crate::images::Images;
+use crate::launcher::{back_button, frosted, key_caps, page_header};
 use crate::theme::{self, font, size, spacing};
 use islandcast_core::IconTint;
 
@@ -324,6 +325,11 @@ impl TextItems {
         }
         if stroke.key == "escape" {
             cx.stop_propagation();
+            if let Page::Browse(browser) = &mut self.page
+                && browser.clear_query(window, cx)
+            {
+                return;
+            }
             (self.dispatch)(Request::Back, cx);
             return;
         }
@@ -338,7 +344,8 @@ impl TextItems {
                 browser.request_for_key(stroke, self.library.read(cx), cx)
             }
             Page::Edit(editor) if stroke.key == "enter" && stroke.modifiers.platform => {
-                Some(editor.request(cx))
+                cx.stop_propagation();
+                editor.can_save(cx).then(|| editor.request(cx))
             }
             Page::Arguments(_, fields, _) if stroke.key == "enter" => {
                 Some(Request::Submit(editor::values(fields, cx)))
@@ -373,30 +380,42 @@ pub(crate) fn button(
 
 impl Render for TextItems {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (title, body, primary) = match &self.page {
+        let dispatch = self.dispatch.clone();
+        let header = page_header().child(
+            back_button(&mut self.images, "back-text-items")
+                .on_click(move |_, _, cx| dispatch(Request::Back, cx)),
+        );
+        let (header, body, primary) = match &self.page {
             Page::Browse(browser) => {
-                let (content, primary) = browser.render(
-                    &self.library,
-                    &mut self.images,
-                    &self.scroll,
-                    &self.dispatch,
-                    cx,
-                );
-                (browser.kind().title().into(), content, Some(primary))
+                let (header, content, primary) =
+                    browser.render(header, &self.library, &mut self.images, &self.scroll, cx);
+                (header, content, Some(primary))
             }
             Page::Edit(editor) => {
                 let library = self.library.read(cx);
                 let dispatch = self.dispatch.clone();
                 let editor_for_save = editor.clone();
+                let label = match editor {
+                    editor::Editor::Link { .. } => "Save Quicklink",
+                    editor::Editor::Snippet { .. } => "Save Snippet",
+                };
                 let save = Button::new("save-text-item")
-                    .label("Save")
+                    .label(label)
                     .small()
-                    .primary()
+                    .ghost()
+                    .disabled(!editor.can_save(cx))
+                    .child(key_caps("⌘↵"))
                     .on_click(move |_, _, cx| dispatch(editor_for_save.request(cx), cx));
                 (
-                    editor.title().into(),
+                    header.into_any_element(),
                     editor.render(library, cx),
-                    Some(save.into_any_element()),
+                    Some(
+                        frosted(div())
+                            .rounded_full()
+                            .p(px(spacing::XS))
+                            .child(save)
+                            .into_any_element(),
+                    ),
                 )
             }
             Page::Arguments(title, fields, verb) => {
@@ -410,7 +429,13 @@ impl Render for TextItems {
                         dispatch(Request::Submit(editor::values(&saved, cx)), cx)
                     });
                 (
-                    title.clone(),
+                    header
+                        .child(form::text(
+                            title.clone(),
+                            font::SEARCH_FIELD,
+                            theme::text_primary(),
+                        ))
+                        .into_any_element(),
                     editor::render_arguments(fields),
                     Some(submit.into_any_element()),
                 )
@@ -431,31 +456,30 @@ impl Render for TextItems {
                     }
                     .into_any_element()
                 });
-                (title.clone(), body.into_any_element(), primary)
+                (
+                    header
+                        .child(form::text(
+                            title.clone(),
+                            font::SEARCH_FIELD,
+                            theme::text_primary(),
+                        ))
+                        .into_any_element(),
+                    body.into_any_element(),
+                    primary,
+                )
             }
         };
         div()
             .size_full()
             .flex()
             .flex_col()
-            .p(px(size::HEADER_GUTTER))
-            .gap(px(spacing::LG))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(size::HEADER_HEIGHT))
-                    .gap(px(spacing::MD))
-                    .child(button("back-text-items", "Back", &self.dispatch, || {
-                        Request::Back
-                    }))
-                    .child(form::text(title, font::SEARCH_FIELD, theme::text_primary())),
-            )
+            .child(header)
             .child(
                 div()
                     .id("text-items-content")
                     .flex_1()
                     .min_h_0()
+                    .px(px(spacing::MD))
                     .overflow_y_scroll()
                     .child(body),
             )
@@ -470,7 +494,8 @@ impl Render for TextItems {
                     .flex()
                     .justify_end()
                     .items_center()
-                    .h(px(size::BAR_BUTTON_HEIGHT))
+                    .h(px(size::BOTTOM_BAR_HEIGHT))
+                    .px(px(spacing::MD))
                     .children(primary),
             )
     }
