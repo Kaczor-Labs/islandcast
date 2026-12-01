@@ -967,7 +967,7 @@ impl Runtime {
                                 format!("{done}/{total} · {}", activity.title)
                             });
                         let title = if activity.progress.bonded {
-                            format!("{title} · Wi-Fi + iPhone")
+                            format!("iPhone · {title}")
                         } else {
                             title
                         };

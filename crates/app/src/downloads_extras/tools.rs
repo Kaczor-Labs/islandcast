@@ -532,7 +532,7 @@ impl Runtime {
                         text.push_str(&format!(" · {eta}s left"));
                     }
                     if activity.bonded {
-                        text.push_str(" · Wi-Fi + iPhone");
+                        text.insert_str(0, "iPhone · ");
                     }
                     IslandActivity { text, fraction: activity.fraction, failure: false, reveal: None }
                 });
