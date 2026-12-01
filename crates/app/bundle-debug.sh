@@ -36,7 +36,7 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
     <key>NSMicrophoneUsageDescription</key>
     <string>Include microphone audio in screen recordings when you turn it on.</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Islandcast sends Apple events when you run system actions, AirDrop a Finder selection, shorten a browser link, or press the play key with last-player resume enabled to resume Spotify.</string>
+    <string>Islandcast reads your Finder selection for AirDrop or Taildrop and the active browser link for Shorten Link. It also uses Automation for system actions and to resume Spotify when you enable play-key resume.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Islandcast uses Bluetooth access only when you run the Toggle Bluetooth action.</string>
 </dict>

@@ -21,6 +21,8 @@ pub use keys::{
 
 mod files;
 
+pub(crate) use files::taildrop_finder_selection;
+
 pub use files::{
     ClipboardPermission, FinderImage, FinderImageRead, MacPathReader, copy_path_target,
     finder_image_timestamp, open_file, open_permission_settings, read_finder_image, reveal_file,

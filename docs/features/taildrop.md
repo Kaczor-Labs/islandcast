@@ -1,0 +1,14 @@
+# Taildrop
+
+Taildrop sends the current Finder selection to another device using its local Tailscale client. The switch is off by default in Settings › Clipboard & Files. The device list stays in memory. Aliases, shortcuts and whether to list each command are saved by its name-derived command ID.
+
+## Invariants
+
+- Enabling Taildrop and opening the launcher refresh the eligible devices through `tailscale file cp --targets`. The first device for each command ID wins. An unchanged list leaves the launcher alone.
+- A missing CLI leaves no Taildrop command. An installed CLI that cannot return eligible devices leaves one Taildrop command which retries and shows the reason. `tailscale status --json` explains an unsuccessful listing through its `BackendState`.
+- The bundled Tailscale CLI wins over the Homebrew paths. The bundled executable must pass its publisher requirement before listing and again before sending. An untrusted bundle blocks the command.
+- Running a device command refreshes its eligibility and reads the current Finder selection through Apple Events. Offline devices and refused Finder Automation get their own results. Existing local files travel in Finder order. Folders and app bundles travel as individually named zip files made with `ditto`.
+- Every tool receives an argument list. Only a literal IP address from the device listing gets the destination colon. No remote file URL is accepted. One operation runs at a time and cancels the current tool when the progress notice is clicked. The selection and tools run off the UI thread.
+- The same island notice shows activity until the item count is known, the fraction of items sent for a multi-item selection, and the result. Turning the switch off cancels quietly, clears the notice and removes the commands and hotkeys. Transfer errors refresh the devices. Scratch files are removed on every exit.
+
+Receiving, auto-accept and the separate AirDrop command are outside this feature.

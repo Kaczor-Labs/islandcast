@@ -8,6 +8,9 @@ pub mod downloads_extras;
 mod shortcut;
 mod symbols;
 mod system_actions;
+pub mod taildrop;
+
+use clipboard::taildrop_finder_selection;
 
 pub use applications::{
     abbreviate_path, file_icon_png, is_application_installed, is_application_running,

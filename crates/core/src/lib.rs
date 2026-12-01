@@ -17,6 +17,7 @@ pub mod island;
 pub mod keyboard_mouse;
 pub mod launcher;
 pub mod settings;
+pub mod taildrop;
 pub mod text_items;
 mod tint;
 pub mod window_management;
