@@ -274,7 +274,7 @@ impl Clipboard {
 
         let (progress, steps) = async_channel::unbounded();
         let task = cx.background_spawn(async move {
-            let result = taildrop::send(device.id(), &Live(&cancel), |done, total| {
+            let result = taildrop::send(&device, &Live(&cancel), |done, total| {
                 if total > 1 {
                     let _ = progress.try_send(Progress::sending(&name, done, total));
                 }

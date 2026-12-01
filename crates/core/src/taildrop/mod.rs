@@ -291,14 +291,18 @@ impl Upload {
 }
 
 /// Refreshes the target before reading Finder, then sends the selected items in order.
+///
+/// Two devices can share a name-derived ID, so the refreshed device must also keep the chosen
+/// device's address; otherwise the selection would go to whichever of them is listed first.
 pub fn send(
-    id: &str,
+    chosen: &Device,
     system: &impl System,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<usize, Failure> {
     let target = devices(system)?
         .into_iter()
-        .find(|device| device.id == id)
+        .find(|device| device.id == chosen.id)
+        .filter(|device| device.address == chosen.address)
         .ok_or(Failure::DeviceGone)?;
     if !target.online {
         return Err(Failure::DeviceOffline(target.name));
