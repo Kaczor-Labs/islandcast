@@ -413,6 +413,8 @@ pub(super) struct Parser<'a> {
     pub(super) used_dimension: bool,
     pub(super) issue: Option<String>,
     pub(super) currency_codes: Vec<&'static str>,
+    /// A currency per unit, such as `usd/gal`, that is shown as written and needs no rate.
+    pub(super) currency_compound: bool,
 }
 
 impl Parser<'_> {
@@ -588,6 +590,7 @@ impl Parser<'_> {
                         break;
                     };
                     self.record(&unit);
+                    self.currency_compound |= unit.currency.is_some();
                     if unit.dimension == Some(Dimension::default()) {
                         quantity.amount *= unit.factor;
                         quantity.unit = None;

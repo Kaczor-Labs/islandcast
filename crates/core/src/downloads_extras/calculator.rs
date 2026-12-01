@@ -212,8 +212,10 @@ pub(super) fn solve(
             ),
         ));
     }
+    // A currency compound marks the rates as used without needing one
+    // (Tinycast/Features/Calculator/Model/CalcExpressionParser.swift:401, CalcQuantity.swift:40).
     for code in parser.currency_codes.clone() {
-        if parser.rate(code).is_none() {
+        if !parser.currency_compound && parser.rate(code).is_none() {
             return parser.issue.take().map(|message| error(query, message));
         }
     }

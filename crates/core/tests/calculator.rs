@@ -426,3 +426,31 @@ fn follows_source_rules_the_port_once_missed() {
         assert_eq!(shown.as_deref(), expected, "{query}: {card:?}");
     }
 }
+
+#[test]
+fn a_currency_per_unit_needs_no_rates() {
+    let env = Environment {
+        unix_seconds: 1_784_853_480,
+        time_zone: "Europe/London".into(),
+        region: None,
+        twelve_hour_clock: true,
+        meridiem: None,
+        calendar_names: None,
+        week_rules: WeekRules::new(1, 4).unwrap(),
+        numbers: NumberFormat::ENGLISH,
+    };
+    // CalcExpressionParser.swift:401 marks a currency compound usable without a rate.
+    for (query, expected) in [
+        ("5 usd/gal", "5 USD/gal"),
+        (
+            "5 usd",
+            "Exchange rates unavailable — check your connection.",
+        ),
+    ] {
+        let card = calculate(query, &env, None);
+        let shown = card
+            .as_ref()
+            .and_then(|card| field_value(card, "display").or_else(|| field_value(card, "error")));
+        assert_eq!(shown.as_deref(), Some(expected), "{query}: {card:?}");
+    }
+}
