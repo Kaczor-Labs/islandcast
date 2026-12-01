@@ -5,10 +5,11 @@ use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, ElementId, Entity, EventEmitter, Point, SharedString,
-    TestAppContext, Window, WindowBounds, WindowOptions, prelude::*, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, ElementId, Entity, EventEmitter, InputEvent,
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Point, SharedString, TestAppContext,
+    Window, WindowBounds, WindowOptions, prelude::*, px, size,
 };
 use islandcast_core::launcher::index::{Entry, Index, Kind, system_action_entries};
 use islandcast_core::launcher::palette::{Effect, Palette};
@@ -466,6 +467,59 @@ fn general_page(cx: &mut TestAppContext) -> Off {
     }
 }
 
+fn dimmed(element: &ElementSnapshot) -> bool {
+    element.path().contains(&ElementId::from(form::GATED_OFF))
+}
+
+/// Clicks the middle of every element in a dimmed part that only the layer over it keeps from
+/// the pointer; returns those that asked the app for something.
+fn clicks_reach_nothing(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    asked: &Rc<Cell<usize>>,
+) -> Vec<String> {
+    let targets: Vec<_> = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window
+                .elements()
+                .into_iter()
+                .filter(|element| {
+                    dimmed(element) && element.visible() && element.disabled() != Some(true)
+                })
+                .map(|element| (element.path().last().cloned(), element.bounds().center()))
+                .collect()
+        })
+        .expect("the page is open");
+    let mut took = Vec::new();
+    for (name, center) in targets {
+        // Raw events on the frame rendered above: a click the layer stops changes nothing to draw.
+        cx.update_window(window, |_, window, cx| {
+            let (button, position, modifiers) = (MouseButton::Left, center, Modifiers::default());
+            let down = MouseDownEvent {
+                button,
+                position,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            };
+            window.dispatch_event(down.to_platform_input(), cx);
+            let up = MouseUpEvent {
+                button,
+                position,
+                modifiers,
+                click_count: 1,
+            };
+            window.dispatch_event(up.to_platform_input(), cx);
+        })
+        .expect("the page is open");
+        if asked.replace(0) > 0 {
+            took.push(format!("{name:?} took a click"));
+        }
+    }
+    took
+}
+
 /// Tabs through the page once and gives every stop in a dimmed part Space, Return and typing;
 /// returns the stops that are not disabled or that asked the app for something.
 fn keys_reach_nothing(
@@ -485,19 +539,11 @@ fn keys_reach_nothing(
                     return None;
                 }
                 seen.push(focused);
-                let gates: Vec<_> = window
-                    .find_all(form::GATED_OFF)
-                    .iter()
-                    .map(|gate| gate.bounds())
-                    .collect();
                 let at = window
                     .elements()
                     .into_iter()
                     .find(|element| element.focused() == Some(true));
-                let live = at.as_ref().is_some_and(|element| {
-                    let center = element.bounds().center();
-                    !gates.iter().any(|gate| gate.contains(&center))
-                });
+                let live = at.as_ref().is_some_and(|element| !dimmed(element));
                 let disabled = at.as_ref().and_then(|element| element.disabled());
                 let name = at.and_then(|element| element.path().last().cloned());
                 Some((live, disabled, name))
@@ -542,6 +588,7 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
     pages.extend(islandcast_pages(cx));
     assert_eq!(pages.len(), 24, "every feature switch is walked");
     let mut took_keys = Vec::new();
+    let mut took_clicks = Vec::new();
 
     for off in pages {
         let Off {
@@ -554,9 +601,10 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
         for control in governed {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
+                let found = window.try_find(control.clone());
                 assert!(
-                    window.try_find(control.clone()).is_some(),
-                    "{page}: {control:?} is on the page while {switch:?} is off"
+                    found.is_some_and(|element| dimmed(&element)),
+                    "{page}: {control:?} is on the page and dimmed while {switch:?} is off"
                 );
                 window.click(control.clone(), cx);
             })
@@ -566,6 +614,9 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
                 0,
                 "{page}: {control:?} takes no click while {switch:?} is off"
             );
+        }
+        for control in clicks_reach_nothing(cx, window, &asked) {
+            took_clicks.push(format!("{page} ({switch:?} off): {control}"));
         }
         for stop in keys_reach_nothing(cx, window, &asked) {
             took_keys.push(format!("{page} ({switch:?} off): {stop}"));
@@ -580,6 +631,11 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
         .expect("the page is open");
         assert!(asked.get() > 0, "{page}: {switch:?} stays live");
     }
+    assert!(
+        took_clicks.is_empty(),
+        "dimmed controls took clicks:\n{}",
+        took_clicks.join("\n")
+    );
     assert!(
         took_keys.is_empty(),
         "dimmed controls took keys:\n{}",

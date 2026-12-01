@@ -355,7 +355,7 @@ pub fn section(header: Option<&str>, rows: Vec<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
-/// The id of the layer over a part whose switch is off.
+/// The id over a part whose switch is off, so every element in it has this id in its path.
 pub const GATED_OFF: &str = "gated-off";
 
 /// `settingsEnabled`: what a switch that is off governs stays on the page, dimmed and deaf to the
@@ -365,17 +365,11 @@ pub fn gated(on: bool, part: AnyElement) -> AnyElement {
         return part;
     }
     div()
+        .id(GATED_OFF)
         .relative()
         .opacity(metrics::DISABLED_OPACITY)
         .child(part)
-        .child(
-            div()
-                .id(GATED_OFF)
-                .absolute()
-                .inset_0()
-                .block_mouse_except_scroll()
-                .test_support(),
-        )
+        .child(div().absolute().inset_0().block_mouse_except_scroll())
         .into_any_element()
 }
 
