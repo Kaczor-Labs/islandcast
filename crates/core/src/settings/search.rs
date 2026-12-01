@@ -946,6 +946,14 @@ mod tests {
                 "Cut and paste in Finder",
                 "Quick rename in Finder",
                 "Paste images as files in Finder",
+                "Archives",
+                "Make Islandcast the default app for archives",
+                "Extract in place",
+                "Extract Archive…",
+                "Cancel All Extractions",
+                "Compress to ZIP",
+                "Compress to 7z",
+                "Compress to .tar.zst",
                 "Downloads",
                 "Downloads",
                 "Distill",
@@ -1007,8 +1015,19 @@ mod tests {
                 "{query} opens Dictation"
             );
         }
-        assert!(found("islandcast").iter().all(|entry| {
-            entry.target().is_none() && Section::Islandcast.tabs().contains(&entry.tab())
+        let archive_app = Target::Row(
+            Anchor::CLIPBOARD_FILES_ARCHIVES,
+            "Make Islandcast the default app for archives",
+        );
+        let islandcast = found("islandcast");
+        assert!(
+            islandcast
+                .iter()
+                .any(|entry| entry.target() == Some(archive_app))
+        );
+        assert!(islandcast.iter().all(|entry| {
+            Section::Islandcast.tabs().contains(&entry.tab())
+                && (entry.target().is_none() || entry.target() == Some(archive_app))
         }));
     }
 }
