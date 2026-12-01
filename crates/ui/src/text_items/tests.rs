@@ -210,3 +210,31 @@ fn settings_lists_snippets_by_name_while_the_browser_keeps_pins_first() {
         .collect();
     assert_eq!(browser, ["beta", "Alpha"]);
 }
+
+#[gpui_kit::test]
+fn a_required_choice_starts_on_its_first_option(cx: &mut TestAppContext) {
+    let (window, _, events) = open(
+        Screen::Arguments(
+            "Status".into(),
+            vec![Argument {
+                name: "Mood".into(),
+                options: vec!["calm".into(), "busy".into()],
+                default: None,
+                required: true,
+            }],
+            Arguments::new(),
+            "Paste Snippet",
+        ),
+        cx,
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("the prompt is open");
+    let events = events.borrow();
+    let [Request::Submit(values)] = events.as_slice() else {
+        panic!("one answer should be sent");
+    };
+    assert_eq!(values.get("Mood").map(String::as_str), Some("calm"));
+}

@@ -581,10 +581,13 @@ pub(super) fn argument_fields(
     fields
         .into_iter()
         .map(|argument| {
+            // An options list has no empty state, so it starts on its first choice
+            // (Tinycast/Features/Snippets/UI/SnippetArgumentsState.swift:17-18).
             let value = values
                 .get(&argument.name)
                 .map(String::as_str)
                 .or(argument.default.as_deref())
+                .or(argument.options.first().map(String::as_str))
                 .unwrap_or_default();
             let input = input(value, &argument.name, window, cx);
             ArgumentField { argument, input }
