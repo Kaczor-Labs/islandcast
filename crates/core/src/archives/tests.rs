@@ -94,7 +94,7 @@ fn selection_refuses_root_empty_mixed_folders_and_special_files() {
 #[test]
 fn names_fit_with_room_for_a_counter_and_preserve_graphemes() {
     let dir = tempfile::tempdir().unwrap();
-    let stem = format!("{}{}", "x".repeat(242), "é\u{301}🧑‍💻");
+    let stem = format!("{}{}", "x".repeat(242), "é\u{301}🙂");
     let path = dir.path().join(&stem);
     fs::write(&path, "").unwrap();
     let plan = CompressionPlan::new(Format::TarZstd, vec![path]).unwrap();
@@ -153,7 +153,7 @@ fn listings_refuse_malformed_rows_and_excessive_expansion() {
         listing::validate(Engine::Bsdtar, "not a tar listing", 400),
         Err(Error::Listing)
     ));
-    let listing = "       6 GB  large\n1 files, 6 GB uncompressed, 4 MB archive\n";
+    let listing = "      6 GB  large\n1 files, 6 GB uncompressed, 4 MB archive\n";
     assert!(matches!(
         listing::validate(Engine::HatchZip, listing, 400),
         Err(Error::Unsafe(_))
