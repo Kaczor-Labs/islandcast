@@ -163,7 +163,13 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSRunLoop",
     "NSTimer",
 ] }
-objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "CALayer",
+    "CATransaction",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
 raw-window-handle = "0.6"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 getrandom = "0.4"

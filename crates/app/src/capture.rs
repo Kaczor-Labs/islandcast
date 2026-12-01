@@ -596,6 +596,14 @@ impl Runtime {
             adopt(window, cx)
         });
         if let Some(surface) = created {
+            surface.panel.set_outline(
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    ..frame
+                },
+                f64::from(islandcast_ui::theme::radius::PANEL),
+            );
             surface.panel.place(Some(frame));
             surface.panel.make_key();
             self.windows.replace(vec![surface]);
