@@ -239,6 +239,23 @@ fn an_ime_composition_keeps_the_arrows(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn command_w_hides_from_any_screen(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "cmd-w");
+    assert_eq!(scene.effects.take(), [Effect::Hide]);
+    scene.update(cx, |view, _, cx| {
+        let page = cx.new(|_| gpui_kit::Empty);
+        view.show_page(page.into(), cx);
+    });
+    scene.press(cx, "cmd-w");
+    assert_eq!(
+        scene.effects.take(),
+        [Effect::Hide],
+        "a feature's screen kept ⌘W"
+    );
+}
+
+#[gpui_kit::test]
 fn the_arrows_move_the_selection_the_return_key_opens(cx: &mut TestAppContext) {
     let scene = open(cx);
     scene.press(cx, "down");

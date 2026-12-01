@@ -1153,12 +1153,6 @@ impl Palette {
                     }
                     return true;
                 }
-                // ⌘W hides (Tinycast/Palette/PaletteWindowController.swift:456-458).
-                if command && !shift && !option && !modifiers.control && character == 'w' {
-                    self.menu = None;
-                    effects.push(Effect::Hide);
-                    return true;
-                }
                 // ⌘, opens Settings, as it does from an application's own menu.
                 if command && !shift && !option && !modifiers.control && character == ',' {
                     self.menu = None;

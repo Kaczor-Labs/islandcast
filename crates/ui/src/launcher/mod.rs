@@ -488,6 +488,16 @@ impl Launcher {
             }
             return;
         }
+        // ⌘W hides from every screen (Tinycast/Palette/PaletteWindowController.swift:456-458).
+        let only_command = gpui_kit::Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        if stroke.modifiers == only_command && stroke.key == "w" {
+            cx.stop_propagation();
+            self.finish(vec![Effect::Hide], window, cx);
+            return;
+        }
         // A feature's own screen owns the keyboard; only a dialog over it comes first.
         if self.page.is_some() {
             if self.page_closes_on_escape && stroke.key == "escape" {
