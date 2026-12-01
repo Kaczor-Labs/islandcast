@@ -624,7 +624,9 @@ impl Runtime {
             let result = match plan {
                 Ok(plan) => {
                     let _ = this.update(cx, |runtime, cx| {
-                        if let Some(running) = &mut runtime.compression {
+                        if let Some(running) = &mut runtime.compression
+                            && !running.cancel.is_cancelled()
+                        {
                             running.label = Some(plan.label());
                         }
                         runtime.refresh_pill(cx);
@@ -970,7 +972,12 @@ impl Runtime {
                     if let Some(extraction) = &mut self.extraction {
                         extraction.paused_for_switch = true;
                     }
+                    // Switching off ends compression quietly: no running or stopped notice.
+                    if let Some(compression) = &mut self.compression {
+                        compression.label = None;
+                    }
                     self.stop_all_workers(cx);
+                    self.refresh_pill(cx);
                     self.finish_recording(cx);
                 }
                 self.sync_commands(cx);
