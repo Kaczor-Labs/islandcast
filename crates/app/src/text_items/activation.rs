@@ -217,6 +217,10 @@ impl Runtime {
 
     pub(super) fn open_link(self: &Rc<Self>, request: OpenRequest, cx: &mut App) {
         let needs_new_window = self.library.read(cx).new_window;
+        // The launcher goes before the handoff, so a slow app or mount never sits under it; a
+        // failure is presented afterwards
+        // (Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:223-239).
+        self.hide(cx);
         let (send, receive) = async_channel::bounded(1);
         MacLinks::open_with_window(&request, needs_new_window, move |result| {
             let _ = send.try_send(result);
@@ -232,10 +236,7 @@ impl Runtime {
                     return;
                 }
                 match result {
-                    Ok(()) => {
-                        runtime.publish(cx);
-                        runtime.hide(cx);
-                    }
+                    Ok(()) => runtime.publish(cx),
                     Err(OpenError::MissingHandler(_)) => runtime.ask(
                         Confirmation::DefaultHandler(request.use_default_handler()),
                         "Application Not Found",
