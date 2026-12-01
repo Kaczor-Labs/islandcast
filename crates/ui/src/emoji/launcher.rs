@@ -129,6 +129,12 @@ impl Launcher {
         });
     }
 
+    fn leave_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.emoji.session = None;
+        self.restore_launcher_search(window, cx);
+        self.sync(window, cx);
+    }
+
     pub(super) fn emoji_query(&mut self, query: &str) -> bool {
         let Some(session) = self.emoji.session.as_mut() else {
             return false;
