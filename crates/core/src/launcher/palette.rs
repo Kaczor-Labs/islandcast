@@ -1398,9 +1398,14 @@ impl Palette {
                 }
             }
             Kind::Command | Kind::WindowCommand => effects.push(Effect::RunCommand(app.id.clone())),
-            Kind::Quicklink | Kind::Snippet => effects.push(Effect::TextItem(
+            Kind::Quicklink => effects.push(Effect::TextItem(
                 app.id.clone(),
                 crate::text_items::launcher::ItemAction::Open,
+            )),
+            // The launcher always inserts a snippet; the Copy default belongs to Search Snippets.
+            Kind::Snippet => effects.push(Effect::TextItem(
+                app.id.clone(),
+                crate::text_items::launcher::ItemAction::Paste,
             )),
             Kind::Application => {} // Opened above.
         }

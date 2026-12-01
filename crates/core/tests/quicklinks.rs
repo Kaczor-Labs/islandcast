@@ -520,7 +520,8 @@ fn activation_prompts_for_arguments_before_selection_and_keeps_override() {
             bundle_id: None
         })
     );
-    assert_eq!(store.find(&row.id).unwrap().learned_terms(DAY), ["find"]);
+    // The launcher's ranking learns the query, so Reset Ranking forgets it everywhere.
+    assert!(store.find(&row.id).unwrap().learned_terms(DAY).is_empty());
 }
 
 #[derive(Default)]
@@ -680,7 +681,20 @@ fn shortcut_uses_selection_for_first_text_argument_and_can_resume_after_empty_co
         Ok(Launch::Arguments { .. })
     ));
 
-    context.selection = "selected value".into();
+    context.selection = " \n".into();
+    let attempt = Attempt {
+        source: Source::Shortcut,
+        handler: Handler::Configured,
+        arguments: &arguments,
+        context: &context,
+        home: Path::new("/"),
+    };
+    assert!(matches!(
+        request_open_after_selection(&mut store, &row.id, &attempt, &Fixed),
+        Ok(Launch::Arguments { .. })
+    ));
+
+    context.selection = "  selected value\n".into();
     let attempt = Attempt {
         source: Source::Shortcut,
         handler: Handler::Configured,
@@ -692,4 +706,19 @@ fn shortcut_uses_selection_for_first_text_argument_and_can_resume_after_empty_co
     assert!(
         matches!(launch, Launch::Open(request) if request.destination == Destination::Web("https://example.com/?q=selected%20value".into()))
     );
+}
+
+// Tinycast/Features/Quicklinks/Model/Quicklink.swift:79-81 reads null flags as missing, and
+// QuicklinkStore.swift:224-230 drops a blank app or icon.
+#[test]
+fn import_reads_null_flags_and_drops_blank_optional_fields() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = Quicklinks::open(temp.path()).unwrap();
+    let input = br#"[{"name": "Docs", "link": "example.com", "isEnabled": null,
+        "showsInRootSearch": null, "openWithBundleID": "  ", "iconSymbol": " book "}]"#;
+    assert_eq!(store.import_json(input, 0).unwrap().imported, 1);
+    let row = &store.list().unwrap()[0];
+    assert!(row.enabled && row.draft.show_in_root);
+    assert_eq!(row.draft.bundle_id, None);
+    assert_eq!(row.draft.icon.as_deref(), Some("book"));
 }

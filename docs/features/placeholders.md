@@ -1,6 +1,7 @@
 # Placeholders
 
 - Parse the template separately from supplied values. Insert clipboard, selection and arguments literally. Preserve unknown or malformed tokens.
+- A token runs from `{` to the first `}`. A malformed one stays as text from its `{`, and parsing resumes after that brace, so a token inside it still expands. `cursor` and `snippet:` are lowercase only. Parameter keys are any text before `=`; an unknown key leaves the token literal. A bare value runs to the next `key=`.
 - Capture the current clipboard and up to 20 newest plain-text entries from the active clipboard history, in history order. When history is off, only current plain text is available. Add current plain text at the front only when it differs from the first record. An absent history position expands to empty.
 - Capture local time, calendar, locale and zone once. Apply date offsets in written order. A token can override the format or locale. Generate a fresh UUID for each occurrence.
 - Share argument fields by exact name in first occurrence order. Quicklink blank fields use their occurrence defaults. An explicit empty snippet argument is a value.

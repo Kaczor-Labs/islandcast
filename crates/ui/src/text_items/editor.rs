@@ -29,6 +29,7 @@ const LINK_TOKENS: &[(&str, &str)] = &[
     ("Time", "{time}"),
     ("Date & Time", "{datetime}"),
     ("Custom Date Format", "{date format=\"yyyy-MM-dd\"}"),
+    ("UUID", "{uuid}"),
 ];
 
 const SNIPPET_TOKENS: &[(&str, &str)] = &[
@@ -143,6 +144,23 @@ impl Editor {
             .as_ref()
             .map(|row| row.draft.clone())
             .unwrap_or_default();
+        Self::snippet_draft(original, draft, window, cx)
+    }
+
+    pub fn new_snippet(body: String, window: &mut Window, cx: &mut Context<TextItems>) -> Self {
+        let draft = snippets::Draft {
+            body,
+            ..snippets::Draft::default()
+        };
+        Self::snippet_draft(None, draft, window, cx)
+    }
+
+    fn snippet_draft(
+        original: Option<snippets::Snippet>,
+        draft: snippets::Draft,
+        window: &mut Window,
+        cx: &mut Context<TextItems>,
+    ) -> Self {
         let name = input(&draft.name, "Snippet name", window, cx);
         let keyword = input(
             draft.keyword.as_deref().unwrap_or_default(),
@@ -561,34 +579,68 @@ pub(super) struct ArgumentField {
 pub(super) fn arguments(
     fields: Vec<Argument>,
     values: &Arguments,
+    first_option: bool,
     window: &mut Window,
     cx: &mut Context<TextItems>,
 ) -> Vec<ArgumentField> {
-    let fields = argument_fields(fields, values, window, cx);
+    let fields = argument_fields(fields, values, first_option, window, cx);
     if let Some(first) = fields.first() {
         first.input.update(cx, |input, cx| input.focus(window, cx));
     }
     fields
 }
 
+/// `first_option`: a snippet choice starts on its first option; a Quicklink field starts blank
+/// and a blank one takes its occurrence's default
+/// (Tinycast/Features/Quicklinks/UI/QuicklinkArgumentsAccessory.swift:52-67).
 pub(super) fn argument_fields(
     fields: Vec<Argument>,
     values: &Arguments,
+    first_option: bool,
     window: &mut Window,
     cx: &mut Context<TextItems>,
 ) -> Vec<ArgumentField> {
     fields
         .into_iter()
         .map(|argument| {
+            // An options list has no empty state, so it starts on its first choice
+            // (Tinycast/Features/Snippets/UI/SnippetArgumentsState.swift:17-18).
             let value = values
                 .get(&argument.name)
                 .map(String::as_str)
                 .or(argument.default.as_deref())
+                .or(argument
+                    .options
+                    .first()
+                    .filter(|_| first_option)
+                    .map(String::as_str))
                 .unwrap_or_default();
             let input = input(value, &argument.name, window, cx);
             ArgumentField { argument, input }
         })
         .collect::<Vec<_>>()
+}
+
+/// The input of the first field asking for one of `arguments`.
+pub(super) fn first_field_of(
+    fields: &[ArgumentField],
+    arguments: &[Argument],
+) -> Option<Entity<InputState>> {
+    fields
+        .iter()
+        .find(|field| {
+            arguments
+                .iter()
+                .any(|argument| argument.name == field.argument.name)
+        })
+        .map(|field| field.input.clone())
+}
+
+/// Whether an input method is still composing text in one of the fields.
+pub(super) fn composing(fields: &[ArgumentField], cx: &App) -> bool {
+    fields
+        .iter()
+        .any(|field| field.input.read(cx).is_composing())
 }
 
 pub(super) fn argument_focused(fields: &[ArgumentField], window: &Window, cx: &App) -> bool {

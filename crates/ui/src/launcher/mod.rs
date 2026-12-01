@@ -91,6 +91,8 @@ pub struct Launcher {
     page: Option<gpui_kit::AnyView>,
     /// Whether Escape puts the page away here, for a page that does not handle the key itself.
     page_closes_on_escape: bool,
+    /// The page's focused field while the emoji picker is drawn over it, given back on return.
+    page_focus: Option<gpui_kit::FocusHandle>,
 }
 
 /// What the app must do; the view itself never launches, quits or copies.
@@ -218,6 +220,7 @@ impl Launcher {
             emoji: crate::emoji::Picker::default(),
             page: None,
             page_closes_on_escape: false,
+            page_focus: None,
         }
     }
 
@@ -226,6 +229,7 @@ impl Launcher {
     pub fn show_page(&mut self, page: gpui_kit::AnyView, cx: &mut Context<Self>) {
         self.page = Some(page);
         self.page_closes_on_escape = false;
+        self.uncover_page();
         cx.notify();
     }
 
@@ -233,6 +237,7 @@ impl Launcher {
     pub fn show_page_closed_by_escape(&mut self, page: gpui_kit::AnyView, cx: &mut Context<Self>) {
         self.page = Some(page);
         self.page_closes_on_escape = true;
+        self.uncover_page();
         cx.notify();
     }
 
@@ -246,6 +251,24 @@ impl Launcher {
 
     pub fn has_page(&self) -> bool {
         self.page.is_some()
+    }
+
+    /// False while the emoji picker, opened after the page, is drawn over it.
+    pub fn page_on_top(&self) -> bool {
+        self.page.is_some()
+            && !self
+                .emoji
+                .session
+                .as_ref()
+                .is_some_and(|session| session.covers_page)
+    }
+
+    /// A page shown after the picker opened is drawn over it.
+    fn uncover_page(&mut self) {
+        if let Some(session) = self.emoji.session.as_mut() {
+            session.covers_page = false;
+        }
+        self.page_focus = None;
     }
 
     /// Whether the feature screen on show is this one.
@@ -356,6 +379,7 @@ impl Launcher {
             self.restore_launcher_search(window, cx);
         }
         self.page = None;
+        self.page_focus = None;
         self.dialog = None;
         self.volume_picker = None;
         self.note_command_held(false, cx);
@@ -449,6 +473,11 @@ impl Launcher {
             &self.input
         };
         field.update(cx, |input, cx| input.focus(window, cx));
+        if self.page_on_top()
+            && let Some(focus) = self.page_focus.take()
+        {
+            focus.focus(window, cx);
+        }
         if !self.emoji_is_open() {
             self.sync_root_arguments(window, cx);
         }
@@ -499,7 +528,7 @@ impl Launcher {
             return;
         }
         // A feature's own screen owns the keyboard; only a dialog over it comes first.
-        if self.page.is_some() {
+        if self.page_on_top() {
             if self.page_closes_on_escape && stroke.key == "escape" {
                 cx.stop_propagation();
                 self.close_page(window, cx);
@@ -1810,7 +1839,7 @@ impl Launcher {
 
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(page) = self.page.clone() {
+        if let Some(page) = self.page.clone().filter(|_| self.page_on_top()) {
             return div()
                 .id("launcher")
                 .relative()

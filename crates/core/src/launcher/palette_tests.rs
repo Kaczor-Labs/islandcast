@@ -869,3 +869,24 @@ fn fallback_passes_the_query_to_file_search() {
         [Effect::SearchFiles("unmatchable notes draft".into())]
     );
 }
+
+// Tinycast/Features/Launcher/UI/LauncherCoordinator.swift:156-158 expands a snippet from the
+// launcher whatever Search Snippets' default action is.
+#[test]
+fn return_on_a_root_snippet_pastes_it() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    palette.index.replace_kind(
+        Kind::Snippet,
+        vec![Entry::new("snippet:/s/sig.md", "Signature", Kind::Snippet)],
+    );
+    palette.set_query("signature");
+    let outcome = press(&mut palette, Key::Return, BARE, &nothing);
+    assert_eq!(
+        outcome.effects.last(),
+        Some(&Effect::TextItem(
+            "snippet:/s/sig.md".to_owned(),
+            crate::text_items::launcher::ItemAction::Paste
+        ))
+    );
+}
