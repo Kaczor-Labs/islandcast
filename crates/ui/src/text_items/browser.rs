@@ -4,10 +4,12 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Keystroke, ScrollHandle, Window, div, prelude::*, px,
+    Anchor, AnyElement, App, Context, DismissEvent, Entity, Focusable, Keystroke, ScrollHandle,
+    Window, div, prelude::*, px,
 };
 use islandcast_core::fuzzy;
 use islandcast_core::launcher::shortcut::{Modifiers, PaletteShortcut};
@@ -15,7 +17,7 @@ use islandcast_core::text_items::quicklinks;
 
 use super::{
     Dispatch, Item, ItemAction, Library, LibraryKind, Page, Request, TextItems, editor,
-    shortcut_label,
+    shortcut_caps, shortcut_label,
 };
 use crate::form::{self, Row};
 use crate::images::{Images, Weight};
@@ -29,6 +31,7 @@ pub(super) struct Browser {
     query: Entity<InputState>,
     selected: usize,
     arguments: Option<(String, Vec<editor::ArgumentField>)>,
+    actions: Option<Entity<PopupMenu>>,
 }
 
 impl Browser {
@@ -44,6 +47,7 @@ impl Browser {
             query,
             selected: 0,
             arguments: None,
+            actions: None,
         };
         browser.select(0, library, window, cx);
         browser
@@ -175,6 +179,68 @@ impl Browser {
         }
     }
 
+    pub fn actions_open(&self) -> bool {
+        self.actions.is_some()
+    }
+
+    pub fn set_actions(
+        &mut self,
+        open: bool,
+        library: &Entity<Library>,
+        dispatch: &Dispatch,
+        window: &mut Window,
+        cx: &mut Context<TextItems>,
+    ) {
+        if open == self.actions_open() {
+            return;
+        }
+        if !open {
+            self.actions = None;
+            self.query.update(cx, |input, cx| input.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        let Some(row) = self.rows(library.read(cx), cx).nth(self.selected).cloned() else {
+            return;
+        };
+        let menu = row.menu(library.read(cx).copy_by_default);
+        let owner = cx.weak_entity();
+        let dispatch = dispatch.clone();
+        let actions = PopupMenu::build(window, cx, move |popup, _, _| {
+            menu.actions().into_iter().fold(popup, |popup, action| {
+                let (owner, row, dispatch) = (owner.clone(), row.clone(), dispatch.clone());
+                let item = PopupMenuItem::new(format!("{}   {}", action.title, action.chord))
+                    .on_click(move |_, _, cx| {
+                        let request = owner.upgrade().and_then(|view| match &view.read(cx).page {
+                            Page::Browse(browser) => Some(browser.request(&row, action.action, cx)),
+                            _ => None,
+                        });
+                        if let Some(request) = request {
+                            dispatch(request, cx);
+                        }
+                    });
+                popup.item(if action.action == ItemAction::Delete {
+                    item.danger()
+                } else {
+                    item
+                })
+            })
+        });
+        cx.subscribe_in(&actions, window, |view, _, _: &DismissEvent, window, cx| {
+            if let Page::Browse(browser) = &mut view.page {
+                browser.actions = None;
+                browser
+                    .query
+                    .update(cx, |input, cx| input.focus(window, cx));
+                cx.notify();
+            }
+        })
+        .detach();
+        actions.read(cx).focus_handle(cx).focus(window, cx);
+        self.actions = Some(actions);
+        cx.notify();
+    }
+
     pub fn render(
         &self,
         library: &Entity<Library>,
@@ -198,7 +264,7 @@ impl Browser {
                     label = label.subtitle(detail.to_owned());
                 }
                 if let Some(shortcut) = library.shortcuts.get(&key) {
-                    label = label.trailing(form::recorder_key_cap(&shortcut_label(*shortcut)));
+                    label = label.trailing(form::recorder_key_caps(&shortcut_caps(*shortcut)));
                 }
                 div()
                     .id(key)
@@ -288,37 +354,23 @@ impl Browser {
             ));
         if let Some(row) = selected {
             let menu = row.menu(library.copy_by_default);
-            let action_row = row.clone();
             let view = cx.weak_entity();
-            let dispatch = dispatch.clone();
-            let actions = Button::new("text-item-actions")
-                .small()
-                .ghost()
-                .label("Actions")
-                .dropdown_menu(move |popup, _, _| {
-                    menu.actions().into_iter().fold(popup, |popup, action| {
-                        let (view, row, dispatch) =
-                            (view.clone(), action_row.clone(), dispatch.clone());
-                        let label = format!("{}   {}", action.title, action.chord);
-                        let item = PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                            let request =
-                                view.upgrade().and_then(|view| match &view.read(cx).page {
-                                    Page::Browse(browser) => {
-                                        Some(browser.request(&row, action.action, cx))
-                                    }
-                                    _ => None,
-                                });
-                            if let Some(request) = request {
-                                dispatch(request, cx);
-                            }
-                        });
-                        popup.item(if action.action == ItemAction::Delete {
-                            item.danger()
-                        } else {
-                            item
-                        })
-                    })
-                });
+            let popup = self.actions.clone();
+            let actions = Popover::new("text-item-actions-popover")
+                .anchor(Anchor::BottomRight)
+                .open(self.actions_open())
+                .appearance(false)
+                .trigger(
+                    Button::new("text-item-actions")
+                        .small()
+                        .ghost()
+                        .label("Actions"),
+                )
+                .on_open_change(move |open, window, cx| {
+                    view.update(cx, |view, cx| view.set_browser_actions(*open, window, cx))
+                        .ok();
+                })
+                .content(move |_, _, _| div().children(popup.clone()));
             bar = bar
                 .child(
                     Button::new("open-text-item")

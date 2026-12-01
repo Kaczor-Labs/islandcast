@@ -87,6 +87,7 @@ struct Runtime {
     pending: RefCell<Option<activation::Pending>>,
     confirmation: RefCell<Option<Confirmation>>,
     generation: Cell<u64>,
+    favorite_revision: Cell<u64>,
 }
 
 struct Feature(Rc<Runtime>);
@@ -137,6 +138,7 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
         pending: RefCell::new(None),
         confirmation: RefCell::new(None),
         generation: Cell::new(0),
+        favorite_revision: Cell::new(0),
     });
     cx.set_global(Feature(runtime.clone()));
     cx.on_window_closed({
@@ -227,6 +229,31 @@ pub(super) fn launcher_closed(cx: &mut App) {
         runtime.stop_capture();
         if runtime.pending.borrow().is_some() || runtime.confirmation.borrow().is_some() {
             runtime.cancel();
+        }
+    }
+}
+
+pub(super) fn save_favorites(
+    cx: &App,
+    favorites: &islandcast_core::launcher::favorites::Favorites,
+) {
+    let Some(feature) = cx.try_global::<Feature>() else {
+        return;
+    };
+    if feature.0.favorite_revision.replace(favorites.revision()) == favorites.revision() {
+        return;
+    }
+    let mut links = feature.0.links.borrow_mut();
+    let Ok(links) = links.as_mut() else { return };
+    let Ok(rows) = links.list() else { return };
+    for row in rows {
+        let favorite = favorites.is_favorite(&format!("quicklink:{}", row.id.as_str()));
+        if favorite != row.bindings.favorite {
+            let mut bindings = row.bindings;
+            bindings.favorite = favorite;
+            if let Err(error) = links.set_bindings(&row.id, bindings) {
+                eprintln!("Islandcast could not save a quicklink favorite: {error}");
+            }
         }
     }
 }
@@ -633,9 +660,10 @@ impl Runtime {
                             {
                                 let mut entry = entry(row, Kind::Quicklink, false);
                                 entry.symbol = Some(link.icon().into());
-                                entry
-                                    .alternate_titles
-                                    .extend(link.bindings.alias.iter().cloned());
+                                palette.aliases.set_alias(
+                                    link.bindings.alias.as_deref().unwrap_or_default(),
+                                    &entry.id,
+                                );
                                 entry
                                     .alternate_titles
                                     .extend(link.learned_terms(epoch()).iter().cloned());

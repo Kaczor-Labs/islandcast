@@ -408,7 +408,11 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             .detach();
         }
         Effect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-        Effect::Save => save(view.read(cx).palette(), island.shortcut.get()),
+        Effect::Save => {
+            let palette = view.read(cx).palette();
+            save(palette, island.shortcut.get());
+            text_items::save_favorites(cx, &palette.favorites);
+        }
         Effect::RunSystemAction(action) => {
             let prompt = match action.confirmation() {
                 Confirmation::Computed => {

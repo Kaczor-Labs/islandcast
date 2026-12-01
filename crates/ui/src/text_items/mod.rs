@@ -192,7 +192,7 @@ pub enum Request {
     Settings(LibraryKind),
 }
 
-pub fn shortcut_label(shortcut: quicklinks::Shortcut) -> String {
+pub fn shortcut_caps(shortcut: quicklinks::Shortcut) -> Vec<String> {
     use islandcast_core::chord::{Chord, Modifiers};
     Chord {
         key_code: shortcut.key_code,
@@ -205,7 +205,10 @@ pub fn shortcut_label(shortcut: quicklinks::Shortcut) -> String {
         },
     }
     .keycaps()
-    .join("")
+}
+
+pub fn shortcut_label(shortcut: quicklinks::Shortcut) -> String {
+    shortcut_caps(shortcut).join("")
 }
 
 pub type Dispatch = Rc<dyn Fn(Request, &mut App)>;
@@ -300,8 +303,25 @@ impl TextItems {
         cx.notify();
     }
 
+    fn set_browser_actions(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Page::Browse(browser) = &mut self.page {
+            browser.set_actions(open, &self.library, &self.dispatch, window, cx);
+        }
+    }
+
     fn key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
+        if let Page::Browse(browser) = &self.page {
+            if stroke.key == "k" && stroke.modifiers.platform {
+                let open = !browser.actions_open();
+                self.set_browser_actions(open, window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if browser.actions_open() {
+                return;
+            }
+        }
         if stroke.key == "escape" {
             cx.stop_propagation();
             (self.dispatch)(Request::Back, cx);

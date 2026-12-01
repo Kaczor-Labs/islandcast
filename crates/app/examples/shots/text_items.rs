@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui_kit::{AnyView, App, AppContext, Entity, HeadlessAppContext, Window};
+use gpui_kit::{AnyView, AnyWindowHandle, App, AppContext, Entity, HeadlessAppContext, Window};
 use islandcast_core::settings::tab::Tab;
 use islandcast_core::text_items::{
     placeholders::Arguments,
@@ -10,7 +10,8 @@ use islandcast_core::text_items::{
 use islandcast_ui::settings::text_items::TextItemsSettings;
 use islandcast_ui::text_items::{Item, Library, LibraryKind, Screen, TextItems};
 
-use super::{Scene, capture, images};
+use super::{capture, images};
+use islandcast_ui::launcher::Launcher;
 use std::path::Path;
 
 fn library(cx: &mut App) -> Entity<Library> {
@@ -76,7 +77,12 @@ pub(super) fn panes(window: &mut Window, cx: &mut App) -> Vec<(Tab, AnyView)> {
     .collect()
 }
 
-pub(super) fn launcher(cx: &mut HeadlessAppContext, scene: &Scene, folder: &Path) {
+pub(super) fn launcher(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    launcher: &Entity<Launcher>,
+    folder: &Path,
+) {
     let library = cx.update(library);
     let screens = cx.update(|cx| {
         let demo = library.read(cx);
@@ -86,6 +92,17 @@ pub(super) fn launcher(cx: &mut HeadlessAppContext, scene: &Scene, folder: &Path
         let Item::Snippet(snippet) = &demo.snippets[0] else {
             unreachable!()
         };
+        let snippet_arguments = snippets::Snapshot {
+            records: vec![snippet.clone()],
+            ..Default::default()
+        };
+        let prepared = snippet_arguments
+            .prepare(
+                &snippet.id,
+                islandcast_core::text_items::placeholders::TextContext::default(),
+                islandcast_mac::text_items::Clock::at_unix_seconds(1_767_225_600.0),
+            )
+            .expect("sample snippet expands");
         [
             (
                 "20-quicklinks-browser.png",
@@ -120,9 +137,19 @@ pub(super) fn launcher(cx: &mut HeadlessAppContext, scene: &Scene, folder: &Path
                     "Delete",
                 ),
             ),
+            ("26-create-quicklink.png", Screen::EditLink(None)),
+            ("27-create-snippet.png", Screen::EditSnippet(None)),
+            (
+                "28-snippet-arguments.png",
+                Screen::Arguments(
+                    snippet.draft.name.clone(),
+                    prepared.missing_arguments(&Arguments::new()),
+                    Arguments::new(),
+                    "Paste Snippet",
+                ),
+            ),
         ]
     });
-    let window = scene.window;
     for (name, screen) in screens {
         cx.update_window(window, |_, window, cx| {
             let view = cx.new(|cx| {
@@ -135,7 +162,7 @@ pub(super) fn launcher(cx: &mut HeadlessAppContext, scene: &Scene, folder: &Path
                     cx,
                 )
             });
-            scene.view.update(cx, |launcher, cx| {
+            launcher.update(cx, |launcher, cx| {
                 launcher.set_text_items(Some(view), window, cx)
             });
         })
@@ -143,40 +170,7 @@ pub(super) fn launcher(cx: &mut HeadlessAppContext, scene: &Scene, folder: &Path
         capture(cx, window, folder, name);
     }
     cx.update_window(window, |_, window, cx| {
-        scene
-            .view
-            .update(cx, |launcher, cx| launcher.set_text_items(None, window, cx));
+        launcher.update(cx, |launcher, cx| launcher.set_text_items(None, window, cx));
     })
     .expect("the scene is open");
-}
-
-pub(super) fn click_reference_recorder(window: &mut Window, cx: &mut App) {
-    use gpui_kit::{
-        InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px,
-        test::TestWindowExt,
-    };
-
-    let position = point(px(906.0), px(189.0));
-    window.dispatch_event(
-        MouseDownEvent {
-            button: MouseButton::Left,
-            position,
-            modifiers: Modifiers::default(),
-            click_count: 1,
-            first_mouse: false,
-        }
-        .to_platform_input(),
-        cx,
-    );
-    window.render_frame(cx);
-    window.dispatch_event(
-        MouseUpEvent {
-            button: MouseButton::Left,
-            position,
-            modifiers: Modifiers::default(),
-            click_count: 1,
-        }
-        .to_platform_input(),
-        cx,
-    );
 }

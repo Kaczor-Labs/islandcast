@@ -295,14 +295,14 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 let report = outline.clone();
                 let morph = cx.new(|_| {
                     Morph::new(
-                        view.clone().into(),
+                        view.into(),
                         PILL,
                         WINDOW,
                         move |outline, _: &mut App| report.set(outline),
                         |_| {},
                     )
                 });
-                slot.set(Some((morph.clone(), view)));
+                slot.set(Some(morph.clone()));
                 cx.new(|_| Stage {
                     size: SETTINGS_STAGE,
                     outline,
@@ -313,7 +313,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
         })
         .expect("the stage opens");
     cx.simulate_window_scale_factor_change(window, 2.0);
-    let (morph, settings) = slot.take().expect("the views were built");
+    let morph: Entity<Morph> = slot.take().expect("the views were built");
     cx.update_window(window, |_, _, cx| {
         morph.update(cx, |morph, cx| morph.open(cx))
     })
@@ -329,14 +329,11 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
         capture(cx, window, folder, name);
     };
     act(cx, "12-settings-recording.png", &|window, cx| {
-        // The reference recorder is a plain div. The test ID registry only sees Kit controls.
-        text_items::click_reference_recorder(window, cx);
+        window.click("record-show-launcher", cx);
     });
     act(cx, "13-settings-applications.png", &|window, cx| {
         window.press("escape", cx);
-        settings.update(cx, |settings, cx| {
-            settings.present(Some(Tab::Applications), true, cx)
-        });
+        window.click("settings-tab-applications", cx);
     });
     act(
         cx,
@@ -346,25 +343,17 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
             window.input("ma", cx);
         },
     );
-    act(cx, "15-settings-system-actions.png", &|_, cx| {
-        settings.update(cx, |settings, cx| {
-            settings.present(Some(Tab::SystemActions), true, cx)
-        });
+    act(cx, "15-settings-system-actions.png", &|window, cx| {
+        window.click("settings-tab-system-actions", cx);
     });
-    act(cx, "16-settings-about.png", &|_, cx| {
-        settings.update(cx, |settings, cx| {
-            settings.present(Some(Tab::About), true, cx)
-        });
+    act(cx, "16-settings-about.png", &|window, cx| {
+        window.click("settings-tab-about", cx);
     });
-    act(cx, "17-settings-quicklinks.png", &|_, cx| {
-        settings.update(cx, |settings, cx| {
-            settings.present(Some(Tab::Quicklinks), true, cx)
-        });
+    act(cx, "17-settings-quicklinks.png", &|window, cx| {
+        window.click("settings-tab-quicklinks", cx);
     });
-    act(cx, "18-settings-snippets.png", &|_, cx| {
-        settings.update(cx, |settings, cx| {
-            settings.present(Some(Tab::Snippets), true, cx)
-        });
+    act(cx, "18-settings-snippets.png", &|window, cx| {
+        window.click("settings-tab-snippets", cx);
     });
 }
 
@@ -373,28 +362,11 @@ fn main() {
         .nth(1)
         .map_or_else(|| PathBuf::from("target/shots"), PathBuf::from);
     std::fs::create_dir_all(folder.join("motion")).expect("the folder can be made");
-    if std::env::args().nth(2).as_deref() == Some("--text-items-only") {
-        let mut cx = context();
-        let scene = launcher(&mut cx);
-        cx.update_window(scene.window, |_, _, cx| {
-            scene.morph.update(cx, |morph, cx| morph.open(cx))
-        })
-        .expect("the scene is open");
-        cx.advance_clock(Duration::from_millis(300));
-        text_items::launcher(&mut cx, &scene, &folder);
-        settings(&mut cx, &folder, &scene.view);
-        return;
-    }
     let mut cx = context();
     pill(&mut cx, &folder);
 
     let scene = launcher(&mut cx);
-    let Scene {
-        window,
-        morph,
-        view,
-    } = &scene;
-    let window = *window;
+    let (window, morph, view) = (scene.window, scene.morph, scene.view);
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| view.present(window, cx));
         morph.update(cx, |morph, cx| morph.open(cx));
@@ -438,6 +410,8 @@ fn main() {
     type_query(&mut cx, "zzqqx", "07-empty.png");
     type_query(&mut cx, "", "08-open-again.png");
 
+    text_items::launcher(&mut cx, window, &view, &folder);
+
     // The shrink.
     cx.update_window(window, |_, _, cx| {
         morph.update(cx, |morph, cx| morph.close(cx))
@@ -445,6 +419,5 @@ fn main() {
     .expect("the window is open");
     record(&mut cx, 12);
 
-    settings(&mut cx, &folder, view);
-    text_items::launcher(&mut cx, &scene, &folder);
+    settings(&mut cx, &folder, &view);
 }
