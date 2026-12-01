@@ -612,11 +612,13 @@ pub(super) fn values(fields: &[ArgumentField], cx: &App) -> Arguments {
 pub(super) fn render_inline(fields: &[ArgumentField]) -> AnyElement {
     div()
         .flex()
-        .flex_wrap()
+        .min_w_0()
+        .overflow_hidden()
         .gap(px(spacing::SM))
         .children(fields.iter().map(|field| {
             div()
-                .w(px(form::metrics::FIELD_WIDTH + spacing::LG))
+                .flex_none()
+                .w(px(106.0))
                 .child(argument_control(field))
         }))
         .into_any_element()

@@ -38,7 +38,7 @@ impl Launcher {
             running: &self.running,
             version: &self.version,
         };
-        let entry = if self.palette.query().trim().is_empty() {
+        let entry = if self.palette.is_compact() {
             None
         } else {
             self.palette
@@ -47,22 +47,30 @@ impl Launcher {
         };
         self.root_arguments.selected = entry.map(|entry| entry.id.clone());
         if let Some(entry) = entry {
-            self.root_arguments
-                .drafts
-                .entry(entry.id.clone())
-                .or_insert_with(|| Strip {
-                    symbol: entry.symbol.as_deref().unwrap_or("link").to_owned(),
-                    fields: entry
-                        .arguments
+            let drafts = &mut self.root_arguments.drafts;
+            if drafts.get(&entry.id).is_some_and(|strip| {
+                strip.symbol != entry.symbol.as_deref().unwrap_or("link")
+                    || !strip
+                        .fields
                         .iter()
-                        .map(|argument| Field {
-                            argument: argument.clone(),
-                            input: cx.new(|cx| {
-                                InputState::new(window, cx).placeholder(argument.name.clone())
-                            }),
-                        })
-                        .collect(),
-                });
+                        .map(|field| &field.argument)
+                        .eq(&entry.arguments)
+            }) {
+                drafts.remove(&entry.id);
+            }
+            drafts.entry(entry.id.clone()).or_insert_with(|| Strip {
+                symbol: entry.symbol.as_deref().unwrap_or("link").to_owned(),
+                fields: entry
+                    .arguments
+                    .iter()
+                    .map(|argument| Field {
+                        argument: argument.clone(),
+                        input: cx.new(|cx| {
+                            InputState::new(window, cx).placeholder(argument.name.clone())
+                        }),
+                    })
+                    .collect(),
+            });
         }
     }
 
@@ -92,7 +100,6 @@ impl Launcher {
         Some(
             div()
                 .flex()
-                .flex_1()
                 .min_w_0()
                 .overflow_hidden()
                 .items_center()

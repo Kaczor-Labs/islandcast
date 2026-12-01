@@ -379,7 +379,7 @@ pub(crate) fn button(
 }
 
 impl Render for TextItems {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dispatch = self.dispatch.clone();
         let header = page_header().child(
             back_button(&mut self.images, "back-text-items")
@@ -387,8 +387,14 @@ impl Render for TextItems {
         );
         let (header, body, primary) = match &self.page {
             Page::Browse(browser) => {
-                let (header, content, primary) =
-                    browser.render(header, &self.library, &mut self.images, &self.scroll, cx);
+                let (header, content, primary) = browser.render(
+                    header,
+                    &self.library,
+                    &mut self.images,
+                    &self.scroll,
+                    window,
+                    cx,
+                );
                 (header, content, Some(primary))
             }
             Page::Edit(editor) => {

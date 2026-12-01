@@ -21,7 +21,7 @@ use super::{
 };
 use crate::form::{self, Row};
 use crate::images::{Images, Weight};
-use crate::launcher::{frosted, key_caps, page_search};
+use crate::launcher::{accessory_query_width, frosted, key_caps, page_search};
 use crate::theme::{self, font, size, spacing};
 
 const LIST_WIDTH: f32 = 290.0;
@@ -254,6 +254,7 @@ impl Browser {
         library: &Entity<Library>,
         images: &mut Images,
         scroll: &ScrollHandle,
+        window: &Window,
         cx: &Context<TextItems>,
     ) -> (AnyElement, AnyElement, AnyElement) {
         let library = library.read(cx);
@@ -330,17 +331,27 @@ impl Browser {
             })
             .collect::<Vec<_>>();
         let label = match self.kind {
-            LibraryKind::Quicklinks => "Search quicklinks",
-            LibraryKind::Snippets => "Search snippets",
+            LibraryKind::Quicklinks => "Search quicklinks…",
+            LibraryKind::Snippets => "Search snippets…",
         };
+        let arguments = self
+            .arguments
+            .as_ref()
+            .filter(|(_, fields)| !fields.is_empty());
         let header = header
-            .child(page_search(&self.query, "text-items-search", label))
-            .children(
-                self.arguments
-                    .as_ref()
-                    .filter(|(_, fields)| !fields.is_empty())
-                    .map(|(_, fields)| editor::render_inline(fields)),
-            );
+            .child(page_search(&self.query, "text-items-search", label).when(
+                arguments.is_some(),
+                |field| {
+                    let query = self.query.read(cx).value();
+                    let value = if query.is_empty() {
+                        label
+                    } else {
+                        query.as_ref()
+                    };
+                    field.flex_none().w(accessory_query_width(value, window))
+                },
+            ))
+            .children(arguments.map(|(_, fields)| editor::render_inline(fields)));
         let mut result = div().flex().flex_col().size_full();
         if rows.is_empty() {
             let empty = !library.items(self.kind).iter().any(Item::enabled);

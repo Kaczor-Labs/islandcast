@@ -22,7 +22,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, FontWeight,
     HighlightStyle, Hsla, KeystrokeEvent, MouseButton, ScrollHandle, SharedString, StyledText,
-    Subscription, Window, div, point, prelude::*, px,
+    Subscription, TextRun, Window, div, point, prelude::*, px,
 };
 use islandcast_core::IconTint;
 use islandcast_core::downloads_extras::{
@@ -561,6 +561,29 @@ pub(crate) fn page_search(
         .h(px(size::HEADER_HEIGHT))
         .px(px(0.0))
         .text_size(px(font::SEARCH_FIELD))
+}
+
+/// Leave enough space for the text and caret before an inline header accessory.
+pub(crate) fn accessory_query_width(value: &str, window: &Window) -> gpui_kit::Pixels {
+    let style = window.text_style();
+    let run = TextRun {
+        len: value.len(),
+        font: style.font(),
+        color: style.color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let width = window
+        .text_system()
+        .shape_line(
+            value.to_owned().into(),
+            px(font::SEARCH_FIELD),
+            &[run],
+            None,
+        )
+        .width;
+    (width + px(10.0)).clamp(px(18.0), px(320.0))
 }
 
 /// A key drawn as an outlined cap.
@@ -1124,7 +1147,7 @@ impl Launcher {
             .into_any_element()
     }
 
-    fn header(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn header(&mut self, compact: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let glass = self.images.symbol(
             "magnifyingglass",
             font::HEADER_ICON,
@@ -1139,8 +1162,6 @@ impl Launcher {
         };
         let selected = self.palette.compact_selection();
         let arguments = (!compact).then(|| self.argument_strip()).flatten();
-        let query_width =
-            (self.palette.query().chars().count() as f32 * 12.0 + 14.0).clamp(60.0, 320.0);
         let shortcuts = shortcuts
             .into_iter()
             .map(|command| {
@@ -1197,7 +1218,9 @@ impl Launcher {
                             "Search for apps and commands",
                         )
                         .when(arguments.is_some(), |field| {
-                            field.flex_none().w(px(query_width))
+                            field
+                                .flex_none()
+                                .w(accessory_query_width(self.palette.query(), window))
                         }),
                     )
                     .children(arguments)
@@ -1582,7 +1605,7 @@ impl Render for Launcher {
                 .w(px(PANEL.0))
                 .h(px(COMPACT_HEIGHT))
                 .text_color(theme::text_primary())
-                .child(self.header(true, cx))
+                .child(self.header(true, window, cx))
                 .into_any_element();
         }
         let now = (self.clock)();
@@ -1603,7 +1626,7 @@ impl Render for Launcher {
             .unwrap_or_else(|| self.list(&screen, selection, cx));
         let header = self
             .emoji_header(cx)
-            .unwrap_or_else(|| self.header(false, cx));
+            .unwrap_or_else(|| self.header(false, window, cx));
         let bar = self.bottom_bar(&screen, selection, has_actions, cx);
         let menu = self
             .emoji_menu(window, cx)
