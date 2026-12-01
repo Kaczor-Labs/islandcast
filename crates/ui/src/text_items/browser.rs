@@ -2,6 +2,8 @@
 // and Tinycast/Features/Quicklinks/UI/QuicklinkArgumentsAccessory.swift,
 // ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
 
+use std::collections::BTreeMap;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -13,7 +15,10 @@ use gpui_kit::{
 };
 use islandcast_core::fuzzy;
 use islandcast_core::launcher::shortcut::{Modifiers, PaletteShortcut};
-use islandcast_core::text_items::quicklinks;
+use islandcast_core::text_items::{
+    placeholders::{Argument, Arguments, BlankArgument},
+    quicklinks,
+};
 
 use super::{
     Dispatch, Item, ItemAction, Library, LibraryKind, Page, Request, TextItems, editor,
@@ -31,11 +36,20 @@ pub(super) struct Browser {
     kind: LibraryKind,
     query: Entity<InputState>,
     selected: usize,
+    /// The selected row's key, so the highlight follows it when the library reorders.
+    selected_key: Option<String>,
     arguments: Option<(String, Vec<editor::ArgumentField>)>,
+    /// Values typed for other rows this session, given back when the row is selected again
+    /// (Tinycast/Features/Quicklinks/UI/QuicklinkArgumentsAccessory.swift:52-67).
+    typed: BTreeMap<String, Arguments>,
     actions: Option<Entity<PopupMenu>>,
 }
 
 impl Browser {
+    pub fn kind(&self) -> LibraryKind {
+        self.kind
+    }
+
     pub fn new(
         kind: LibraryKind,
         query: Entity<InputState>,
@@ -47,7 +61,9 @@ impl Browser {
             kind,
             query,
             selected: 0,
+            selected_key: None,
             arguments: None,
+            typed: BTreeMap::new(),
             actions: None,
         };
         browser.select(0, library, window, cx);
@@ -78,28 +94,92 @@ impl Browser {
         cx: &mut Context<TextItems>,
     ) {
         self.selected = index;
-        let arguments = self
-            .rows(library.read(cx), cx)
-            .nth(index)
-            .and_then(|row| match row {
-                Item::Link(link) => Some((row.key(), link.template().arguments())),
-                _ => None,
-            });
+        let row = self.rows(library.read(cx), cx).nth(index);
+        self.selected_key = row.map(Item::key);
+        let arguments = row.and_then(|row| match row {
+            Item::Link(link) => Some((row.key(), link.template().arguments())),
+            _ => None,
+        });
+        if self
+            .arguments
+            .as_ref()
+            .zip(arguments.as_ref())
+            .is_some_and(|((previous, _), (key, _))| previous == key)
+        {
+            return;
+        }
+        if let Some((previous, fields)) = self.arguments.take() {
+            self.typed.insert(previous, editor::values(&fields, cx));
+        }
         if let Some((key, fields)) = arguments {
-            if self
-                .arguments
-                .as_ref()
-                .is_some_and(|(previous, _)| *previous == key)
-            {
-                return;
-            }
+            // Fields start blank and a blank one takes each occurrence's own default, as on the
+            // root strip (Tinycast/Features/Quicklinks/UI/QuicklinkArgumentsAccessory.swift:52-67).
+            let fields = fields
+                .into_iter()
+                .map(|field| Argument {
+                    default: None,
+                    ..field
+                })
+                .collect();
+            let typed = self.typed.get(&key).cloned().unwrap_or_default();
             self.arguments = Some((
                 key,
-                editor::argument_fields(fields, &Default::default(), window, cx),
+                editor::argument_fields(fields, &typed, false, window, cx),
             ));
-        } else {
-            self.arguments = None;
         }
+    }
+
+    /// Keeps the highlight on the same item after the library changes, such as a pin moving it
+    /// (Tinycast/Features/Snippets/UI/SnippetCoordinator.swift:237-240).
+    pub fn follow(
+        &mut self,
+        library: &Entity<Library>,
+        window: &mut Window,
+        cx: &mut Context<TextItems>,
+    ) {
+        let key = self.selected_key.clone();
+        let index = key
+            .and_then(|key| {
+                self.rows(library.read(cx), cx)
+                    .position(|row| row.key() == key)
+            })
+            .unwrap_or(self.selected);
+        self.select(index, library, window, cx);
+    }
+
+    /// The selected Quicklink's first required field that is still blank, which Return fills in
+    /// place rather than opening a separate prompt (Tinycast/Palette/RootPaletteView.swift:1591).
+    pub fn blank_required_field(&self, library: &Library, cx: &App) -> Option<Entity<InputState>> {
+        let Item::Link(link) = self.rows(library, cx).nth(self.selected)? else {
+            return None;
+        };
+        let (_, fields) = self.arguments.as_ref()?;
+        let missing = link
+            .template()
+            .missing_arguments(&editor::values(fields, cx), BlankArgument::UseDefault);
+        editor::first_field_of(fields, &missing)
+    }
+
+    /// Whether an input method is still composing in the search or an argument field.
+    pub fn composing(&self, cx: &App) -> bool {
+        self.query.read(cx).is_composing()
+            || self
+                .arguments
+                .as_ref()
+                .is_some_and(|(_, fields)| editor::composing(fields, cx))
+    }
+
+    /// Escape in an argument field goes back to the search field
+    /// (Tinycast/Palette/RootPaletteView.swift:636).
+    pub fn leave_argument(&self, window: &mut Window, cx: &mut Context<TextItems>) -> bool {
+        let Some((_, fields)) = &self.arguments else {
+            return false;
+        };
+        if !editor::argument_focused(fields, window, cx) {
+            return false;
+        }
+        self.query.update(cx, |input, cx| input.focus(window, cx));
+        true
     }
 
     /// Escape clears the text before leaving the library.
@@ -503,7 +583,7 @@ fn preview(row: &Item, library: &Library, images: &mut Images) -> AnyElement {
             .into_owned();
         info.extend([
             ("File", name),
-            ("Characters", snippet.draft.body.chars().count().to_string()),
+            ("Characters", snippet.draft.characters().to_string()),
         ]);
     }
     view.child(

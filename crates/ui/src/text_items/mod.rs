@@ -15,6 +15,7 @@ use gpui_kit::{
     App, Context, Entity, KeystrokeEvent, ScrollHandle, Subscription, Window, div, prelude::*, px,
 };
 use islandcast_core::launcher::command::Command;
+use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::text_items::{
     placeholders::{Argument, Arguments},
     quicklinks, snippets,
@@ -84,6 +85,21 @@ impl Item {
         }
     }
 
+    /// The row this item adds to the launcher. Return there always inserts a snippet, so its
+    /// menu leads with Paste, and its keyword finds it (Tinycast/Features/Launcher/Service/AppIndex.swift:544).
+    pub fn entry(&self) -> Entry {
+        let kind = match self {
+            Self::Link(_) => Kind::Quicklink,
+            Self::Snippet(_) => Kind::Snippet,
+        };
+        let mut entry = Entry::new(self.key(), self.name(), kind);
+        entry.text_item_menu = Some(self.menu(false));
+        if let Self::Snippet(snippet) = self {
+            entry.alternate_titles.extend(snippet.draft.keyword.clone());
+        }
+        entry
+    }
+
     pub fn key(&self) -> String {
         match self {
             Self::Link(link) => format!("quicklink:{}", link.id.as_str()),
@@ -122,9 +138,9 @@ impl Item {
     pub fn icon(&self, images: &mut Images, side: f32) -> gpui_kit::AnyElement {
         let (symbol, tint) = match self {
             Self::Link(link) => (link.icon(), IconTint::Blue),
-            Self::Snippet(_) => ("curlybraces", IconTint::Orange),
+            Self::Snippet(_) => ("curlybraces", IconTint::Brown),
         };
-        images.tile(symbol, tint, side)
+        images.row_tile(symbol, tint, side)
     }
 }
 
@@ -157,6 +173,17 @@ impl Library {
             LibraryKind::Snippets => &self.snippets,
         }
     }
+
+    /// Settings lists snippets by name whatever their pin, as
+    /// Tinycast/Features/Snippets/Settings/SnippetsSettingsView.swift:143-147 does; pins lead only in
+    /// the browser.
+    pub fn settings_items(&self, kind: LibraryKind) -> Vec<&Item> {
+        let mut items: Vec<_> = self.items(kind).iter().collect();
+        if kind == LibraryKind::Snippets {
+            items.sort_by_cached_key(|item| islandcast_core::fuzzy::normalized(item.name()));
+        }
+        items
+    }
 }
 
 pub use islandcast_core::text_items::launcher::ItemAction;
@@ -166,6 +193,8 @@ pub enum Request {
     Back,
     Browse(LibraryKind),
     Create(LibraryKind),
+    /// The Create Snippet command, which starts from the text selected in the app in front.
+    CreateSnippetFromSelection,
     Item(Item, ItemAction),
     OpenBrowserLink(quicklinks::Id, quicklinks::Handler, Arguments),
     RecordCommand(Command),
@@ -218,6 +247,8 @@ pub enum Screen {
     Browse(LibraryKind),
     EditLink(Option<quicklinks::Quicklink>),
     EditSnippet(Option<snippets::Snippet>),
+    /// A new snippet whose template starts as the given text.
+    CreateSnippet(String),
     Arguments(String, Vec<Argument>, Arguments, &'static str),
     Confirm(String, String, &'static str),
     Notice(String, String, Option<&'static str>),
@@ -249,7 +280,15 @@ impl TextItems {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut subscriptions = vec![cx.observe(&library, |_, _, cx| cx.notify())];
+        let mut subscriptions =
+            vec![
+                cx.observe_in(&library, window, |view, library, window, cx| {
+                    if let Page::Browse(browser) = &mut view.page {
+                        browser.follow(&library, window, cx);
+                    }
+                    cx.notify();
+                }),
+            ];
         let page = match screen {
             Screen::Browse(kind) => {
                 let prompt = match kind {
@@ -275,8 +314,13 @@ impl TextItems {
             }
             Screen::EditLink(row) => Page::Edit(editor::Editor::link(row, window, cx)),
             Screen::EditSnippet(row) => Page::Edit(editor::Editor::snippet(row, window, cx)),
+            Screen::CreateSnippet(body) => {
+                Page::Edit(editor::Editor::new_snippet(body, window, cx))
+            }
             Screen::Arguments(title, fields, values, verb) => {
-                Page::Arguments(title, editor::arguments(fields, &values, window, cx), verb)
+                let snippet = verb != "Open Quicklink";
+                let fields = editor::arguments(fields, &values, snippet, window, cx);
+                Page::Arguments(title, fields, verb)
             }
             Screen::Confirm(title, message, verb) => Page::Confirm(title, message, Some(verb)),
             Screen::Notice(title, message, verb) => Page::Confirm(title, message, verb),
@@ -299,6 +343,14 @@ impl TextItems {
         }
     }
 
+    /// The library this page is browsing, so a second press of its shortcut can close it.
+    pub fn browsing(&self) -> Option<LibraryKind> {
+        match &self.page {
+            Page::Browse(browser) => Some(browser.kind()),
+            _ => None,
+        }
+    }
+
     pub fn set_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.error = Some(error);
         cx.notify();
@@ -312,6 +364,16 @@ impl TextItems {
 
     fn key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
+        // Keys that confirm or cancel an input method's candidate stay with it
+        // (Tinycast/Palette/RootPaletteView.swift:541, :603-609, :623-626).
+        let composing = match &self.page {
+            Page::Browse(browser) => browser.composing(cx),
+            Page::Arguments(_, fields, _) => editor::composing(fields, cx),
+            _ => false,
+        };
+        if composing {
+            return;
+        }
         if let Page::Browse(browser) = &self.page {
             if stroke.key == "k" && stroke.modifiers.platform {
                 let open = !browser.actions_open();
@@ -326,7 +388,7 @@ impl TextItems {
         if stroke.key == "escape" {
             cx.stop_propagation();
             if let Page::Browse(browser) = &mut self.page
-                && browser.clear_query(window, cx)
+                && (browser.leave_argument(window, cx) || browser.clear_query(window, cx))
             {
                 return;
             }
@@ -341,7 +403,16 @@ impl TextItems {
                     cx.notify();
                     return;
                 }
-                browser.request_for_key(stroke, self.library.read(cx), cx)
+                let library = self.library.read(cx);
+                let request = browser.request_for_key(stroke, library, cx);
+                if matches!(request, Some(Request::OpenBrowserLink(..)))
+                    && let Some(field) = browser.blank_required_field(library, cx)
+                {
+                    cx.stop_propagation();
+                    field.update(cx, |input, cx| input.focus(window, cx));
+                    return;
+                }
+                request
             }
             Page::Edit(editor) if stroke.key == "enter" && stroke.modifiers.platform => {
                 cx.stop_propagation();

@@ -56,6 +56,9 @@ pub(crate) struct Session {
     pub paste_icon_path: Option<String>,
     /// A picker opened from the launcher can return to it.
     pub can_go_back: bool,
+    /// Opened over a feature's page, which it hides until it goes back
+    /// (Tinycast/Palette/PaletteCoordinator.swift:74-80 pushes the picker over the screen).
+    pub covers_page: bool,
 }
 
 impl Session {
@@ -80,6 +83,7 @@ impl Session {
                 .map_or_else(|| "Paste".into(), |name| format!("Paste to {name}").into()),
             paste_icon_path: icon_path,
             can_go_back,
+            covers_page: false,
         }
     }
 }

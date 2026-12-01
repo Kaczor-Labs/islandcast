@@ -131,8 +131,14 @@ pub fn prepare_install(bundle: &Path, data: &Path, install: &Path) -> Result<(),
 
 /// The name every restore stage in the data folder's parent starts with.
 pub const STAGE_PREFIX: &str = ".islandcast-restore-";
+/// The name a restore's replacement folder starts with. After the swap it holds the previous
+/// data, kept for manual recovery.
+pub const BEFORE_RESTORE_PREFIX: &str = ".islandcast-before-restore-";
+/// Marks a replacement folder that was never swapped in. The app writes it first, and removes it
+/// from the data folder after the swap and before any install, so a recovery copy never has it.
+pub const INCOMPLETE: &str = ".islandcast-incomplete";
 
-/// Remove the restore stages a killed run left in `parent`. Call it only while holding the data
+/// Remove the restore stages and unfinished replacement folders a killed run left in `parent`. Call it only while holding the data
 /// lock and before any stage of this run exists; each one is a full copy of a backup.
 ///
 /// # Errors
@@ -144,8 +150,19 @@ pub fn sweep_stages(parent: &Path) -> io::Result<()> {
             .file_name()
             .to_str()
             .is_some_and(|name| name.starts_with(STAGE_PREFIX));
-        if is_stage && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            let _ = fs::remove_dir_all(entry.path());
+        let is_replacement = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(BEFORE_RESTORE_PREFIX));
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let path = entry.path();
+        if is_stage || (is_replacement && path.join(INCOMPLETE).exists()) {
+            let _ = fs::remove_dir_all(path);
+        } else if is_replacement {
+            // Removes only a replacement killed before its first file.
+            let _ = fs::remove_dir(path);
         }
     }
     Ok(())

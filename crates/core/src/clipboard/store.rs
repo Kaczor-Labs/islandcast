@@ -11,12 +11,15 @@ use thiserror::Error;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::entry::valid_text;
-use super::{Capture, Captured, Content, Copy, Entry, EntryId, Retention, Settings, TypeFilter};
+use super::{
+    Capture, Captured, Content, Copy, Entry, EntryId, Retention, Settings, Storage, TypeFilter,
+};
 
 mod ocr;
 pub use ocr::OcrQueue;
 
 const DATABASE: &str = "clipboard.sqlite3";
+const SECRET_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 const RESIDENT: i64 = 1_000;
 const SEARCH_LIMIT: u16 = 200;
 
@@ -103,14 +106,8 @@ pub enum HistoryError {
     Recognition,
     #[error("could not read or write clipboard settings")]
     Settings(#[from] serde_json::Error),
-}
-
-/// Where the active history is being stored.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Storage {
-    Disabled,
-    Persistent,
-    Session,
+    #[error("could not remove a submitted secret from clipboard history")]
+    SecretKept,
 }
 
 /// One history query in display order, with the landing row and first ten pins.
@@ -217,6 +214,7 @@ impl History {
     /// Reports whether history is backed by disk, by this session, or closed.
     pub fn storage(&self) -> Storage {
         match &self.store {
+            None if !self.saves => Storage::Unavailable,
             None => Storage::Disabled,
             Some(store) if store.session.is_some() => Storage::Session,
             Some(_) => Storage::Persistent,
@@ -503,23 +501,29 @@ impl History {
             .strip_suffix("\r\n")
             .or_else(|| secret.strip_suffix(['\n', '\r']))
             .unwrap_or(secret);
-        let transaction = store.db.transaction()?;
-        let deleted = transaction.execute(
-            "DELETE FROM items WHERE kind != 2 AND value COLLATE BINARY IN (?1, ?2, ?3, ?4)",
-            params![
-                base,
-                format!("{base}\n"),
-                format!("{base}\r"),
-                format!("{base}\r\n")
-            ],
-        )?;
-        if deleted != 0 {
-            transaction.execute(
-                "INSERT OR IGNORE INTO pending_secret_checkpoint VALUES(1)",
-                [],
+        // A busy store gets a short wait while the secret is still in hand; it is not kept.
+        store.db.busy_timeout(SECRET_WAIT)?;
+        let purged = (|| {
+            let transaction = store.db.transaction()?;
+            let deleted = transaction.execute(
+                "DELETE FROM items WHERE kind != 2 AND value COLLATE BINARY IN (?1, ?2, ?3, ?4)",
+                params![
+                    base,
+                    format!("{base}\n"),
+                    format!("{base}\r"),
+                    format!("{base}\r\n")
+                ],
             )?;
-        }
-        transaction.commit()?;
+            if deleted != 0 {
+                transaction.execute(
+                    "INSERT OR IGNORE INTO pending_secret_checkpoint VALUES(1)",
+                    [],
+                )?;
+            }
+            transaction.commit()
+        })();
+        store.db.busy_timeout(std::time::Duration::ZERO)?;
+        purged.map_err(|_| HistoryError::SecretKept)?;
         store.clean_deleted()?;
         store.checkpoint_secret()
     }
@@ -624,6 +628,10 @@ impl Store {
                     ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase
                 ) =>
             {
+                // Unreadable preferences keep the file: a rebuild would record with defaults.
+                let saved = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .map_err(HistoryError::from)
+                    .and_then(|db| read_settings(&db))?;
                 fs::remove_file(&path)?;
                 for name in [
                     "clipboard.sqlite3-wal",
@@ -633,7 +641,9 @@ impl Store {
                     remove_if_present(&base.join(name))?;
                 }
                 create_private_database(&path)?;
-                Self::initialize(Connection::open(path)?, images, None)
+                let store = Self::initialize(Connection::open(path)?, images, None)?;
+                store.save_settings(&saved)?;
+                Ok(store)
             }
             result => result,
         }

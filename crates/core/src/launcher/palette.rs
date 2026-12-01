@@ -11,8 +11,8 @@
 // do as `Effect`s, so every rule runs in a test without a screen and without launching,
 // quitting or copying anything. ⌘1…⌘0 arrive as digits rather than key codes, because gpui
 // reports keys by name. The menus are drawn inside the launcher's window, so the arrow and
-// delete keys the source swallows while a menu is open stay with the menu's own field. Meetings, colors, files, fallbacks, argument fields, the compact bar
-// and input-method composition are left out with the features they belong to.
+// delete keys the source swallows while a menu is open stay with the menu's own field. Meetings, colors, files, fallbacks, argument fields, Compact
+// Shortcuts and input-method composition are left out with the features they belong to.
 
 //! The launcher's state: what is listed, what is highlighted, and what each key does.
 
@@ -23,7 +23,6 @@ use super::aliases::Aliases;
 use super::app_hotkeys::AppHotkeys;
 
 use super::command::Command;
-use super::compact_bar::{CompactBar, Edit};
 use super::escape::EscapeAction;
 use super::favorites::{self, Favorites};
 use super::index::{Entry, Index, Kind, Stores};
@@ -373,13 +372,6 @@ pub struct Palette {
     /// entry's row spells, and why it leaves the suggestions. Each feature keeps and registers
     /// its own hot keys and reports them with [`Palette::replace_hotkey_caps`].
     hotkey_caps: HashMap<String, Vec<String>>,
-    compact_mode: bool,
-    /// The compact bar's shortcuts as the user arranged them.
-    compact_bar: CompactBar,
-    /// The commands, by entry id, whose feature is on but kept out of the launcher's lists. The
-    /// compact bar still offers them: the source keeps a command's switch apart from its listing
-    /// (Tinycast/Features/Snippets/UI/SnippetCoordinator.swift:101-102).
-    unlisted_commands: HashSet<String>,
     pub shows_suggestions: bool,
     /// Where applications are looked for, as `search_scopes` stores them.
     pub search_scopes: Vec<String>,
@@ -389,7 +381,6 @@ pub struct Palette {
     scroll: ScrollIntent,
     menu: Option<OpenMenu>,
     force_expanded: bool,
-    compact_selection: Option<Command>,
     calculator: inline::Environment,
     rates: Option<Rates>,
     pub preferences: Preferences,
@@ -410,9 +401,6 @@ impl Palette {
             aliases: Aliases::default(),
             app_hotkeys: AppHotkeys::default(),
             hotkey_caps: HashMap::new(),
-            compact_mode: true,
-            compact_bar: CompactBar::default(),
-            unlisted_commands: HashSet::new(),
             shows_suggestions: true,
             search_scopes: super::search_scopes::defaults(),
             sensitivity: SearchSensitivity::default(),
@@ -424,7 +412,6 @@ impl Palette {
             },
             menu: None,
             force_expanded: false,
-            compact_selection: None,
             calculator: inline::Environment {
                 unix_seconds: 0,
                 time_zone: "UTC".into(),
@@ -451,84 +438,7 @@ impl Palette {
 
     /// A blank root opens as the compact bar unless Down or Escape kept the list open.
     pub fn is_compact(&self) -> bool {
-        self.compact_mode && !self.force_expanded && self.query.trim().is_empty()
-    }
-
-    /// The compact bar's shortcuts whose commands are currently enabled, in the user's order.
-    pub fn compact_commands(&self) -> impl Iterator<Item = Command> + '_ {
-        self.compact_bar
-            .commands()
-            .iter()
-            .copied()
-            .filter(|&command| self.is_command_enabled(command))
-    }
-
-    /// Whether `command` is in the launcher: a command whose feature is off is not, one only
-    /// kept out of the lists is.
-    pub fn is_command_enabled(&self, command: Command) -> bool {
-        self.index.entry(command.id()).is_some() || self.unlisted_commands.contains(command.id())
-    }
-
-    /// Replaces the commands one feature keeps out of the lists while it is on.
-    pub fn replace_unlisted_commands(
-        &mut self,
-        owns: impl Fn(&str) -> bool,
-        ids: impl IntoIterator<Item = String>,
-    ) {
-        self.unlisted_commands.retain(|id| !owns(id));
-        self.unlisted_commands.extend(ids);
-    }
-
-    /// Whether the launcher opens as the compact bar.
-    pub fn compact_mode(&self) -> bool {
-        self.compact_mode
-    }
-
-    /// Switches the window mode. A shortcut picked on the bar does not outlive it, as the
-    /// source resets the pick whenever the palette folds or unfolds
-    /// (Tinycast/Palette/RootPaletteView.swift:530-531).
-    pub fn set_compact_mode(&mut self, compact: bool) {
-        if self.compact_mode != compact {
-            self.compact_mode = compact;
-            self.compact_selection = None;
-        }
-    }
-
-    pub fn compact_bar(&self) -> &CompactBar {
-        &self.compact_bar
-    }
-
-    /// Changes the bar's shortcuts. A picked shortcut the change took off the bar is dropped,
-    /// as the source reconciles the pick with the bar
-    /// (Tinycast/Features/Launcher/Model/CompactBarSelection.swift:12-14).
-    pub fn edit_compact_bar(&mut self, edit: Edit) {
-        self.compact_bar.apply(edit);
-        if self
-            .compact_selection
-            .is_some_and(|picked| !self.compact_bar.commands().contains(&picked))
-        {
-            self.compact_selection = None;
-        }
-    }
-
-    /// Puts back a stored bar.
-    pub fn set_compact_bar(&mut self, bar: CompactBar) {
-        self.compact_bar = bar;
-        self.compact_selection = None;
-    }
-
-    pub fn compact_selection(&self) -> Option<Command> {
-        self.compact_selection
-            .filter(|selected| self.compact_commands().any(|command| command == *selected))
-    }
-
-    pub fn clear_compact_selection(&mut self) {
-        self.compact_selection = None;
-    }
-
-    pub fn run_compact_command(&self, command: Command) -> Option<Effect> {
-        (self.is_compact() && self.compact_commands().any(|entry| entry == command))
-            .then(|| Effect::RunCommand(command.id().to_owned()))
+        !self.force_expanded && self.query.trim().is_empty()
     }
 
     pub fn scroll(&self) -> ScrollIntent {
@@ -727,14 +637,12 @@ impl Palette {
     pub fn reopened(&mut self) {
         self.menu = None;
         self.force_expanded = false;
-        self.clear_compact_selection();
     }
 
     /// The search field's text changed.
     pub fn set_query(&mut self, query: &str) {
         if self.query != query {
             query.clone_into(&mut self.query);
-            self.clear_compact_selection();
             self.file_results.clear();
             self.land();
         }
@@ -1056,6 +964,23 @@ impl Palette {
         environment: Environment<'_>,
         effects: &mut Vec<Effect>,
     ) -> bool {
+        // ⌃N/⌃P/⌃F/⌃B are the arrows (Tinycast/Palette/PalettePanel.swift:95-108).
+        let only_control = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        if modifiers == only_control
+            && let Key::Character(character) = key
+            && let Some(arrow) = match character.to_ascii_lowercase() {
+                'n' => Some(Key::Down),
+                'p' => Some(Key::Up),
+                'f' => Some(Key::Right),
+                'b' => Some(Key::Left),
+                _ => None,
+            }
+        {
+            return self.palette_key(arrow, Modifiers::default(), environment, effects);
+        }
         let Modifiers {
             command,
             shift,
@@ -1064,7 +989,7 @@ impl Palette {
         } = modifiers;
         let menu_open = self.menu.is_some();
         if self.is_compact()
-            && let Some(handled) = self.compact_key(key, modifiers, effects)
+            && let Some(handled) = self.compact_key(key, modifiers)
         {
             return handled;
         }
@@ -1103,11 +1028,11 @@ impl Palette {
                 match EscapeAction::resolve(self.menu_query(), &self.query) {
                     EscapeAction::ClearMenuQuery | EscapeAction::CloseMenu => self.escape_menu(),
                     EscapeAction::ClearQuery => {
-                        self.force_expanded = self.compact_mode;
+                        self.force_expanded = true;
                         self.set_query("");
                     }
                     EscapeAction::HidePalette => {
-                        if self.compact_mode && self.force_expanded {
+                        if self.force_expanded {
                             self.force_expanded = false;
                             return true;
                         }
@@ -1170,38 +1095,16 @@ impl Palette {
         }
     }
 
-    // Tinycast v0.17.0, Launcher/Model/CompactBarSelection.swift and RootPaletteView.swift.
-    fn compact_key(
-        &mut self,
-        key: Key,
-        modifiers: Modifiers,
-        effects: &mut Vec<Effect>,
-    ) -> Option<bool> {
+    // Tinycast v0.17.0, RootPaletteView.swift, without the bar's shortcut slots.
+    fn compact_key(&mut self, key: Key, modifiers: Modifiers) -> Option<bool> {
         let bare = modifiers == Modifiers::default();
         match key {
-            Key::Left | Key::Right if bare => {
-                let commands: Vec<_> = self.compact_commands().collect();
-                let position = self
-                    .compact_selection()
-                    .and_then(|current| commands.iter().position(|&command| command == current))
-                    .map_or(0, |index| index + 1);
-                let next = if key == Key::Right {
-                    (position + 1).min(commands.len())
-                } else {
-                    position.saturating_sub(1)
-                };
-                self.compact_selection = next.checked_sub(1).map(|index| commands[index]);
+            Key::Down if bare => {
+                self.force_expanded = true;
+                self.land();
                 Some(true)
             }
-            Key::Down | Key::Return if bare => {
-                if let Some(command) = self.compact_selection() {
-                    effects.extend(self.run_compact_command(command));
-                } else if key == Key::Down {
-                    self.force_expanded = true;
-                    self.land();
-                }
-                Some(true)
-            }
+            Key::Return if bare => Some(true),
             Key::Down | Key::Up | Key::Return => Some(false),
             Key::Character('k' | 'K') if modifiers.command => Some(true),
             _ => None,
@@ -1365,6 +1268,13 @@ impl Palette {
         let term = (!names_category).then_some(self.query.as_str());
         self.ranking
             .visit(app.preference_key(), term, environment.now);
+        // An application opens before the files are written, so ↵ never waits on the disk
+        // (Tinycast/Features/Launcher/Model/LauncherRankingStore.swift:154-164). Every other
+        // kind saves first: Quit, for one, ends the process before a later effect runs.
+        if app.kind == Kind::Application {
+            effects.extend([Effect::Hide, Effect::Launch(app.id.clone()), Effect::Save]);
+            return;
+        }
         effects.push(Effect::Save);
         match app.kind {
             Kind::SystemAction => {
@@ -1373,14 +1283,16 @@ impl Palette {
                 }
             }
             Kind::Command | Kind::WindowCommand => effects.push(Effect::RunCommand(app.id.clone())),
-            Kind::Quicklink | Kind::Snippet => effects.push(Effect::TextItem(
+            Kind::Quicklink => effects.push(Effect::TextItem(
                 app.id.clone(),
                 crate::text_items::launcher::ItemAction::Open,
             )),
-            Kind::Application => {
-                effects.push(Effect::Hide);
-                effects.push(Effect::Launch(app.id.clone()));
-            }
+            // The launcher always inserts a snippet; the Copy default belongs to Search Snippets.
+            Kind::Snippet => effects.push(Effect::TextItem(
+                app.id.clone(),
+                crate::text_items::launcher::ItemAction::Paste,
+            )),
+            Kind::Application => {} // Opened above.
         }
     }
 

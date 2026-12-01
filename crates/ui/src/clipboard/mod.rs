@@ -349,7 +349,7 @@ impl History {
     }
 
     pub fn set_inspection(&mut self, id: EntryId, inspection: Inspection, cx: &mut Context<Self>) {
-        if self.selected == Some(id) {
+        if self.is_shown && self.selected == Some(id) {
             self.inspection = Some((id, inspection));
             cx.notify();
         }
@@ -357,7 +357,7 @@ impl History {
 
     /// The selected entry's picture, from [`decode`].
     pub fn set_preview(&mut self, id: EntryId, picture: Arc<RenderImage>, cx: &mut Context<Self>) {
-        if self.selected == Some(id) {
+        if self.is_shown && self.selected == Some(id) {
             if let Some((_, old)) = self.preview.replace((id, picture)) {
                 release(old, cx);
             }

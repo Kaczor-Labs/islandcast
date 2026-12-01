@@ -515,9 +515,13 @@ impl Index {
     /// One kind's list in Settings, in index order. It never filters by visibility, so a hidden
     /// row stays listed, and a query only narrows it: ranking order would move the row being
     /// edited out from under the caret.
+    /// Only an app's primary installation is listed, since every copy shares its settings
+    /// (Tinycast/Features/Launcher/Service/AppIndex.swift:694-706).
     pub fn settings_items(&self, kind: Kind, query: &str, stores: Stores<'_>) -> Vec<usize> {
-        let scoped =
-            (0..self.search_entries.len()).filter(|&index| self.search_entries[index].kind == kind);
+        let scoped = (0..self.search_entries.len()).filter(|&index| {
+            let entry = &self.search_entries[index];
+            entry.kind == kind && entry.is_primary_installation()
+        });
         if query.is_empty() {
             return scoped.collect();
         }

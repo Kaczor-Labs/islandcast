@@ -427,13 +427,17 @@ impl Page {
                 cx,
             ));
         }
-        row.trailing(self.button(
-            format!("{key}-remove"),
-            "Remove",
-            Intent::Remove(queue, job.id),
-            cx,
-        ))
-        .build()
+        // Only Distill rows can be removed (Tinycast/Features/Notchcast/Downloads/UI/
+        // DistillQueueView.swift:115); regular rows leave after a week on their own.
+        if queue == QueueKind::Distill {
+            row = row.trailing(self.button(
+                format!("{key}-remove"),
+                "Remove",
+                Intent::Remove(queue, job.id),
+                cx,
+            ));
+        }
+        row.build()
     }
 
     fn torrent(&self, job: &torrent::Job, cx: &Context<Self>) -> AnyElement {

@@ -299,11 +299,11 @@ fn rounded(mut tokens: &[Token], query: &str) -> Option<Calculation> {
         }
         rule = direction(&mut tail);
     }
-    let step = if tail.is_empty() {
+    let precision = if tail.is_empty() {
         if rule.is_none() && !named {
             return None;
         }
-        1.0
+        Precision::Step(1.0)
     } else {
         let (to, tail) = tail.split_first()?;
         if to.word() != Some("to") {
@@ -311,19 +311,32 @@ fn rounded(mut tokens: &[Token], query: &str) -> Option<Calculation> {
         }
         precision(tail, &mut rule)?
     };
-    let scaled = amount.amount / step;
-    amount.amount = match rule {
+    let round = |scaled: f64| match rule {
         Some(Direction::Up) => scaled.ceil(),
         Some(Direction::Down) => scaled.floor(),
         None => scaled.round(),
-    } * step;
+    };
+    amount.amount = match precision {
+        Precision::Step(step) => round(amount.amount / step) * step,
+        // Multiplying by a power of ten keeps ties exact: `1.15 * 10` is 11.5, `1.15 / 0.1` is not.
+        Precision::Decimals(places) => {
+            let scale = 10.0_f64.powi(places);
+            round(amount.amount * scale) / scale
+        }
+    };
     if !amount.amount.is_finite() {
         return None;
     }
     answer(query, "Rounded", measured(&amount))
 }
 
-fn precision(mut tokens: &[Token], rule: &mut Option<Direction>) -> Option<f64> {
+/// A rounding target: a step such as `nearest 5`, or a number of decimal places such as `2 dp`.
+enum Precision {
+    Step(f64),
+    Decimals(i32),
+}
+
+fn precision(mut tokens: &[Token], rule: &mut Option<Direction>) -> Option<Precision> {
     if tokens.first().and_then(Token::word) == Some("the") {
         tokens = &tokens[1..]
     }
@@ -345,7 +358,7 @@ fn precision(mut tokens: &[Token], rule: &mut Option<Direction>) -> Option<f64> 
             if rule.is_some()
                 && let Some(step) = scalar(tokens).filter(|step| *step > 0.0)
             {
-                return Some(step);
+                return Some(Precision::Step(step));
             }
             let places = head.number()?;
             if !(0.0..=15.0).contains(&places) || places.fract() != 0.0 {
@@ -359,13 +372,13 @@ fn precision(mut tokens: &[Token], rule: &mut Option<Direction>) -> Option<f64> 
             ) {
                 return None;
             }
-            return Some(10.0_f64.powf(-places));
+            return Some(Precision::Decimals(places as i32));
         }
     }
     if let [word] = tail
         && let Some(word) = word.word()
     {
-        return Some(match word {
+        return Some(Precision::Step(match word {
             "ten" => 10.0,
             "hundred" => 100.0,
             "thousand" => 1000.0,
@@ -377,7 +390,7 @@ fn precision(mut tokens: &[Token], rule: &mut Option<Direction>) -> Option<f64> 
             "hundredth" => 0.01,
             "thousandth" => 0.001,
             _ => return None,
-        });
+        }));
     }
     if let [number, suffix] = tail
         && matches!(suffix.word(), Some("st" | "nd" | "rd" | "th"))
@@ -385,9 +398,9 @@ fn precision(mut tokens: &[Token], rule: &mut Option<Direction>) -> Option<f64> 
         return number
             .number()
             .filter(|value| *value >= 2.0)
-            .map(f64::recip);
+            .map(|value| Precision::Step(value.recip()));
     }
-    scalar(tail).filter(|step| *step > 0.0)
+    scalar(tail).filter(|step| *step > 0.0).map(Precision::Step)
 }
 
 fn fraction(tokens: &[Token], query: &str) -> Option<Calculation> {

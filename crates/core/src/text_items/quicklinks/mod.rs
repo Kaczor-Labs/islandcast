@@ -81,6 +81,17 @@ impl Draft {
     pub fn validated(&self) -> Result<Self, Error> {
         let name = self.name.trim();
         let link = self.link.trim();
+        // Tinycast/Features/Quicklinks/Model/QuicklinkStore.swift:224-230 trims the optional
+        // fields and drops blank ones.
+        let optional = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        let bundle_id = optional(&self.bundle_id);
+        let icon = optional(&self.icon);
         if name.is_empty() {
             return Err(Error::EmptyName);
         }
@@ -90,8 +101,8 @@ impl Draft {
         if [
             Some(name),
             Some(link),
-            self.bundle_id.as_deref(),
-            self.icon.as_deref(),
+            bundle_id.as_deref(),
+            icon.as_deref(),
         ]
         .into_iter()
         .flatten()
@@ -105,8 +116,8 @@ impl Draft {
         Ok(Self {
             name: name.into(),
             link: link.into(),
-            bundle_id: self.bundle_id.clone(),
-            icon: self.icon.clone(),
+            bundle_id,
+            icon,
             show_in_root: self.show_in_root,
             pinned: self.pinned,
         })

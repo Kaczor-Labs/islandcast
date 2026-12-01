@@ -15,7 +15,7 @@ use islandcast_core::downloads_extras::{
     inline::{self, Action, Calculation, NumberFormat, RateSchedule, Rates},
     media,
     queue::{self, Queue, QueueKind},
-    scripts::Scripts,
+    scripts::{self, Scripts},
     speech::ModelProgress,
     speech_use::SpeechUse,
     torrent,
@@ -154,28 +154,13 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
     .detach();
     cx.subscribe(&island.settings.view, {
         let runtime = runtime.clone();
-        move |_, _: &islandcast_ui::settings::Close, cx| {
+        move |_, _: &islandcast_ui::settings::EndRecording, cx| {
             runtime.update(cx, |runtime, cx| {
-                runtime.stop_recording(cx);
-                runtime.publish(cx);
+                if runtime.desktop.recording.is_some() {
+                    runtime.stop_recording(cx);
+                    runtime.publish(cx);
+                }
             });
-        }
-    })
-    .detach();
-    cx.observe(&island.settings.view, {
-        let runtime = runtime.clone();
-        let mut previous = island.settings.view.read(cx).tab();
-        move |view, cx| {
-            let tab = view.read(cx).tab();
-            if tab != previous {
-                previous = tab;
-                runtime.update(cx, |runtime, cx| {
-                    if runtime.desktop.recording.is_some() {
-                        runtime.stop_recording(cx);
-                        runtime.publish(cx);
-                    }
-                });
-            }
         }
     })
     .detach();
@@ -337,9 +322,7 @@ impl Runtime {
             })
             .collect();
         if let Ok(rows) = Scripts::search(&self.store, &self.settings, "") {
-            entries.extend(rows.into_iter().filter_map(|row| {
-                Some(Entry::new(row.id.entry_id(), row.title()?, Kind::Command))
-            }));
+            entries.extend(rows.iter().filter_map(scripts::Row::entry));
         }
         entries
     }
@@ -353,8 +336,11 @@ impl Runtime {
             ))
         });
         let scripts = Scripts::list(&self.store).unwrap_or_default();
+        // A switched-off script holds no shortcut, as its row leaves with its module
+        // (Tinycast/Features/Notchcast/Core/Service/NotchcastController.swift:186).
         let scripts = scripts.iter().filter_map(|row| {
             row.title()?;
+            (self.settings.scripts && row.draft.enabled).then_some(())?;
             Some((row.id.entry_id(), value(&row.draft.command)?))
         });
         builtins.chain(scripts).collect()
@@ -425,8 +411,16 @@ impl Runtime {
                         }
                         runtime.rates = Some(rates);
                         runtime.calculator(cx);
+                        // A partial feed answers fiat only, so it is not reported as a refresh.
                         if manual {
-                            runtime.notice("Exchange Rates Refreshed", cx);
+                            runtime.notice(
+                                if complete {
+                                    "Exchange Rates Refreshed"
+                                } else {
+                                    "Only Fiat Rates Refreshed"
+                                },
+                                cx,
+                            );
                         }
                     }
                     Err(error) => {
@@ -468,24 +462,7 @@ impl Runtime {
             | Builtin::AddToDistill
             | Builtin::RunDistill => {
                 self.hide_launcher(cx);
-                let queue = if matches!(command, Builtin::AddToDistill | Builtin::RunDistill) {
-                    &mut self.distill
-                } else {
-                    &mut self.regular
-                };
-                match queue.dispatch(
-                    &mut self.store,
-                    command,
-                    &self.settings,
-                    desktop::clipboard_text,
-                    now(),
-                ) {
-                    Ok(Some(notice)) => self.result(notice, cx),
-                    Ok(None) => {}
-                    Err(error) => self.error(error, cx),
-                }
-                self.pump(cx);
-                self.publish(cx);
+                self.queue_command(command, cx);
             }
             Builtin::TorrentClipboard | Builtin::TorrentFile | Builtin::CancelTorrents => {
                 self.hide_launcher(cx);
@@ -496,6 +473,27 @@ impl Runtime {
                 self.small_tool(command, cx);
             }
         }
+    }
+
+    fn queue_command(&mut self, command: Builtin, cx: &mut Context<Self>) {
+        let queue = if matches!(command, Builtin::AddToDistill | Builtin::RunDistill) {
+            &mut self.distill
+        } else {
+            &mut self.regular
+        };
+        match queue.dispatch(
+            &mut self.store,
+            command,
+            &self.settings,
+            desktop::clipboard_text,
+            now(),
+        ) {
+            Ok(Some(notice)) => self.result(notice, cx),
+            Ok(None) => {}
+            Err(error) => self.error(error, cx),
+        }
+        self.pump(cx);
+        self.publish(cx);
     }
 
     fn hide_launcher(&self, cx: &mut App) {
@@ -573,12 +571,9 @@ impl Runtime {
                 Settings::edit(&mut self.store, |settings| settings.markdown_folder = None)?;
                 self.settings.markdown_folder = None;
             }
-            Intent::ReleaseDistill => {
-                if self.settings.distill {
-                    self.distill.release_distill(&mut self.store)?;
-                    self.pump(cx);
-                }
-            }
+            // Settings runs the same command as the launcher
+            // (Tinycast/Features/Notchcast/Downloads/Service/DownloadsModule+DistillQueue.swift:18).
+            Intent::ReleaseDistill => self.queue_command(Builtin::RunDistill, cx),
             Intent::Retry(kind, jobs) => {
                 let queue = if kind == QueueKind::Distill {
                     &self.distill
@@ -634,6 +629,7 @@ impl Runtime {
                     Scripts::create_with_draft(&mut self.store, draft)?;
                 }
                 self.update_commands(cx);
+                self.update_shortcuts(cx);
                 self.close_screen(cx);
             }
             Intent::EnableScript(id, enabled) => {
@@ -648,6 +644,7 @@ impl Runtime {
                         self.desktop.scripts.cancel(id);
                     }
                     self.update_commands(cx);
+                    self.update_shortcuts(cx);
                 }
             }
             Intent::DeleteScript(id) => {
@@ -698,6 +695,7 @@ impl Runtime {
                 cx,
             ),
             Intent::ClosePanel => self.close_screen(cx),
+            Intent::CopiedHistory => self.hide_launcher(cx),
         }
         Ok(())
     }
@@ -741,9 +739,12 @@ impl Runtime {
                     self.result(notice, cx);
                 }
             }
-            Toggle::Scripts if !enabled => {
-                self.desktop.scripts.stop();
-                self.desktop.live_logs.clear();
+            Toggle::Scripts => {
+                if !enabled {
+                    self.desktop.scripts.stop();
+                    self.desktop.live_logs.clear();
+                }
+                self.update_shortcuts(cx);
             }
             Toggle::SmallTools if !enabled => self.desktop.small.stop(),
             Toggle::EnglishNumbers => self.calculator(cx),
@@ -862,14 +863,10 @@ impl Runtime {
                         } else {
                             &mut runtime.distill
                         };
-                        let path = match &outcome {
-                            queue::Outcome::Saved(path) => Some(path.clone()),
-                            _ => None,
-                        };
                         match queue.complete(&mut runtime.store, &run, outcome, now()) {
                             Ok(notices) => {
-                                for notice in notices {
-                                    runtime.reveal_result(notice, path.clone(), cx);
+                                for (notice, reveal) in notices {
+                                    runtime.reveal_result(notice, reveal, cx);
                                 }
                             }
                             Err(error) => runtime.error(error, cx),
@@ -972,7 +969,7 @@ impl Runtime {
                                 format!("{done}/{total} · {}", activity.title)
                             });
                         let title = if activity.progress.bonded {
-                            format!("{title} · Wi-Fi + iPhone")
+                            format!("iPhone · {title}")
                         } else {
                             title
                         };

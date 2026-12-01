@@ -325,6 +325,22 @@ fn a_recorder_takes_every_key_and_hands_a_chord_to_the_app(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn leaving_settings_ends_a_recording(cx: &mut TestAppContext) {
+    let scene = open(cx, Kind::Application);
+    cx.update_window(scene.window, |_, window, _| window.activate_window())
+        .expect("the window is open");
+    cx.run_until_parked();
+    scene.click(cx, format!("record-hotkey-{MAIL}"));
+    assert_eq!(scene.asked(), [HotkeyChange::Recording(true)]);
+    gpui_kit::VisualTestContext::from_window(scene.window, cx).deactivate_window();
+    assert!(
+        !scene.is_recording(cx),
+        "the recorder outlived the window's focus"
+    );
+    assert_eq!(scene.asked(), [HotkeyChange::Recording(false)]);
+}
+
+#[gpui_kit::test]
 fn escape_keeps_the_hot_key_and_delete_removes_it(cx: &mut TestAppContext) {
     let scene = open(cx, Kind::Application);
     scene.store(cx, MAIL, Some(OPTION_M));
@@ -506,4 +522,32 @@ fn search_scopes_are_removed_added_and_restored_and_each_change_asks_for_a_resca
 fn system_actions_have_no_search_scopes(cx: &mut TestAppContext) {
     let scene = open(cx, Kind::SystemAction);
     assert!(!scene.shows(cx, "add-search-scope"));
+}
+
+#[gpui_kit::test]
+fn a_click_outside_a_system_action_recorder_ends_it(cx: &mut TestAppContext) {
+    use crate::display_sound::shortcuts::{Record, Shortcuts};
+    use islandcast_core::launcher::system_action::SystemAction;
+
+    let shortcuts = cx.update(Shortcuts::install);
+    let records = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let seen = records.clone();
+        cx.subscribe(&shortcuts, move |_, record: &Record, _| {
+            seen.borrow_mut().push(*record);
+        })
+        .detach();
+    });
+    let scene = open(cx, Kind::SystemAction);
+    let rows = system_action_entries();
+    let action = SystemAction::for_entry_id(&rows[0].id).expect("the first row is an action");
+    scene.act(cx, |_, cx| {
+        shortcuts.update(cx, |view, cx| view.set_recording(Some(action), cx));
+    });
+    scene.click(cx, "enable-system-actions");
+    assert!(
+        matches!(records.borrow().as_slice(), [Record::Cancel]),
+        "{:?}",
+        records.borrow()
+    );
 }

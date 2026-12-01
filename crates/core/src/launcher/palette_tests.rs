@@ -17,8 +17,8 @@ fn palette() -> Palette {
         .map(application)
         .to_vec();
     let mut palette = Palette::new(Index::new(applications, Vec::new()));
-    palette.set_compact_mode(false);
     palette.shows_suggestions = true;
+    press(&mut palette, Key::Down, BARE, &HashSet::new());
     palette
 }
 
@@ -112,7 +112,7 @@ fn an_empty_query_lists_one_section_per_kind() {
 }
 
 #[test]
-fn compact_root_expands_selects_shortcuts_and_collapses_in_stock_order() {
+fn compact_root_expands_and_collapses_in_stock_order() {
     let nothing = HashSet::new();
     let mut palette = Palette::new(Index::new(
         vec![application("Calendar")],
@@ -124,28 +124,11 @@ fn compact_root_expands_selects_shortcuts_and_collapses_in_stock_order() {
     ));
     assert!(palette.is_compact());
     assert!(palette.shows_suggestions);
-    assert_eq!(
-        palette.compact_commands().collect::<Vec<_>>(),
-        [Command::SearchEmoji]
-    );
-    palette.set_file_search(Some(Path::new("/Users/example")));
-    assert_eq!(
-        palette.compact_commands().collect::<Vec<_>>(),
-        [Command::SearchEmoji, Command::SearchFiles]
-    );
-    palette.set_file_search(None);
     assert!(
         press(&mut palette, Key::Return, BARE, &nothing)
             .effects
             .is_empty()
     );
-    press(&mut palette, Key::Right, BARE, &nothing);
-    assert_eq!(palette.compact_selection(), Some(Command::SearchEmoji));
-    assert_eq!(
-        press(&mut palette, Key::Down, BARE, &nothing).effects,
-        [Effect::RunCommand(Command::SearchEmoji.id().to_owned())]
-    );
-    press(&mut palette, Key::Left, BARE, &nothing);
     press(&mut palette, Key::Down, BARE, &nothing);
     assert!(!palette.is_compact());
     assert_eq!(selected(&palette, &nothing), Command::SearchEmoji.name());
@@ -166,139 +149,39 @@ fn compact_root_expands_selects_shortcuts_and_collapses_in_stock_order() {
     );
 }
 
+// Tinycast v0.17.0, Palette/RootPaletteView.swift:764-770: `vm.query.isEmpty`.
 #[test]
-fn the_compact_bar_follows_the_users_order_and_the_window_mode() {
-    use crate::launcher::compact_bar::Edit;
-
+fn typed_spaces_leave_the_arrows_to_the_field() {
     let nothing = HashSet::new();
-    let command = |command: Command| Entry::new(command.id(), command.name(), Kind::Command);
     let mut palette = Palette::new(Index::new(
-        Vec::new(),
-        vec![
-            command(Command::ClipboardHistory),
-            command(Command::SearchEmoji),
-            command(Command::SearchSnippets),
-        ],
-    ));
-    palette.edit_compact_bar(Edit::Remove(Command::SearchQuicklinks));
-    palette.edit_compact_bar(Edit::Add(Command::SearchSnippets));
-    palette.edit_compact_bar(Edit::MoveUp(Command::SearchEmoji));
-    // Search Files is on the bar but its feature is off, so it has no button.
-    assert_eq!(
-        palette.compact_commands().collect::<Vec<_>>(),
-        [
-            Command::SearchEmoji,
-            Command::ClipboardHistory,
-            Command::SearchSnippets,
-        ]
-    );
-    press(&mut palette, Key::Right, BARE, &nothing);
-    assert_eq!(palette.compact_selection(), Some(Command::SearchEmoji));
-
-    palette.set_compact_mode(false);
-    assert!(!palette.is_compact());
-    assert_eq!(palette.run_compact_command(Command::SearchEmoji), None);
-    palette.set_compact_mode(true);
-    assert!(palette.is_compact());
-}
-
-#[test]
-fn a_pick_on_the_compact_bar_ends_with_the_window_mode_and_with_its_shortcut() {
-    use crate::launcher::compact_bar::Edit;
-
-    let nothing = HashSet::new();
-    let command = |command: Command| Entry::new(command.id(), command.name(), Kind::Command);
-    let mut palette = Palette::new(Index::new(
-        Vec::new(),
-        vec![
-            command(Command::ClipboardHistory),
-            command(Command::SearchEmoji),
-        ],
-    ));
-    let pick_emoji = |palette: &mut Palette| {
-        palette.clear_compact_selection();
-        press(palette, Key::Right, BARE, &nothing);
-        press(palette, Key::Right, BARE, &nothing);
-        assert_eq!(palette.compact_selection(), Some(Command::SearchEmoji));
-    };
-
-    // Compact, Expanded, Compact again with the launcher open: Return runs nothing.
-    pick_emoji(&mut palette);
-    palette.set_compact_mode(false);
-    palette.set_compact_mode(true);
-    assert!(
-        press(&mut palette, Key::Return, BARE, &nothing)
-            .effects
-            .is_empty()
-    );
-
-    // A shortcut taken off the bar and put back is not picked any more.
-    pick_emoji(&mut palette);
-    palette.edit_compact_bar(Edit::Remove(Command::SearchEmoji));
-    palette.edit_compact_bar(Edit::Add(Command::SearchEmoji));
-    assert_eq!(palette.compact_selection(), None);
-
-    // Moving it keeps the pick.
-    pick_emoji(&mut palette);
-    palette.edit_compact_bar(Edit::MoveUp(Command::SearchEmoji));
-    assert_eq!(
-        press(&mut palette, Key::Return, BARE, &nothing).effects,
-        [Effect::RunCommand(Command::SearchEmoji.id().to_owned())]
-    );
-}
-
-#[test]
-fn a_pick_on_the_compact_bar_ends_when_its_feature_is_switched_off() {
-    // The source checks the pick against the shortcuts whose feature is on
-    // (Tinycast/Palette/RootPaletteView.swift:430-431, 756-757).
-    let nothing = HashSet::new();
-    let mut palette = Palette::new(Index::new(Vec::new(), Vec::new()));
-    palette.set_file_search(Some(std::path::Path::new("/Users/someone")));
-    press(&mut palette, Key::Right, BARE, &nothing);
-    assert_eq!(palette.compact_selection(), Some(Command::SearchFiles));
-
-    palette.set_file_search(None);
-    assert_eq!(palette.compact_selection(), None);
-    assert!(
-        press(&mut palette, Key::Return, BARE, &nothing)
-            .effects
-            .is_empty()
-    );
-    press(&mut palette, Key::Down, BARE, &nothing);
-    assert!(!palette.is_compact());
-}
-
-#[test]
-fn a_command_kept_out_of_the_lists_keeps_its_compact_button() {
-    let nothing = HashSet::new();
-    let snippets = Command::SearchSnippets;
-    let owns = |id: &str| id == snippets.id();
-    let mut palette = Palette::new(Index::new(
-        Vec::new(),
+        vec![application("Calendar")],
         vec![Entry::new(
             Command::SearchEmoji.id(),
             Command::SearchEmoji.name(),
             Kind::Command,
         )],
     ));
-    palette.set_compact_mode(true);
-    palette.edit_compact_bar(crate::launcher::compact_bar::Edit::Replace(
-        Command::SearchFiles,
-        snippets,
-    ));
-    // Snippets is on but "Show in launcher" is off: no row, but the bar keeps its button.
-    palette.replace_unlisted_commands(owns, [snippets.id().to_owned()]);
-    assert!(palette.is_command_enabled(snippets));
-    assert_eq!(
-        palette.compact_commands().collect::<Vec<_>>(),
-        [Command::SearchEmoji, snippets]
-    );
-    palette.set_query("snippets");
-    assert!(names(&palette, &nothing).is_empty());
+    palette.set_query("  ");
+    assert!(palette.is_compact());
+    for key in [Key::Right, Key::Left] {
+        assert!(!press(&mut palette, key, BARE, &nothing).handled);
+    }
+}
 
-    // Snippets off altogether: the button goes too.
-    palette.replace_unlisted_commands(owns, []);
-    assert!(!palette.is_command_enabled(snippets));
+// Tinycast v0.17.0, Palette/PalettePanel.swift:95-108.
+#[test]
+fn control_letters_move_like_arrows() {
+    let nothing = HashSet::new();
+    let control = Modifiers {
+        control: true,
+        ..BARE
+    };
+    let mut palette = palette();
+    let first = selected(&palette, &nothing);
+    press(&mut palette, Key::Character('n'), control, &nothing);
+    assert_ne!(selected(&palette, &nothing), first);
+    press(&mut palette, Key::Character('p'), control, &nothing);
+    assert_eq!(selected(&palette, &nothing), first);
 }
 
 #[test]
@@ -338,9 +221,9 @@ fn return_launches_and_teaches_the_ranking() {
     assert_eq!(
         outcome.effects,
         [
-            Effect::Save,
             Effect::Hide,
-            Effect::Launch("/Applications/Notes.app".to_owned())
+            Effect::Launch("/Applications/Notes.app".to_owned()),
+            Effect::Save,
         ]
     );
     assert!(palette.ranking.has_ranking("com.example.notes"));
@@ -480,7 +363,8 @@ fn the_actions_menu_filters_moves_and_runs() {
     let menu = palette.menu(environment(&running)).expect("still open");
     assert_eq!(menu.content.items.len(), 1);
     assert_eq!(menu.selection, 0);
-    // The first Escape clears the menu's query, the second closes it, the third hides.
+    // The first Escape clears the menu's query, the second closes it, the third folds the list
+    // into the compact bar, the fourth hides.
     press(&mut palette, Key::Escape, BARE, &running);
     assert_eq!(palette.menu_query(), Some(""));
     palette.set_menu_query("force", environment(&running));
@@ -494,6 +378,8 @@ fn the_actions_menu_filters_moves_and_runs() {
         }]
     );
     assert!(!palette.is_menu_open());
+    press(&mut palette, Key::Escape, BARE, &running);
+    assert!(palette.is_compact());
     assert_eq!(
         press(&mut palette, Key::Escape, BARE, &running).effects,
         [Effect::Hide]
@@ -536,6 +422,8 @@ fn escape_clears_the_query_before_it_hides() {
             .is_empty()
     );
     assert_eq!(palette.query(), "");
+    press(&mut palette, Key::Escape, BARE, &nothing);
+    assert!(palette.is_compact());
     assert_eq!(
         press(&mut palette, Key::Escape, BARE, &nothing).effects,
         [Effect::Hide]
@@ -601,6 +489,30 @@ fn the_app_menu_and_command_comma_open_settings() {
 }
 
 #[test]
+fn settings_lists_one_row_for_two_copies_of_an_app() {
+    let mail = application("Mail");
+    let mut copy = Entry::new(
+        "/Users/example/Applications/Mail.app",
+        "Mail",
+        Kind::Application,
+    );
+    copy.bundle_id = mail.bundle_id.clone();
+    copy.primary_installation_id = Some(mail.id.clone());
+    copy.build_search_profile();
+    let mut first = mail.clone();
+    first.primary_installation_id = Some(mail.id.clone());
+    let palette = Palette::new(Index::new(vec![first, copy], Vec::new()));
+    for query in ["", "mail"] {
+        let listed: Vec<_> = palette
+            .settings_items(Kind::Application, query, NOW)
+            .into_iter()
+            .map(|index| palette.index.entries()[index].id.clone())
+            .collect();
+        assert_eq!(listed, std::slice::from_ref(&mail.id), "query {query:?}");
+    }
+}
+
+#[test]
 fn settings_lists_a_kind_whole_and_a_query_only_narrows_it() {
     let mut palette = palette();
     let name = |palette: &Palette, index: usize| palette.index.entries()[index].name.clone();
@@ -651,6 +563,8 @@ fn escape_still_clears_text_before_close_and_pop_to_root() {
             .is_empty()
     );
     assert_eq!(palette.query(), "");
+    press(&mut palette, Key::Escape, BARE, &running);
+    assert!(palette.is_compact());
     assert_eq!(
         press(&mut palette, Key::Escape, BARE, &running).effects,
         [Effect::HideAndPopToRoot],
@@ -725,6 +639,28 @@ fn an_application_with_a_hot_key_leaves_the_suggestions() {
     assert_eq!(suggested(&palette), ["Mail"]);
 }
 
+// Tinycast v0.17.0, Launcher/Model/CommandID.swift:238-246.
+#[test]
+fn a_new_user_is_offered_search_files_after_clipboard_history() {
+    let commands = [Command::SearchEmoji, Command::ClipboardHistory]
+        .map(|command| Entry::new(command.id(), command.name(), Kind::Command));
+    let mut palette = Palette::new(Index::new(Vec::new(), commands.to_vec()));
+    palette.set_file_search(Some(Path::new("/Users/example")));
+    let results = palette.index.ordered_results("", palette.stores(NOW));
+    let suggested: Vec<_> = results.entries[results.favorite_count..][..results.suggestion_count]
+        .iter()
+        .map(|&index| palette.index.entries()[index].name.as_str())
+        .collect();
+    assert_eq!(
+        suggested,
+        [
+            Command::ClipboardHistory.name(),
+            Command::SearchFiles.name(),
+            Command::SearchEmoji.name()
+        ]
+    );
+}
+
 #[test]
 fn file_favorites_share_slots_and_stay_searchable_without_indexed_hits() {
     let nothing = HashSet::new();
@@ -785,5 +721,26 @@ fn fallback_passes_the_query_to_file_search() {
     assert_eq!(
         effects,
         [Effect::SearchFiles("unmatchable notes draft".into())]
+    );
+}
+
+// Tinycast/Features/Launcher/UI/LauncherCoordinator.swift:156-158 expands a snippet from the
+// launcher whatever Search Snippets' default action is.
+#[test]
+fn return_on_a_root_snippet_pastes_it() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    palette.index.replace_kind(
+        Kind::Snippet,
+        vec![Entry::new("snippet:/s/sig.md", "Signature", Kind::Snippet)],
+    );
+    palette.set_query("signature");
+    let outcome = press(&mut palette, Key::Return, BARE, &nothing);
+    assert_eq!(
+        outcome.effects.last(),
+        Some(&Effect::TextItem(
+            "snippet:/s/sig.md".to_owned(),
+            crate::text_items::launcher::ItemAction::Paste
+        ))
     );
 }

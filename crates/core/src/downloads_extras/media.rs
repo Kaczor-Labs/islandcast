@@ -644,11 +644,11 @@ fn speech(
         Ok::<_, Error>(if lines.is_empty() {
             "No speech was found.".into()
         } else {
-            lines.join("\n")
+            lines.join("\n") + "\n"
         })
     })();
     system.end_speech();
-    let stem = [sanitize(&channel, 100), sanitize(&title, 100)]
+    let stem = [transcript_part(&channel), transcript_part(&title)]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -747,6 +747,27 @@ fn host_matches(host: &str, domain: &str) -> bool {
             .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
+/// One part of a transcript's file name, cleaned as
+/// Tinycast/Features/Notchcast/Downloads/Model/DistillTranscript.swift:38 does: `: ` becomes
+/// ` - `, other unsafe characters `-`, at most 100 bytes.
+fn transcript_part(value: &str) -> String {
+    let replaced: String = value
+        .replace(": ", " - ")
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/:\\<>\"|?*".contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let spaced = replaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    let spaced = spaced.trim_matches(['.', ' ']);
+    let limit = spaced.floor_char_boundary(spaced.len().min(100));
+    spaced[..limit].trim_matches(['.', ' ']).to_owned()
+}
+
 pub(super) fn sanitize(value: &str, limit: usize) -> String {
     let clean: String = value
         .chars()
@@ -816,6 +837,17 @@ mod tests {
     use crate::downloads_extras::Store;
     use crate::downloads_extras::commands::Settings;
     use crate::downloads_extras::queue::{Queue, QueueKind};
+
+    #[test]
+    fn transcript_names_keep_colons_as_dashes() {
+        for (part, expected) in [
+            ("Part One: Intro", "Part One - Intro"),
+            ("a/b?c", "a-b-c"),
+            ("  ..dots..  ", "dots"),
+        ] {
+            assert_eq!(transcript_part(part), expected);
+        }
+    }
 
     struct Fake {
         aria: bool,

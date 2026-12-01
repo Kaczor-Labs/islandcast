@@ -326,3 +326,131 @@ fn uses_regional_week_boundaries_at_the_start_of_the_year() {
     let card = calculate("week number", &env, None).unwrap();
     assert_eq!(field_value(&card, "display").as_deref(), Some("1"));
 }
+
+/// Cases where the port once differed from the source's rules; each group cites the source.
+#[test]
+fn follows_source_rules_the_port_once_missed() {
+    // Friday 24 July 2026, 01:38 in London.
+    const FRIDAY: i64 = 1_784_853_480;
+    // Wednesday 1 July 2026, 13:00 in London.
+    const FIRST_OF_JULY: i64 = 1_782_907_200;
+    let rates = rates();
+    for (now, query, expected) in [
+        // Tinycast/Features/Calculator/Model/CalcRounding.swift:76 multiplies by 10^places.
+        (FRIDAY, "1.15 to 1 dp", Some("1.2")),
+        (FRIDAY, "2/3 to 3 dp", Some("0.667")),
+        (FRIDAY, "pi to 2 decimal places", Some("3.14")),
+        (FRIDAY, "1.15 to the nearest tenth", Some("1.1")),
+        // CalcDateTime.swift:630 divides days by seven as a fraction.
+        (FRIDAY, "weeks until tomorrow", Some("0.1428571429 weeks")),
+        (FRIDAY, "weeks till 9april", Some("37 weeks")),
+        // CalcDateTime.swift:1028: a bare weekday since that weekday is a week ago.
+        (FRIDAY, "days since friday", Some("7 days")),
+        (FRIDAY, "days since this friday", Some("0 days")),
+        // CalcDateTime.swift:385 takes `in` as well as `to` before a target unit.
+        (FRIDAY, "tomorrow - today in hours", Some("24 hr")),
+        (FRIDAY, "tomorrow - today to hours", Some("24 hr")),
+        // CalcDateTime.swift:960 reads a slash pair as month/day first.
+        (FRIDAY, "days until 3/4", Some("223 days")),
+        (FRIDAY, "days until 29/10", Some("97 days")),
+        // CalcDateTime.swift:1317 lists working days.
+        (FRIDAY, "2 working days from today", Some("28 July")),
+        (FRIDAY, "today + 2 workingdays", Some("28 July")),
+        // CalcDateTime.swift:430 shifts the first moment before the difference.
+        (FRIDAY, "tomorrow - today + 2 hours", Some("1 day 2 hr")),
+        (FRIDAY, "today - 1.1.2026 + 1 week - 1", Some("210 days")),
+        // CalcDateTime.swift:1304: two-digit years up to 68 are 20xx.
+        (FRIDAY, "weekday on 31.12.69", Some("Wednesday")),
+        (FRIDAY, "weekday on 31.12.68", Some("Monday")),
+        // CalcDateTime.swift:938 keeps today for `next` and `last` month names.
+        (FIRST_OF_JULY, "next july", Some("1 July")),
+        (FIRST_OF_JULY, "last july", Some("1 July")),
+        (FIRST_OF_JULY, "next august", Some("1 August")),
+        // CalcTimeZone.swift:372 parses the minute as a number.
+        (FRIDAY, "5:5 pm london in tokyo", Some("1:05 AM (tomorrow)")),
+        (FRIDAY, "5:60 pm london in tokyo", None),
+        // CalcUnits.swift:84 rejects named units of different categories, apart from :77 and :80.
+        (
+            FRIDAY,
+            "1 L/100km to cm2",
+            Some("Cannot convert Fuel Consumption to Area."),
+        ),
+        (FRIDAY, "30 mpg to l/100km", Some("7.840486111 L/100km")),
+        (FRIDAY, "10 km/h to min/km", Some("6 min/km")),
+        // CalcTimestamp.swift:67 accepts these timestamp targets.
+        (
+            FRIDAY,
+            "1970-01-01T00:00:01Z to timestamp ms",
+            Some("1,000"),
+        ),
+        (
+            FRIDAY,
+            "1970-01-01T00:00:01Z to timestamp milliseconds",
+            Some("1,000"),
+        ),
+        (FRIDAY, "1970-01-01T00:00:01Z to unix timestamp", Some("1")),
+        (FRIDAY, "1970-01-01T00:00:01Z to unix s", Some("1")),
+        // CalcEngine.swift:124 sends the asked remainder back through the quoted-text branch at :85.
+        (FRIDAY, "what is length of \"abcd\"", Some("4")),
+        (FRIDAY, "calculate uppercase of \"ab\"?", Some("AB")),
+        // CalcText.swift:54 capitalizes in place, so the spacing stays.
+        (
+            FRIDAY,
+            "title case of \"hELLO   wORLD\"",
+            Some("Hello   World"),
+        ),
+        // CalcTokenizer.swift:366 checks the % right after the next number, not the query's end.
+        (FRIDAY, "12 % 5 + 10%", Some("2.2")),
+        // CalcQuestion.swift:29 strips convert only before a conversion or a currency pair.
+        (FRIDAY, "convert 2+2", None),
+        (FRIDAY, "convert 5 km into miles", Some("3.106855961 mi")),
+        (FRIDAY, "convert 10 usd eur", Some("9.20 EUR")),
+        // CalcRatePhrases.swift:76 refuses a duration that is not finite.
+        (FRIDAY, "45 min at 1e-320x", None),
+        (FRIDAY, "45 min at 2x", Some("22.5 min")),
+    ] {
+        let env = Environment {
+            unix_seconds: now,
+            time_zone: "Europe/London".into(),
+            region: None,
+            twelve_hour_clock: true,
+            meridiem: None,
+            calendar_names: None,
+            week_rules: WeekRules::new(1, 4).unwrap(),
+            numbers: NumberFormat::ENGLISH,
+        };
+        let card = calculate(query, &env, Some(&rates));
+        let shown = card
+            .as_ref()
+            .and_then(|card| field_value(card, "display").or_else(|| field_value(card, "error")));
+        assert_eq!(shown.as_deref(), expected, "{query}: {card:?}");
+    }
+}
+
+#[test]
+fn a_currency_per_unit_needs_no_rates() {
+    let env = Environment {
+        unix_seconds: 1_784_853_480,
+        time_zone: "Europe/London".into(),
+        region: None,
+        twelve_hour_clock: true,
+        meridiem: None,
+        calendar_names: None,
+        week_rules: WeekRules::new(1, 4).unwrap(),
+        numbers: NumberFormat::ENGLISH,
+    };
+    // CalcExpressionParser.swift:401 marks a currency compound usable without a rate.
+    for (query, expected) in [
+        ("5 usd/gal", "5 USD/gal"),
+        (
+            "5 usd",
+            "Exchange rates unavailable — check your connection.",
+        ),
+    ] {
+        let card = calculate(query, &env, None);
+        let shown = card
+            .as_ref()
+            .and_then(|card| field_value(card, "display").or_else(|| field_value(card, "error")));
+        assert_eq!(shown.as_deref(), Some(expected), "{query}: {card:?}");
+    }
+}

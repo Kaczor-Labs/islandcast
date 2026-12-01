@@ -29,12 +29,17 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         self.palette.close_menu();
-        self.emoji.session = Some(Session::new(
+        let mut session = Session::new(
             &self.emoji,
             target_name,
             icon_path,
             origin == Origin::Launcher,
-        ));
+        );
+        if self.page.is_some() {
+            session.covers_page = true;
+            self.page_focus = window.focused(cx);
+        }
+        self.emoji.session = Some(session);
         self.input
             .update(cx, |input, cx| input.set_placeholder(SEARCH, window, cx));
         self.sync(window, cx);

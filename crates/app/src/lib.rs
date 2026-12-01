@@ -4,8 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use islandcast_core::launcher::command;
 use islandcast_core::launcher::index::{self, Index};
-use islandcast_mac::SymbolWeight;
-use islandcast_ui::images::{Images, Picture, Request, Weight};
+use islandcast_mac::{SymbolStyle, SymbolWeight};
+use islandcast_ui::images::{Glyph, Images, Picture, Request, Weight};
 
 /// Seconds since the Unix epoch, the clock the launcher's ranking reads.
 pub fn now() -> f64 {
@@ -37,7 +37,8 @@ pub fn scan(scopes: &[String]) -> Index {
     Index::new(applications, commands)
 }
 
-/// Draws the pictures the views ask for, at two pixels per point.
+/// Draws the pictures the views ask for, at two pixels per point, with tiles in the system's
+/// icon style.
 pub fn images() -> Images {
     const SCALE: f64 = 2.0;
     Images::new(|request| match request {
@@ -45,7 +46,8 @@ pub fn images() -> Images {
             name,
             size,
             weight,
-            color,
+            ink,
+            glyph,
         } => {
             let weight = match weight {
                 Weight::Regular => SymbolWeight::Regular,
@@ -56,8 +58,12 @@ pub fn images() -> Images {
                 name,
                 f64::from(*size) / 10.0,
                 weight,
-                color.map(|channel| f64::from(channel) / 255.0),
+                [ink.top, ink.bottom].map(|color| color.map(|channel| f64::from(channel) / 255.0)),
                 SCALE,
+                match glyph {
+                    Glyph::Plain => SymbolStyle::Plain,
+                    Glyph::Tile => SymbolStyle::Tile,
+                },
             )?;
             Some(Picture {
                 png: symbol.png,
@@ -75,4 +81,5 @@ pub fn images() -> Images {
             })
         }
     })
+    .with_icon_style(islandcast_mac::icon_style())
 }

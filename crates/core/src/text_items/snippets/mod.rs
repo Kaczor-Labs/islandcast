@@ -60,6 +60,12 @@ impl Default for Draft {
 }
 
 impl Draft {
+    /// The body's length as the user counts it, one per grapheme, as Swift's `String.count` does
+    /// for the preview's Characters (Tinycast/Features/Snippets/UI/SnippetsListView.swift:174).
+    pub fn characters(&self) -> usize {
+        unicode_segmentation::UnicodeSegmentation::graphemes(self.body.as_str(), true).count()
+    }
+
     fn validated(&self) -> Result<Self, Error> {
         let name = markdown::nonempty(&self.name).ok_or(Error::EmptyName)?;
         let keyword = self.keyword.as_deref().and_then(markdown::nonempty);
@@ -102,6 +108,14 @@ pub struct Issue {
     pub id: Id,
     /// Why the file could not be loaded.
     pub error: Error,
+}
+
+/// Names the file, as Tinycast/Features/Snippets/Settings/SnippetsSettingsView.swift:153-160 does.
+impl std::fmt::Display for Issue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let file = self.id.path().file_name().unwrap_or_default();
+        write!(f, "{}: {}", file.to_string_lossy(), self.error)
+    }
 }
 
 /// An independently reloadable view of readable records and unreadable files.
@@ -277,6 +291,22 @@ impl Shortcuts {
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, super::quicklinks::Shortcut)> {
         self.0.iter().map(|(id, shortcut)| (id.as_str(), *shortcut))
+    }
+
+    /// Drops the chords of snippet files a complete snapshot no longer lists, so a new file at a
+    /// deleted one's path starts without its shortcut (Tinycast/App/AppCore.swift:435). Says
+    /// whether any went.
+    pub fn prune_snippets(&mut self, snapshot: &Snapshot) -> bool {
+        let before = self.0.len();
+        self.0.retain(|id, _| {
+            id.strip_prefix("snippet:").is_none_or(|path| {
+                let path = Path::new(path);
+                let records = snapshot.records.iter().map(|record| &record.id);
+                let issues = snapshot.issues.iter().map(|issue| &issue.id);
+                records.chain(issues).any(|known| known.path() == path)
+            })
+        });
+        self.0.len() != before
     }
 }
 

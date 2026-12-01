@@ -23,7 +23,6 @@ use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
 use islandcast_core::launcher::command::Command;
-use islandcast_core::launcher::compact_bar;
 use islandcast_core::launcher::index::{Index, Kind};
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::launcher::ranking::{self, RankingStore};
@@ -144,22 +143,11 @@ fn general_values(
             .unwrap_or_default(),
         ranking_is_empty: palette.ranking.is_empty(),
         shows_suggestions: palette.shows_suggestions,
-        compact_mode: palette.compact_mode(),
-        compact_bar: palette.compact_bar().clone(),
-        off_commands: off_commands(palette),
         preferences: palette.preferences.clone(),
         launch_at_login: app_settings::launch_at_login(),
         login_note: None,
         system_number_format: palette.system_number_format(),
     }
-}
-
-/// The Compact Shortcuts whose feature is off, which General marks Off.
-fn off_commands(palette: &Palette) -> Vec<Command> {
-    compact_bar::OPTIONS
-        .into_iter()
-        .filter(|&command| !palette.is_command_enabled(command))
-        .collect()
 }
 
 fn start(cx: &mut App) {
@@ -245,14 +233,11 @@ fn start(cx: &mut App) {
                     view.into(),
                     (PILL_WIDTH as f32, PILL_HEIGHT as f32),
                     (PANEL_WIDTH as f32, PANEL_HEIGHT as f32),
-                    move |outline, cx| {
+                    move |outline, _| {
                         if let Some(island) = outline_island.get() {
-                            let shortcuts = island.view.read(cx).compact_shortcut_count();
-                            let regions: Vec<_> = outline
-                                .compact_parts(shortcuts)
-                                .map(|part| (outline_rect(part), f64::from(part.radius)))
-                                .collect();
-                            island.launcher.set_outlines(&regions);
+                            island
+                                .launcher
+                                .set_outline(outline_rect(outline), f64::from(outline.radius));
                         }
                     },
                     closed,
@@ -295,6 +280,7 @@ fn start(cx: &mut App) {
         shortcut: Cell::new(shortcut),
         hyper_key,
         shortcut_note: RefCell::new(None),
+        shortcut_refused: Cell::new(false),
         capture: RefCell::new(None),
         display_sound,
         emoji: emoji::Emoji::default(),
@@ -308,6 +294,7 @@ fn start(cx: &mut App) {
         launcher_search_expires: Cell::new(None),
         application_scan: RefCell::new(None),
         previous_app_pid: Cell::new(None),
+        quit_targets: Cell::default(),
         login_note: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
@@ -317,28 +304,17 @@ fn start(cx: &mut App) {
             let Some(island) = island.upgrade() else {
                 return;
             };
-            // A feature went on or off: General's Compact Shortcuts say so while it is open.
-            let off = off_commands(view.read(cx).palette());
-            if island.settings.general.read(cx).values().off_commands != off {
-                let island = island.clone();
-                cx.spawn(async move |cx| island.refresh_general(cx))
-                    .detach();
-            }
             if !island.morph.read(cx).is_opening_or_open() {
                 return;
             }
-            let launcher = view.read(cx);
-            let geometry = (launcher.panel_height(), launcher.compact_shortcut_count());
-            if island.morph.read(cx).panel_geometry() != geometry {
+            if island.morph.read(cx).panel_height() != view.read(cx).panel_height() {
                 // AppKit calls GPUI's bounds callback synchronously during a native resize.
                 cx.spawn(async move |cx| {
                     if island.launcher.is_visible() && island.launcher_is_open(cx) {
-                        let (height, shortcuts) = cx.read_entity(&island.view, |view, _| {
-                            (view.panel_height(), view.compact_shortcut_count())
-                        });
+                        let height = cx.read_entity(&island.view, |view, _| view.panel_height());
                         island.launcher.resize_from_top(f64::from(height));
                         island.morph.update(cx, |morph, cx| {
-                            morph.set_panel_geometry(height, shortcuts, cx);
+                            morph.set_panel_height(height, cx);
                         });
                         // Notices hang from the launcher's lower edge, which just moved.
                         display_sound::place_feedback(&island, cx);
@@ -755,7 +731,7 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             save(palette, island.shortcut.get());
             text_items::save_favorites(cx, &palette.favorites);
         }
-        Effect::RunSystemAction(action) => match SystemActionRequest::of(action) {
+        Effect::RunSystemAction(action) => match SystemActionRequest::of(island, action) {
             SystemActionRequest::Nothing => later_hide(island, cx),
             SystemActionRequest::Ask(dialog) => view.update(cx, |view, cx| view.ask(dialog, cx)),
             SystemActionRequest::Run => run_system_action(island, action, cx),
@@ -820,16 +796,18 @@ enum SystemActionRequest {
 }
 
 impl SystemActionRequest {
-    fn of(action: SystemAction) -> Self {
+    fn of(island: &Island, action: SystemAction) -> Self {
         let prompt = match action.confirmation() {
             Confirmation::Computed => {
-                let targets = islandcast_mac::quit_all_target_count();
-                if targets == 0 {
+                let targets = islandcast_mac::quit_all_targets();
+                if targets.is_empty() {
                     return Self::Nothing;
                 }
-                system_action::quit_all_prompt(targets)
+                let prompt = system_action::quit_all_prompt(targets.len());
+                island.quit_targets.set(targets);
+                prompt
             }
-            _ => action.prompt(islandcast_mac::finder_warns_before_emptying_trash()),
+            _ => action.prompt(islandcast_mac::finder_warns_before_emptying_trash),
         };
         match prompt {
             Some(prompt) => Self::Ask(Dialog {
@@ -847,7 +825,7 @@ impl SystemActionRequest {
 /// A system action's shortcut was pressed: the same thing its launcher row does, with the
 /// launcher brought up only for an action that asks first.
 fn request_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App) {
-    match SystemActionRequest::of(action) {
+    match SystemActionRequest::of(island, action) {
         SystemActionRequest::Nothing => {}
         SystemActionRequest::Ask(dialog) => {
             let island = island.clone();
@@ -879,11 +857,16 @@ fn run_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App) {
         } else {
             None
         };
+        let quit_targets = if action == SystemAction::QuitAllApps {
+            island.quit_targets.take()
+        } else {
+            Vec::new()
+        };
         island.hide(cx);
         let outcome = cx
-            .background_spawn(
-                async move { islandcast_mac::run_system_action(action, previous_app_pid) },
-            )
+            .background_spawn(async move {
+                islandcast_mac::run_system_action(action, previous_app_pid, &quit_targets)
+            })
             .await;
         let failure = match outcome {
             Err(failure) => failure,
@@ -984,6 +967,8 @@ struct Island {
     shortcut: Cell<Option<Chord>>,
     /// Why macOS did not take that chord.
     shortcut_note: RefCell<Option<SharedString>>,
+    /// macOS refused the chord just recorded, so the previous one was kept.
+    shortcut_refused: Cell<bool>,
     /// Hears the keys while the recorder is recording.
     capture: RefCell<Option<KeyCapture>>,
     display_sound: display_sound::Feature,
@@ -998,6 +983,8 @@ struct Island {
     launcher_search_expires: Cell<Option<Instant>>,
     application_scan: RefCell<Option<Task<()>>>,
     previous_app_pid: Cell<Option<i32>>,
+    /// The applications Quit All Applications counted in its confirmation.
+    quit_targets: Cell<Vec<i32>>,
     login_note: RefCell<Option<SharedString>>,
     hyper_key: hyper_key::HyperKey,
 }
@@ -1090,10 +1077,9 @@ impl Island {
                     view.present(window, cx);
                 }
             });
-            let launcher = self.view.read(cx);
-            let (height, shortcuts) = (launcher.panel_height(), launcher.compact_shortcut_count());
+            let height = self.view.read(cx).panel_height();
             self.morph.update(cx, |morph, cx| {
-                morph.set_panel_geometry(height, shortcuts, cx);
+                morph.set_panel_height(height, cx);
                 morph.open(cx);
             });
             height
@@ -1290,9 +1276,13 @@ impl Island {
                 eprintln!("Islandcast could not register the launcher shortcut: {error}");
                 "macOS did not take this shortcut. Record another one.".into()
             });
+        let refused: Option<SharedString> = self.shortcut_refused.take().then(|| {
+            "macOS did not take that shortcut. Your previous shortcut is still selected.".into()
+        });
         self.hyper_key.register_shortcut(self.shortcut.get(), false);
         self.shortcut_note.replace(
-            note.or_else(|| window_management::take_launcher_conflict(self))
+            note.or(refused)
+                .or_else(|| window_management::take_launcher_conflict(self))
                 .or_else(|| app_hotkeys::take_launcher_conflict(self)),
         );
     }
@@ -1370,12 +1360,26 @@ impl Island {
                 if window_management::allows_launcher_shortcut(self, chord)
                     && cx.update(|cx| app_hotkeys::allows_launcher_shortcut(self, chord, cx)) =>
             {
-                self.shortcut.set(chord);
-                // A recording still under way registers the chord when it stops.
-                if self.capture.borrow().is_none() {
+                // Kept only once macOS takes it, so a refused chord never replaces one that
+                // works (Tinycast/Features/HotKeys/Service/ShortcutCaptureSession.swift:255-267).
+                let recording = self.capture.borrow().is_some();
+                let taken = set_launcher_shortcut(chord);
+                if recording {
+                    // The recorder keeps the keys until it stops, and registers the chord then.
+                    let _ = set_launcher_shortcut(None);
+                }
+                if let Err(error) = taken {
+                    eprintln!(
+                        "Islandcast could not register the recorded launcher shortcut: {error}"
+                    );
+                    self.shortcut_refused.set(true);
+                } else {
+                    self.shortcut.set(chord);
+                    self.edit_palette(cx, |_| {});
+                }
+                if !recording {
                     self.register_shortcut();
                 }
-                self.edit_palette(cx, |_| {});
             }
             Change::Shortcut(_) => {}
             Change::Sensitivity(index) => {
@@ -1386,12 +1390,6 @@ impl Island {
             Change::ResetRanking => self.edit_palette(cx, |palette| palette.ranking.reset_all()),
             Change::ShowSuggestions(shows) => {
                 self.edit_palette(cx, |palette| palette.shows_suggestions = shows);
-            }
-            Change::CompactMode(compact) => {
-                self.edit_palette(cx, |palette| palette.set_compact_mode(compact));
-            }
-            Change::CompactShortcut(edit) => {
-                self.edit_palette(cx, |palette| palette.edit_compact_bar(edit));
             }
             Change::LaunchAtLogin(enabled) => {
                 let note = app_settings::set_launch_at_login(enabled)
@@ -1424,6 +1422,9 @@ impl Island {
                     self.retarget_launcher_shortcut(cx);
                 }
                 app_hotkeys::hyper_key_changed(self, retarget, cx);
+                if retarget {
+                    display_sound::hyper_key_changed(self, cx);
+                }
                 self.hyper_key
                     .refresh(self.settings.window, &self.settings.general, cx);
             }

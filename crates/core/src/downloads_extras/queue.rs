@@ -350,7 +350,7 @@ impl Queue {
             let count = self.release_distill(store)?;
             return Ok((count == 0).then(|| Notice {
                 text: "No Links Waiting for Distill".into(),
-                failure: false,
+                failure: true,
             }));
         };
         if kind == JobKind::Transcript
@@ -365,8 +365,15 @@ impl Queue {
         let result = self.enqueue(store, kind, &clipboard().unwrap_or_default(), now)?;
         let text = match result {
             Enqueued::NoLinks => "No Web Links in Clipboard".into(),
-            Enqueued::Added(count) if kind == JobKind::Distill => {
-                format!("Waiting for Distill: {count}")
+            // The notice counts every held link, not only the new ones
+            // (Tinycast/Features/Notchcast/Downloads/Service/DownloadsModule.swift:134).
+            Enqueued::Added(_) if kind == JobKind::Distill => {
+                let held = self
+                    .list(store)?
+                    .iter()
+                    .filter(|job| matches!(job.state, State::Held(_)))
+                    .count();
+                format!("Waiting for Distill: {held}")
             }
             Enqueued::Duplicates if kind == JobKind::Distill => "Already in Distill".into(),
             _ => return Ok(None),
@@ -522,14 +529,15 @@ impl Queue {
         Ok(())
     }
 
-    /// Records an outcome, holds matching waiting jobs when needed and returns new notices.
+    /// Records an outcome, holds matching waiting jobs when needed and returns new notices, each
+    /// with the file a click reveals: the saved file of a one-file summary, nothing otherwise.
     pub fn complete(
         &mut self,
         store: &mut Store,
         run: &Run,
         outcome: Outcome,
         now: i64,
-    ) -> Result<Vec<Notice>, StoreError> {
+    ) -> Result<Vec<(Notice, Option<PathBuf>)>, StoreError> {
         if !self.current(run) {
             return Ok(Vec::new());
         }
@@ -557,30 +565,42 @@ impl Queue {
         let mut notices = Vec::new();
         match outcome {
             Outcome::Saved(path) => self.saved.push(path),
-            Outcome::Failed(error) | Outcome::Hold(error) => notices.push(Notice {
-                text: format!("{} · {error}", shorten(&run.job.title, 40)),
-                failure: true,
-            }),
-            Outcome::Cancelled => notices.push(Notice {
-                text: "Cancelled".into(),
-                failure: false,
-            }),
+            Outcome::Failed(error) | Outcome::Hold(error) => notices.push((
+                Notice {
+                    text: format!("{} · {error}", shorten(&run.job.title, 40)),
+                    failure: true,
+                },
+                None,
+            )),
+            Outcome::Cancelled => notices.push((
+                Notice {
+                    text: "Cancelled".into(),
+                    failure: false,
+                },
+                None,
+            )),
         }
         if !pending {
             if let Some(path) = self.saved.first() {
-                let text = if self.saved.len() == 1 {
+                let (text, reveal) = if self.saved.len() == 1 {
                     let filename = path
                         .file_name()
                         .unwrap_or(path.as_os_str())
                         .to_string_lossy();
-                    format!("Saved {}", shorten(&filename, 40))
+                    (
+                        format!("Saved {}", shorten(&filename, 40)),
+                        Some(path.clone()),
+                    )
                 } else {
-                    format!("Saved {} items", self.saved.len())
+                    (format!("Saved {} items", self.saved.len()), None)
                 };
-                notices.push(Notice {
-                    text,
-                    failure: false,
-                });
+                notices.push((
+                    Notice {
+                        text,
+                        failure: false,
+                    },
+                    reveal,
+                ));
             }
             self.batch.clear();
             self.saved.clear();
@@ -643,15 +663,19 @@ impl Queue {
             .filter(|job| matches!(job.state, State::Saved(_)))
             .map(|job| (job.source.clone(), (job.completed, job.id)))
             .collect();
+        // Only real failures fold under a later save and count for the bulk controls; cancelled
+        // and interrupted rows stay (Tinycast/Features/Notchcast/Downloads/Model/
+        // DistillQueueList.swift:32 and :63).
+        let failure = |job: &Job| matches!(job.state, State::Failed(_));
         rows.retain(|job| {
-            !job.state.failed()
+            !failure(job)
                 || !saved
                     .get(&job.source)
                     .is_some_and(|when| *when > (job.completed, job.id))
         });
         let failures = rows
             .iter()
-            .filter(|job| job.state.failed())
+            .filter(|job| failure(job))
             .map(|job| job.id)
             .collect();
         rows.sort_by_key(|job| {
@@ -745,8 +769,9 @@ impl Queue {
     pub fn remove_failed(&self, store: &mut Store, ids: &[JobId]) -> Result<(), StoreError> {
         if self.kind == QueueKind::Distill {
             store.update::<Data, _>(self.kind.key(), |data| {
-                data.jobs
-                    .retain(|job| !(job.state.failed() && ids.contains(&job.id)));
+                data.jobs.retain(|job| {
+                    !(matches!(job.state, State::Failed(_)) && ids.contains(&job.id))
+                });
                 Ok(())
             })?;
         }
@@ -860,6 +885,53 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_summary_reveals_only_its_own_single_saved_file() {
+        let settings = Settings {
+            downloads: true,
+            ..Settings::default()
+        };
+        for (outcomes, expected) in [
+            (
+                [
+                    Outcome::Saved("a.mp4".into()),
+                    Outcome::Failed("gone".into()),
+                ],
+                vec![("Example · gone", None), ("Saved a.mp4", Some("a.mp4"))],
+            ),
+            (
+                [
+                    Outcome::Saved("a.mp4".into()),
+                    Outcome::Saved("b.mp4".into()),
+                ],
+                vec![("Saved 2 items", None)],
+            ),
+        ] {
+            let mut store = Store::memory();
+            let mut queue = Queue::open(&mut store, QueueKind::Downloads, 1).unwrap();
+            queue
+                .enqueue(&mut store, JobKind::Video, "https://a.com https://b.com", 1)
+                .unwrap();
+            let runs = queue.start(&mut store, &settings).unwrap();
+            let mut notices = Vec::new();
+            for (run, outcome) in runs.iter().zip(outcomes) {
+                let mut run = run.clone();
+                run.job.title = "Example".into();
+                notices.extend(queue.complete(&mut store, &run, outcome, 2).unwrap());
+            }
+            let shown: Vec<_> = notices
+                .iter()
+                .map(|(notice, reveal)| {
+                    (
+                        notice.text.as_str(),
+                        reveal.as_deref().and_then(Path::to_str),
+                    )
+                })
+                .collect();
+            assert_eq!(shown, expected);
+        }
+    }
+
+    #[test]
     fn owns_three_regular_slots_and_only_one_transcript_slot() {
         let mut store = Store::memory();
         let mut queue = Queue::open(&mut store, QueueKind::Downloads, 1).unwrap();
@@ -931,6 +1003,88 @@ mod tests {
     }
 
     #[test]
+    fn adding_to_distill_counts_every_held_link() {
+        let mut store = Store::memory();
+        let mut queue = Queue::open(&mut store, QueueKind::Distill, 1).unwrap();
+        let settings = Settings::default();
+        let mut add = |links: &str| {
+            queue
+                .dispatch(
+                    &mut store,
+                    Builtin::AddToDistill,
+                    &settings,
+                    || Some(links.into()),
+                    1,
+                )
+                .unwrap()
+                .map(|notice| notice.text)
+        };
+        assert_eq!(
+            add("https://a.com https://b.com https://c.com").as_deref(),
+            Some("Waiting for Distill: 3")
+        );
+        assert_eq!(
+            add("https://d.com").as_deref(),
+            Some("Waiting for Distill: 4")
+        );
+        queue.release_distill(&mut store).unwrap();
+        let empty = queue
+            .dispatch(&mut store, Builtin::RunDistill, &settings, || None, 2)
+            .unwrap()
+            .expect("an empty run says so");
+        assert_eq!(empty.text, "No Links Waiting for Distill");
+        assert!(empty.failure);
+    }
+
+    #[test]
+    fn distill_keeps_cancelled_rows_out_of_the_failure_controls() {
+        let mut store = Store::memory();
+        let mut queue = Queue::open(&mut store, QueueKind::Distill, 1).unwrap();
+        let settings = Settings::default();
+        let finish = |queue: &mut Queue, store: &mut Store, link: &str, outcome, now| {
+            queue.enqueue(store, JobKind::Distill, link, now).unwrap();
+            queue.release_distill(store).unwrap();
+            let runs = queue.start(store, &settings).unwrap();
+            queue.complete(store, &runs[0], outcome, now).unwrap();
+            runs[0].job.id
+        };
+        let cancelled = finish(
+            &mut queue,
+            &mut store,
+            "https://a.com",
+            Outcome::Cancelled,
+            2,
+        );
+        let failed = finish(
+            &mut queue,
+            &mut store,
+            "https://b.com",
+            Outcome::Failed("gone".into()),
+            3,
+        );
+        finish(
+            &mut queue,
+            &mut store,
+            "https://a.com",
+            Outcome::Saved("a.md".into()),
+            4,
+        );
+        let list = queue.distill_list(&store).unwrap();
+        assert_eq!(list.failures, [failed]);
+        assert!(list.rows.iter().any(|job| job.id == cancelled));
+        queue
+            .remove_failed(&mut store, &[cancelled, failed])
+            .unwrap();
+        let left: Vec<_> = queue
+            .list(&store)
+            .unwrap()
+            .iter()
+            .map(|job| job.id)
+            .collect();
+        assert!(left.contains(&cancelled) && !left.contains(&failed));
+    }
+
+    #[test]
     fn distill_projects_failures_and_retries_only_rows_still_failed() {
         let mut store = Store::memory();
         let mut queue = Queue::open(&mut store, QueueKind::Distill, 1).unwrap();
@@ -975,7 +1129,8 @@ mod tests {
                 5,
             )
             .unwrap();
-        assert_eq!(notices[0].text, "Saved clip.txt");
+        assert_eq!(notices[0].0.text, "Saved clip.txt");
+        assert_eq!(notices[0].1.as_deref(), Some(Path::new("clip.txt")));
         assert_eq!(queue.distill_list(&store).unwrap().rows.len(), 1);
         drop(queue);
         let recovered = Queue::open(&mut store, QueueKind::Distill, 5 + RETAIN_SECONDS).unwrap();
@@ -994,5 +1149,17 @@ mod tests {
             store.read::<String>("downloads.bad").unwrap().as_deref(),
             Some("invalid")
         );
+        drop(queue);
+        store.write("downloads", &"invalid again").unwrap();
+        Queue::open(&mut store, QueueKind::Downloads, 0).unwrap();
+        for (name, payload) in [
+            ("downloads.bad", "invalid again"),
+            ("downloads.bad.1", "invalid"),
+        ] {
+            assert_eq!(
+                store.read::<String>(name).unwrap().as_deref(),
+                Some(payload)
+            );
+        }
     }
 }

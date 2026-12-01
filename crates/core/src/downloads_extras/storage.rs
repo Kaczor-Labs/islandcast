@@ -79,11 +79,22 @@ impl Store {
         let transaction = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // An earlier recovery moves to a numbered name first, so no payload is lost
+        // (Tinycast/Features/Notchcast/Downloads/Service/DownloadQueue.swift:278).
+        let bad = format!("{name}.bad");
+        let older: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM feature_records WHERE name = ?1 OR name LIKE ?1 || '.%'",
+            [&bad],
+            |row| row.get(0),
+        )?;
+        transaction.execute(
+            "UPDATE feature_records SET name = ?2 WHERE name = ?1",
+            (&bad, format!("{bad}.{older}")),
+        )?;
         // Preserve the original serialized bytes, including values that never decoded.
         transaction.execute(
-            "INSERT INTO feature_records SELECT ?2, payload FROM feature_records WHERE name = ?1
-             ON CONFLICT(name) DO UPDATE SET payload = excluded.payload",
-            (name, format!("{name}.bad")),
+            "INSERT INTO feature_records SELECT ?2, payload FROM feature_records WHERE name = ?1",
+            (name, &bad),
         )?;
         transaction.execute("DELETE FROM feature_records WHERE name = ?1", [name])?;
         transaction.commit()?;

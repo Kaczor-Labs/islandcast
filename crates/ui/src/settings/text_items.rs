@@ -288,7 +288,7 @@ impl TextItemsSettings {
                     let dispatch = self.dispatch.clone();
                     let visible = !library.hidden_commands.contains(&command);
                     Row::new(command.name())
-                        .icon(self.images.tile(
+                        .icon(self.images.row_tile(
                             command.sf_symbol(),
                             command.tint(),
                             form::metrics::LIST_ICON,
@@ -317,14 +317,14 @@ impl TextItemsSettings {
     }
 
     fn rows(&mut self, library: &Library, needle: &str, cx: &Context<Self>) -> Vec<AnyElement> {
-        let items = library.items(self.kind);
+        let items = library.settings_items(self.kind);
         let (edit_help, delete_help) = match self.kind {
             LibraryKind::Quicklinks => ("Edit Quicklink", "Delete Quicklink"),
             LibraryKind::Snippets => ("Edit Snippet", "Delete Snippet"),
         };
         let danger = cx.theme().danger;
         items
-            .iter()
+            .into_iter()
             .filter(|item| {
                 fuzzy::normalized(item.name()).contains(needle)
                     || item
@@ -334,7 +334,14 @@ impl TextItemsSettings {
             .map(|item| {
                 let key = item.key();
                 let mut row = Row::new(item.name().to_owned())
-                    .icon(item.icon(&mut self.images, form::metrics::LIST_ICON))
+                    .icon(match item {
+                        Item::Snippet(_) => self.images.row_tile(
+                            "text.quote",
+                            Tab::Snippets.tint(),
+                            form::metrics::LIST_ICON,
+                        ),
+                        Item::Link(_) => item.icon(&mut self.images, form::metrics::LIST_ICON),
+                    })
                     .height(form::metrics::TABLE_ROW_HEIGHT);
                 if let Item::Snippet(snippet) = item {
                     let file = snippet

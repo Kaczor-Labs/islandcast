@@ -1,7 +1,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, WindowOptions, prelude::*};
+use gpui_kit::{
+    AnyWindowHandle, Entity, FocusHandle, TestAppContext, WindowOptions, div, prelude::*,
+};
 use islandcast_core::emoji::{Action, Catalog, Library, Paste, Preferences, Tone};
 use islandcast_core::launcher::command::{self, Command};
 use islandcast_core::launcher::index::Index;
@@ -220,4 +222,48 @@ fn settings_alias_tab_commits_and_escape_discards(cx: &mut TestAppContext) {
         Some("emo"),
         "Escape keeps the saved alias"
     );
+}
+
+/// Stands in for a feature's own screen, such as Search Quicklinks, with a focused field.
+struct Page(FocusHandle);
+
+impl Render for Page {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        div().track_focus(&self.0)
+    }
+}
+
+#[gpui_kit::test]
+fn the_picker_opens_over_a_feature_page_and_back_returns_to_it(cx: &mut TestAppContext) {
+    let scene = Scene::new(cx);
+    let focus = cx.update(|cx| cx.focus_handle());
+    let page = cx.new(|_| Page(focus.clone()));
+    scene.update(cx, |window, cx| {
+        focus.focus(window, cx);
+        scene
+            .view
+            .update(cx, |view, cx| view.show_page(page.clone().into(), cx));
+    });
+    scene.open_picker(cx);
+    scene.input(cx, "hand waving");
+    scene.press(cx, "enter");
+    assert!(
+        matches!(scene.requests.borrow().last(), Some(Request::Deliver(entry, _)) if entry.glyph() == "👋"),
+        "the picker, not the page underneath, owns the keyboard"
+    );
+    scene.press(cx, "escape");
+    scene.press(cx, "escape");
+    assert!(!cx.update(|cx| scene.view.read(cx).emoji_is_open()));
+    assert!(cx.update(|cx| scene.view.read(cx).has_page()));
+    cx.update_window(scene.window, |_, window, _| {
+        assert!(
+            focus.is_focused(window),
+            "Back gives the page its field again"
+        );
+    })
+    .expect("read the test window");
 }

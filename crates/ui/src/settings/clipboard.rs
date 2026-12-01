@@ -14,7 +14,7 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{SelectEvent, SelectState};
-use gpui_kit::component::{IndexPath, Sizable, WindowExt};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, Context, ElementId, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
     Subscription, Window, div, prelude::*, px,
@@ -22,7 +22,7 @@ use gpui_kit::{
 use islandcast_core::IconTint;
 use islandcast_core::chord::{self, Capture, Chord, Modifiers};
 use islandcast_core::clipboard::{
-    Command, LinkRules, PasteAction, Retention, Settings, Shortcut, Switch,
+    Command, LinkRules, PasteAction, Retention, Settings, Shortcut, Storage, Switch,
 };
 
 use islandcast_core::taildrop::{self, Device};
@@ -61,6 +61,8 @@ pub struct Values {
     pub refused: BTreeSet<Command>,
     /// Whether Islandcast has Accessibility access.
     pub is_trusted: bool,
+    /// Where History keeps what it records.
+    pub storage: Storage,
 }
 
 /// A change the user asked for.
@@ -588,7 +590,7 @@ impl Page {
             metrics::DISABLED_OPACITY
         });
         if with_icon && let RowCommand::Clipboard(command) = &command {
-            row = row.icon(self.images.tile(
+            row = row.icon(self.images.row_tile(
                 command.symbol(),
                 IconTint::Indigo,
                 metrics::LIST_ICON,
@@ -790,7 +792,32 @@ impl Page {
                 default_action.build(),
             ],
         );
-        let mut sections = vec![form::section(None, vec![enable.build()])];
+        let mut sections = Vec::new();
+        let storage = match self.values.storage {
+            Storage::Session => Some((
+                "History is kept until you quit",
+                "Islandcast couldn't open its saved history, so new copies aren't saved.",
+            )),
+            Storage::Unavailable => Some((
+                "Clipboard History is off",
+                "Islandcast couldn't read its saved settings, so it isn't recording copies.",
+            )),
+            Storage::Disabled | Storage::Persistent => None,
+        };
+        if let Some((title, subtitle)) = storage {
+            let warning = Icon::new(IconName::TriangleAlert)
+                .small()
+                .text_color(cx.theme().warning);
+            let notice = Row::new(title).subtitle(subtitle).icon(
+                div()
+                    .id("clipboard-storage-notice")
+                    .child(warning)
+                    .test_support()
+                    .into_any_element(),
+            );
+            sections.push(form::section(None, vec![notice.build()]));
+        }
+        sections.push(form::section(None, vec![enable.build()]));
         if settings.history_enabled {
             sections.extend([commands, history, excluded]);
         }

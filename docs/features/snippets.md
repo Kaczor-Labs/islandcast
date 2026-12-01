@@ -20,5 +20,6 @@ Snippet Settings manages Markdown files. Keyword expansion uses the same [placeh
 ## App surfaces
 
 - Settings manages the library, the default Copy or Paste action, root visibility and the Markdown folder. Changing root visibility leaves keyword expansion available.
+- Root search finds a snippet by its name or its keyword. Return there always pastes; the default Copy or Paste action applies in Search Snippets.
 - Search Snippets and Create Snippet open inside the launcher. Settings can also open the editor. Expansion captures its inputs before presenting argument fields.
 - The browser puts Pinned above Snippets. The editor puts the template beside its name, keyword and options. Command–Return saves a named snippet.

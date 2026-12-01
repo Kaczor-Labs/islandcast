@@ -15,14 +15,14 @@
 //! The launcher's view: the search field, the list, the floating bar and its menus.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
-use gpui_kit::component::Selectable;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Paste};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, FontWeight,
+    AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, Focusable, FontWeight,
     HighlightStyle, Hsla, KeystrokeEvent, MouseButton, ScrollHandle, SharedString, StyledText,
-    Subscription, TextRun, Window, div, point, prelude::*, px,
+    Subscription, Task, TextRun, Window, div, point, prelude::*, px,
 };
 use islandcast_core::IconTint;
 use islandcast_core::downloads_extras::{
@@ -43,7 +43,7 @@ use islandcast_core::launcher::system_action::SystemAction;
 use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
 
 use crate::images::{Images, Weight};
-use crate::island::{COMPACT_BUTTON, COMPACT_HEIGHT};
+use crate::island::COMPACT_HEIGHT;
 use crate::theme::{self, font, radius, size, spacing};
 
 mod arguments;
@@ -74,8 +74,11 @@ pub struct Launcher {
     hyper_key: hyper_key::Preferences,
     version: SharedString,
     clock: Box<dyn Fn() -> f64>,
-    /// ⌘ is down, so favorites show their digit.
+    /// ⌘ has been held alone long enough, so favorites show their digit.
     command_held: bool,
+    /// ⌘ was part of a chord since it went down, so this hold reveals nothing.
+    command_chorded: bool,
+    command_hold: Option<Task<()>>,
     sharing_file: bool,
     hovered_row: Option<usize>,
     dialog: Option<Dialog>,
@@ -87,6 +90,8 @@ pub struct Launcher {
     page: Option<gpui_kit::AnyView>,
     /// Whether Escape puts the page away here, for a page that does not handle the key itself.
     page_closes_on_escape: bool,
+    /// The page's focused field while the emoji picker is drawn over it, given back on return.
+    page_focus: Option<gpui_kit::FocusHandle>,
 }
 
 /// What the app must do; the view itself never launches, quits or copies.
@@ -124,6 +129,8 @@ const SECTION_TITLE_HEIGHT: f32 = 14.0;
 const ROW_HEIGHT: f32 = size::RESULT_ROW_ICON + spacing::SM * 2.0;
 const CARD_HEIGHT: f32 = 28.0 * 2.0 + 46.0;
 const PANEL: (f32, f32) = (PANEL_WIDTH as f32, PANEL_HEIGHT as f32);
+/// Long enough that ⌘↵ or ⌘K never flashes the favorites' digits.
+const COMMAND_HOLD_DELAY: Duration = Duration::from_millis(400);
 
 impl Launcher {
     /// `clock` gives the seconds since the Unix epoch; `version` is shown in the app menu.
@@ -201,6 +208,8 @@ impl Launcher {
             version: version.into(),
             clock: Box::new(clock),
             command_held: false,
+            command_chorded: false,
+            command_hold: None,
             sharing_file: false,
             hovered_row: None,
             dialog: None,
@@ -210,6 +219,7 @@ impl Launcher {
             emoji: crate::emoji::Picker::default(),
             page: None,
             page_closes_on_escape: false,
+            page_focus: None,
         }
     }
 
@@ -218,6 +228,7 @@ impl Launcher {
     pub fn show_page(&mut self, page: gpui_kit::AnyView, cx: &mut Context<Self>) {
         self.page = Some(page);
         self.page_closes_on_escape = false;
+        self.uncover_page();
         cx.notify();
     }
 
@@ -225,6 +236,7 @@ impl Launcher {
     pub fn show_page_closed_by_escape(&mut self, page: gpui_kit::AnyView, cx: &mut Context<Self>) {
         self.page = Some(page);
         self.page_closes_on_escape = true;
+        self.uncover_page();
         cx.notify();
     }
 
@@ -238,6 +250,24 @@ impl Launcher {
 
     pub fn has_page(&self) -> bool {
         self.page.is_some()
+    }
+
+    /// False while the emoji picker, opened after the page, is drawn over it.
+    pub fn page_on_top(&self) -> bool {
+        self.page.is_some()
+            && !self
+                .emoji
+                .session
+                .as_ref()
+                .is_some_and(|session| session.covers_page)
+    }
+
+    /// A page shown after the picker opened is drawn over it.
+    fn uncover_page(&mut self) {
+        if let Some(session) = self.emoji.session.as_mut() {
+            session.covers_page = false;
+        }
+        self.page_focus = None;
     }
 
     /// Whether the feature screen on show is this one.
@@ -260,15 +290,6 @@ impl Launcher {
             COMPACT_HEIGHT
         } else {
             PANEL.1
-        }
-    }
-
-    /// The compact surface separates each available shortcut from the search capsule.
-    pub fn compact_shortcut_count(&self) -> usize {
-        if self.shows_compact_bar() {
-            self.palette.compact_commands().count()
-        } else {
-            0
         }
     }
 
@@ -348,14 +369,20 @@ impl Launcher {
             self.restore_launcher_search(window, cx);
         }
         self.page = None;
+        self.page_focus = None;
         self.dialog = None;
         self.volume_picker = None;
-        self.command_held = false;
+        self.note_command_held(false, cx);
         self.hovered_row = None;
         if !preserve {
             self.root_arguments = Default::default();
         }
         self.sync(window, cx);
+        if preserve {
+            // Typing replaces the kept search (Tinycast/Palette/PaletteWindowController.swift:245-258).
+            self.input
+                .update(cx, |input, cx| input.select_all(window, cx));
+        }
     }
 
     /// Shows a question or a failure over the list.
@@ -436,6 +463,11 @@ impl Launcher {
             &self.input
         };
         field.update(cx, |input, cx| input.focus(window, cx));
+        if self.page_on_top()
+            && let Some(focus) = self.page_focus.take()
+        {
+            focus.focus(window, cx);
+        }
         if !self.emoji_is_open() {
             self.sync_root_arguments(window, cx);
         }
@@ -454,6 +486,11 @@ impl Launcher {
             return;
         }
         let stroke = &event.keystroke;
+        if stroke.modifiers.platform {
+            self.note_command_chord(cx);
+        }
+        // A key disarms hover until the pointer moves again (Tinycast/Palette/PalettePanel.swift:184-193).
+        self.disarm_hover(cx);
         if self.dialog.is_some() {
             if let Some(picker) = &self.volume_picker
                 && picker.update(cx, |picker, cx| picker.step(&stroke.key, window, cx))
@@ -470,8 +507,18 @@ impl Launcher {
             }
             return;
         }
+        // ⌘W hides from every screen (Tinycast/Palette/PaletteWindowController.swift:456-458).
+        let only_command = gpui_kit::Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        if stroke.modifiers == only_command && stroke.key == "w" {
+            cx.stop_propagation();
+            self.finish(vec![Effect::Hide], window, cx);
+            return;
+        }
         // A feature's own screen owns the keyboard; only a dialog over it comes first.
-        if self.page.is_some() {
+        if self.page_on_top() {
             if self.page_closes_on_escape && stroke.key == "escape" {
                 cx.stop_propagation();
                 self.close_page(window, cx);
@@ -491,6 +538,18 @@ impl Launcher {
             if handled {
                 cx.stop_propagation();
             }
+            return;
+        }
+        // Marked text owns the arrows, ⌃N/⌃P/⌃F/⌃B included: an IME drives its candidate window
+        // with them (Tinycast/Palette/PalettePanel.swift:95-108, RootPaletteView.swift:548-549).
+        let only_control = gpui_kit::Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        let arrow = matches!(stroke.key.as_str(), "down" | "up" | "left" | "right")
+            || (stroke.modifiers == only_control
+                && matches!(stroke.key.as_str(), "n" | "p" | "f" | "b"));
+        if !self.palette.is_menu_open() && arrow && self.input.read(cx).is_composing() {
             return;
         }
         let key = match stroke.key.as_str() {
@@ -525,6 +584,73 @@ impl Launcher {
         if outcome.handled {
             cx.stop_propagation();
             self.finish(outcome.effects, window, cx);
+        }
+    }
+
+    /// The search field is one line, so pasted line breaks become spaces rather than vanish
+    /// (Tinycast/Palette/PaletteState.swift:124-128).
+    fn paste_one_line(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.clone();
+        if !input.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        if !text.contains(['\n', '\r']) {
+            return;
+        }
+        let line = text
+            .split(['\n', '\r'])
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        cx.stop_propagation();
+        input.update(cx, |input, cx| input.replace(line, window, cx));
+    }
+
+    /// The pointer left `row`, so its shade goes with it.
+    fn leave_row(&mut self, row: usize, hovered: bool, cx: &mut Context<Self>) {
+        if !hovered && self.hovered_row == Some(row) {
+            self.disarm_hover(cx);
+        }
+    }
+
+    fn disarm_hover(&mut self, cx: &mut Context<Self>) {
+        if self.hovered_row.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// ⌘ reveals the favorites' digits only once held alone for a moment, so a chord such as
+    /// ⌘K never flashes them (Tinycast/Palette/PaletteState.swift:157-158,192-214).
+    fn note_command_held(&mut self, held: bool, cx: &mut Context<Self>) {
+        self.command_hold = None;
+        if !held {
+            self.command_chorded = false;
+            if std::mem::take(&mut self.command_held) {
+                cx.notify();
+            }
+            return;
+        }
+        if self.command_held || self.command_chorded {
+            return;
+        }
+        self.command_hold = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COMMAND_HOLD_DELAY).await;
+            this.update(cx, |view, cx| {
+                view.command_held = true;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn note_command_chord(&mut self, cx: &mut Context<Self>) {
+        self.command_hold = None;
+        self.command_chorded = true;
+        if std::mem::take(&mut self.command_held) {
+            cx.notify();
         }
     }
 
@@ -676,7 +802,7 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
             entry.symbol.as_deref().unwrap_or("link"),
             islandcast_core::IconTint::Blue,
         ),
-        Kind::Snippet => ("text.quote", islandcast_core::IconTint::Orange),
+        Kind::Snippet => ("text.quote", islandcast_core::IconTint::Brown),
         Kind::Command => Command::for_entry_id(if entry.id == "fallback:search-files" {
             Command::SearchFiles.id()
         } else {
@@ -688,18 +814,21 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
         })
         .or_else(|| {
             islandcast_core::downloads_extras::commands::Builtin::for_entry(&entry.id)
-                .map(|command| (command.symbol(), IconTint::Cyan))
+                .map(|command| (command.symbol(), command.tint()))
         })
         .or_else(|| {
-            entry
-                .symbol
-                .as_deref()
-                .map(|symbol| (symbol, IconTint::Cyan))
+            // A script command is Tinycast's custom command, in the Commands page's tint.
+            let tint = if entry.id.starts_with("downloads-extras:script:") {
+                islandcast_core::settings::tab::Tab::ScriptCommands.tint()
+            } else {
+                IconTint::Cyan
+            };
+            entry.symbol.as_deref().map(|symbol| (symbol, tint))
         })
         .unwrap_or(("command", IconTint::Graphite)),
         Kind::WindowCommand => crate::window_management::launcher_icon(&entry.id),
     };
-    images.tile(symbol, tint, side)
+    images.row_tile(symbol, tint, side)
 }
 
 impl Launcher {
@@ -827,6 +956,9 @@ impl Launcher {
                     view.hovered_row = Some(row);
                     cx.notify();
                 }
+            }))
+            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                view.leave_row(row, *hovered, cx);
             }))
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.act(window, cx, |palette, environment| {
@@ -990,6 +1122,9 @@ impl Launcher {
                     view.hovered_row = Some(row);
                     cx.notify();
                 }
+            }))
+            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                view.leave_row(row, *hovered, cx);
             }))
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.act(window, cx, |palette, environment| {
@@ -1240,7 +1375,10 @@ impl Launcher {
             .bottom(px(size::BOTTOM_BAR_HEIGHT))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_scroll(cx.listener(|view, _, _, cx| {
+                view.disarm_hover(cx);
+                cx.notify();
+            }))
             .child(
                 div()
                     .flex()
@@ -1261,39 +1399,7 @@ impl Launcher {
             theme::text_secondary(),
             size::HEADER_ICON_SLOT,
         );
-        let shortcuts: Vec<_> = if compact {
-            self.palette.compact_commands().collect()
-        } else {
-            Vec::new()
-        };
-        let selected = self.palette.compact_selection();
         let arguments = (!compact).then(|| self.argument_strip()).flatten();
-        let shortcuts = shortcuts
-            .into_iter()
-            .map(|command| {
-                let glyph = self.images.symbol(
-                    command.sf_symbol(),
-                    font::HEADER_ICON,
-                    Weight::Medium,
-                    theme::text_secondary(),
-                    size::HEADER_ICON_SLOT,
-                );
-                Button::new(command.id())
-                    .ghost()
-                    .flex_none()
-                    .size(px(COMPACT_BUTTON))
-                    .rounded_full()
-                    .selected(selected == Some(command))
-                    .tooltip(command.name())
-                    .accessibility_label(command.name())
-                    .child(glyph)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if let Some(effect) = view.palette.run_compact_command(command) {
-                            cx.emit(effect);
-                        }
-                    }))
-            })
-            .collect::<Vec<_>>();
         div()
             .absolute()
             .top_0()
@@ -1303,12 +1409,7 @@ impl Launcher {
             .when(!compact, |bar| bar.pt(px(size::HEADER_PADDING)))
             .flex()
             .items_center()
-            .pl(px(size::HEADER_GUTTER))
-            .pr(px(if compact && !shortcuts.is_empty() {
-                0.0
-            } else {
-                size::HEADER_GUTTER
-            }))
+            .px(px(size::HEADER_GUTTER))
             .child(
                 div()
                     .flex()
@@ -1316,6 +1417,7 @@ impl Launcher {
                     .min_w_0()
                     .items_center()
                     .gap(px(spacing::XL))
+                    .capture_action(cx.listener(Self::paste_one_line))
                     .child(glass)
                     .child(
                         page_search(
@@ -1329,25 +1431,8 @@ impl Launcher {
                                 .w(accessory_query_width(self.palette.query(), window))
                         }),
                     )
-                    .children(arguments)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|view, _, _, cx| {
-                            view.palette.clear_compact_selection();
-                            cx.notify();
-                        }),
-                    ),
+                    .children(arguments),
             )
-            .when(!shortcuts.is_empty(), |bar| {
-                bar.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(spacing::LG))
-                        .children(shortcuts),
-                )
-            })
             .into_any_element()
     }
 
@@ -1389,7 +1474,7 @@ impl Launcher {
                         key_caps("↵"),
                     )
                     .on_click(cx.listener(|view, _, window, cx| {
-                        view.act(window, cx, Palette::activate_selection);
+                        view.activate_or_focus_missing(window, cx);
                     })),
                 )
                 .when(has_actions, |this| {
@@ -1693,7 +1778,7 @@ impl Launcher {
 
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(page) = self.page.clone() {
+        if let Some(page) = self.page.clone().filter(|_| self.page_on_top()) {
             return div()
                 .id("launcher")
                 .relative()
@@ -1737,6 +1822,7 @@ impl Render for Launcher {
         let menu = self
             .emoji_menu(window, cx)
             .or_else(|| menu.map(|menu| self.menu(&menu, window, cx)));
+        let dismissal = menu.is_some().then(|| menu_dismissal(cx));
         let dialog = self.dialog.clone().map(|dialog| self.dialog(&dialog, cx));
         div()
             .id("launcher")
@@ -1746,17 +1832,36 @@ impl Render for Launcher {
             .text_color(theme::text_primary())
             .on_modifiers_changed(cx.listener(
                 |view, event: &gpui_kit::ModifiersChangedEvent, _, cx| {
-                    if view.command_held != event.modifiers.platform {
-                        view.command_held = event.modifiers.platform;
-                        cx.notify();
-                    }
+                    view.note_command_held(event.modifiers.platform, cx);
                 },
             ))
             .child(list)
             .child(header)
             .child(bar)
+            .children(dismissal)
             .children(menu)
             .children(dialog)
             .into_any_element()
     }
+}
+
+/// Covers the launcher under an open menu: a click outside the menu only closes it, as
+/// Tinycast's panel consumes that whole gesture (Tinycast/Palette/PalettePanel.swift:240-256).
+fn menu_dismissal(cx: &mut Context<Launcher>) -> AnyElement {
+    let dismiss = |view: &mut Launcher,
+                   _: &gpui_kit::MouseDownEvent,
+                   window: &mut Window,
+                   cx: &mut Context<Launcher>| {
+        view.palette.close_menu();
+        view.close_emoji_menu();
+        view.sync(window, cx);
+    };
+    div()
+        .id("launcher-menu-dismissal")
+        .occlude()
+        .absolute()
+        .inset_0()
+        .on_mouse_down(MouseButton::Left, cx.listener(dismiss))
+        .on_mouse_down(MouseButton::Right, cx.listener(dismiss))
+        .into_any_element()
 }

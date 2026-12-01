@@ -86,6 +86,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSColor",
     "NSColorSampler",
     "NSColorSpace",
+    "NSGradient",
     "NSOpenPanel",
     "NSSavePanel",
     "objc2-uniform-type-identifiers",

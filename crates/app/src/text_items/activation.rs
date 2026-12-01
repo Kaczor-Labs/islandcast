@@ -11,7 +11,9 @@ use islandcast_core::text_items::{
     },
     snippets::{self, Insertion, KeywordMatch},
 };
-use islandcast_mac::text_items::{Clock, MacLinks, TextTarget, clipboard_text};
+use islandcast_mac::text_items::{
+    Clock, MacLinks, TextTarget, accessibility_granted, clipboard_text, request_accessibility,
+};
 use islandcast_ui::text_items::{ItemAction, Screen};
 
 use super::{Confirmation, ReturnTo, Runtime, epoch};
@@ -22,9 +24,17 @@ pub(super) enum LinkSource {
     Shortcut,
 }
 
+const ACCESSIBILITY: &str = "Allow Islandcast to use Accessibility in System Settings.";
+
 pub(super) enum Pending {
     Link(LinkRun),
     Snippet(SnippetRun),
+}
+
+impl Pending {
+    pub(super) fn is_link(&self, id: &quicklinks::Id) -> bool {
+        matches!(self, Self::Link(run) if run.id == *id)
+    }
 }
 
 pub(super) struct LinkRun {
@@ -211,12 +221,20 @@ impl Runtime {
             }
             Ok(Launch::Internal(route)) => self.internal(&route, cx),
             Ok(Launch::Open(request)) => self.open_link(request, cx),
+            // Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:204-209.
+            Err(OpenError::MissingSelection) if !accessibility_granted() => {
+                self.error(ACCESSIBILITY, cx);
+            }
             Err(error) => self.error(error, cx),
         }
     }
 
     pub(super) fn open_link(self: &Rc<Self>, request: OpenRequest, cx: &mut App) {
         let needs_new_window = self.library.read(cx).new_window;
+        // The launcher goes before the handoff, so a slow app or mount never sits under it; a
+        // failure is presented afterwards
+        // (Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:223-239).
+        self.hide(cx);
         let (send, receive) = async_channel::bounded(1);
         MacLinks::open_with_window(&request, needs_new_window, move |result| {
             let _ = send.try_send(result);
@@ -232,10 +250,7 @@ impl Runtime {
                     return;
                 }
                 match result {
-                    Ok(()) => {
-                        runtime.publish(cx);
-                        runtime.hide(cx);
-                    }
+                    Ok(()) => runtime.publish(cx),
                     Err(OpenError::MissingHandler(_)) => runtime.ask(
                         Confirmation::DefaultHandler(request.use_default_handler()),
                         "Application Not Found",
@@ -279,7 +294,14 @@ impl Runtime {
             None => (None, self.current_target()),
         };
         if !copy && target.is_none() {
-            self.error("Click into a text field first.", cx);
+            // A paste asks for the grant it needs instead of blaming the field
+            // (Tinycast/Features/TextInjection/Service/TextInjector.swift:123-129).
+            if accessibility_granted() {
+                self.error("Click into a text field first.", cx);
+            } else {
+                request_accessibility();
+                self.error(ACCESSIBILITY, cx);
+            }
             return;
         }
         let snapshot = self.snapshot.borrow().clone();

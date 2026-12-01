@@ -72,7 +72,7 @@ struct Runtime {
     snapshot: RefCell<Rc<snippets::Snapshot>>,
     snippet_error: RefCell<Option<String>>,
     events: async_channel::Sender<Event>,
-    _workspace: Option<WorkspaceWatch>,
+    workspace: RefCell<Option<WorkspaceWatch>>,
     watch: RefCell<Option<SnippetWatch>>,
     tap: RefCell<Option<KeywordTap>>,
     keywords: RefCell<KeywordBuffer>,
@@ -97,12 +97,6 @@ impl Global for Feature {}
 pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
     let Some(data) = data_folder() else { return };
     let (events, receiver) = async_channel::unbounded();
-    let workspace = WorkspaceWatch::start({
-        let events = events.clone();
-        move |_| {
-            let _ = events.try_send(Event::Workspace);
-        }
-    });
     let runtime = Rc::new(Runtime {
         island: Rc::downgrade(island),
         library: cx.new(|_| Library::default()),
@@ -124,7 +118,7 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
         snapshot: RefCell::new(Rc::default()),
         snippet_error: RefCell::new(None),
         events,
-        _workspace: workspace,
+        workspace: RefCell::new(None),
         watch: RefCell::new(None),
         tap: RefCell::new(None),
         keywords: RefCell::new(KeywordBuffer::default()),
@@ -163,7 +157,18 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
         while let Ok(event) = receiver.recv().await {
             cx.update(|cx| match event {
                 Event::Reload => {
+                    // A removed folder is recreated by the reload and watched again
+                    // (Tinycast/Features/Snippets/Model/SnippetsStore.swift:356-365).
+                    let removed = runtime
+                        .snippets
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|library| !library.folder().is_dir());
+                    if removed {
+                        runtime.watch.take();
+                    }
                     runtime.reload_snippets();
+                    runtime.sync_listener(cx);
                     runtime.publish(cx);
                 }
                 Event::Workspace => {
@@ -269,7 +274,7 @@ fn command_request(command: Command) -> Option<Request> {
         Command::ImportQuicklinks => Request::Import,
         Command::ExportQuicklinks => Request::Export,
         Command::SearchSnippets => Request::Browse(LibraryKind::Snippets),
-        Command::CreateSnippet => Request::Create(LibraryKind::Snippets),
+        Command::CreateSnippet => Request::CreateSnippetFromSelection,
         _ => return None,
     })
 }
@@ -502,17 +507,6 @@ impl Runtime {
             let folder = preferences.folder(&self.data);
             match snippets::Snippets::open(&folder) {
                 Ok(library) => {
-                    let events = self.events.clone();
-                    match SnippetWatch::start(library.folder(), move |_| {
-                        let _ = events.try_send(Event::Reload);
-                    }) {
-                        Ok(watch) => {
-                            self.watch.replace(Some(watch));
-                        }
-                        Err(error) => {
-                            self.snippet_error.replace(Some(error.to_string()));
-                        }
-                    }
                     self.snippets.replace(Some(library));
                 }
                 Err(error) => {
@@ -530,10 +524,17 @@ impl Runtime {
                 let issues = snapshot
                     .issues
                     .iter()
-                    .map(|issue| issue.error.to_string())
+                    .map(ToString::to_string)
                     .collect::<Vec<_>>();
                 self.snippet_error
                     .replace((!issues.is_empty()).then(|| issues.join("\n")));
+                if self.snippets_enabled() == Enabled::On
+                    && let Ok(saved) = self.saved_shortcuts.borrow_mut().as_mut()
+                    && saved.prune_snippets(&snapshot)
+                    && let Err(error) = saved.save(&self.data)
+                {
+                    eprintln!("Islandcast could not save snippet shortcuts: {error}");
+                }
                 snapshot
             }
             Some(Err(error)) => {
@@ -669,16 +670,13 @@ impl Runtime {
                                     && link.enabled
                                     && link.draft.show_in_root =>
                             {
-                                let mut entry = entry(row, Kind::Quicklink, false);
+                                let mut entry = row.entry();
                                 entry.symbol = Some(link.icon().into());
                                 entry.arguments = link.template().arguments();
                                 palette.aliases.set_alias(
                                     link.bindings.alias.as_deref().unwrap_or_default(),
                                     &entry.id,
                                 );
-                                entry
-                                    .alternate_titles
-                                    .extend(link.learned_terms(epoch()).iter().cloned());
                                 if link.bindings.favorite
                                     && !palette.favorites.is_favorite(&entry.id)
                                 {
@@ -699,12 +697,9 @@ impl Runtime {
                                 && snippet_settings.show_in_launcher
                                 && row.enabled()
                         })
-                        .map(|row| entry(row, Kind::Snippet, snippet_settings.copy_by_default))
+                        .map(Item::entry)
                         .collect(),
                 );
-                // A feature that is on but kept out of the lists still gives the compact bar its
-                // command (Tinycast/Features/Snippets/UI/SnippetCoordinator.swift:101-102).
-                let mut unlisted = Vec::new();
                 let entries: Vec<Entry> = commands
                     .clone()
                     .filter(|command| {
@@ -713,9 +708,6 @@ impl Runtime {
                         } else {
                             (snippet_settings.enabled, snippet_settings.show_in_launcher)
                         };
-                        if on && !listed {
-                            unlisted.push(command.id().to_owned());
-                        }
                         let enabled = on && listed;
                         if !palette.visibility.is_item_visible(command.id()) {
                             hidden_commands.push(*command);
@@ -731,7 +723,6 @@ impl Runtime {
                 palette
                     .index
                     .replace_commands(|id| owned.contains(&id), entries);
-                palette.replace_unlisted_commands(|id| owned.contains(&id), unlisted);
                 palette.replace_hotkey_caps(
                     |id| {
                         owned.contains(&id)
@@ -770,7 +761,47 @@ impl Runtime {
         self.sync_shortcuts();
     }
 
+    /// Snippets watches its folder and app switches only while it is on
+    /// (Tinycast/Features/Snippets/UI/SnippetCoordinator.swift:106-119,
+    /// Tinycast/Features/Snippets/Service/SnippetKeywordListener.swift:169-188).
+    fn sync_watches(&self) {
+        if self.snippets_enabled() == Enabled::Off {
+            self.watch.take();
+            self.workspace.take();
+            return;
+        }
+        if self.workspace.borrow().is_none() {
+            let events = self.events.clone();
+            self.workspace.replace(WorkspaceWatch::start(move |_| {
+                let _ = events.try_send(Event::Workspace);
+            }));
+        }
+        if self.watch.borrow().is_some() {
+            return;
+        }
+        let Some(folder) = self
+            .snippets
+            .borrow()
+            .as_ref()
+            .map(|library| library.folder().to_owned())
+        else {
+            return;
+        };
+        let events = self.events.clone();
+        match SnippetWatch::start(&folder, move |_| {
+            let _ = events.try_send(Event::Reload);
+        }) {
+            Ok(watch) => {
+                self.watch.replace(Some(watch));
+            }
+            Err(error) => {
+                self.snippet_error.replace(Some(error.to_string()));
+            }
+        }
+    }
+
     fn sync_listener(self: &Rc<Self>, cx: &mut App) -> bool {
+        self.sync_watches();
         let enabled = self.snippets_enabled();
         let session = if session_active() && accessibility_granted() {
             ListenerState::Active
@@ -840,12 +871,6 @@ impl Runtime {
             }
         }
     }
-}
-
-fn entry(item: &Item, kind: Kind, copy_by_default: bool) -> Entry {
-    let mut entry = Entry::new(item.key(), item.name(), kind);
-    entry.text_item_menu = Some(item.menu(copy_by_default));
-    entry
 }
 
 fn epoch() -> i64 {

@@ -762,7 +762,13 @@ pub fn claim(
     store: &mut Store,
     system: &mut impl Associations,
     own_id: &str,
+    has_aria2: bool,
 ) -> Result<(), HandlerError> {
+    // Without aria2 nothing could start the download, so links stay with their app
+    // (Tinycast/Features/Notchcast/Downloads/Model/TorrentDefaultPolicy.swift:31).
+    if !has_aria2 {
+        return Ok(());
+    }
     let mut error = None;
     for association in [Association::Magnet, Association::TorrentFile] {
         let previous = system.current(association).map(|handler| handler.bundle_id);
@@ -1011,11 +1017,24 @@ mod tests {
             (Association::Magnet, "gone".into()),
             (Association::TorrentFile, "original".into()),
         ]));
-        claim(&mut store, &mut system, "own").unwrap();
+        claim(&mut store, &mut system, "own", true).unwrap();
         assert_eq!(handler_names(&system), ["own"]);
         system.set(Association::TorrentFile, "external").unwrap();
-        claim(&mut store, &mut system, "own").unwrap();
+        claim(&mut store, &mut system, "own", true).unwrap();
         restore(&mut store, &mut system, "own").unwrap();
         assert_eq!(handler_names(&system), ["original", "external"]);
+    }
+
+    #[test]
+    fn claim_waits_for_aria2() {
+        let mut store = Store::memory();
+        let mut system = FakeHandlers(BTreeMap::from([
+            (Association::Magnet, "browser".into()),
+            (Association::TorrentFile, "client".into()),
+        ]));
+        claim(&mut store, &mut system, "own", false).unwrap();
+        assert_eq!(handler_names(&system), ["browser", "client"]);
+        claim(&mut store, &mut system, "own", true).unwrap();
+        assert_eq!(handler_names(&system), ["own"]);
     }
 }

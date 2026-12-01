@@ -67,7 +67,7 @@ pub mod metrics {
     /// `Theme.Size.settingsRowIcon`.
     pub const ROW_ICON: f32 = 20.0;
     /// `SettingsListMetrics.iconSize`: a row's icon scaled so its body matches an app icon's.
-    pub const LIST_ICON: f32 = 24.0;
+    pub const LIST_ICON: f32 = 25.0;
     /// `SettingsListMetrics.featureIconSize`.
     pub const FEATURE_ICON: f32 = 30.0;
     /// `Theme.Size.shortcutRecorder` by the recorder's fixed height.
@@ -179,18 +179,13 @@ struct Name {
 enum NameKind {
     Header,
     RowTitle,
-    /// A row title that also stands for a section the page is not drawing.
-    RowTitleFor(&'static str),
 }
 
 impl RenderOnce for Name {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let is_named = |mark: &&Mark| match (mark.marked, self.kind) {
             (Marked::Section(marked), NameKind::Header)
-            | (Marked::Row(marked), NameKind::RowTitle | NameKind::RowTitleFor(_)) => {
-                marked == self.title.as_ref()
-            }
-            (Marked::Section(marked), NameKind::RowTitleFor(section)) => marked == section,
+            | (Marked::Row(marked), NameKind::RowTitle) => marked == self.title.as_ref(),
             _ => false,
         };
         let Some(mark) = Mark::shown(window, cx).filter(is_named) else {
@@ -370,7 +365,6 @@ pub struct Row {
     padding: f32,
     label_opacity: f32,
     height: Option<f32>,
-    stands_for: Option<&'static str>,
 }
 
 impl Row {
@@ -418,13 +412,6 @@ impl Row {
         self
     }
 
-    /// Lets a search result for the section headed `section` land on this row while the page
-    /// does not draw that section.
-    pub fn stands_for(mut self, section: Option<&'static str>) -> Self {
-        self.stands_for = section;
-        self
-    }
-
     pub fn build(self) -> AnyElement {
         let label = div()
             .flex()
@@ -433,9 +420,7 @@ impl Row {
             .gap(px(spacing::XXS))
             .opacity(self.label_opacity)
             .child(Name {
-                kind: self
-                    .stands_for
-                    .map_or(NameKind::RowTitle, NameKind::RowTitleFor),
+                kind: NameKind::RowTitle,
                 label: text(
                     self.title.clone(),
                     metrics::TITLE_FONT,

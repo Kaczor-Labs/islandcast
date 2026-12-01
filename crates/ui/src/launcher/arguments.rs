@@ -110,6 +110,28 @@ impl Launcher {
         )
     }
 
+    /// Return and the footer's primary button: an unfilled required field blocks the launch
+    /// and takes the caret instead (Tinycast/Palette/RootPaletteView.swift:1052-1057,1591-1601).
+    pub(super) fn activate_or_focus_missing(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let missing = self.root_arguments.active().and_then(|strip| {
+            strip
+                .fields
+                .iter()
+                .find(|field| {
+                    field.argument.required && field.input.read(cx).value().trim().is_empty()
+                })
+                .map(|field| field.input.clone())
+        });
+        match missing {
+            Some(input) => input.update(cx, |input, cx| input.focus(window, cx)),
+            None => self.act(window, cx, Palette::activate_selection),
+        }
+    }
+
     pub(super) fn root_argument_key(
         &mut self,
         key: &Keystroke,
@@ -141,14 +163,8 @@ impl Launcher {
                     .map_or(&self.input, |field| &field.input)
             }
             "enter" if key.modifiers == Default::default() => {
-                if let Some(missing) = strip.fields.iter().find(|field| {
-                    field.argument.required && field.input.read(cx).value().trim().is_empty()
-                }) {
-                    &missing.input
-                } else {
-                    self.act(window, cx, Palette::activate_selection);
-                    return Some(true);
-                }
+                self.activate_or_focus_missing(window, cx);
+                return Some(true);
             }
             _ => return None,
         };

@@ -418,11 +418,6 @@ fn cleans_owned_blobs_and_derivatives_without_touching_referenced_files() -> Res
 fn corrupt_disk_rebuilds_and_unwritable_location_falls_back_to_session() -> Result<(), HistoryError>
 {
     let temp = tempfile::tempdir()?;
-    fs::write(temp.path().join("clipboard.sqlite3"), b"broken file")?;
-    assert_eq!(
-        History::open(temp.path(), 0)?.storage(),
-        Storage::Persistent
-    );
     let blocked = temp.path().join("already-a-file");
     fs::write(&blocked, b"unrelated file")?;
     let mut session = History::open(&blocked, 0)?;
@@ -430,6 +425,70 @@ fn corrupt_disk_rebuilds_and_unwritable_location_falls_back_to_session() -> Resu
     add(&mut session, "live data", 1);
     assert_eq!(session.list()?.entries.len(), 1);
     assert_eq!(fs::read(&blocked)?, b"unrelated file");
+    Ok(())
+}
+
+/// Overwrites the root page of each named table, as a damaged disk would, and returns where.
+fn damage(
+    folder: &std::path::Path,
+    tables: &[&str],
+) -> Result<Vec<std::ops::Range<usize>>, HistoryError> {
+    let path = folder.join("clipboard.sqlite3");
+    let db = rusqlite::Connection::open(&path)?;
+    let size: i64 = db.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+    let mut pages = Vec::new();
+    for table in tables {
+        let page: i64 = db.query_row(
+            "SELECT rootpage FROM sqlite_master WHERE name = ?1",
+            [table],
+            |row| row.get(0),
+        )?;
+        pages.push(page);
+    }
+    drop(db);
+    let mut bytes = fs::read(&path)?;
+    let at = |page: i64| usize::try_from(page * size).expect("a page offset");
+    let ranges: Vec<_> = pages
+        .into_iter()
+        .map(|page| at(page - 1)..at(page))
+        .collect();
+    for range in &ranges {
+        bytes[range.clone()].fill(0xFF);
+    }
+    fs::write(&path, bytes)?;
+    Ok(ranges)
+}
+
+#[test]
+fn a_damaged_store_is_rebuilt_with_the_saved_exclusions_or_left_alone() -> Result<(), HistoryError>
+{
+    let folder = tempfile::tempdir()?;
+    let mut history = History::open(folder.path(), 0)?;
+    let mut settings = history.settings().clone();
+    settings.excluded_apps.insert("com.example.vault".into());
+    history.set_settings(settings, 1)?;
+    drop(history);
+    damage(folder.path(), &["pending_secret_checkpoint"])?;
+    let rebuilt = History::open(folder.path(), 2)?;
+    assert_eq!(rebuilt.storage(), Storage::Persistent);
+    assert!(
+        rebuilt
+            .settings()
+            .excluded_apps
+            .contains("com.example.vault")
+    );
+    drop(rebuilt);
+
+    let damaged = damage(folder.path(), &["preferences", "pending_secret_checkpoint"])?;
+    let closed = History::open(folder.path(), 3)?;
+    assert_eq!(closed.storage(), Storage::Unavailable);
+    assert!(!closed.settings().history_enabled);
+    let kept = fs::read(folder.path().join("clipboard.sqlite3"))?;
+    assert!(
+        damaged
+            .into_iter()
+            .all(|range| kept[range].iter().all(|byte| *byte == 0xFF))
+    );
     Ok(())
 }
 
@@ -459,7 +518,7 @@ fn a_store_that_cannot_open_keeps_the_saved_exclusions_or_records_nothing()
     // changes never write defaults over what was saved.
     fs::write(folder.path().join("clipboard.sqlite3"), b"unreadable")?;
     let mut closed = History::open(folder.path(), 3)?;
-    assert_eq!(closed.storage(), Storage::Disabled);
+    assert_eq!(closed.storage(), Storage::Unavailable);
     assert!(!closed.settings().history_enabled);
     let mut settings = closed.settings().clone();
     settings.history_enabled = true;
@@ -647,6 +706,25 @@ fn secret_prompt_discards_prompt_copies_and_retires_pending_images() -> Result<(
     assert_eq!(history.list()?.entries.len(), 1);
     assert!(history.end_secret_prompt(&board, Some("test-passphrase-ñ"))?);
     assert!(history.list()?.entries.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_secret_that_cannot_be_deleted_is_reported_not_left_for_the_checkpoint()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    add(&mut store, "test-passphrase", 1);
+    let mut writer = rusqlite::Connection::open(temp.path().join("clipboard.sqlite3"))?;
+    let lock = writer.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    assert!(matches!(
+        store.purge_secret("test-passphrase"),
+        Err(HistoryError::SecretKept)
+    ));
+    drop(lock);
+    assert_eq!(store.retained()?.len(), 1);
+    assert!(store.purge_secret("test-passphrase")?);
+    assert!(store.retained()?.is_empty());
     Ok(())
 }
 

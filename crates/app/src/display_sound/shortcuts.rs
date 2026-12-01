@@ -262,3 +262,52 @@ impl Bindings {
 pub(super) fn cancel(island: &Rc<Island>, cx: &mut AsyncApp) {
     island.display_sound.bindings.cancel(island, cx);
 }
+
+/// Include Shift changed what the Hyper Key sends, so each stored Hyper chord moves to the new
+/// modifiers. A chord another shortcut holds stays where it was, as in
+/// Tinycast/Features/HotKeys/Service/HotKeyManager.swift:386.
+pub(super) fn retarget(island: &Rc<Island>, cx: &mut AsyncApp) {
+    island.display_sound.bindings.retarget(island, cx);
+}
+
+impl Bindings {
+    fn retarget(&self, island: &Rc<Island>, cx: &mut AsyncApp) {
+        self.cancel(island, cx);
+        let preferences = island.hyper_key.preferences();
+        let stored: Vec<_> = self.stored.borrow().iter().map(|(a, c)| (*a, *c)).collect();
+        let mut moved = false;
+        for (action, chord) in stored {
+            let target = preferences.retarget(chord);
+            let held = island.shortcut.get() == Some(target)
+                || self.stored.borrow().values().any(|other| *other == target)
+                || crate::window_management::shortcut_owner(island, target).is_some()
+                || cx.update(|cx| crate::app_hotkeys::shortcut_owner(island, target, cx).is_some());
+            if target == chord || held {
+                continue;
+            }
+            // Dropping the old registration frees its chord.
+            self.registered.borrow_mut().remove(&action);
+            if let Err(error) = self.register(action, target, island, cx) {
+                eprintln!("Could not register {}: {error}", action.name());
+                let _ = self.register(action, chord, island, cx);
+                continue;
+            }
+            self.stored.borrow_mut().insert(action, target);
+            if let Some(prefs) = &self.prefs
+                && let Err(error) = prefs.write_shortcut(action, Some(target))
+            {
+                eprintln!("{error}");
+            }
+            moved = true;
+        }
+        if moved {
+            self.view.update(cx, |view, cx| {
+                view.set_chords(self.stored.borrow().clone(), cx)
+            });
+            island.view.update(cx, |view, cx| {
+                self.report(view.palette_mut());
+                cx.notify();
+            });
+        }
+    }
+}

@@ -1,12 +1,13 @@
 // Ported from Tinycast, Tinycast/Features/{Quicklinks/UI/QuicklinkCoordinator,Snippets/UI/SnippetCoordinator}.swift,
 // ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
 
+use std::collections::HashSet;
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::rc::Rc;
 
 use gpui_kit::{App, AppContext, PathPromptOptions};
-use islandcast_core::text_items::{quicklinks, snippets};
+use islandcast_core::text_items::{Enabled, quicklinks, snippets};
 use islandcast_mac::text_items::{MacLinks, TextTarget};
 use islandcast_ui::text_items::{Item, ItemAction, LibraryKind, Request, Screen};
 
@@ -43,6 +44,17 @@ impl Runtime {
                     LibraryKind::Snippets => Screen::EditSnippet(None),
                 };
                 self.present(screen, cx);
+                Ok(())
+            }
+            Request::CreateSnippetFromSelection => {
+                // Read through Accessibility, never with a copy
+                // (Tinycast/Features/Snippets/UI/SnippetCoordinator.swift:136-140).
+                let selection = self
+                    .current_target()
+                    .and_then(|target| target.selection().ok().flatten())
+                    .unwrap_or_default();
+                self.remember_browser();
+                self.present(Screen::CreateSnippet(selection), cx);
                 Ok(())
             }
             Request::Item(item, action) => self.item(item, action, cx),
@@ -188,6 +200,7 @@ impl Runtime {
             }
             Request::Reload => {
                 self.open_snippets();
+                self.sync_listener(cx);
                 self.publish(cx);
                 Ok(())
             }
@@ -227,7 +240,7 @@ impl Runtime {
                         cx,
                     );
                 } else {
-                    self.delete(item)?;
+                    self.delete(item, cx)?;
                     self.publish(cx);
                 }
             }
@@ -346,11 +359,21 @@ impl Runtime {
         }
     }
 
-    fn delete(&self, item: Item) -> Result<(), String> {
+    fn delete(&self, item: Item, cx: &mut App) -> Result<(), String> {
+        let key = item.key();
         match item {
-            Item::Link(row) => self.edit_links(|links| links.delete(&row.id)),
-            Item::Snippet(row) => self.edit_snippets(|snippets| snippets.delete(&row)),
-        }?;
+            Item::Link(row) => {
+                self.edit_links(|links| links.delete(&row.id))?;
+                // The launcher's own records of a deleted Quicklink go with it
+                // (Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:432-443).
+                self.edit_palette(cx, |palette| {
+                    palette.favorites.remove(&HashSet::from([key.clone()]));
+                    palette.aliases.set_alias("", &key);
+                    palette.ranking.reset(&key);
+                });
+            }
+            Item::Snippet(row) => self.edit_snippets(|snippets| snippets.delete(&row))?,
+        }
         self.reload_snippets();
         Ok(())
     }
@@ -370,12 +393,13 @@ impl Runtime {
     fn confirm(self: &Rc<Self>, cx: &mut App) -> Result<(), String> {
         match self.confirmation.take() {
             Some(Confirmation::Delete(item)) => {
-                self.delete(item)?;
+                self.delete(item, cx)?;
                 self.publish(cx);
                 self.leave(cx);
             }
             Some(Confirmation::EnableSnippets) => {
-                self.snippet_preferences(|settings| settings.enabled = true, false, cx)?;
+                // Reopened, since nothing watched the folder while Snippets was off.
+                self.snippet_preferences(|settings| settings.enabled = true, true, cx)?;
                 islandcast_mac::text_items::request_accessibility();
                 self.sync_listener(cx);
                 self.publish(cx);
@@ -522,9 +546,9 @@ impl Runtime {
     }
 
     fn export(self: &Rc<Self>, cx: &mut App) {
-        let bytes = self.edit_links(|links| links.export_json());
-        let bytes = match bytes {
-            Ok(bytes) => bytes,
+        let exported = self.edit_links(|links| Ok((links.export_json()?, links.list()?.len())));
+        let (bytes, count) = match exported {
+            Ok(exported) => exported,
             Err(error) => return self.error(error, cx),
         };
         let result = cx.prompt_for_new_path(&self.home, Some("Quicklinks.json"));
@@ -534,8 +558,20 @@ impl Runtime {
                 let written = cx
                     .background_spawn(async move { write_export(&path, &bytes) })
                     .await;
-                if let Err(error) = written {
-                    cx.update(|cx| runtime.error(error, cx));
+                // Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:461 confirms it in the HUD.
+                match written {
+                    Ok(()) => {
+                        if let Some(island) = runtime.island() {
+                            island.display_sound.show_message(
+                                islandcast_core::launcher::system_action::Feedback {
+                                    title: format!("Exported {count} Quicklinks"),
+                                    is_no_op: false,
+                                },
+                                cx,
+                            );
+                        }
+                    }
+                    Err(error) => cx.update(|cx| runtime.error(error, cx)),
                 }
             }
         })
@@ -550,9 +586,13 @@ impl Runtime {
     }
 
     pub(super) fn internal(self: &Rc<Self>, route: &str, cx: &mut App) {
+        let route = route.strip_prefix("islandcast://").unwrap_or(route);
+        // The route and its inputs are separate parts of the link
+        // (Tinycast/Features/DeepLinks/Model/DeepLink.swift:21); inputs are not used yet.
         let route = route
-            .strip_prefix("islandcast://")
-            .unwrap_or(route)
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
             .trim_matches('/');
         let Some(island) = self.island() else { return };
         if route == "settings" {
@@ -568,14 +608,26 @@ impl Runtime {
                 Some(islandcast_core::settings::tab::Tab::About),
                 cx,
             );
-        } else if let Some(command) = route
+        } else if let Some((command, request)) = route
             .strip_prefix("command/")
             .and_then(|id| {
                 islandcast_core::launcher::command::Command::for_entry_id(&format!("command:{id}"))
             })
-            .and_then(super::command_request)
+            .and_then(|command| Some((command, super::command_request(command)?)))
         {
-            self.handle(command, cx);
+            // The gate a shortcut has, reported, since a link has no other way to say no
+            // (Tinycast/Features/DeepLinks/UI/DeepLinkCoordinator.swift:131-138).
+            let enabled = match request {
+                Request::Browse(LibraryKind::Snippets)
+                | Request::Create(LibraryKind::Snippets)
+                | Request::CreateSnippetFromSelection => self.snippets_enabled() == Enabled::On,
+                _ => self.library.read(cx).quicklinks.enabled,
+            };
+            if enabled {
+                self.handle(request, cx);
+            } else {
+                self.error(format!("“{}” is turned off", command.name()), cx);
+            }
         } else if route == "launcher" {
             self.leave(cx);
         } else {

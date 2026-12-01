@@ -26,10 +26,15 @@ pub(super) fn evaluate(
         "compute ",
         "evaluate ",
     ] {
-        if lower.starts_with(lead)
-            && let Some(answer) = evaluate(query[lead.len()..].trim_start(), env, rates)
-        {
-            return Some(answer);
+        // The asked remainder goes through the whole evaluator again, quoted text included
+        // (Tinycast/Features/Calculator/Model/CalcEngine.swift:124 and :85).
+        if lower.starts_with(lead) {
+            let asked = query[lead.len()..].trim_start();
+            if let Some(answer) =
+                super::inline::text_card(asked).or_else(|| evaluate(asked, env, rates))
+            {
+                return Some(answer);
+            }
         }
     }
     if let Some(answer) =
@@ -207,8 +212,10 @@ pub(super) fn solve(
             ),
         ));
     }
+    // A currency compound marks the rates as used without needing one
+    // (Tinycast/Features/Calculator/Model/CalcExpressionParser.swift:401, CalcQuantity.swift:40).
     for code in parser.currency_codes.clone() {
-        if parser.rate(code).is_none() {
+        if !parser.currency_compound && parser.rate(code).is_none() {
             return parser.issue.take().map(|message| error(query, message));
         }
     }
@@ -495,15 +502,15 @@ fn conversion(
     simple: bool,
 ) -> Option<Calculation> {
     let from = quantity.unit.as_ref()?.clone();
+    // Named units convert only within their category, apart from reciprocal and arc pairs
+    // (Tinycast/Features/Calculator/Model/CalcUnits.swift:77-84).
     if simple
         && from.category != to.category
-        && !matches!(
-            (from.category, to.category),
-            ("fuelEconomy", "fuelConsumption") | ("fuelConsumption", "fuelEconomy")
-        )
+        && from.category != "compound"
+        && to.category != "compound"
+        && !expression::reciprocal(&from, &to)
         && !(from.category == "angle" && to.symbol == "nmi"
             || from.symbol == "nmi" && to.category == "angle")
-        && (from.category == "torque" || to.category == "torque")
     {
         let message = format!(
             "Cannot convert {} to {}.",
@@ -798,20 +805,29 @@ fn question(tokens: &[Token]) -> Option<Vec<Token>> {
     let lead = tokens.first()?.word().unwrap_or("").to_lowercase();
     let rest = &tokens[1..];
     if lead == "convert" {
-        return Some(
-            rest.iter()
-                .map(|token| {
-                    if token
-                        .word()
-                        .is_some_and(|word| word.eq_ignore_ascii_case("into"))
-                    {
-                        Token::Word("to".into())
-                    } else {
-                        token.clone()
-                    }
-                })
-                .collect(),
-        );
+        let rest: Vec<_> = rest
+            .iter()
+            .map(|token| {
+                if token
+                    .word()
+                    .is_some_and(|word| word.eq_ignore_ascii_case("into"))
+                {
+                    Token::Word("to".into())
+                } else {
+                    token.clone()
+                }
+            })
+            .collect();
+        // Only a conversion or a currency pair follows `convert`; `convert 2+2` stays a search
+        // (Tinycast/Features/Calculator/Model/CalcQuestion.swift:29).
+        let currency = |token: &Token| {
+            token
+                .word()
+                .and_then(expression::unit_named)
+                .is_some_and(|unit| unit.currency.is_some())
+        };
+        let pair = rest.len() >= 3 && rest[rest.len() - 2..].iter().all(currency);
+        return (tokens.len() >= 3 && (rest.iter().any(Token::connector) || pair)).then_some(rest);
     }
     if matches!(lead.as_str(), "exchange" | "rate") {
         let remaining = if lead == "exchange" {

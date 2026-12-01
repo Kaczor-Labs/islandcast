@@ -16,16 +16,15 @@ use clipboard::taildrop_finder_selection;
 
 pub use applications::{
     abbreviate_path, choose_search_scopes, expand_path, file_icon_png, is_application_installed,
-    is_application_running, on_running_applications_changed, open_application,
-    quit_all_target_count, quit_application, running_applications, scan_applications,
-    show_in_finder, toggle_application,
+    is_application_running, on_running_applications_changed, open_application, quit_all_targets,
+    quit_application, running_applications, scan_applications, show_in_finder, toggle_application,
 };
 pub(crate) use downloads_extras::locate_executable;
 pub use settings_window::SettingsWindow;
 pub use shortcut::{
     ActionShortcut, KeyCapture, ShortcutError, on_launcher_shortcut, set_launcher_shortcut,
 };
-pub use symbols::{SymbolImage, SymbolWeight, symbol_image};
+pub use symbols::{SymbolImage, SymbolStyle, SymbolWeight, icon_style, symbol_image};
 pub use system_actions::{
     Failure, finder_warns_before_emptying_trash, frontmost_application_pid, open_url,
     run_system_action,
@@ -123,22 +122,8 @@ pub fn on_displays_changed(callback: impl Fn() + 'static) {
 pub struct Panel {
     window: Retained<NSPanel>,
     view: Retained<NSView>,
-    blur: Option<Box<Blur>>,
+    blur: Option<Retained<NSVisualEffectView>>,
     outside_click: RefCell<Option<OutsideClick>>,
-}
-
-struct Blur {
-    main: Retained<NSVisualEffectView>,
-    accessories: RefCell<Vec<Retained<NSVisualEffectView>>>,
-}
-
-impl Blur {
-    fn new(main: Retained<NSVisualEffectView>) -> Box<Self> {
-        Box::new(Self {
-            main,
-            accessories: RefCell::new(Vec::new()),
-        })
-    }
 }
 
 impl Panel {
@@ -155,7 +140,7 @@ impl Panel {
         if let Some(layer) = blur.layer() {
             layer.setCornerRadius(height / 2.0);
         }
-        panel.blur = Some(Blur::new(blur));
+        panel.blur = Some(blur);
         Some(panel)
     }
 
@@ -163,51 +148,31 @@ impl Panel {
     /// puts it, so it can grow out of the pill.
     pub fn adopt_launcher(window: &impl HasWindowHandle) -> Option<Self> {
         let mut panel = Self::adopt(window)?;
-        panel.blur = Some(Blur::new(add_blur(&*panel.window.contentView()?)));
+        panel.blur = Some(add_blur(&*panel.window.contentView()?));
         Some(panel)
     }
 
     /// Clips the painted content to `outline`, in window points from the top left.
     /// The backdrop, when present, moves with it. The window's shadow follows.
     pub fn set_outline(&self, outline: Rect, radius: f64) {
-        self.set_outlines(&[(outline, radius)]);
-    }
-
-    /// Clips to the main region and any compact shortcut circles, with a blur behind each.
-    pub fn set_outlines(&self, outlines: &[(Rect, f64)]) {
         let Some(content) = self.window.contentView() else {
             return;
         };
-        let height = content.bounds().size.height;
-        let frame = |outline: Rect| {
-            NSRect::new(
-                NSPoint::new(outline.x, height - outline.y - outline.height),
-                NSSize::new(outline.width, outline.height),
-            )
-        };
+        let frame = NSRect::new(
+            NSPoint::new(
+                outline.x,
+                content.bounds().size.height - outline.y - outline.height,
+            ),
+            NSSize::new(outline.width, outline.height),
+        );
 
         // GPUI supplies each animation frame. Core Animation must use that geometry immediately.
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if let Some(blur) = &self.blur {
-            let mut accessories = blur.accessories.borrow_mut();
-            let count = outlines.len().saturating_sub(1);
-            while accessories.len() < count {
-                accessories.push(add_blur(&content));
-            }
-            for (index, view) in std::iter::once(&blur.main)
-                .chain(accessories.iter())
-                .enumerate()
-            {
-                let Some(&(outline, radius)) = outlines.get(index) else {
-                    view.setHidden(true);
-                    continue;
-                };
-                view.setFrame(frame(outline));
-                if let Some(layer) = view.layer() {
-                    layer.setCornerRadius(radius);
-                }
-                view.setHidden(false);
+            blur.setFrame(frame);
+            if let Some(layer) = blur.layer() {
+                layer.setCornerRadius(radius);
             }
         }
         // GPUI composites its children and window overlays into this layer. The native blur is
@@ -215,35 +180,13 @@ impl Panel {
         if let Some(layer) = self.view.layer() {
             let mask = layer.mask().unwrap_or_else(|| {
                 let mask = CALayer::new();
+                mask.setBackgroundColor(Some(&NSColor::whiteColor().CGColor()));
                 // SAFETY: The new mask has no superlayer, and Core Animation retains it.
                 unsafe { layer.setMask(Some(&mask)) };
                 mask
             });
-            mask.setFrame(layer.bounds());
-            // SAFETY: All layer access is on the main thread.
-            let mut parts =
-                unsafe { mask.sublayers() }.map_or_else(Vec::new, |parts| parts.to_vec());
-            if outlines.len() != parts.len() {
-                parts.truncate(outlines.len());
-                parts.resize_with(outlines.len(), || {
-                    let part = CALayer::new();
-                    part.setBackgroundColor(Some(&NSColor::whiteColor().CGColor()));
-                    part
-                });
-                // SAFETY: The parts are either already attached here or new unparented layers.
-                unsafe {
-                    mask.setSublayers(Some(&objc2_foundation::NSArray::from_retained_slice(
-                        &parts,
-                    )))
-                };
-            }
-            for (part, &(outline, radius)) in parts.iter().zip(outlines) {
-                part.setFrame(
-                    self.view
-                        .convertRect_fromView(frame(outline), Some(&content)),
-                );
-                part.setCornerRadius(radius);
-            }
+            mask.setFrame(self.view.convertRect_fromView(frame, Some(&content)));
+            mask.setCornerRadius(radius);
         }
         CATransaction::commit();
         self.window.invalidateShadow();

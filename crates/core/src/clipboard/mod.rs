@@ -40,9 +40,9 @@ pub use screen::{
     PREVIEW_PIXELS, ROW_PIXELS, SWATCH, actions, file_size, filter_rows, info_rows, list_rows,
     matching, menu_header, notice, offers_copy_text, row_title,
 };
-pub use settings::{Command, CommandSettings, Retention, Settings, Shortcut, Switch};
+pub use settings::{Command, CommandSettings, Retention, Settings, Shortcut, Storage, Switch};
 #[cfg(feature = "storage")]
-pub use store::{History, HistoryError, OcrQueue, SearchResults, Storage};
+pub use store::{History, HistoryError, OcrQueue, SearchResults};
 
 #[cfg(all(test, feature = "storage"))]
 mod tests;
