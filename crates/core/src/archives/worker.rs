@@ -254,6 +254,8 @@ impl Tools {
         }
         work.owns_staging = true;
 
+        // A password the listing proved is not asked for again when extraction refuses it.
+        let mut asking_at_extract = false;
         loop {
             work.cancel.check()?;
             let keep_only = work.resuming || (password.is_some() && !zipped);
@@ -307,7 +309,10 @@ impl Tools {
                 }
             };
             match (route.engine, result.status) {
-                (Engine::HatchZip, 5) => password = work.password(&mut attempts)?,
+                (Engine::HatchZip, 5) if password.is_none() || asking_at_extract => {
+                    asking_at_extract = true;
+                    password = work.password(&mut attempts)?;
+                }
                 (Engine::HatchZip, 3) if !work.in_place && !keep_only => {
                     let plan = self.hatchzip(
                         &extractor,

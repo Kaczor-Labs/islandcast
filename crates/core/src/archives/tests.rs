@@ -230,7 +230,7 @@ esac
 case "$1" in
 list)
   case "${2##*/}" in
-    locked.zip)
+    locked.zip|proven.zip)
       [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
     recover.7z|elsewhere.7z)
       [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
@@ -243,6 +243,7 @@ extract)
     recover.7z) [ -f "$4/checkpoint" ] || exit 1; rm "$4/checkpoint" ;;
     elsewhere.7z) printf '%s\n' 'already partially extracted to another directory' >&2; exit 1 ;;
     nospace.zip) [ "$6" = "-y" ] || exit 3 ;;
+    proven.zip) exit 5 ;;
     rewritten.zip) printf rewritten > "$2.new" && mv "$2.new" "$2" ;;
   esac
   [ "$6" != "-y" ] || rm "$2"
@@ -280,6 +281,31 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     } else {
         fs::copy(from, to).map(|_| ())
     }
+}
+
+#[test]
+fn a_password_proven_by_the_listing_is_not_asked_for_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("proven.zip");
+    fs::write(&path, "data").unwrap();
+    let tools = Tools::new(test_tools, copy, placement::exclusive);
+    let mut asked = 0;
+    let end = tools.extract(
+        &Job::new(path, false),
+        None,
+        &Cancellation::default(),
+        |question| {
+            asked += 1;
+            matches!(question, Question::Password { .. }).then(|| "right password".into())
+        },
+    );
+    assert_eq!(asked, 1);
+    assert!(
+        matches!(end.result, Err(Error::Password)),
+        "{:?}",
+        end.result
+    );
+    assert_eq!(left_in(dir.path()), ["proven.zip"]);
 }
 
 #[test]
