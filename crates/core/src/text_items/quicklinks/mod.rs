@@ -285,6 +285,9 @@ pub struct Preferences {
     /// Seed the first text argument with selection when opening from a shortcut.
     #[serde(default)]
     pub pass_selected_text: bool,
+    /// Request a new window where the destination handler supports it.
+    #[serde(default)]
+    pub new_window: bool,
     /// Require confirmation for browser deletion. Settings always confirms.
     pub confirm_browser_delete: bool,
 }
@@ -296,6 +299,7 @@ impl Default for Preferences {
             show_in_launcher: true,
             confirm_browser_delete: true,
             pass_selected_text: false,
+            new_window: false,
         }
     }
 }

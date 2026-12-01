@@ -6,6 +6,7 @@ pub mod images;
 pub mod island;
 pub mod launcher;
 pub mod settings;
+pub mod text_items;
 pub mod theme;
 
 pub mod display_sound;

@@ -11,26 +11,30 @@ use crate::IconTint;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     General,
+    About,
     Applications,
     SystemActions,
-    About,
+    Quicklinks,
+    Snippets,
+    WindowManagement,
+    Emoji,
     KeyboardMouse,
     DisplaySound,
-    Emoji,
-    WindowManagement,
     Capture,
 }
 
 impl Tab {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::General,
+        Self::About,
         Self::Applications,
         Self::SystemActions,
+        Self::Quicklinks,
+        Self::Snippets,
         Self::WindowManagement,
-        Self::About,
+        Self::Emoji,
         Self::KeyboardMouse,
         Self::DisplaySound,
-        Self::Emoji,
         Self::Capture,
     ];
 
@@ -50,6 +54,8 @@ impl Tab {
             Self::Emoji => "emoji",
             Self::WindowManagement => "window-management",
             Self::Capture => "capture",
+            Self::Quicklinks => "quicklinks",
+            Self::Snippets => "snippets",
         }
     }
 
@@ -64,6 +70,8 @@ impl Tab {
             Self::Emoji => "Emoji & Symbols",
             Self::WindowManagement => "Window Management",
             Self::Capture => "Capture",
+            Self::Quicklinks => "Quicklinks",
+            Self::Snippets => "Snippets",
         }
     }
 
@@ -78,6 +86,8 @@ impl Tab {
             Self::Emoji => "face.smiling.inverse",
             Self::WindowManagement => "macwindow",
             Self::Capture => "camera.viewfinder",
+            Self::Quicklinks => "link",
+            Self::Snippets => "curlybraces",
         }
     }
 
@@ -91,6 +101,8 @@ impl Tab {
             Self::Emoji => IconTint::Orange,
             Self::WindowManagement => IconTint::Cyan,
             Self::Capture => IconTint::Blue,
+            Self::Quicklinks => IconTint::Blue,
+            Self::Snippets => IconTint::Orange,
         }
     }
 }
@@ -100,39 +112,37 @@ impl Tab {
 pub enum Section {
     General,
     Launcher,
-    Advanced,
     Features,
+    Islandcast,
+    Advanced,
 }
 
 impl Section {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::General,
         Self::Launcher,
-        Self::Advanced,
         Self::Features,
+        Self::Islandcast,
+        Self::Advanced,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Launcher => "Launcher",
-            Self::Advanced => "Advanced",
             Self::Features => "Features",
+            Self::Islandcast => "Islandcast",
+            Self::Advanced => "Advanced",
         }
     }
 
     pub fn tabs(self) -> &'static [Tab] {
         match self {
-            Self::General => &[Tab::General],
-            Self::Launcher => &[Tab::Applications, Tab::SystemActions],
-            Self::Advanced => &[Tab::About],
-            Self::Features => &[
-                Tab::KeyboardMouse,
-                Tab::DisplaySound,
-                Tab::Emoji,
-                Tab::WindowManagement,
-                Tab::Capture,
-            ],
+            Self::General => &[Tab::General, Tab::About],
+            Self::Launcher => &[Tab::Applications, Tab::SystemActions, Tab::Quicklinks],
+            Self::Features => &[Tab::Snippets, Tab::WindowManagement, Tab::Emoji],
+            Self::Islandcast => &[Tab::KeyboardMouse, Tab::DisplaySound, Tab::Capture],
+            Self::Advanced => &[],
         }
     }
 }

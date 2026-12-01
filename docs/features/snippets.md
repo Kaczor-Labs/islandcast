@@ -16,3 +16,8 @@ Snippet Settings manages Markdown files. Keyword expansion uses the same [placeh
 - Require the active session and Accessibility for the listen-only tap. Use captured clipboard, selection and clock through one argument prompt. Pause matching while that prompt is open and invalidate pending work after cancellation or newer input.
 - Before replacing the trigger, verify the target, field value and selection. When the trigger has yet to reach a short field, allow up to eight checks at 5 ms intervals. Perform one text replacement and verify the resulting text and caret. Internal editors can implement the same contract with their own undo.
 - Refuse a changed or secure target. If native replacement is unavailable, post targeted deletion and type short single-line expansions in Unicode groups of up to four UTF-16 units. For longer or multiline text, try a temporary plain-text paste before typing. Check generation and focus between event groups and restore the pasteboard only while its change count still belongs to the transfer. Expansion can request confirmation after delivery.
+
+## App surfaces
+
+- Settings manages the library, the default Copy or Paste action, root visibility and the Markdown folder. Changing root visibility leaves keyword expansion available.
+- Search Snippets and Create Snippet open inside the launcher. Settings can also open the editor. Expansion captures its inputs before presenting argument fields.

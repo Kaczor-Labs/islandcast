@@ -3994,6 +3994,7 @@ dependencies = [
  "islandcast-core",
  "islandcast-mac",
  "islandcast-ui",
+ "tempfile",
 ]
 
 [[package]]

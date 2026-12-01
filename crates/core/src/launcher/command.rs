@@ -16,10 +16,27 @@ pub enum Command {
     About,
     Quit,
     SearchEmoji,
+    CreateQuicklink,
+    SearchQuicklinks,
+    ImportQuicklinks,
+    ExportQuicklinks,
+    SearchSnippets,
+    CreateSnippet,
 }
 
 impl Command {
-    pub const ALL: [Self; 4] = [Self::Settings, Self::About, Self::Quit, Self::SearchEmoji];
+    pub const ALL: [Self; 10] = [
+        Self::Settings,
+        Self::About,
+        Self::Quit,
+        Self::SearchEmoji,
+        Self::CreateQuicklink,
+        Self::SearchQuicklinks,
+        Self::ImportQuicklinks,
+        Self::ExportQuicklinks,
+        Self::SearchSnippets,
+        Self::CreateSnippet,
+    ];
 
     /// The entry's id, and the value stored for it.
     pub fn id(self) -> &'static str {
@@ -28,6 +45,12 @@ impl Command {
             Self::About => "command:about",
             Self::Quit => "command:quit",
             Self::SearchEmoji => "command:search-emoji",
+            Self::CreateQuicklink => "command:create-quicklink",
+            Self::SearchQuicklinks => "command:search-quicklinks",
+            Self::ImportQuicklinks => "command:import-quicklinks",
+            Self::ExportQuicklinks => "command:export-quicklinks",
+            Self::SearchSnippets => "command:search-snippets",
+            Self::CreateSnippet => "command:create-snippet",
         }
     }
 
@@ -43,6 +66,12 @@ impl Command {
             Self::About => "About Islandcast",
             Self::Quit => "Quit Islandcast",
             Self::SearchEmoji => "Search Emoji & Symbols",
+            Self::CreateQuicklink => "Create Quicklink",
+            Self::SearchQuicklinks => "Search Quicklinks",
+            Self::ImportQuicklinks => "Import Quicklinks",
+            Self::ExportQuicklinks => "Export Quicklinks",
+            Self::SearchSnippets => "Search Snippets",
+            Self::CreateSnippet => "Create Snippet",
         }
     }
 
@@ -52,6 +81,12 @@ impl Command {
             Self::About => "info.circle.fill",
             Self::Quit => "power",
             Self::SearchEmoji => "face.smiling.inverse",
+            Self::CreateQuicklink => "link.badge.plus",
+            Self::SearchQuicklinks => "link",
+            Self::ImportQuicklinks => "square.and.arrow.down.fill",
+            Self::ExportQuicklinks => "square.and.arrow.up.fill",
+            Self::SearchSnippets => "curlybraces",
+            Self::CreateSnippet => "plus.rectangle.on.rectangle.fill",
         }
     }
 
@@ -60,6 +95,12 @@ impl Command {
             Self::Settings | Self::About => IconTint::Gray,
             Self::Quit => IconTint::Red,
             Self::SearchEmoji => IconTint::Orange,
+            Self::CreateQuicklink => IconTint::Blue,
+            Self::SearchQuicklinks => IconTint::Blue,
+            Self::ImportQuicklinks => IconTint::Blue,
+            Self::ExportQuicklinks => IconTint::Blue,
+            Self::SearchSnippets => IconTint::Orange,
+            Self::CreateSnippet => IconTint::Orange,
         }
     }
 }
@@ -90,9 +131,15 @@ mod tests {
             names,
             [
                 "About Islandcast",
+                "Create Quicklink",
+                "Create Snippet",
+                "Export Quicklinks",
+                "Import Quicklinks",
                 "Islandcast Settings",
                 "Quit Islandcast",
-                "Search Emoji & Symbols"
+                "Search Emoji & Symbols",
+                "Search Quicklinks",
+                "Search Snippets"
             ]
         );
         for entry in &entries {

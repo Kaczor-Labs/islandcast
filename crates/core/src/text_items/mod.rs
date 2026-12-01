@@ -6,6 +6,7 @@ use unicode_normalization::UnicodeNormalization as _;
 #[cfg(feature = "storage")]
 mod database;
 
+pub mod launcher;
 pub mod placeholders;
 pub mod quicklinks;
 pub mod snippets;

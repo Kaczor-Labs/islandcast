@@ -4,6 +4,9 @@
 //!
 //! `cargo run -p islandcast --example shots -- <folder>`
 
+#[path = "shots/text_items.rs"]
+mod text_items;
+
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -309,7 +312,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                         cx,
                     )
                 });
-                let panes = vec![
+                let mut panes = vec![
                     (Tab::General, general.into()),
                     (Tab::Applications, applications.into()),
                     (Tab::SystemActions, system_actions.into()),
@@ -329,6 +332,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     ),
                     (Tab::Capture, capture.into()),
                 ];
+                panes.extend(text_items::panes(window, cx));
                 let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
                 let report = outline.clone();
                 let morph = cx.new(|_| {
@@ -401,6 +405,12 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
         "26-settings-capture-commands.png",
         &capture_shots::scroll_to_commands,
     );
+    act(cx, "17-settings-quicklinks.png", &|window, cx| {
+        window.click("settings-tab-quicklinks", cx);
+    });
+    act(cx, "18-settings-snippets.png", &|window, cx| {
+        window.click("settings-tab-snippets", cx);
+    });
 }
 
 fn main() {
@@ -476,6 +486,8 @@ fn main() {
     type_query(&mut cx, "", "08-open-again.png");
     type_query(&mut cx, "capture", "18-capture-commands.png");
     type_query(&mut cx, "record", "22-recording-commands.png");
+
+    text_items::launcher(&mut cx, window, &view, &folder);
 
     // The shrink.
     cx.update_window(window, |_, _, cx| {
@@ -672,7 +684,8 @@ fn window_management_shots(cx: &mut HeadlessAppContext, folder: &Path) {
         },
     };
     let mut index = Index::new(Vec::new(), command::entries());
-    index.set_window_commands(
+    index.replace_kind(
+        Kind::WindowCommand,
         BuiltIn::ALL
             .into_iter()
             .map(|command| {

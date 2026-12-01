@@ -18,3 +18,4 @@ async-channel = "2"
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile = "3"

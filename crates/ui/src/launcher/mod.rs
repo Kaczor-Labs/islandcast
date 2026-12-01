@@ -63,6 +63,7 @@ pub struct Launcher {
     command_held: bool,
     hovered_row: Option<usize>,
     dialog: Option<Dialog>,
+    text_items: Option<Entity<crate::text_items::TextItems>>,
     window: AnyWindowHandle,
     _subscriptions: [Subscription; 4],
     volume_picker: Option<Entity<crate::display_sound::VolumePicker>>,
@@ -174,6 +175,7 @@ impl Launcher {
             hovered_row: None,
             dialog: None,
             volume_picker: None,
+            text_items: None,
             window: window.window_handle(),
             _subscriptions: [typed, menu_typed, keys, resigned],
             emoji: crate::emoji::Picker::default(),
@@ -205,11 +207,25 @@ impl Launcher {
         if self.emoji.session.take().is_some() {
             self.restore_launcher_search(window, cx);
         }
+        self.text_items = None;
         self.dialog = None;
         self.volume_picker = None;
         self.command_held = false;
         self.hovered_row = None;
         self.sync(window, cx);
+    }
+
+    pub fn set_text_items(
+        &mut self,
+        view: Option<Entity<crate::text_items::TextItems>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.text_items = view;
+        if self.text_items.is_none() {
+            self.sync(window, cx);
+        }
+        cx.notify();
     }
 
     /// Shows a question or a failure over the list.
@@ -315,6 +331,9 @@ impl Launcher {
                 "escape" => self.answer(false, cx),
                 _ => {}
             }
+            return;
+        }
+        if self.text_items.is_some() {
             return;
         }
         if self.emoji_keystroke(stroke, window, cx) {
@@ -427,6 +446,11 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
             .map_or(("questionmark", IconTint::Gray), |action| {
                 (action.sf_symbol(), action.tint())
             }),
+        Kind::Quicklink => (
+            entry.symbol.as_deref().unwrap_or("link"),
+            islandcast_core::IconTint::Blue,
+        ),
+        Kind::Snippet => ("curlybraces", islandcast_core::IconTint::Orange),
         Kind::Command => Command::for_entry_id(&entry.id)
             .map(|command| (command.sf_symbol(), command.tint()))
             .or_else(|| {
@@ -1252,6 +1276,15 @@ impl Launcher {
 
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(view) = &self.text_items {
+            return div()
+                .id("launcher-text-items")
+                .relative()
+                .w(px(PANEL.0))
+                .h(px(PANEL.1))
+                .child(view.clone())
+                .children(self.dialog.clone().map(|dialog| self.dialog(&dialog, cx)));
+        }
         let now = (self.clock)();
         let running = self.running.clone();
         let version = self.version.clone();

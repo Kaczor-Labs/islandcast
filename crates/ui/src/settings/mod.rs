@@ -29,6 +29,7 @@ pub mod display_sound;
 pub mod emoji;
 pub mod general;
 pub mod keyboard_mouse;
+pub mod text_items;
 pub mod window_management;
 
 #[cfg(test)]
@@ -192,7 +193,11 @@ impl Settings {
             .flex_col()
             .px(px(SIDEBAR_PADDING))
             .gap(px(spacing::XL));
-        for section in Section::ALL {
+        // A section with no pages is not drawn, as in the source's sidebar.
+        let sections = Section::ALL
+            .into_iter()
+            .filter(|section| !section.tabs().is_empty());
+        for section in sections {
             let mut group = div().flex().flex_col().gap(px(spacing::XXS)).child(
                 text(
                     section.title(),

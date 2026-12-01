@@ -1,4 +1,5 @@
 mod display_sound;
+mod text_items;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
@@ -116,6 +117,7 @@ fn start(cx: &mut App) {
 
     // Bound once every window exists; the views' callbacks reach the island through it.
     let island: Rc<OnceCell<Rc<Island>>> = Rc::new(OnceCell::new());
+    text_items::setup(&island, cx);
     let later = |act: fn(&Rc<Island>, &mut AsyncApp)| {
         let island = island.clone();
         move |cx: &mut App| {
@@ -358,7 +360,7 @@ fn open_settings(
                     cx,
                 )
             });
-            let panes = vec![
+            let mut panes = vec![
                 (Tab::General, general.clone().into()),
                 (
                     Tab::Applications,
@@ -389,6 +391,7 @@ fn open_settings(
                 (Tab::WindowManagement, window_management.clone().into()),
                 (Tab::Capture, capture_page.clone().into()),
             ];
+            panes.extend(text_items::panes(window, cx));
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
             let _ = views.set((
                 view.clone(),
@@ -491,7 +494,11 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             .detach();
         }
         Effect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-        Effect::Save => save(view.read(cx).palette(), island.shortcut.get()),
+        Effect::Save => {
+            let palette = view.read(cx).palette();
+            save(palette, island.shortcut.get());
+            text_items::save_favorites(cx, &palette.favorites);
+        }
         Effect::RunSystemAction(action) => {
             let prompt = match action.confirmation() {
                 Confirmation::Computed => {
@@ -528,11 +535,16 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 let island = island.clone();
                 cx.spawn(async move |cx| emoji::show(&island, cx)).detach();
             }
+            Some(_) => text_items::command(&id, cx),
             None => {
                 window_management::launch(island, &id, cx);
                 capture::run(island, &id, cx);
             }
         },
+        Effect::TextItem(id, action) => {
+            let query = view.read(cx).palette().query().to_owned();
+            text_items::root_item(&id, action, query, cx);
+        }
         Effect::QuitIslandcast => cx.quit(),
     }
 }
@@ -682,6 +694,9 @@ impl Island {
             });
             settings.panel.place(None);
         }
+        if !self.launcher.is_visible() {
+            cx.update(text_items::launcher_opening);
+        }
         let running = islandcast_mac::running_applications();
         let presented = self.window.update(cx, |_, window, cx| {
             self.view.update(cx, |view, cx| {
@@ -724,20 +739,17 @@ impl Island {
     fn finish_hide(island: &Rc<Self>, cx: &mut AsyncApp) {
         island.launcher.place(None);
         display_sound::place_feedback(island);
+        cx.update(text_items::launcher_closed);
+        if !island.settings.panel.is_visible() {
+            island.pill.place(Self::resting_frame());
+        }
         // The next summon lists what is installed now.
         let view = island.view.clone();
-        let capture_feature = island.capture_feature.get().cloned();
-        let island = Rc::downgrade(island);
         cx.spawn(async move |cx| {
-            let mut index = cx.background_spawn(async { scan() }).await;
-            if let Some(island) = island.upgrade() {
-                island.window_management.project(&mut index);
-            }
+            // Only the applications are taken from the scan, so every feature's rows stay.
+            let index = cx.background_spawn(async { scan() }).await;
             view.update(cx, |view, cx| {
-                view.palette_mut().index = index;
-                if let Some(feature) = &capture_feature {
-                    feature.populate(view.palette_mut());
-                }
+                view.palette_mut().index.replace_applications(index);
                 cx.notify();
             });
         })
@@ -755,6 +767,7 @@ impl Island {
         };
         if !self.launcher.is_visible() && !self.settings.panel.is_visible() {
             self.emoji.capture_target();
+            cx.update(text_items::launcher_opening);
         }
         window_management::remember_focus(self);
         // The launcher makes way at once; its own shrink would end with the pill back.

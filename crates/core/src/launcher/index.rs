@@ -33,6 +33,8 @@ pub enum Kind {
     SystemAction,
     Command,
     WindowCommand,
+    Quicklink,
+    Snippet,
 }
 
 /// Fixed per kind.
@@ -50,11 +52,13 @@ pub struct KindDescriptor {
 }
 
 impl Kind {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::Application,
         Self::SystemAction,
         Self::Command,
         Self::WindowCommand,
+        Self::Quicklink,
+        Self::Snippet,
     ];
 
     /// The value stored in settings.
@@ -64,6 +68,8 @@ impl Kind {
             Self::SystemAction => "systemAction",
             Self::Command => "command",
             Self::WindowCommand => "windowCommand",
+            Self::Quicklink => "quicklink",
+            Self::Snippet => "snippet",
         }
     }
 
@@ -105,6 +111,24 @@ impl Kind {
                 can_reveal_in_finder: false,
                 is_symbol_icon: true,
                 rank_priority: 3,
+            },
+            Self::Quicklink => KindDescriptor {
+                label: "Quicklink",
+                section_title: "Quicklinks",
+                open_verb: "Open Quicklink",
+                can_hide_from_search: false,
+                can_reveal_in_finder: false,
+                is_symbol_icon: true,
+                rank_priority: 2,
+            },
+            Self::Snippet => KindDescriptor {
+                label: "Snippet",
+                section_title: "Snippets",
+                open_verb: "Paste Snippet",
+                can_hide_from_search: false,
+                can_reveal_in_finder: false,
+                is_symbol_icon: true,
+                rank_priority: 2,
             },
         }
     }
@@ -151,6 +175,9 @@ pub struct Entry {
     pub primary_installation_id: Option<String>,
     /// Secondary label beside the name, for an entry whose name alone can't say what it is.
     pub subtitle: Option<String>,
+    /// A per-item SF Symbol where the kind supports authored icons.
+    pub symbol: Option<String>,
+    pub text_item_menu: Option<crate::text_items::launcher::TextItemMenu>,
     /// Ranked like the name: a translation, a rename, `CFBundleAlternateNames`.
     pub alternate_titles: Vec<String>,
     /// Found by, never ranked by: a declared name.
@@ -385,19 +412,13 @@ impl Index {
         Self { search_entries }
     }
 
-    /// Replaces the window actions after their settings or library change.
-    pub fn set_window_commands(&mut self, entries: Vec<Entry>) {
-        self.search_entries
-            .retain(|entry| entry.kind != Kind::WindowCommand);
-        let insert = self
-            .search_entries
-            .iter()
-            .position(|entry| entry.kind == Kind::Command)
-            .unwrap_or(self.search_entries.len());
-        self.search_entries.splice(insert..insert, named(entries));
+    /// Replaces one feature's slice without disturbing the other kinds.
+    pub fn replace_kind(&mut self, kind: Kind, entries: Vec<Entry>) {
+        self.search_entries.retain(|entry| entry.kind != kind);
+        self.search_entries.extend(named(entries));
     }
 
-    /// Replace the launcher rows owned by a feature, preserving the rest of the index.
+    /// Replaces the commands one feature owns, and keeps the commands sorted by name.
     pub fn replace_commands(
         &mut self,
         owns: impl Fn(&str) -> bool,
@@ -405,7 +426,31 @@ impl Index {
     ) {
         self.search_entries
             .retain(|entry| entry.kind != Kind::Command || !owns(&entry.id));
-        self.search_entries.extend(entries);
+        let start = self
+            .search_entries
+            .partition_point(|entry| matches!(entry.kind, Kind::Application | Kind::SystemAction));
+        self.search_entries
+            .splice(start..start, named(entries.into_iter().collect()));
+        let end = start
+            + self.search_entries[start..]
+                .iter()
+                .take_while(|entry| entry.kind == Kind::Command)
+                .count();
+        self.search_entries[start..end]
+            .sort_by(|left, right| caseless_compare(&left.name, &right.name));
+    }
+
+    /// Replaces the scanned application slice after the launcher closes.
+    pub fn replace_applications(&mut self, scanned: Self) {
+        self.search_entries
+            .retain(|entry| entry.kind != Kind::Application);
+        self.search_entries.splice(
+            0..0,
+            scanned
+                .search_entries
+                .into_iter()
+                .filter(|entry| entry.kind == Kind::Application),
+        );
     }
 
     pub fn entries(&self) -> &[Entry] {

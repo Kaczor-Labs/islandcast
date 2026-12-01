@@ -95,7 +95,7 @@ impl WindowManagement {
                 None
             })
             .unwrap_or_default();
-        index.set_window_commands(entries);
+        index.replace_kind(Kind::WindowCommand, entries);
     }
 }
 
