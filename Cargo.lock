@@ -4008,7 +4008,6 @@ dependencies = [
  "csscolorparser 0.9.2",
  "ego-tree",
  "getrandom 0.4.3",
- "glob",
  "html-escape",
  "icu_calendar",
  "percent-encoding",

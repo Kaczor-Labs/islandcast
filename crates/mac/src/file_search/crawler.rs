@@ -2,6 +2,7 @@
 // Tinycast/Features/FileSearch/{Helper/FileIndexHelper,Service/FileIndexCrawler}.swift.
 
 use std::collections::HashMap;
+use std::ffi::CStr;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
@@ -11,6 +12,8 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use islandcast_core::file_search::Policy;
+
+use super::ignores::Ignores;
 
 const BUFFER_SIZE: usize = 256 * 1024;
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
@@ -55,16 +58,16 @@ pub(super) struct Child {
     pub prior: i32,
 }
 
-pub(super) struct Lister<F> {
+pub(super) struct Lister {
     buffer: Vec<u8>,
-    excludes: F,
+    ignores: Ignores,
 }
 
-impl<F: Fn(&str, &Path) -> bool> Lister<F> {
-    pub fn new(excludes: F) -> Self {
+impl Lister {
+    pub fn new(policy: &Policy) -> Self {
         Self {
             buffer: vec![0; BUFFER_SIZE],
-            excludes,
+            ignores: Ignores::new(policy),
         }
     }
 
@@ -125,10 +128,16 @@ impl<F: Fn(&str, &Path) -> bool> Lister<F> {
                 let Some((name, directory, modified)) = parse(record) else {
                     continue;
                 };
-                let hidden = name.starts_with('.');
-                if (hidden && !policy.include_hidden) || (self.excludes)(name, &folder.join(name)) {
+                let Ok(text) = name.to_str() else {
+                    continue;
+                };
+                let hidden = text.starts_with('.');
+                if (hidden && !policy.include_hidden)
+                    || self.ignores.excludes(name, || folder.join(text))
+                {
                     continue;
                 }
+                let name = text;
                 let prior = if directory {
                     policy.directory_prior(&folder.join(name))
                 } else if hidden {
@@ -149,7 +158,7 @@ impl<F: Fn(&str, &Path) -> bool> Lister<F> {
     }
 }
 
-fn parse(record: &[u8]) -> Option<(&str, bool, u32)> {
+fn parse(record: &[u8]) -> Option<(&CStr, bool, u32)> {
     let common = read_u32(record, 4)?;
     let dir = read_u32(record, 16)?;
     let mut cursor: usize = 24;
@@ -162,11 +171,8 @@ fn parse(record: &[u8]) -> Option<(&str, bool, u32)> {
     let offset = read_u32(record, cursor)? as i32;
     let length = read_u32(record, cursor + 4)? as usize;
     let start = cursor.checked_add_signed(offset as isize)?;
-    let name = record
-        .get(start..start.checked_add(length)?)?
-        .strip_suffix(&[0])?;
-    let name = std::str::from_utf8(name).ok()?;
-    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
+    let name = CStr::from_bytes_with_nul(record.get(start..start.checked_add(length)?)?).ok()?;
+    if name.is_empty() || name == c"." || name == c".." || name.to_bytes().contains(&b'/') {
         return None;
     }
     cursor += 8;
@@ -218,7 +224,7 @@ pub(super) fn crawl(policy: &Policy, roots: Vec<PathBuf>) -> HashMap<PathBuf, Ve
     std::thread::scope(|scope| {
         for _ in 0..available {
             scope.spawn(|| {
-                let mut lister = Lister::new(policy.compile_ignores());
+                let mut lister = Lister::new(policy);
                 let mut report = Instant::now();
                 loop {
                     let path = {

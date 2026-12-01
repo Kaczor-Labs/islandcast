@@ -18,11 +18,14 @@ const RECENT_LIMIT: usize = 20;
 const LAUNCHER_LIMIT: usize = 5;
 const LAUNCHER_MINIMUM: usize = 3;
 const PRIOR_WEIGHT: i32 = 1_500;
+const NON_ASCII: u64 = 1 << 40;
 
 #[derive(Clone, Debug)]
 pub struct Query {
     terms: Vec<Vec<u8>>,
     whole: Vec<u8>,
+    mask: u64,
+    term_masks: Vec<u64>,
     pub location: Option<String>,
 }
 
@@ -50,9 +53,13 @@ impl Query {
             return None;
         }
         let whole = terms.join(&b' ');
+        let term_masks: Vec<_> = terms.iter().map(|term| character_mask(term)).collect();
+        let mask = term_masks.iter().fold(0, |mask, term| mask | term);
         Some(Self {
             terms,
             whole,
+            mask,
+            term_masks,
             location,
         })
     }
@@ -71,7 +78,15 @@ impl Query {
 
     /// Matches a distinct name once. Prior and ancestor terms are applied per indexed entry.
     pub fn name_match(&self, name: &str) -> NameMatch {
-        if !self.has_terms() {
+        self.name_match_with_mask(name, name_mask(name))
+    }
+
+    pub fn name_match_with_mask(&self, name: &str, mask: u64) -> NameMatch {
+        let folder_terms = self.folder_mask() != 0;
+        if !self.has_terms()
+            || (!folder_terms && mask & self.mask != self.mask)
+            || (folder_terms && !self.term_masks.iter().any(|term| mask & term == *term))
+        {
             return NameMatch::default();
         }
         let name = fold(name);
@@ -79,8 +94,10 @@ impl Query {
         let mut found = NameMatch::default();
         let mut first_at = None;
         let mut matched = 0;
-        let folder_terms = self.folder_mask() != 0;
         for (index, term) in self.terms.iter().enumerate() {
+            if mask & self.term_masks[index] != self.term_masks[index] {
+                continue;
+            }
             let Some(at) = find(term, bytes) else {
                 if !folder_terms {
                     return found;
@@ -126,6 +143,32 @@ impl Query {
         }
         found
     }
+}
+
+/// Precomputed bits reject names missing a character before scanning their spelling.
+pub fn name_mask(name: &str) -> u64 {
+    let raw = character_mask(name.as_bytes());
+    if raw & NON_ASCII == 0 {
+        raw
+    } else {
+        raw | character_mask(fold(name).as_bytes())
+    }
+}
+
+fn character_mask(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0, |mask, byte| {
+        mask | match byte {
+            b'a'..=b'z' => 1 << (byte - b'a'),
+            b'A'..=b'Z' => 1 << (byte - b'A'),
+            b'0'..=b'9' => 1 << (26 + byte - b'0'),
+            b'.' => 1 << 36,
+            b'_' => 1 << 37,
+            b'-' => 1 << 38,
+            b' ' => 1 << 39,
+            0x80..=0xff => NON_ASCII,
+            _ => 0,
+        }
+    })
 }
 
 fn fold(value: &str) -> Cow<'_, str> {
@@ -234,6 +277,7 @@ pub fn launcher_results(
 struct Candidate {
     score: i64,
     path: PathBuf,
+    path_length: usize,
     directory: bool,
 }
 
@@ -241,14 +285,7 @@ impl Ord for Candidate {
     fn cmp(&self, other: &Self) -> Ordering {
         self.score
             .cmp(&other.score)
-            .then_with(|| {
-                other
-                    .path
-                    .as_os_str()
-                    .as_encoded_bytes()
-                    .len()
-                    .cmp(&self.path.as_os_str().as_encoded_bytes().len())
-            })
+            .then_with(|| other.path_length.cmp(&self.path_length))
             .then_with(|| other.path.cmp(&self.path))
             .then_with(|| self.directory.cmp(&other.directory))
     }
@@ -318,9 +355,21 @@ impl Ranking {
         if heap.len() == limit && heap.peek().is_some_and(|lowest| lowest.0.score > score) {
             return;
         }
+        let path = path();
+        let path_length = path.to_str().map_or_else(
+            || path.as_os_str().as_encoded_bytes().len(),
+            |path| {
+                if path.is_ascii() {
+                    path.len()
+                } else {
+                    path.graphemes(true).count()
+                }
+            },
+        );
         let candidate = Reverse(Candidate {
             score,
-            path: path(),
+            path,
+            path_length,
             directory,
         });
         if heap.len() < limit {

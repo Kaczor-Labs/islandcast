@@ -8,14 +8,15 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use islandcast_core::file_search::Policy;
+use islandcast_core::file_search::{Policy, name_mask};
 use memmap2::Mmap;
 
 use super::crawler::Child;
 
-const MAGIC: &[u8; 8] = b"ICFILES1";
+const MAGIC: &[u8; 8] = b"ICFILES2";
 const HEADER: usize = 48;
 const ROW_SIZE: usize = 24;
+const NAME_RECORD: usize = 12;
 
 pub(super) struct Snapshot {
     data: Mmap,
@@ -61,7 +62,7 @@ impl Snapshot {
         let rows = u32_at(&data, 36) as usize;
         let names = u32_at(&data, 40) as usize;
         let name_offset = HEADER.checked_add(rows.checked_mul(ROW_SIZE)?)?;
-        let bytes_offset = name_offset.checked_add(names.checked_mul(4)?)?;
+        let bytes_offset = name_offset.checked_add(names.checked_mul(NAME_RECORD)?)?;
         if roots == 0 || roots > rows || names == 0 || bytes_offset > data.len() {
             return None;
         }
@@ -118,9 +119,12 @@ impl Snapshot {
     }
 
     fn name_end(&self, id: usize) -> usize {
-        u32_at(&self.data, self.name_offset + id * 4) as usize
+        u32_at(&self.data, self.name_offset + id * NAME_RECORD) as usize
     }
 
+    pub fn name_mask(&self, id: usize) -> u64 {
+        u64_at(&self.data, self.name_offset + id * NAME_RECORD + 4)
+    }
     pub fn name(&self, id: u32) -> &str {
         let id = id as usize;
         let start = if id == 0 { 0 } else { self.name_end(id - 1) };
@@ -180,7 +184,7 @@ impl Snapshot {
 struct Layout {
     ids: HashMap<String, u32>,
     names: Vec<u8>,
-    ends: Vec<u32>,
+    ends: Vec<(u32, u64)>,
     rows: Vec<Row>,
 }
 
@@ -191,7 +195,8 @@ impl Layout {
         } else {
             let id = narrow(self.ends.len())?;
             self.names.extend_from_slice(name.as_bytes());
-            self.ends.push(narrow(self.names.len())?);
+            self.ends
+                .push((narrow(self.names.len())?, name_mask(&name)));
             self.ids.insert(name, id);
             id
         };
@@ -277,8 +282,9 @@ pub(super) fn write(
         let flags = u8::from(row.directory) | ((row.prior as u8) << 1);
         output.write_all(&[flags, 0, 0, 0])?;
     }
-    for end in layout.ends {
+    for (end, mask) in layout.ends {
         output.write_all(&end.to_le_bytes())?;
+        output.write_all(&mask.to_le_bytes())?;
     }
     output.write_all(&layout.names)?;
     output.flush()

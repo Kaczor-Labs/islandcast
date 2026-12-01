@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, RwLock,
+    Arc, Mutex, RwLock,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -67,6 +67,7 @@ struct IndexData {
     policy: Policy,
     roots: Vec<PathBuf>,
     live: RwLock<Overlay>,
+    lister: Mutex<Option<Lister>>,
 }
 
 /// A mapped snapshot and the event-driven changes since it was built.
@@ -88,6 +89,7 @@ impl Index {
             policy,
             roots,
             live: RwLock::default(),
+            lister: Mutex::default(),
         })))
     }
 
@@ -118,7 +120,7 @@ impl Index {
             return Some(Change::Rebuild);
         };
         let data = &self.0;
-        let mut lister = Lister::new(data.policy.compile_ignores());
+        let mut lister = data.lister.lock().expect("file directory lister lock");
         let mut live = data.live.write().expect("file overlay lock");
         let before = (live.count, live.removed.len(), live.recent_revision);
         for (folder, recursive) in folders {
@@ -136,6 +138,7 @@ impl Index {
             if base.is_none() && !in_overlay {
                 continue;
             }
+            let lister = lister.get_or_insert_with(|| Lister::new(&data.policy));
             let mut pending = vec![(folder, base, recursive)];
             while let Some((folder, base, recursive)) = pending.pop() {
                 let Ok(listed) = lister.list(&folder, &data.policy) else {
@@ -262,7 +265,8 @@ impl Index {
             if cancelled.load(Ordering::Relaxed) {
                 return Vec::new();
             }
-            names.push(query.name_match(snapshot.name(id as u32)));
+            names
+                .push(query.name_match_with_mask(snapshot.name(id as u32), snapshot.name_mask(id)));
         }
         for index in snapshot.entries() {
             if cancelled.load(Ordering::Relaxed) {

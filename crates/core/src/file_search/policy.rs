@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-use glob::{MatchOptions, Pattern};
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_SCOPES: &[&str] = &["~"];
@@ -184,45 +183,6 @@ impl Policy {
         }
     }
 
-    pub fn compile_ignores(&self) -> impl Fn(&str, &Path) -> bool + use<> {
-        let patterns: Vec<_> = self
-            .ignores
-            .iter()
-            .filter_map(|raw| {
-                let raw = raw.trim();
-                if raw.is_empty() || raw.contains('\0') {
-                    return None;
-                }
-                let expanded = raw.strip_prefix("~/").map_or_else(
-                    || raw.into(),
-                    |tail| self.home.join(tail).to_string_lossy().into_owned(),
-                );
-                // fnmatch without FNM_PATHNAME treats successive asterisks as one.
-                let expanded = regex::Regex::new(r"\*{2,}")
-                    .expect("fixed wildcard regex")
-                    .replace_all(&expanded, "*")
-                    .into_owned();
-                let is_path = raw.contains('/');
-                let pattern = Pattern::new(&expanded).ok()?;
-                Some((is_path, pattern))
-            })
-            .collect();
-        move |name, path| {
-            let options = MatchOptions {
-                case_sensitive: false,
-                require_literal_separator: false,
-                require_literal_leading_dot: false,
-            };
-            patterns.iter().any(|(is_path, pattern)| {
-                if *is_path {
-                    pattern.matches_path_with(path, options)
-                } else {
-                    pattern.matches_with(name, options)
-                }
-            })
-        }
-    }
-
     /// Personal files lead other scopes, hidden names rank lower, and bundle contents rank last.
     pub fn prior(&self, path: &Path) -> i32 {
         self.directory_prior(path.parent().unwrap_or(path))
@@ -300,25 +260,6 @@ mod tests {
         preferences.add_scope(&home.join("Downloads"), &home);
         assert_eq!(preferences.scopes, ["~", "~/Downloads"]);
         assert_eq!(Policy::new(&preferences, home.clone()).roots, [home]);
-    }
-
-    #[test]
-    fn matches_patterns_only_at_their_configured_level() {
-        let preferences = Preferences {
-            added_ignores: vec!["*.tmp".into(), "**/[Cc]ache/**".into()],
-            ..Preferences::default()
-        };
-        let policy = Policy::new(&preferences, "/Users/example".into());
-        let excludes = policy.compile_ignores();
-        assert!(excludes("NODE_MODULES", Path::new("/x/NODE_MODULES")));
-        assert!(excludes("notes.tmp", Path::new("/x/notes.tmp")));
-        assert!(excludes("worktrees", Path::new("/x/.codex/worktrees")));
-        assert!(excludes("note", Path::new("/x/cache/note")));
-        assert!(excludes(
-            "Caches",
-            Path::new("/Users/example/Library/Caches")
-        ));
-        assert!(!excludes("Caches", Path::new("/other/Library/Caches")));
     }
 
     #[test]

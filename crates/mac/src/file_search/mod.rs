@@ -5,6 +5,7 @@
 
 mod crawler;
 mod drag;
+mod ignores;
 mod index;
 mod preview;
 mod snapshot;
