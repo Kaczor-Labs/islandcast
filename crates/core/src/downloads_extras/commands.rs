@@ -1,0 +1,222 @@
+//! Built-in command metadata and user preferences shared by search and Settings.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+#[cfg(feature = "storage")]
+use super::{Store, StoreError};
+
+#[cfg(feature = "storage")]
+const SETTINGS: &str = "settings";
+
+/// Preferences for the feature switches and built-in commands.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
+pub struct Settings {
+    pub downloads: bool,
+    pub fast_downloads: bool,
+    pub distill: bool,
+    pub timestamps: bool,
+    pub markdown_folder: Option<PathBuf>,
+    pub torrents: bool,
+    pub bonding: bool,
+    pub small_tools: bool,
+    pub scripts: bool,
+    pub english_numbers: bool,
+    pub commands: BTreeMap<Builtin, CommandPreferences>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            downloads: false,
+            fast_downloads: false,
+            distill: true,
+            timestamps: false,
+            markdown_folder: None,
+            torrents: false,
+            bonding: false,
+            small_tools: false,
+            scripts: false,
+            english_numbers: false,
+            commands: BTreeMap::new(),
+        }
+    }
+}
+
+/// The user controls attached to a command's stable identity.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
+pub struct CommandPreferences {
+    pub alias: String,
+    pub shortcut: Option<String>,
+    pub shown: bool,
+}
+
+impl Default for CommandPreferences {
+    fn default() -> Self {
+        Self {
+            alias: String::new(),
+            shortcut: None,
+            shown: true,
+        }
+    }
+}
+
+/// A feature command with a stable identity across alias and visibility edits.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+pub enum Builtin {
+    Video,
+    Audio,
+    Transcript,
+    Webpage,
+    AddToDistill,
+    RunDistill,
+    TorrentClipboard,
+    TorrentFile,
+    CancelTorrents,
+    Password,
+    ShortLink,
+    AirDrop,
+    CalculatorHistory,
+}
+
+impl Builtin {
+    pub const ALL: [Self; 13] = [
+        Self::Video,
+        Self::Audio,
+        Self::Transcript,
+        Self::Webpage,
+        Self::AddToDistill,
+        Self::RunDistill,
+        Self::TorrentClipboard,
+        Self::TorrentFile,
+        Self::CancelTorrents,
+        Self::Password,
+        Self::ShortLink,
+        Self::AirDrop,
+        Self::CalculatorHistory,
+    ];
+
+    /// Returns the launcher title and additional search terms.
+    pub fn metadata(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            Self::Video => ("Download Video", &[]),
+            Self::Audio => ("Download Audio", &[]),
+            Self::Transcript => ("Download Transcript", &["youtube"]),
+            Self::Webpage => ("Save Webpage as Markdown", &[]),
+            Self::AddToDistill => ("Add Links to Distill", &[]),
+            Self::RunDistill => ("Run Distill", &[]),
+            Self::TorrentClipboard => ("Download Torrent from Clipboard", &[]),
+            Self::TorrentFile => ("Open Torrent File…", &[]),
+            Self::CancelTorrents => ("Cancel All Torrents", &[]),
+            Self::Password => ("Generate Password", &["random", "secure"]),
+            Self::ShortLink => ("Shorten Link", &["url", "tinyurl"]),
+            Self::AirDrop => ("AirDrop Selected Files", &["share", "finder"]),
+            Self::CalculatorHistory => ("Calculator History", &[]),
+        }
+    }
+
+    /// Reports whether the command may dispatch, including via its shortcut.
+    pub fn enabled(self, settings: &Settings) -> bool {
+        match self {
+            Self::Video | Self::Audio | Self::Transcript | Self::Webpage => settings.downloads,
+            Self::AddToDistill | Self::RunDistill => settings.distill,
+            Self::TorrentClipboard | Self::TorrentFile | Self::CancelTorrents => settings.torrents,
+            Self::Password | Self::ShortLink | Self::AirDrop => settings.small_tools,
+            Self::CalculatorHistory => true,
+        }
+    }
+}
+
+impl Settings {
+    #[cfg(feature = "storage")]
+    /// Reads saved settings or the feature defaults.
+    pub fn load(store: &Store) -> Result<Self, StoreError> {
+        Ok(store.read(SETTINGS)?.unwrap_or_default())
+    }
+
+    #[cfg(feature = "storage")]
+    /// Applies a settings edit against the current saved value in one transaction.
+    pub fn edit(store: &mut Store, edit: impl FnOnce(&mut Self)) -> Result<(), StoreError> {
+        store.update(SETTINGS, |settings| {
+            edit(settings);
+            Ok(())
+        })
+    }
+
+    /// Returns preferences for a command, applying fresh-install defaults.
+    pub fn command(&self, id: Builtin) -> CommandPreferences {
+        self.commands.get(&id).cloned().unwrap_or_default()
+    }
+
+    /// Returns enabled and shown built-ins matching the name, alias or keywords.
+    pub fn search(&self, query: &str) -> impl Iterator<Item = Builtin> + '_ {
+        let query = query.trim().to_lowercase();
+        Builtin::ALL.into_iter().filter(move |id| {
+            let prefs = self.command(*id);
+            let (title, terms) = id.metadata();
+            id.enabled(self) && prefs.shown && matches(&query, title, &prefs.alias, terms)
+        })
+    }
+
+    /// Returns a bound command and whether dispatch is allowed, even if hidden.
+    pub fn shortcut(&self, shortcut: &str) -> Option<(Builtin, bool)> {
+        self.commands.iter().find_map(|(&id, prefs)| {
+            (prefs.shortcut.as_deref() == Some(shortcut)).then(|| (id, id.enabled(self)))
+        })
+    }
+
+    /// Returns whether Settings should offer Wi-Fi and USB iPhone bonding.
+    pub fn offers_bonding(&self) -> bool {
+        self.torrents || (self.downloads && self.fast_downloads)
+    }
+}
+
+pub(super) fn matches(query: &str, title: &str, alias: &str, terms: &[&str]) -> bool {
+    let title = title.to_lowercase();
+    let alias = alias.to_lowercase();
+    query.split_whitespace().all(|word| {
+        title.contains(word) || alias.contains(word) || terms.iter().any(|term| term.contains(word))
+    })
+}
+
+#[cfg(all(test, feature = "storage"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_and_hidden_commands_keep_their_bindings() {
+        let mut store = Store::memory();
+        Settings::edit(&mut store, |settings| {
+            settings.commands.insert(
+                Builtin::Video,
+                CommandPreferences {
+                    alias: "movie".into(),
+                    shortcut: Some("cmd-v".into()),
+                    shown: false,
+                },
+            );
+        })
+        .unwrap();
+        let settings = Settings::load(&store).unwrap();
+        assert_eq!(settings.shortcut("cmd-v"), Some((Builtin::Video, false)));
+        assert_eq!(settings.search("movie").count(), 0);
+        Settings::edit(&mut store, |settings| {
+            settings.downloads = true;
+            settings.commands.get_mut(&Builtin::Video).unwrap().shown = true;
+        })
+        .unwrap();
+        let settings = Settings::load(&store).unwrap();
+        assert_eq!(
+            settings.search("movie").collect::<Vec<_>>(),
+            [Builtin::Video]
+        );
+        assert_eq!(
+            settings.search("youtube").collect::<Vec<_>>(),
+            [Builtin::Transcript]
+        );
+    }
+}
