@@ -240,7 +240,7 @@ impl Runtime {
                         cx,
                     );
                 } else {
-                    self.delete(item)?;
+                    self.delete(item, cx)?;
                     self.publish(cx);
                 }
             }
@@ -359,11 +359,21 @@ impl Runtime {
         }
     }
 
-    fn delete(&self, item: Item) -> Result<(), String> {
+    fn delete(&self, item: Item, cx: &mut App) -> Result<(), String> {
+        let key = item.key();
         match item {
-            Item::Link(row) => self.edit_links(|links| links.delete(&row.id)),
-            Item::Snippet(row) => self.edit_snippets(|snippets| snippets.delete(&row)),
-        }?;
+            Item::Link(row) => {
+                self.edit_links(|links| links.delete(&row.id))?;
+                // The launcher's own records of a deleted Quicklink go with it
+                // (Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:432-443).
+                self.edit_palette(cx, |palette| {
+                    palette.favorites.remove(&HashSet::from([key.clone()]));
+                    palette.aliases.set_alias("", &key);
+                    palette.ranking.reset(&key);
+                });
+            }
+            Item::Snippet(row) => self.edit_snippets(|snippets| snippets.delete(&row))?,
+        }
         self.reload_snippets();
         Ok(())
     }
@@ -383,17 +393,7 @@ impl Runtime {
     fn confirm(self: &Rc<Self>, cx: &mut App) -> Result<(), String> {
         match self.confirmation.take() {
             Some(Confirmation::Delete(item)) => {
-                let link = matches!(item, Item::Link(_)).then(|| item.key());
-                self.delete(item)?;
-                // The launcher's own records of a deleted Quicklink go with it
-                // (Tinycast/Features/Quicklinks/UI/QuicklinkCoordinator.swift:432-443).
-                if let Some(key) = link {
-                    self.edit_palette(cx, |palette| {
-                        palette.favorites.remove(&HashSet::from([key.clone()]));
-                        palette.aliases.set_alias("", &key);
-                        palette.ranking.reset(&key);
-                    });
-                }
+                self.delete(item, cx)?;
                 self.publish(cx);
                 self.leave(cx);
             }
