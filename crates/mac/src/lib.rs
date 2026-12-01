@@ -21,6 +21,7 @@ use objc2_foundation::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 pub mod display_sound;
+pub mod text_items;
 pub mod window_management;
 
 pub mod emoji;

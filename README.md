@@ -19,6 +19,7 @@ To quit, right-click the pill and choose Quit Islandcast, or run `pkill -x islan
 ## Map
 
 - `crates/core`: pure logic with no OS calls, one folder per feature (`island`: where the pill goes).
+- `crates/core/src/text_items`: quicklink and snippet libraries, search, activation rules and shared placeholders.
 - `crates/core/src/emoji`: the offline emoji and symbols catalog, picker rules, and storage.
 - `capture`: command preferences, selection, editing and output in core, with native services in mac.
 - `crates/ui`: the gpui views, one folder per feature.
