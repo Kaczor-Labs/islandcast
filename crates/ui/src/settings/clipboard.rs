@@ -590,7 +590,7 @@ impl Page {
             metrics::DISABLED_OPACITY
         });
         if with_icon && let RowCommand::Clipboard(command) = &command {
-            row = row.icon(self.images.tile(
+            row = row.icon(self.images.row_tile(
                 command.symbol(),
                 IconTint::Indigo,
                 metrics::LIST_ICON,

@@ -1,5 +1,5 @@
 // Ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
-// ea30b309809b1337a7716c4239a28a119d831fc5,
+// ea30b309809b1337a7716c4239a28a119d831fc5 (icons and tints from v0.17.0),
 // Tinycast/Features/Launcher/Model/CommandID.swift and CommandCatalog.swift.
 // AGPL-3.0-or-later.
 //
@@ -130,8 +130,7 @@ impl Command {
             Self::SearchQuicklinks => IconTint::Blue,
             Self::ImportQuicklinks => IconTint::Blue,
             Self::ExportQuicklinks => IconTint::Blue,
-            Self::SearchSnippets => IconTint::Orange,
-            Self::CreateSnippet => IconTint::Orange,
+            Self::SearchSnippets | Self::CreateSnippet => IconTint::Brown,
             Self::ClipboardHistory
             | Self::PasteSequentially
             | Self::PastePlainText

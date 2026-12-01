@@ -812,7 +812,7 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
             entry.symbol.as_deref().unwrap_or("link"),
             islandcast_core::IconTint::Blue,
         ),
-        Kind::Snippet => ("text.quote", islandcast_core::IconTint::Orange),
+        Kind::Snippet => ("text.quote", islandcast_core::IconTint::Brown),
         Kind::Command => Command::for_entry_id(if entry.id == "fallback:search-files" {
             Command::SearchFiles.id()
         } else {
@@ -824,7 +824,7 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
         })
         .or_else(|| {
             islandcast_core::downloads_extras::commands::Builtin::for_entry(&entry.id)
-                .map(|command| (command.symbol(), IconTint::Cyan))
+                .map(|command| (command.symbol(), command.tint()))
         })
         .or_else(|| {
             entry
@@ -835,7 +835,7 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
         .unwrap_or(("command", IconTint::Graphite)),
         Kind::WindowCommand => crate::window_management::launcher_icon(&entry.id),
     };
-    images.tile(symbol, tint, side)
+    images.row_tile(symbol, tint, side)
 }
 
 impl Launcher {

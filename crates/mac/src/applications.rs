@@ -31,6 +31,7 @@ use objc2_app_kit::{
     NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
     NSWorkspaceOpenConfiguration,
 };
+use objc2_core_graphics::CGImage;
 use objc2_foundation::{
     NSArray, NSDate, NSDictionary, NSError, NSLocale, NSNotification, NSPoint, NSRect, NSSize,
     NSString, NSURL, NSURLAddedToDirectoryDateKey, ns_string,
@@ -310,7 +311,11 @@ pub(crate) fn image_png(image: &NSImage, pixels: NSSize) -> Option<Vec<u8>> {
     let mut rect = NSRect::new(NSPoint::ZERO, pixels);
     // SAFETY: AppKit can read or adjust the live proposed rectangle. No hints are passed.
     let image = unsafe { image.CGImageForProposedRect_context_hints(&mut rect, None, None) }?;
-    let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &image);
+    cg_image_png(&image)
+}
+
+pub(crate) fn cg_image_png(image: &CGImage) -> Option<Vec<u8>> {
+    let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), image);
     // SAFETY: The empty dictionary contains no invalid encoding options.
     unsafe {
         bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())

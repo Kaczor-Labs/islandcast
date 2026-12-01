@@ -552,7 +552,7 @@ impl WindowManagement {
         let icon = self
             .images
             .borrow_mut()
-            .tile(symbol, tint, metrics::LIST_ICON);
+            .row_tile(symbol, tint, metrics::LIST_ICON);
         let mut row = Row::new(name.to_owned())
             .icon(icon)
             .trailing(self.alias_field(action, alias_enabled, cx))

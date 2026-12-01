@@ -1,6 +1,8 @@
-// `tile` and the tints are ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
-// ea30b309809b1337a7716c4239a28a119d831fc5, Tinycast/DesignSystem/IconTile.swift (the regular
-// material on a dark surface). AGPL-3.0-or-later.
+// `tile` is ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
+// c2690533874e22df6bef89e8288b2e4e246bc258 (v0.17.0), Tinycast/DesignSystem/IconTile.swift and
+// Theme.swift (`Theme.IconTile`, `IconCache.appIconBody`). AGPL-3.0-or-later.
+//
+// Changed in the port: the corners are circular, not continuous.
 
 //! The pictures the views show: SF Symbols and file icons, drawn by the app and kept here.
 
@@ -9,18 +11,34 @@ use std::sync::Arc;
 
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::{
-    AnyElement, Hsla, Image, ImageFormat, div, img, linear_color_stop, linear_gradient, prelude::*,
-    px, rgb,
+    AnyElement, Hsla, Image, ImageFormat, Rgba as Color, div, img, linear_color_stop,
+    linear_gradient, prelude::*, px,
 };
-use islandcast_core::IconTint;
+use islandcast_core::{IconStyle, IconTint, Ramp, Rgba};
 
 use crate::theme;
+
+/// The share of a tile the glyph fits in.
+const GLYPH_RATIO: f32 = 0.6;
+/// The rim's width, as a share of the tile.
+const EDGE_RATIO: f32 = 0.02;
+/// An app icon's body on its canvas, 824 of 1024, so a tile in a row of apps is their size.
+const APP_ICON_BODY: f32 = 824.0 / 1024.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Weight {
     Regular,
     Medium,
     Semibold,
+}
+
+/// How a symbol is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Glyph {
+    /// In the app's appearance, at the symbol's own size.
+    Plain,
+    /// As a tile's glyph: in the light appearance and cut to its ink, to be scaled to fit.
+    Tile,
 }
 
 /// One picture the app is asked to draw.
@@ -31,8 +49,9 @@ pub enum Request {
         /// The point size, in tenths.
         size: u32,
         weight: Weight,
-        /// Red, green, blue and alpha, each 0–255.
-        color: [u8; 4],
+        /// A vertical gradient; a plain colour is the same at both ends.
+        ink: Ramp,
+        glyph: Glyph,
     },
     /// The Finder icon of the file at this path, `points` wide and high.
     FileIcon { path: String, points: u32 },
@@ -52,6 +71,7 @@ type Loader = Box<dyn Fn(&Request) -> Option<Picture>>;
 pub struct Images {
     loader: Loader,
     loaded: HashMap<Request, Option<(Arc<Image>, f32, f32)>>,
+    style: IconStyle,
 }
 
 impl Images {
@@ -59,7 +79,14 @@ impl Images {
         Self {
             loader: Box::new(loader),
             loaded: HashMap::new(),
+            style: IconStyle::STANDARD,
         }
+    }
+
+    /// Tiles painted in the system's icon style instead of the colourful standard one.
+    pub fn with_icon_style(mut self, style: IconStyle) -> Self {
+        self.style = style;
+        self
     }
 
     /// No pictures at all, for a test that only checks behaviour.
@@ -105,47 +132,98 @@ impl Images {
                 )
                 .into_any_element();
         }
-        let rgba = color.to_rgb();
-        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
         let request = Request::Symbol {
             name: name.to_owned(),
             size: (size * 10.0).round() as u32,
             weight,
-            color: [
-                channel(rgba.r),
-                channel(rgba.g),
-                channel(rgba.b),
-                channel(rgba.a),
-            ],
+            ink: Ramp {
+                top: rgba(color),
+                bottom: rgba(color),
+            },
+            glyph: Glyph::Plain,
         };
         let picture = self.get(request);
         cell.children(picture.map(|(image, width, height)| img(image).w(px(width)).h(px(height))))
             .into_any_element()
     }
 
-    /// A symbol on a tinted tile `side` points wide, the icon of everything that is not an
-    /// application.
+    /// A symbol on a tile `side` points wide that fills its frame: a Settings page's icon or a
+    /// feature switch's.
     pub fn tile(&mut self, symbol: &str, tint: IconTint, side: f32) -> AnyElement {
-        let (top, bottom) = tint_fill(tint);
-        let glyph = self.symbol(
-            symbol,
-            side * 0.6 * 0.82,
-            Weight::Semibold,
-            theme::white(1.0),
-            side,
+        self.tile_in(symbol, tint, side, 1.0)
+    }
+
+    /// A tile in a `frame` points wide, the size of an app icon's body there, for a row that
+    /// may sit among applications.
+    pub fn row_tile(&mut self, symbol: &str, tint: IconTint, frame: f32) -> AnyElement {
+        self.tile_in(symbol, tint, frame, APP_ICON_BODY)
+    }
+
+    fn tile_in(&mut self, symbol: &str, tint: IconTint, frame: f32, extent: f32) -> AnyElement {
+        let paint = self.style.paint(tint);
+        let side = frame * extent;
+        let radius = side * 0.26;
+        let edge = (side * EDGE_RATIO).max(0.5);
+        let ground = || vertical(paint.ground.top, paint.ground.bottom);
+        let rim = linear_gradient(
+            180.0,
+            linear_color_stop(theme::white(0.26), 0.0),
+            linear_color_stop(theme::white(0.03), 0.6),
         );
-        div()
+        let glyph = self.glyph(symbol, paint.ink, side * GLYPH_RATIO);
+        let tile = div()
+            .relative()
+            .flex()
             .flex_none()
+            .items_center()
+            .justify_center()
             .size(px(side))
-            .rounded(px(side * 0.26))
-            .bg(linear_gradient(
-                180.0,
-                linear_color_stop(rgb(top), 0.0),
-                linear_color_stop(rgb(bottom), 1.0),
-            ))
-            .border(px((side * 0.02).max(0.5)))
-            .border_color(theme::white(0.14))
-            .child(glyph)
+            .rounded(px(radius))
+            .bg(ground())
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(radius))
+                    .bg(rim)
+                    .p(px(edge))
+                    .child(div().size_full().rounded(px(radius - edge)).bg(ground())),
+            )
+            .child(glyph);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(frame))
+            .child(tile)
+            .into_any_element()
+    }
+
+    /// A symbol scaled to fit a square `fit` points wide, in `ink`.
+    fn glyph(&mut self, name: &str, ink: Ramp, fit: f32) -> AnyElement {
+        // Tinycast bundles this glyph because Bluetooth is not an SF Symbol.
+        if name == "bluetooth" {
+            return Icon::default()
+                .data(include_bytes!("../assets/bluetooth.svg"))
+                .with_size(px(fit))
+                .text_color(color(ink.top))
+                .into_any_element();
+        }
+        let request = Request::Symbol {
+            name: name.to_owned(),
+            size: (fit * 10.0).round() as u32,
+            weight: Weight::Semibold,
+            ink,
+            glyph: Glyph::Tile,
+        };
+        let picture = self.get(request);
+        div()
+            .relative()
+            .children(picture.map(|(image, width, height)| {
+                let scale = fit / width.max(height);
+                img(image).w(px(width * scale)).h(px(height * scale))
+            }))
             .into_any_element()
     }
 
@@ -164,16 +242,31 @@ impl Images {
     }
 }
 
-/// A tile's gradient, top and bottom.
-fn tint_fill(tint: IconTint) -> (u32, u32) {
-    match tint {
-        IconTint::Gray => (0x00A9_A9AF, 0x0077_777D),
-        IconTint::Graphite => (0x0055_555B, 0x001F_1F22),
-        IconTint::Blue => (0x004A_A3FF, 0x000B_6BF5),
-        IconTint::Orange => (0x00FF_AD42, 0x00FF_8600),
-        IconTint::Red => (0x00FF_6A60, 0x00EE_3B31),
-        IconTint::Indigo => (0x0085_83FF, 0x0054_51E0),
-        IconTint::Pink => (0x00FF_6B87, 0x00F5_2E57),
-        IconTint::Cyan => (0x005C_C8F7, 0x001B_9BE0),
+fn rgba(color: Hsla) -> Rgba {
+    let rgba = color.to_rgb();
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [
+        channel(rgba.r),
+        channel(rgba.g),
+        channel(rgba.b),
+        channel(rgba.a),
+    ]
+}
+
+fn color([red, green, blue, alpha]: Rgba) -> Color {
+    let channel = |value: u8| f32::from(value) / 255.0;
+    Color {
+        r: channel(red),
+        g: channel(green),
+        b: channel(blue),
+        a: channel(alpha),
     }
+}
+
+fn vertical(top: Rgba, bottom: Rgba) -> gpui_kit::Background {
+    linear_gradient(
+        180.0,
+        linear_color_stop(color(top), 0.0),
+        linear_color_stop(color(bottom), 1.0),
+    )
 }

@@ -24,7 +24,7 @@ pub use settings_window::SettingsWindow;
 pub use shortcut::{
     ActionShortcut, KeyCapture, ShortcutError, on_launcher_shortcut, set_launcher_shortcut,
 };
-pub use symbols::{SymbolImage, SymbolWeight, symbol_image};
+pub use symbols::{SymbolImage, SymbolStyle, SymbolWeight, icon_style, symbol_image};
 pub use system_actions::{
     Failure, finder_warns_before_emptying_trash, frontmost_application_pid, open_url,
     run_system_action,

@@ -264,10 +264,11 @@ impl Panel {
                     .rounded(px(radius::ROW))
                     .when(selected, |row| row.bg(theme::selection()))
                     .child(
-                        self.images.tile(
+                        self.images.row_tile(
                             islandcast_core::downloads_extras::commands::Builtin::CalculatorHistory
                                 .symbol(),
-                            islandcast_core::IconTint::Cyan,
+                            islandcast_core::downloads_extras::commands::Builtin::CalculatorHistory
+                                .tint(),
                             size::RESULT_ROW_ICON,
                         ),
                     )

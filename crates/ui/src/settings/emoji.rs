@@ -245,7 +245,7 @@ impl EmojiSettings {
         let mut row = Row::new(COMMAND.name())
             .icon(
                 self.images
-                    .tile(COMMAND.sf_symbol(), COMMAND.tint(), metrics::LIST_ICON),
+                    .row_tile(COMMAND.sf_symbol(), COMMAND.tint(), metrics::LIST_ICON),
             )
             .label_opacity(if visible {
                 1.0

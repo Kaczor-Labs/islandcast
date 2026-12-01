@@ -138,9 +138,9 @@ impl Item {
     pub fn icon(&self, images: &mut Images, side: f32) -> gpui_kit::AnyElement {
         let (symbol, tint) = match self {
             Self::Link(link) => (link.icon(), IconTint::Blue),
-            Self::Snippet(_) => ("curlybraces", IconTint::Orange),
+            Self::Snippet(_) => ("curlybraces", IconTint::Brown),
         };
-        images.tile(symbol, tint, side)
+        images.row_tile(symbol, tint, side)
     }
 }
 
