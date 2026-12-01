@@ -933,7 +933,7 @@ fn window_management_shots(cx: &mut HeadlessAppContext, folder: &Path) {
                         window,
                         cx,
                     );
-                    settings.present(Some(Tab::WindowManagement), false, cx);
+                    settings.present(Some(Tab::WindowManagement), false, window, cx);
                     settings
                 })
             })

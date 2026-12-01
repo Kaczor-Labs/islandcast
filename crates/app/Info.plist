@@ -14,6 +14,8 @@
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Include microphone audio in screen recordings when you turn it on.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Islandcast reads the Finder selection for AirDrop or the active browser link for Shorten Link when you run those commands.</string>
     <key>CFBundleURLTypes</key>

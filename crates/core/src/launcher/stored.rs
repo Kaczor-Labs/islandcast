@@ -178,6 +178,24 @@ mod tests {
     }
 
     #[test]
+    fn an_invalid_pop_to_root_timeout_preserves_other_settings() {
+        let json = r#"{
+            "popToRootTimeout": -1,
+            "favoriteApps": ["com.example.notes"],
+            "hotkey.togglePalette": {"chord": null},
+            "animationsEnabled": false
+        }"#;
+        let stored = Stored::from_json(json);
+        assert_eq!(
+            stored.preferences.pop_to_root_timeout.duration().as_secs(),
+            0
+        );
+        assert_eq!(stored.favorite_apps, ["com.example.notes"]);
+        assert_eq!(stored.shortcut(), None);
+        assert!(!stored.preferences.animations_enabled);
+    }
+
+    #[test]
     fn the_shortcut_is_the_default_until_one_is_stored_and_none_once_removed() {
         assert_eq!(Stored::from_json("{}").shortcut(), Some(DEFAULT_SHORTCUT));
         let palette = Palette::new(Index::new(Vec::new(), Vec::new()));

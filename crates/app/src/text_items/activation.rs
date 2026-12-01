@@ -109,7 +109,7 @@ impl Runtime {
         } else {
             self.current_target()
         };
-        let history = self.clipboard_history();
+        let history = crate::clipboard::recent_text_for_expansion();
         self.advance_link(
             LinkRun {
                 generation: self.next_generation(),
@@ -283,7 +283,7 @@ impl Runtime {
             return;
         }
         let snapshot = self.snapshot.borrow().clone();
-        let history = self.clipboard_history();
+        let history = crate::clipboard::recent_text_for_expansion();
         let mut run = SnippetRun {
             generation: self.next_generation(),
             id,
@@ -455,11 +455,6 @@ impl Runtime {
             }
             None => {}
         }
-    }
-
-    fn clipboard_history(&self) -> Vec<String> {
-        islandcast_core::clipboard::History::recent_text_for_expansion(&self.data.join("Clipboard"))
-            .unwrap_or_default()
     }
 
     pub(super) fn feedback(self: &Rc<Self>, message: String, cx: &mut App) {

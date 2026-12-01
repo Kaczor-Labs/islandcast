@@ -154,13 +154,20 @@ impl Settings {
 
     /// A window being opened starts a session on `tab`, or on General; an open one moves to
     /// `tab` and remembers where it was.
-    pub fn present(&mut self, tab: Option<Tab>, is_open: bool, cx: &mut Context<Self>) {
+    pub fn present(
+        &mut self,
+        tab: Option<Tab>,
+        is_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if is_open {
             if let Some(tab) = tab {
                 self.navigation.select(tab);
             }
         } else {
             self.navigation = Navigation::new(tab.unwrap_or(Tab::General));
+            self.clear_search(window, cx);
         }
         self.end_pulse(cx);
         cx.notify();

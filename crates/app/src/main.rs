@@ -5,14 +5,15 @@ mod hyper_key;
 mod text_items;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, ClipboardItem, Entity, SharedString,
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, ClipboardItem, Entity, SharedString, Task,
     TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
     WindowingRequest, point, px, size,
 };
@@ -80,10 +81,17 @@ fn read(file: &str) -> Option<String> {
 
 fn write(file: &str, text: &str) {
     let Some(folder) = data_folder() else { return };
-    if std::fs::create_dir_all(&folder).is_err() || std::fs::write(folder.join(file), text).is_err()
-    {
-        eprintln!("Islandcast could not save {file}");
+    if let Err(error) = write_settings_file(&folder, file, text) {
+        eprintln!("Islandcast could not save {file}: {error}");
     }
+}
+
+fn write_settings_file(folder: &Path, file: &str, text: &str) -> io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(folder)?;
+    temporary.write_all(text.as_bytes())?;
+    temporary.persist(folder.join(file))?;
+    Ok(())
 }
 
 /// Loads what was stored into the palette and returns the chord that summons the launcher.
@@ -263,6 +271,7 @@ fn start(cx: &mut App) {
         pill_view,
         download_pill_width: Cell::new(PILL_WIDTH),
         launcher_search_expires: Cell::new(None),
+        application_scan: RefCell::new(None),
         login_note: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
@@ -288,9 +297,13 @@ fn start(cx: &mut App) {
     {
         let executor = cx.foreground_executor().clone();
         let island = bound.clone();
+        let app = cx.to_async();
         on_displays_changed(move || {
             let island = island.clone();
-            executor.spawn(async move { island.place_now() }).detach();
+            let app = app.clone();
+            executor
+                .spawn(async move { island.place_now(&app) })
+                .detach();
         });
     }
     {
@@ -706,7 +719,7 @@ fn request_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App
         SystemActionRequest::Ask(dialog) => {
             let island = island.clone();
             cx.spawn(async move |cx| {
-                if !island.launcher.is_visible() {
+                if !island.launcher_is_open(cx) {
                     island.show(cx);
                 }
                 island.view.update(cx, |view, cx| view.ask(dialog, cx));
@@ -829,6 +842,7 @@ struct Island {
     pill_view: Entity<Pill>,
     download_pill_width: Cell<f64>,
     launcher_search_expires: Cell<Option<Instant>>,
+    application_scan: RefCell<Option<Task<()>>>,
     login_note: RefCell<Option<SharedString>>,
     hyper_key: hyper_key::HyperKey,
 }
@@ -848,25 +862,27 @@ impl Island {
         pill_frame(&displays())
     }
 
-    fn place(island: &Rc<Self>, _: &mut AsyncApp) {
-        island.place_now();
+    fn place(island: &Rc<Self>, cx: &mut AsyncApp) {
+        island.place_now(cx);
     }
 
     /// Puts the launcher, if it is showing, where the displays now say it belongs.
-    fn place_now(&self) {
+    fn place_now(&self, cx: &AsyncApp) {
         let frame = Self::resting_frame();
         if self.launcher.is_visible() {
             self.launcher.place(frame.map(panel_frame));
         }
-        display_sound::place_feedback(self);
+        display_sound::place_feedback(self, cx);
+    }
+
+    fn launcher_is_open(&self, cx: &mut AsyncApp) -> bool {
+        self.window
+            .update(cx, |_, _, cx| self.morph.read(cx).is_opening_or_open())
+            .unwrap_or(false)
     }
 
     fn toggle(island: &Rc<Self>, cx: &mut AsyncApp) {
-        let opening = island
-            .window
-            .update(cx, |_, _, cx| island.morph.read(cx).is_opening_or_open())
-            .unwrap_or(false);
-        if opening {
+        if island.launcher_is_open(cx) {
             island.hide(cx);
         } else {
             island.show(cx);
@@ -902,14 +918,18 @@ impl Island {
             });
             self.morph.update(cx, |morph, cx| morph.open(cx));
         });
-        if presented.is_err() || self.launcher.is_visible() {
+        if presented.is_err() {
+            return;
+        }
+        if self.launcher.is_visible() {
+            self.launcher.make_key();
             return;
         }
         self.launcher
             .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
         self.launcher.place(Some(panel_frame(frame)));
         self.pill.place(None);
-        display_sound::place_feedback(self);
+        display_sound::place_feedback(self, cx);
         self.launcher.make_key();
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
@@ -951,8 +971,11 @@ impl Island {
     }
 
     fn finish_hide(island: &Rc<Self>, cx: &mut AsyncApp) {
+        if island.launcher_is_open(cx) {
+            return;
+        }
         island.launcher.place(None);
-        display_sound::place_feedback(island);
+        display_sound::place_feedback(island, cx);
         cx.update(text_items::launcher_closed);
         // The next summon lists what is installed now.
         Self::rescan(island, cx);
@@ -960,20 +983,22 @@ impl Island {
 
     /// Reads the applications again, from the search scopes now in force.
     fn rescan(island: &Rc<Self>, cx: &mut AsyncApp) {
-        let island = island.clone();
+        let weak = Rc::downgrade(island);
         let scopes = island
             .view
             .update(cx, |view, _| view.palette().search_scopes.clone());
-        cx.spawn(async move |cx| {
+        let pending = cx.spawn(async move |cx| {
             // Only the applications are taken from the scan, so every feature's rows stay.
             let index = cx.background_spawn(async move { scan(&scopes) }).await;
+            let Some(island) = weak.upgrade() else { return };
             island.view.update(cx, |view, cx| {
                 view.palette_mut().index.replace_applications(index);
                 cx.notify();
             });
             cx.update(|cx| app_hotkeys::remove_uninstalled(&island, cx));
-        })
-        .detach();
+        });
+        // A newer scan supersedes the previous result, including after a scope change.
+        island.application_scan.replace(Some(pending));
     }
 }
 
@@ -996,7 +1021,7 @@ impl Island {
         let presented = settings.window.update(cx, |_, window, cx| {
             settings
                 .view
-                .update(cx, |view, cx| view.present(tab, is_open, cx));
+                .update(cx, |view, cx| view.present(tab, is_open, window, cx));
             settings
                 .general
                 .update(cx, |general, cx| general.set_values(values, window, cx));
@@ -1006,6 +1031,7 @@ impl Island {
         }
         settings.native.raise();
         self.display_sound.recheck_tap();
+        display_sound::place_feedback(self, cx);
         // Activating the application is asynchronous, so the window is raised again on the
         // next turn, unless it was closed in between.
         let island = self.clone();
@@ -1032,6 +1058,7 @@ impl Island {
                 .update(cx, |page, cx| page.stop_recording(cx));
         });
         settings.native.close();
+        display_sound::place_feedback(self, cx);
     }
 
     fn general_values(&self, cx: &mut AsyncApp) -> Values {
@@ -1058,6 +1085,37 @@ impl Island {
         );
     }
 
+    fn retarget_launcher_shortcut(&self, cx: &mut AsyncApp) {
+        let Some(chord) = self.hyper_key.retarget(self.shortcut.get()) else {
+            return;
+        };
+        if Some(chord) == self.shortcut.get() {
+            return;
+        }
+        if let Some(owner) = window_management::shortcut_owner(self, chord)
+            .or_else(|| cx.update(|cx| app_hotkeys::shortcut_owner(self, chord, cx)))
+        {
+            self.shortcut_note
+                .replace(Some(format!("This shortcut belongs to {owner}.").into()));
+            return;
+        }
+        if let Err(error) = set_launcher_shortcut(Some(chord)) {
+            eprintln!("Islandcast could not retarget the launcher shortcut: {error}");
+            self.register_shortcut();
+            if self.shortcut_note.borrow().is_none() {
+                self.shortcut_note.replace(Some(
+                    "macOS did not take the new shortcut. Your previous shortcut is still selected."
+                        .into(),
+                ));
+            }
+            return;
+        }
+        self.shortcut.set(Some(chord));
+        self.hyper_key.register_shortcut(Some(chord), false);
+        self.shortcut_note.replace(None);
+        self.edit_palette(cx, |_| {});
+    }
+
     /// Carries out a change asked for on the General page, stores it and shows the result.
     fn apply(self: &Rc<Self>, change: Change, cx: &mut AsyncApp) {
         match change {
@@ -1081,7 +1139,14 @@ impl Island {
                     // While it records, the recorder takes every key.
                     true
                 });
-                self.capture.replace(capture);
+                if let Some(capture) = capture {
+                    self.capture.replace(Some(capture));
+                } else {
+                    eprintln!("Islandcast could not start the launcher shortcut recorder");
+                    self.settings
+                        .general
+                        .update(cx, |general, cx| general.stop_recording(cx));
+                }
             }
             Change::Recording(false) => {
                 self.capture.take();
@@ -1138,12 +1203,7 @@ impl Island {
             Change::HyperKey(change) => {
                 let retarget = self.hyper_key.apply(change);
                 if retarget {
-                    self.shortcut
-                        .set(self.hyper_key.retarget(self.shortcut.get()));
-                    if self.capture.borrow().is_none() {
-                        self.register_shortcut();
-                    }
-                    self.edit_palette(cx, |_| {});
+                    self.retarget_launcher_shortcut(cx);
                 }
                 app_hotkeys::hyper_key_changed(self, retarget, cx);
                 self.hyper_key
@@ -1216,5 +1276,28 @@ impl Island {
                 })
                 .detach();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use super::write_settings_file;
+
+    #[test]
+    fn saving_settings_replaces_the_file_without_rewriting_open_snapshots() {
+        let folder = tempfile::tempdir().unwrap();
+        let name = "settings.json";
+        let path = folder.path().join(name);
+        std::fs::write(&path, "previous settings").unwrap();
+        let mut previous = std::fs::File::open(&path).unwrap();
+
+        write_settings_file(folder.path(), name, "updated settings").unwrap();
+
+        let mut snapshot = String::new();
+        previous.read_to_string(&mut snapshot).unwrap();
+        assert_eq!(snapshot, "previous settings");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "updated settings");
     }
 }

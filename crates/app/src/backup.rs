@@ -19,6 +19,7 @@ const PENDING: &str = ".islandcast-pending-restore";
 const BUNDLE: &str = "bundle";
 const TOKEN: &str = "restore-id";
 const INSTALLED: &str = ".islandcast-restore-id";
+const BEFORE_RESTORE: &str = ".islandcast-before-restore-";
 
 /// Keep two app processes from opening the data directory during a restore.
 pub fn lock() -> io::Result<Option<File>> {
@@ -229,9 +230,7 @@ fn install_pending(data: &Path) -> io::Result<bool> {
     if fs::read_to_string(&marker).as_deref().ok() != Some(&token) {
         let bundle = pending.join(BUNDLE);
         model::validate(&bundle).map_err(io::Error::other)?;
-        let replacement = Builder::new()
-            .prefix(".islandcast-install-")
-            .tempdir_in(parent)?;
+        let replacement = Builder::new().prefix(BEFORE_RESTORE).tempdir_in(parent)?;
         let exists = match fs::symlink_metadata(data) {
             Ok(attributes) if attributes.is_dir() => true,
             Ok(_) => {
@@ -246,6 +245,8 @@ fn install_pending(data: &Path) -> io::Result<bool> {
         fs::write(replacement.path().join(INSTALLED), token)?;
         if exists {
             mac::swap_directories(replacement.path(), data)?;
+            // The old data is now at the temporary path. Preserve it for recovery.
+            let _ = replacement.keep();
         } else {
             fs::rename(replacement.path(), data)?;
         }
@@ -306,6 +307,24 @@ mod tests {
         let mut restored = islandcast_core::emoji::Store::open(&data).unwrap();
         assert_eq!(restored.library().unwrap().pins, ["🐈"]);
         assert!(!install_pending(&data).unwrap());
+        let previous: Vec<_> = fs::read_dir(temp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(BEFORE_RESTORE)
+            })
+            .collect();
+        assert_eq!(previous.len(), 1);
+        let previous = previous[0].path();
+        assert_eq!(
+            fs::read_to_string(previous.join("settings.json")).unwrap(),
+            "{}"
+        );
+        let mut old_emoji = islandcast_core::emoji::Store::open(&previous).unwrap();
+        assert_eq!(old_emoji.library().unwrap().pins, ["🐕"]);
     }
 
     #[test]

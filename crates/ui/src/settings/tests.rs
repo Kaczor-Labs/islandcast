@@ -231,23 +231,28 @@ fn a_window_being_opened_starts_over_and_an_open_one_moves_to_the_page(cx: &mut 
     let scene = open(cx);
     scene.click(cx, "settings-tab-about");
 
-    cx.update(|cx| {
+    scene.act(cx, |window, cx| window.press("cmd-f", cx));
+    scene.act(cx, |window, cx| window.input("learned", cx));
+
+    scene.act(cx, |window, cx| {
         scene
             .settings
-            .update(cx, |settings, cx| settings.present(None, true, cx));
+            .update(cx, |settings, cx| settings.present(None, true, window, cx));
     });
     assert_eq!(scene.tab(cx), Tab::About, "an open window lost its page");
+    assert!(cx.update(|cx| !scene.settings.read(cx).search.read(cx).value().is_empty()));
 
-    cx.update(|cx| {
+    scene.act(cx, |window, cx| {
         scene
             .settings
-            .update(cx, |settings, cx| settings.present(None, false, cx));
+            .update(cx, |settings, cx| settings.present(None, false, window, cx));
     });
     assert_eq!(scene.tab(cx), Tab::General);
+    assert!(cx.update(|cx| scene.settings.read(cx).search.read(cx).value().is_empty()));
 
-    cx.update(|cx| {
+    scene.act(cx, |window, cx| {
         scene.settings.update(cx, |settings, cx| {
-            settings.present(Some(Tab::About), false, cx);
+            settings.present(Some(Tab::About), false, window, cx);
         });
     });
     assert_eq!(scene.tab(cx), Tab::About);

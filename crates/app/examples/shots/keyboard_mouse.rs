@@ -28,7 +28,7 @@ pub(super) fn take(cx: &mut HeadlessAppContext, folder: &Path) {
                         window,
                         cx,
                     );
-                    settings.present(Some(Tab::KeyboardMouse), false, cx);
+                    settings.present(Some(Tab::KeyboardMouse), false, window, cx);
                     settings
                 });
                 cx.new(|_| Stage::settings(settings.into()))

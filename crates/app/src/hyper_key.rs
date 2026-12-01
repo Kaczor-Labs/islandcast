@@ -10,7 +10,7 @@ use gpui_kit::{
     px,
 };
 use islandcast_core::chord::Chord;
-use islandcast_core::hyper_key::{PhysicalKey, Preferences, Status};
+use islandcast_core::hyper_key::{PREFERENCES_FILE_NAME, PhysicalKey, Preferences, Status};
 use islandcast_mac::Panel;
 use islandcast_mac::hyper_key::{KeyCapture, Runtime};
 use islandcast_ui::images::Weight;
@@ -20,8 +20,6 @@ use islandcast_ui::theme::{self, font, size, spacing};
 
 use crate::{Island, data_folder, images, panel_options, read, write};
 
-const PREFERENCES: &str = "hyper-key.json";
-
 pub(super) struct HyperKey {
     runtime: Option<Runtime>,
     preferences: Cell<Preferences>,
@@ -30,7 +28,7 @@ pub(super) struct HyperKey {
 
 impl HyperKey {
     pub(super) fn start(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) -> Self {
-        let preferences = read(PREFERENCES)
+        let preferences = read(PREFERENCES_FILE_NAME)
             .map_or_else(Preferences::default, |text| Preferences::from_json(&text));
         let runtime = data_folder().and_then(|folder| {
             let changed_island = island.clone();
@@ -181,7 +179,7 @@ impl HyperKey {
         }
         if prefs != old {
             self.preferences.set(prefs);
-            write(PREFERENCES, &prefs.to_json());
+            write(PREFERENCES_FILE_NAME, &prefs.to_json());
             if let Some(runtime) = &self.runtime {
                 runtime.apply(prefs);
             }
