@@ -176,14 +176,14 @@ impl KeywordBuffer {
         {
             self.text.drain(..index);
         }
+        // Segmented once per key and folded once per keyword length, however large the library.
+        let starts: Vec<_> = self.text.grapheme_indices(true).map(|(at, _)| at).collect();
+        let mut folded = vec![None; starts.len() + 1];
         let matched = self.keywords.iter().find_map(|keyword| {
-            let (start, _) = self
-                .text
-                .grapheme_indices(true)
-                .rev()
-                .nth(keyword.graphemes - 1)?;
+            let start = *starts.get(starts.len().checked_sub(keyword.graphemes)?)?;
             let typed = &self.text[start..];
-            (fold(typed) == keyword.folded).then(|| KeywordMatch {
+            let suffix = folded[keyword.graphemes].get_or_insert_with(|| fold(typed));
+            (*suffix == keyword.folded).then(|| KeywordMatch {
                 id: keyword.id.clone(),
                 typed: typed.to_owned(),
                 generation: self.generation,
