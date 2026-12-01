@@ -1,5 +1,6 @@
 // Ported from Tinycast v0.17.0 (c2690533874e22df6bef89e8288b2e4e246bc258), AGPL-3.0-or-later.
 // Tinycast/Features/FileSearch/UI/FileSearch{Screen,List,Preview}.swift.
+// Tinycast/Features/FileSearch/UI/PlainTextSurface.swift.
 
 mod icons;
 mod settings;

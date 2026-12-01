@@ -1,7 +1,8 @@
 // Ported from Tinycast v0.17.0 (c2690533874e22df6bef89e8288b2e4e246bc258), AGPL-3.0-or-later.
 // Tinycast/Features/FileSearch/Service/FileIndex.swift.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex, RwLock,
@@ -18,45 +19,69 @@ use super::workspace::TypeFilter;
 
 const REBUILD_THRESHOLD: usize = 100_000;
 
+type Children = BTreeMap<String, Child>;
+
 #[derive(Default)]
 struct Overlay {
     removed: HashSet<usize>,
-    folders: BTreeMap<PathBuf, BTreeMap<String, Child>>,
+    folders: BTreeMap<PathBuf, Children>,
     count: usize,
-    recent_revision: usize,
 }
 
-impl Overlay {
-    fn remove_tree(&mut self, snapshot: &Snapshot, index: usize) {
+#[derive(Default)]
+struct OverlayDiff {
+    removed: HashSet<usize>,
+    folders: BTreeMap<PathBuf, Option<Children>>,
+    recent_changed: bool,
+}
+
+impl OverlayDiff {
+    fn folder<'a>(&'a self, live: &'a Overlay, path: &Path) -> Option<&'a Children> {
+        match self.folders.get(path) {
+            Some(children) => children.as_ref(),
+            None => live.folders.get(path),
+        }
+    }
+
+    fn is_removed(&self, live: &Overlay, index: usize) -> bool {
+        self.removed.contains(&index) || live.removed.contains(&index)
+    }
+
+    fn remove_tree(&mut self, live: &Overlay, snapshot: &Snapshot, index: usize) {
         let mut pending = vec![index];
         while let Some(index) = pending.pop() {
-            if !self.removed.insert(index) {
+            if live.removed.contains(&index) || !self.removed.insert(index) {
                 continue;
             }
             let row = snapshot.row(index);
             if row.directory {
                 pending.extend(row.children());
             } else if row.prior == 2 {
-                self.recent_revision += 1;
+                self.recent_changed = true;
             }
         }
     }
 
-    fn remove_live_tree(&mut self, path: &Path) {
-        let paths: Vec<_> = self
+    fn remove_live_tree(&mut self, live: &Overlay, path: &Path) {
+        let paths: BTreeSet<_> = live
             .folders
             .range(path.to_owned()..)
             .map(|(folder, _)| folder)
             .take_while(|folder| folder.starts_with(path))
+            .chain(
+                self.folders
+                    .range(path.to_owned()..)
+                    .map(|(folder, _)| folder)
+                    .take_while(|folder| folder.starts_with(path)),
+            )
             .cloned()
             .collect();
         for folder in paths {
-            if let Some(children) = self.folders.remove(&folder) {
-                self.count -= children.len();
-                self.recent_revision += children
+            if let Some(children) = self.folder(live, &folder) {
+                self.recent_changed |= children
                     .values()
-                    .filter(|child| !child.directory && child.prior == 2)
-                    .count();
+                    .any(|child| !child.directory && child.prior == 2);
+                self.folders.insert(folder, None);
             }
         }
     }
@@ -120,43 +145,63 @@ impl Index {
             return Some(Change::Rebuild);
         };
         let data = &self.0;
+        if folders.iter().any(|(folder, &recursive)| {
+            recursive && data.roots.iter().any(|root| root.starts_with(folder))
+        }) {
+            return Some(Change::Rebuild);
+        }
+        // Serialize writers so the overlay used to calculate a diff stays current until commit.
         let mut lister = data.lister.lock().expect("file directory lister lock");
-        let mut live = data.live.write().expect("file overlay lock");
-        let before = (live.count, live.removed.len(), live.recent_revision);
+        let diff = self.diff(folders, |folder| {
+            lister
+                .get_or_insert_with(|| Lister::new(&data.policy))
+                .list(folder, &data.policy)
+        });
+        self.merge(diff)
+    }
+
+    /// Computes the changes for an event batch, reading only the affected overlay entries.
+    fn diff(
+        &self,
+        folders: BTreeMap<PathBuf, bool>,
+        mut list: impl FnMut(&Path) -> io::Result<Vec<Child>>,
+    ) -> OverlayDiff {
+        let data = &self.0;
+        let snapshot = &data.snapshot;
+        let mut diff = OverlayDiff::default();
         for (folder, recursive) in folders {
-            if recursive && data.roots.iter().any(|root| root.starts_with(&folder)) {
-                return Some(Change::Rebuild);
-            }
-            let base = data.snapshot.find(&folder).filter(|index| {
-                data.snapshot.row(*index).directory && !live.removed.contains(index)
-            });
-            let in_overlay = folder
-                .parent()
-                .and_then(|parent| live.folders.get(parent))
-                .and_then(|entries| entries.get(folder.file_name()?.to_str()?))
-                .is_some_and(|child| child.directory);
+            let (base, in_overlay) = {
+                let live = data.live.read().expect("file overlay lock");
+                let base = snapshot.find(&folder).filter(|&index| {
+                    snapshot.row(index).directory && !diff.is_removed(&live, index)
+                });
+                let in_overlay = folder
+                    .parent()
+                    .and_then(|parent| diff.folder(&live, parent))
+                    .and_then(|entries| entries.get(folder.file_name()?.to_str()?))
+                    .is_some_and(|child| child.directory);
+                (base, in_overlay)
+            };
             if base.is_none() && !in_overlay {
                 continue;
             }
-            let lister = lister.get_or_insert_with(|| Lister::new(&data.policy));
             let mut pending = vec![(folder, base, recursive)];
             while let Some((folder, base, recursive)) = pending.pop() {
-                let Ok(listed) = lister.list(&folder, &data.policy) else {
+                let Ok(listed) = list(&folder) else {
                     continue;
                 };
                 let mut updated: BTreeMap<_, _> = listed
                     .into_iter()
                     .map(|entry| (entry.name.clone(), entry))
                     .collect();
-                let previous = live.folders.remove(&folder).unwrap_or_default();
-                live.count -= previous.len();
+                let live = data.live.read().expect("file overlay lock");
                 if let Some(base) = base {
-                    for index in data.snapshot.row(base).children() {
-                        if live.removed.contains(&index) {
+                    for index in snapshot.row(base).children() {
+                        if diff.is_removed(&live, index) {
                             continue;
                         }
-                        let row = data.snapshot.row(index);
-                        let name = data.snapshot.name(row.name);
+                        let row = snapshot.row(index);
+                        let name = snapshot.name(row.name);
                         let current = updated.get(name);
                         if !recursive
                             && current.is_some_and(|item| {
@@ -169,49 +214,80 @@ impl Index {
                             updated.remove(name);
                             continue;
                         }
-                        live.remove_tree(&data.snapshot, index);
+                        diff.remove_tree(&live, snapshot, index);
                         if row.directory {
-                            live.remove_live_tree(&folder.join(name));
+                            diff.remove_live_tree(&live, &folder.join(name));
                         }
                     }
                 }
-                for (name, entry) in &previous {
+                let previous = diff.folder(&live, &folder);
+                let mut removed_folders = Vec::new();
+                let mut recent_changed = false;
+                for (name, entry) in previous.into_iter().flatten() {
                     let current = updated.get(name);
                     if entry.directory && (recursive || !current.is_some_and(|item| item.directory))
                     {
-                        live.remove_live_tree(&folder.join(name));
+                        removed_folders.push(folder.join(name));
                     }
                     if !entry.directory
                         && entry.prior == 2
                         && current.is_none_or(|current| current.directory)
                     {
-                        live.recent_revision += 1;
+                        recent_changed = true;
                     }
                 }
-                for child in updated.values() {
+                recent_changed |= updated.values().any(|child| {
+                    !child.directory
+                        && child.prior == 2
+                        && previous.and_then(|entries| entries.get(&child.name)) != Some(child)
+                });
+                // Keep even an empty live directory marked so a duplicate event needn't walk it.
+                let updated =
+                    (in_overlay || !updated.is_empty() || base.is_none()).then_some(updated);
+                let folder_changed = previous != updated.as_ref();
+                for path in removed_folders {
+                    diff.remove_live_tree(&live, &path);
+                }
+                diff.recent_changed |= recent_changed;
+                for child in updated.iter().flat_map(|children| children.values()) {
                     if child.directory {
                         let path = folder.join(&child.name);
-                        if !live.folders.contains_key(&path) {
+                        if diff.folder(&live, &path).is_none() {
                             pending.push((path, None, false));
                         }
-                    } else if child.prior == 2 && previous.get(&child.name) != Some(child) {
-                        live.recent_revision += 1;
                     }
                 }
-                live.count += updated.len();
-                // Keep even an empty live directory marked so a duplicate event needn't walk it.
-                if in_overlay || !updated.is_empty() || base.is_none() {
-                    live.folders.insert(folder, updated);
+                if folder_changed {
+                    diff.folders.insert(folder, updated);
                 }
+            }
+        }
+        diff
+    }
+
+    fn merge(&self, diff: OverlayDiff) -> Option<Change> {
+        let data = &self.0;
+        let mut live = data.live.write().expect("file overlay lock");
+        let before = (live.count, live.removed.len());
+        live.removed.extend(diff.removed);
+        for (folder, children) in diff.folders {
+            let old = if let Some(children) = children {
+                live.count += children.len();
+                live.folders.insert(folder, children)
+            } else {
+                live.folders.remove(&folder)
+            };
+            if let Some(old) = old {
+                live.count -= old.len();
             }
         }
         if live.removed.len() + live.count > REBUILD_THRESHOLD {
             return Some(Change::Rebuild);
         }
-        (before != (live.count, live.removed.len(), live.recent_revision)).then(|| {
+        (diff.recent_changed || before != (live.count, live.removed.len())).then(|| {
             Change::Updated {
                 items: data.snapshot.entries().len() - live.removed.len() + live.count,
-                recent_changed: before.2 != live.recent_revision,
+                recent_changed: diff.recent_changed,
             }
         })
     }
@@ -410,21 +486,48 @@ mod tests {
         assert_eq!(get("before draft")[0].path, before.join("Draft.md"));
         let after = scope.join("After");
         fs::rename(&before, &after).unwrap();
-        let event = || Events::Folders(BTreeMap::from([(scope.clone(), false)]));
+        let folders = || BTreeMap::from([(scope.clone(), false)]);
+        let mut lister = Lister::new(&index.0.policy);
+        let mut listed = Vec::new();
+        let diff = index.diff(folders(), |folder| {
+            assert!(
+                index.0.live.try_write().is_ok(),
+                "listing must release the overlay lock for {}",
+                folder.display()
+            );
+            assert_eq!(get("before draft")[0].path, before.join("Draft.md"));
+            assert!(get("after draft").is_empty());
+            listed.push(folder.to_owned());
+            lister.list(folder, &index.0.policy)
+        });
+        assert_eq!(listed, [scope.clone(), after.clone()]);
+        assert_eq!(index.items(), 2);
         assert!(matches!(
-            index.apply(event()),
+            index.merge(diff),
             Some(Change::Updated {
                 items: 2,
                 recent_changed: true
             })
         ));
         assert!(
-            index.apply(event()).is_none(),
+            index.apply(Events::Folders(folders())).is_none(),
             "replaying the same event is a no-op"
         );
         assert!(get("before draft").is_empty());
         assert_eq!(get("after draft")[0].path, after.join("Draft.md"));
         assert_eq!(get("")[0].path, after.join("Draft.md"));
+
+        let final_path = scope.join("Final");
+        fs::rename(&after, &final_path).unwrap();
+        assert!(matches!(
+            index.apply(Events::Folders(folders())),
+            Some(Change::Updated {
+                items: 2,
+                recent_changed: true
+            })
+        ));
+        assert!(get("after draft").is_empty());
+        assert_eq!(get("")[0].path, final_path.join("Draft.md"));
         cancel.store(true, Ordering::Relaxed);
         assert!(get("draft").is_empty());
     }
