@@ -180,18 +180,27 @@ async fn export(data: PathBuf, cx: &mut AsyncApp) -> Option<Status> {
         .background_spawn(async move { export_to(&data, &destination) })
         .await;
     Some(match result {
-        Ok(()) => Status::Success("Backup exported.".into()),
+        Ok(0) => Status::Success("Backup exported.".into()),
+        Ok(1) => Status::Success(
+            "Backup exported. 1 clipboard image was unavailable and skipped.".into(),
+        ),
+        Ok(skipped) => Status::Success(
+            format!("Backup exported. {skipped} clipboard images were unavailable and skipped.")
+                .into(),
+        ),
         Err(error) => Status::Failure(error.into()),
     })
 }
 
-fn export_to(data: &Path, destination: &Path) -> Result<(), String> {
+/// Returns how many clipboard images were missing and left out.
+fn export_to(data: &Path, destination: &Path) -> Result<usize, String> {
     let stage = tempfile::tempdir().map_err(|error| error.to_string())?;
-    model::compose(data, stage.path(), env!("CARGO_PKG_VERSION"))
+    let skipped = model::compose(data, stage.path(), env!("CARGO_PKG_VERSION"))
         .map_err(|error| error.to_string())?;
     model::validate(stage.path()).map_err(|error| error.to_string())?;
     mac::seal(stage.path(), destination)
-        .map_err(|error| format!("Couldn't write the backup file. {error}"))
+        .map_err(|error| format!("Couldn't write the backup file. {error}"))?;
+    Ok(skipped)
 }
 
 fn prepare(data: &Path, path: &Path) -> Result<(TempDir, usize), String> {

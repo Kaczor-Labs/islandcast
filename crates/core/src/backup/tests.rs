@@ -385,3 +385,38 @@ fn a_killed_runs_restore_stages_are_swept_and_nothing_else() {
     assert!(!stage.exists());
     assert!(data.exists() && other.exists() && file.exists());
 }
+
+#[test]
+fn a_missing_clipboard_image_is_left_out_and_the_rest_exports() {
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    let clips = source.path().join("Clipboard");
+    clipboard::History::open(&clips, 0).unwrap();
+    fs::write(clips.join("images/clip-kept.png"), [1]).unwrap();
+    let live = Connection::open(clips.join("clipboard.sqlite3")).unwrap();
+    live.execute_batch(
+        "INSERT INTO items (kind, value, copied_at) VALUES (2, 'clip-kept.png', 1);
+         INSERT INTO items (kind, value, copied_at) VALUES (2, 'clip-gone.png', 2);",
+    )
+    .unwrap();
+    fs::write(source.path().join("settings.json"), "{}").unwrap();
+
+    let skipped = compose(source.path(), bundle.path(), "0.1.0").unwrap();
+
+    assert_eq!(skipped, 1);
+    validate(bundle.path()).unwrap();
+    let staged = Connection::open(bundle.path().join("Clipboard/clipboard.sqlite3")).unwrap();
+    let images: Vec<String> = staged
+        .prepare("SELECT value FROM items WHERE kind = 2")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(images, ["clip-kept.png"]);
+    let queued: i64 = staged
+        .query_row("SELECT count(*) FROM deleted_images", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(queued, 0, "the restore would delete an image it never had");
+    assert!(bundle.path().join("settings.json").is_file());
+}

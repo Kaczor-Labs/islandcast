@@ -57,11 +57,12 @@ pub fn suggested_name() -> String {
 }
 
 /// Build the payload in a private, empty directory. Each database is a standalone SQLite snapshot.
+/// Returns how many clipboard images were missing, whose clips the backup leaves out.
 ///
 /// # Errors
 /// Returns an error if a store cannot be read consistently or staging cannot be written.
-pub fn compose(data: &Path, bundle: &Path, app_version: &str) -> Result<(), Error> {
-    let counts = storage::snapshot(data, bundle)?;
+pub fn compose(data: &Path, bundle: &Path, app_version: &str) -> Result<usize, Error> {
+    let (counts, skipped) = storage::snapshot(data, bundle)?;
     let manifest = Manifest {
         format: FORMAT,
         payload: "islandcast".into(),
@@ -73,7 +74,9 @@ pub fn compose(data: &Path, bundle: &Path, app_version: &str) -> Result<(), Erro
     };
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| Error::Write(MANIFEST.into(), error.into()))?;
-    fs::write(bundle.join(MANIFEST), bytes).map_err(|error| Error::Write(MANIFEST.into(), error))
+    fs::write(bundle.join(MANIFEST), bytes)
+        .map_err(|error| Error::Write(MANIFEST.into(), error))?;
+    Ok(skipped)
 }
 
 /// Check whether an archive entry belongs to the format before creating it in staging.
