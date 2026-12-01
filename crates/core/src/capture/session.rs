@@ -49,6 +49,8 @@ pub enum Start {
 /// The result of completing or cancelling a capture step.
 #[derive(Debug)]
 pub enum Output {
+    /// Encode the selected still on a worker and feed it to `finish_still`.
+    Encode(Job, Image),
     /// Open the editor for a new still before any output.
     Edit(Job, Box<Editor>),
     /// The operation completed without a notice.
@@ -65,6 +67,7 @@ enum Stage {
     Freezing(Command),
     Selecting(Command),
     Recognizing,
+    Encoding,
     Editing,
 }
 
@@ -232,13 +235,12 @@ impl Capture {
     /// Resolve a selector input and publish the still or request an OCR job.
     ///
     /// # Errors
-    /// Returns an error for stale work, an unavailable target or a failed output.
+    /// Returns an error for stale work or an unavailable target.
     pub fn select(
         &mut self,
         job: Job,
         frozen: &Frozen,
         selection: Selection,
-        system: &impl System,
     ) -> Result<Output, Error> {
         let Some((active, Stage::Selecting(command))) = self.still else {
             return Err(Error::Inactive);
@@ -257,25 +259,52 @@ impl Capture {
             self.still = Some((job, Stage::Recognizing));
             return Ok(Output::Recognize(job, image, cancellation));
         }
-        self.clear_still();
-        match selected? {
-            None => Ok(Output::Silent),
-            Some(image) => self.publish(job, image, system),
+        match selected {
+            Ok(Some(image)) => Ok(self.encode_still(job, image)),
+            other => {
+                self.clear_still();
+                other.map(|_| Output::Silent)
+            }
         }
     }
 
-    /// Publish the directly captured still and keep its original for the editor.
+    /// Hand the directly captured still to the PNG encoder.
     ///
     /// # Errors
-    /// Returns the capture or output failure, or rejects a stale result.
+    /// Returns the capture failure or rejects a stale result.
     pub fn finish_screen(
         &mut self,
         job: Job,
         result: Result<Image, Error>,
+    ) -> Result<Output, Error> {
+        self.check(job, Stage::Screen)?;
+        match result {
+            Ok(image) => Ok(self.encode_still(job, image)),
+            Err(error) => {
+                self.clear_still();
+                Err(error)
+            }
+        }
+    }
+
+    fn encode_still(&mut self, job: Job, image: Image) -> Output {
+        self.still = Some((job, Stage::Encoding));
+        Output::Encode(job, image)
+    }
+
+    /// Publish the encoded PNG and retain it as the last screenshot.
+    ///
+    /// # Errors
+    /// Returns an encoding or output failure, or rejects a stale result.
+    pub fn finish_still(
+        &mut self,
+        job: Job,
+        result: Result<(Image, Vec<u8>), Error>,
         system: &impl System,
     ) -> Result<Output, Error> {
-        self.end(job, Stage::Screen)?;
-        self.publish(job, result?, system)
+        self.end(job, Stage::Encoding)?;
+        let (image, png) = result?;
+        self.publish(job, image, png, system)
     }
 
     /// Publish locally recognized text and return its first line for the progress notice.
@@ -399,8 +428,13 @@ impl Capture {
         Ok(())
     }
 
-    fn publish(&mut self, job: Job, image: Image, system: &impl System) -> Result<Output, Error> {
-        let png = image.png()?;
+    fn publish(
+        &mut self,
+        job: Job,
+        image: Image,
+        png: Vec<u8>,
+        system: &impl System,
+    ) -> Result<Output, Error> {
         if self.preferences.edit_after_capture {
             self.original = Some((png, image.scale()));
             let mut editor = Editor::new(image);

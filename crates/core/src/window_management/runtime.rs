@@ -104,15 +104,14 @@ impl WindowMemory {
             return self.is_fullscreen;
         }
         let (expected, observed) = (self.applied, state.frame);
-        !self.is_fullscreen
-            && [
-                expected.x - observed.x,
-                expected.y - observed.y,
-                expected.width - observed.width,
-                expected.height - observed.height,
-            ]
-            .into_iter()
-            .all(|delta| delta.abs() <= FRAME_TOLERANCE)
+        [
+            expected.x - observed.x,
+            expected.y - observed.y,
+            expected.width - observed.width,
+            expected.height - observed.height,
+        ]
+        .into_iter()
+        .all(|delta| delta.abs() <= FRAME_TOLERANCE)
     }
 
     fn history(self) -> History {

@@ -3,9 +3,10 @@
 // AGPL-3.0-or-later. The ScreenCaptureKit file output supplies the encoder and audio tracks.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use islandcast_core::capture::{
@@ -32,6 +33,7 @@ use objc2_screen_capture_kit::{
     SCCaptureResolutionType, SCContentFilter, SCRecordingOutput, SCRecordingOutputConfiguration,
     SCRecordingOutputDelegate, SCStream, SCStreamConfiguration, SCStreamDelegate,
 };
+use tempfile::TempPath;
 use uuid::Uuid;
 
 use super::{file_path, file_url, screen};
@@ -163,7 +165,8 @@ pub fn targets() -> Result<RecordingTargets, Error> {
 enum NativeEvent {
     Started,
     Finished,
-    Failed,
+    OutputFailed,
+    StreamFailed,
 }
 
 define_class!(
@@ -182,7 +185,7 @@ define_class!(
 
         #[unsafe(method(recordingOutput:didFailWithError:))]
         fn failed(&self, _: &SCRecordingOutput, _: &NSError) {
-            let _ = self.ivars().send(NativeEvent::Failed);
+            let _ = self.ivars().send(NativeEvent::OutputFailed);
         }
 
         #[unsafe(method(recordingOutputDidFinishRecording:))]
@@ -195,7 +198,7 @@ define_class!(
     unsafe impl SCStreamDelegate for Delegate {
         #[unsafe(method(stream:didStopWithError:))]
         fn stopped(&self, _: &SCStream, _: &NSError) {
-            let _ = self.ivars().send(NativeEvent::Failed);
+            let _ = self.ivars().send(NativeEvent::StreamFailed);
         }
     }
 );
@@ -276,7 +279,7 @@ fn record(
         NSActivityOptions::IdleSystemSleepDisabled,
         ns_string!("Screen recording"),
     );
-    let mut finalized = false;
+    let mut output_ended = false;
     let capture = (|| {
         change_stream(&stream.0, StreamAction::Start)?;
         match native.recv_timeout(NATIVE_TIMEOUT) {
@@ -286,11 +289,11 @@ fn record(
         let _ = events.send(Event::Started);
         loop {
             match native.try_recv() {
-                Ok(NativeEvent::Finished) => {
-                    finalized = true;
+                Ok(NativeEvent::Finished | NativeEvent::OutputFailed) => {
+                    output_ended = true;
                     break;
                 }
-                Ok(NativeEvent::Failed) => break,
+                Ok(NativeEvent::StreamFailed) => break,
                 _ => {}
             }
             if !matches!(
@@ -306,8 +309,8 @@ fn record(
     let stopped = change_stream(&stream.0, StreamAction::Stop);
     // A stream termination can emit both a failure and a finalization notification. Wait for
     // the output to finish before reading it, or inspect the file after a failed stop.
-    if !finalized && capture.is_ok() && stopped.is_ok() {
-        let _ = native.recv_timeout(NATIVE_TIMEOUT);
+    if !output_ended && capture.is_ok() && stopped.is_ok() {
+        wait_for_output(&native, NATIVE_TIMEOUT);
     }
     drop(stream);
     // SAFETY: This token came from beginActivity on the same NSProcessInfo instance.
@@ -319,6 +322,15 @@ fn record(
                 let _ = fs::remove_file(&path);
             }
             Err(capture.err().or_else(|| stopped.err()).unwrap_or(error))
+        }
+    }
+}
+
+fn wait_for_output(events: &Receiver<NativeEvent>, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while let Ok(event) = events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        if matches!(event, NativeEvent::Finished | NativeEvent::OutputFailed) {
+            break;
         }
     }
 }
@@ -527,41 +539,53 @@ pub fn export(
     container: Container,
 ) -> Result<PathBuf, Error> {
     fs::create_dir_all(folder).map_err(|_| Error::Save)?;
-    let stage = folder.join(format!(
-        ".islandcast-partial-{}.{}",
-        Uuid::new_v4(),
-        container.extension()
-    ));
-    let staged = if trim.is_whole()
+    let staging = tempfile::Builder::new()
+        .prefix(".islandcast-partial-")
+        .tempdir_in(folder)
+        .map_err(|_| Error::Save)?;
+    let stage = staging
+        .path()
+        .join(format!("recording.{}", container.extension()));
+    if trim.is_whole()
         && source
             .extension()
             .is_some_and(|ext| ext == container.extension())
     {
-        fs::copy(source, &stage)
-            .map(|_| ())
-            .map_err(|_| Error::Save)
+        fs::copy(source, &stage).map_err(|_| Error::Save)?;
     } else {
-        encode(source, trim, &stage, container)
-    };
-    let result = staged.and_then(|()| {
-        let stem = chrono::Local::now().format("Screen Recording %Y-%m-%d at %H.%M.%S");
-        for collision in 0.. {
-            let name = if collision == 0 {
-                format!("{stem}.{}", container.extension())
-            } else {
-                format!("{stem} ({collision}).{}", container.extension())
-            };
-            let path = folder.join(name);
-            match fs::hard_link(&stage, &path) {
-                Ok(()) => return Ok(path),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(_) => return Err(Error::Save),
-            }
+        encode(source, trim, &stage, container)?;
+    }
+    let stem = chrono::Local::now()
+        .format("Screen Recording %Y-%m-%d at %H.%M.%S")
+        .to_string();
+    persist_export(
+        TempPath::try_from_path(stage).map_err(|_| Error::Save)?,
+        folder,
+        &stem,
+        container,
+    )
+}
+
+fn persist_export(
+    mut stage: TempPath,
+    folder: &Path,
+    stem: &str,
+    container: Container,
+) -> Result<PathBuf, Error> {
+    for collision in 0.. {
+        let name = if collision == 0 {
+            format!("{stem}.{}", container.extension())
+        } else {
+            format!("{stem} ({collision}).{}", container.extension())
+        };
+        let path = folder.join(name);
+        match stage.persist_noclobber(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => stage = error.path,
+            Err(_) => return Err(Error::Save),
         }
-        Err(Error::Save)
-    });
-    let _ = fs::remove_file(stage);
-    result
+    }
+    Err(Error::Save)
 }
 
 fn encode(source: &Path, trim: Trim, stage: &Path, container: Container) -> Result<(), Error> {
@@ -649,8 +673,14 @@ pub fn recover(directory: &Path, folder: &Path) {
     };
     for file in files.flatten() {
         let path = file.path();
-        if file.file_type().is_ok_and(|kind| kind.is_file())
-            && is_pending_recording(&path)
+        if !file.file_type().is_ok_and(|kind| kind.is_file()) || !is_pending_recording(&path) {
+            continue;
+        }
+        let Ok(source) = fs::File::open(&path) else {
+            continue;
+        };
+        // Hold the claim until export and removal finish, so two launches never rescue one clip.
+        if source.try_lock().is_ok()
             && let Ok(clip) = clip(&path)
             && export(&path, clip.trim, folder, Container::Mov).is_ok()
         {
@@ -674,9 +704,67 @@ fn is_pending_recording(path: &Path) -> bool {
     else {
         return false;
     };
-    pid.parse::<u32>()
-        .is_ok_and(|pid| pid != std::process::id())
-        && Uuid::parse_str(id).is_ok()
+    let Ok(pid) = pid.parse::<libc::pid_t>() else {
+        return false;
+    };
+    if pid <= 0 || Uuid::parse_str(id).is_err() {
+        return false;
+    }
+    // SAFETY: pid is positive, and signal zero only checks whether that process exists.
+    let status = unsafe { libc::kill(pid, 0) };
+    status == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovery_skips_a_pending_file_until_its_owner_exits() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let file = PathBuf::from(format!("pending-{}-{}.mov", child.id(), Uuid::new_v4()));
+        let active = is_pending_recording(&file);
+        let _ = child.kill();
+        child.wait().unwrap();
+
+        assert!(!active);
+        assert!(is_pending_recording(&file));
+    }
+
+    #[test]
+    fn export_preserves_an_existing_file_and_the_unedited_source() {
+        let folder = tempfile::tempdir().unwrap();
+        let original = folder.path().join("original.mov");
+        fs::write(&original, b"unedited").unwrap();
+        let occupied = folder.path().join("Recording.mov");
+        fs::write(&occupied, b"existing").unwrap();
+        let stage = folder.path().join("stage.mov");
+        fs::copy(&original, &stage).unwrap();
+        let path = persist_export(
+            TempPath::try_from_path(stage).unwrap(),
+            folder.path(),
+            "Recording",
+            Container::Mov,
+        )
+        .unwrap();
+
+        assert_eq!(path, folder.path().join("Recording (1).mov"));
+        assert_eq!(fs::read(path).unwrap(), b"unedited");
+        assert_eq!(fs::read(original).unwrap(), b"unedited");
+        assert_eq!(fs::read(occupied).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn a_stream_failure_does_not_finish_the_recording_output() {
+        let (sender, events) = mpsc::channel();
+        sender.send(NativeEvent::StreamFailed).unwrap();
+        sender.send(NativeEvent::Finished).unwrap();
+        wait_for_output(&events, Duration::ZERO);
+        assert!(matches!(events.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
 }
 
 /// The native playback surface layered over the trimmer's video rectangle.
