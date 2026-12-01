@@ -275,3 +275,43 @@ fn return_while_composing_stays_with_the_input_method(cx: &mut TestAppContext) {
         "Return confirms the candidate only"
     );
 }
+
+#[gpui_kit::test]
+fn the_browser_highlight_follows_a_snippet_the_library_moves(cx: &mut TestAppContext) {
+    let mut items = saved_snippets(
+        "browser-follow",
+        &[
+            ("Alpha", None, false),
+            ("Beta", None, false),
+            ("Gamma", None, false),
+        ],
+    );
+    let (window, view, events) = open(Screen::Browse(super::LibraryKind::Snippets), cx);
+    let library = cx.update(|cx| view.read(cx).library.clone());
+    let publish = |items: Vec<super::Item>, cx: &mut TestAppContext| {
+        library.update(cx, |library, cx| {
+            library.snippets = items;
+            cx.notify();
+        });
+    };
+    publish(items.clone(), cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("down", cx);
+        window.press("down", cx);
+    })
+    .expect("the browser is open");
+    // Pinning Gamma moves it to the top, as the app republishes pins first.
+    items.rotate_right(1);
+    publish(items, cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("the browser is open");
+    let events = events.borrow();
+    let [Request::Item(item, _)] = events.as_slice() else {
+        panic!("Return should act on one row");
+    };
+    assert_eq!(item.name(), "Gamma");
+}

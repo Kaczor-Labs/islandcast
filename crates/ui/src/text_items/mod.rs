@@ -276,7 +276,15 @@ impl TextItems {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut subscriptions = vec![cx.observe(&library, |_, _, cx| cx.notify())];
+        let mut subscriptions =
+            vec![
+                cx.observe_in(&library, window, |view, library, window, cx| {
+                    if let Page::Browse(browser) = &mut view.page {
+                        browser.follow(&library, window, cx);
+                    }
+                    cx.notify();
+                }),
+            ];
         let page = match screen {
             Screen::Browse(kind) => {
                 let prompt = match kind {

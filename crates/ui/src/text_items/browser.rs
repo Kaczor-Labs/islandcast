@@ -34,6 +34,8 @@ pub(super) struct Browser {
     kind: LibraryKind,
     query: Entity<InputState>,
     selected: usize,
+    /// The selected row's key, so the highlight follows it when the library reorders.
+    selected_key: Option<String>,
     arguments: Option<(String, Vec<editor::ArgumentField>)>,
     actions: Option<Entity<PopupMenu>>,
 }
@@ -54,6 +56,7 @@ impl Browser {
             kind,
             query,
             selected: 0,
+            selected_key: None,
             arguments: None,
             actions: None,
         };
@@ -85,13 +88,12 @@ impl Browser {
         cx: &mut Context<TextItems>,
     ) {
         self.selected = index;
-        let arguments = self
-            .rows(library.read(cx), cx)
-            .nth(index)
-            .and_then(|row| match row {
-                Item::Link(link) => Some((row.key(), link.template().arguments())),
-                _ => None,
-            });
+        let row = self.rows(library.read(cx), cx).nth(index);
+        self.selected_key = row.map(Item::key);
+        let arguments = row.and_then(|row| match row {
+            Item::Link(link) => Some((row.key(), link.template().arguments())),
+            _ => None,
+        });
         if let Some((key, fields)) = arguments {
             if self
                 .arguments
@@ -116,6 +118,24 @@ impl Browser {
         } else {
             self.arguments = None;
         }
+    }
+
+    /// Keeps the highlight on the same item after the library changes, such as a pin moving it
+    /// (Tinycast/Features/Snippets/UI/SnippetCoordinator.swift:237-240).
+    pub fn follow(
+        &mut self,
+        library: &Entity<Library>,
+        window: &mut Window,
+        cx: &mut Context<TextItems>,
+    ) {
+        let key = self.selected_key.clone();
+        let index = key
+            .and_then(|key| {
+                self.rows(library.read(cx), cx)
+                    .position(|row| row.key() == key)
+            })
+            .unwrap_or(self.selected);
+        self.select(index, library, window, cx);
     }
 
     /// The selected Quicklink's first required field that is still blank, which Return fills in
