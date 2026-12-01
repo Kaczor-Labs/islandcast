@@ -38,6 +38,19 @@ impl OcrQueue {
         self.retry.clear();
     }
 
+    /// Whether recognition may still have something to read, so History's timer keeps ticking.
+    pub fn has_work(&self, history: &History) -> bool {
+        if !history.settings.index_text || !history.settings.history_enabled {
+            return false;
+        }
+        if self.in_flight.is_some() {
+            return true;
+        }
+        history
+            .store_ref()
+            .is_ok_and(|store| self.quiet != Some(store.db.total_changes()))
+    }
+
     /// Claims the newest eligible job if the system has been idle for two seconds.
     pub fn next(
         &mut self,

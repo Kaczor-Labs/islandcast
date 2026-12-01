@@ -15,6 +15,38 @@ use super::{LinkRules, local_path};
 pub const HISTORY_INTERVAL: Duration = Duration::from_millis(500);
 /// Timer tolerance for version checks.
 pub const HISTORY_TOLERANCE: Duration = Duration::from_millis(100);
+/// How long the Mac may go without keyboard or pointer input before History stops its timer.
+pub const HISTORY_REST_AFTER: Duration = Duration::from_secs(30);
+
+/// What History's timer does after a check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    /// Keep checking every [`HISTORY_INTERVAL`].
+    Poll,
+    /// Stop the timer until someone is back: the next input, a wake or a session switch.
+    Rest,
+}
+
+/// Whether work other than capture still needs the timer's ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backlog {
+    Clear,
+    /// Text recognition or a privacy purge is still waiting for a tick.
+    Pending,
+}
+
+/// Chooses History's pace from the time since the last input and the work still waiting.
+///
+/// Nobody copies without input, so the timer may stop once the Mac has been left alone; what
+/// arrives meanwhile without input (another device, a script) is read at the next input.
+#[must_use]
+pub fn history_pace(since_input: Duration, backlog: Backlog) -> Pace {
+    if backlog == Backlog::Clear && since_input >= HISTORY_REST_AFTER {
+        Pace::Rest
+    } else {
+        Pace::Poll
+    }
+}
 const MAX_FILES: usize = 32;
 const MAX_CAPTURE_HTML: usize = 256 * 1_024;
 

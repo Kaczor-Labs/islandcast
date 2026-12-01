@@ -28,8 +28,8 @@ use gpui_kit::{
 use islandcast::{images, now};
 use islandcast_core::Rect;
 use islandcast_core::clipboard::{
-    Action, Board, CaptureEnvironment, Command, Content, CopyPath, CopyPathError, CopyText,
-    CopyTextResult, Details, Entry, EntryId, FinderKeys, FinderRoute, Frame, History,
+    Action, Backlog, Board, CaptureEnvironment, Command, Content, CopyPath, CopyPathError,
+    CopyText, CopyTextResult, Details, Entry, EntryId, FinderKeys, FinderRoute, Frame, History,
     HistoryAction, HistoryDelivery, HistoryEffect, HistoryError, HistoryTarget, ImageCapture,
     ImageKeyRoute, ImageSaveError, ImageSaves, MAX_TEXT_LENGTH, OcrQueue, PREVIEW_PIXELS,
     PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS,
@@ -263,11 +263,20 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
     .detach();
 
     let weak = Rc::downgrade(&clipboard);
-    let monitor = HistoryMonitor::install(Session::Active, move |event| {
-        if let Some(clipboard) = weak.upgrade() {
-            clipboard.captured(event);
-        }
-    });
+    let backlog = Rc::downgrade(&clipboard);
+    let monitor = HistoryMonitor::install(
+        Session::Active,
+        move |event| {
+            if let Some(clipboard) = weak.upgrade() {
+                clipboard.captured(event);
+            }
+        },
+        move || {
+            backlog
+                .upgrade()
+                .map_or(Backlog::Clear, |clipboard| clipboard.backlog())
+        },
+    );
     clipboard.monitor.replace(monitor);
     let weak = Rc::downgrade(&clipboard);
     let hotkeys = CommandHotkeys::install(move |command| {
@@ -877,6 +886,22 @@ impl Clipboard {
                     });
                 }
             }
+        }
+    }
+
+    /// Work that needs the History timer even while nobody is at the Mac: a privacy purge that
+    /// must be retried, or text recognition with copies left to read.
+    fn backlog(&self) -> Backlog {
+        let pending = self.secret_checkpoint.get()
+            || self.history.try_borrow().is_ok_and(|history| {
+                self.ocr
+                    .try_borrow()
+                    .is_ok_and(|ocr| ocr.has_work(&history))
+            });
+        if pending {
+            Backlog::Pending
+        } else {
+            Backlog::Clear
         }
     }
 
