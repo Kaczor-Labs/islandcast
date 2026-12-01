@@ -423,3 +423,26 @@ fn a_search_result_scrolls_to_the_secure_input_switch(cx: &mut TestAppContext) {
     let offset = cx.update(|cx| scene.general.read(cx).scroll_handle().offset().y);
     assert!(offset < gpui_kit::px(0.0), "the page stayed at {offset:?}");
 }
+
+#[gpui_kit::test]
+fn putting_the_window_away_puts_a_result_light_out(cx: &mut TestAppContext) {
+    use crate::form::Mark;
+
+    let scene = open(cx);
+    scene.act(cx, |window, cx| window.press("cmd-f", cx));
+    scene.act(cx, |window, cx| window.input("learned", cx));
+    scene.click(cx, "settings-result-General/Search/Learned ranking");
+    let lit = |cx: &mut TestAppContext| {
+        cx.update_window(scene.window, |_, window, cx| Mark::lit(window, cx))
+            .expect("the window is open")
+    };
+    assert!(lit(cx).is_some());
+
+    scene.act(cx, |_, cx| {
+        scene
+            .settings
+            .update(cx, |settings, cx| settings.put_away(cx));
+    });
+    assert_eq!(lit(cx), None);
+    assert!(cx.update(|cx| scene.settings.read(cx).pulse.is_none()));
+}

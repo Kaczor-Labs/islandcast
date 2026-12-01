@@ -241,6 +241,11 @@ impl Settings {
         }));
     }
 
+    /// The window is being put away: a result's light and its timer go with it.
+    pub fn put_away(&mut self, cx: &mut Context<Self>) {
+        self.end_pulse(cx);
+    }
+
     /// Any other navigation puts the pulse out, so a stale light can't outlive its page.
     fn end_pulse(&mut self, cx: &mut Context<Self>) {
         self.pulse = None;

@@ -1209,6 +1209,7 @@ impl Island {
         let _ = settings.window.update(cx, |_, window, cx| {
             window_management::leave_settings(settings, window, cx);
         });
+        settings.view.update(cx, |view, cx| view.put_away(cx));
         settings.native.close();
         display_sound::place_feedback(self, cx);
         clipboard::place_notice();
