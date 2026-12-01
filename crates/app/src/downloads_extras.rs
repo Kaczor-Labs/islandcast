@@ -351,8 +351,11 @@ impl Runtime {
             ))
         });
         let scripts = Scripts::list(&self.store).unwrap_or_default();
+        // A switched-off script holds no shortcut, as its row leaves with its module
+        // (Tinycast/Features/Notchcast/Core/Service/NotchcastController.swift:186).
         let scripts = scripts.iter().filter_map(|row| {
             row.title()?;
+            (self.settings.scripts && row.draft.enabled).then_some(())?;
             Some((row.id.entry_id(), value(&row.draft.command)?))
         });
         builtins.chain(scripts).collect()
@@ -632,6 +635,7 @@ impl Runtime {
                     Scripts::create_with_draft(&mut self.store, draft)?;
                 }
                 self.update_commands(cx);
+                self.update_shortcuts(cx);
                 self.close_screen(cx);
             }
             Intent::EnableScript(id, enabled) => {
@@ -646,6 +650,7 @@ impl Runtime {
                         self.desktop.scripts.cancel(id);
                     }
                     self.update_commands(cx);
+                    self.update_shortcuts(cx);
                 }
             }
             Intent::DeleteScript(id) => {
@@ -740,9 +745,12 @@ impl Runtime {
                     self.result(notice, cx);
                 }
             }
-            Toggle::Scripts if !enabled => {
-                self.desktop.scripts.stop();
-                self.desktop.live_logs.clear();
+            Toggle::Scripts => {
+                if !enabled {
+                    self.desktop.scripts.stop();
+                    self.desktop.live_logs.clear();
+                }
+                self.update_shortcuts(cx);
             }
             Toggle::SmallTools if !enabled => self.desktop.small.stop(),
             Toggle::EnglishNumbers => self.calculator(cx),
