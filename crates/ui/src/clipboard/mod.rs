@@ -710,8 +710,14 @@ impl History {
                     .map(|entry| entry.id);
                 if let Some(id) = pin {
                     self.select(Some(id), cx);
-                    let action = self.presented.default_action;
-                    self.act(Action::Reuse(action), window, cx);
+                    // The same activation as Return, so an image pastes under a plain-text default.
+                    if let Some(entry) = self.selected_entry() {
+                        let action = self
+                            .presented
+                            .default_action
+                            .resolve(ReturnKey::Default, entry);
+                        self.act(Action::Reuse(action), window, cx);
+                    }
                 }
             }
         }

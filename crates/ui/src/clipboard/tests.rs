@@ -560,3 +560,34 @@ fn a_modified_return_acts_on_the_clip_while_a_menu_is_up(cx: &mut TestAppContext
     scene.press(cx, "alt-enter");
     assert_eq!(scene.take(), [run(2, Action::PasteKeepingOpen)]);
 }
+
+#[gpui_kit::test]
+fn a_pinned_image_pastes_under_a_plain_text_default_as_return_does(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.act(cx, |window, cx| {
+        scene.view.update(cx, |view, cx| {
+            let presented = Presented {
+                default_action: PasteAction::PlainText,
+                ..Presented::default()
+            };
+            view.present(presented, window, cx);
+        });
+    });
+    let image = entry(7, Content::Image("/tmp/clip-pin.png".into()), HOUR, true);
+    let mut entries = vec![image];
+    entries.extend(
+        samples()
+            .into_iter()
+            .filter(|entry| entry.pinned_at.is_none()),
+    );
+    scene.show(cx, entries);
+    scene.take();
+    scene.press(cx, "cmd-1");
+    assert_eq!(
+        scene.take(),
+        [
+            Request::Inspect(id(7)),
+            run(7, Action::Reuse(PasteAction::Paste))
+        ]
+    );
+}
