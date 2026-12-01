@@ -911,13 +911,17 @@ pub(super) fn perform(island: &Rc<Island>, hit: Hit, action: Action, cx: &mut As
                     screen.update(cx, |screen, cx| screen.remove(&hit, cx));
                 } else {
                     let mut search = island.file_search.search.borrow_mut();
-                    if let Some((Query::Root(_), hits)) = &mut search.last {
+                    if let Some((Query::Root(query), hits)) = &mut search.last {
                         hits.retain(|file| file.path != hit.path);
-                        let results = hits.clone();
+                        let (query, results) = (query.clone(), hits.clone());
                         drop(search);
+                        // Rows for an older launcher text stay out of the new text's results.
                         island.view.update(cx, |view, cx| {
-                            view.palette_mut().set_file_results(results);
-                            cx.notify();
+                            let palette = view.palette_mut();
+                            if palette.query() == query {
+                                palette.set_file_results(results);
+                                cx.notify();
+                            }
                         });
                     }
                 }
