@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{AnyView, App, AppContext, ClipboardItem, Context, Entity, Global, Task, Window};
 use islandcast_core::downloads_extras::{
@@ -123,7 +123,7 @@ struct Runtime {
     rates_running: bool,
     rate_cancellation: Cancellation,
     notices: NoticeStack,
-    notice_clock: bool,
+    notice_timer: Option<(Instant, Task<()>)>,
     desktop: Desktop,
     finder_status: Option<backup::Status>,
     torrent_tool: Option<PathBuf>,
@@ -191,7 +191,7 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         runtime.pump(cx);
         runtime.toggle_torrents(runtime.settings.torrents, cx);
         runtime.arm_rates(cx);
-        runtime.ensure_notice_clock(cx);
+        runtime.update_notice_clock(cx);
         runtime.publish(cx);
         cx.on_app_quit(|runtime, _| {
             runtime.shutdown();
@@ -199,6 +199,12 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         })
         .detach();
     });
+}
+
+pub(super) fn update_notice_clock(cx: &mut App) {
+    if let Some(active) = cx.try_global::<Active>() {
+        active.0.clone().update(cx, Runtime::update_notice_clock);
+    }
 }
 
 /// The exchange-rate row for the General page's Calculator section.
@@ -315,7 +321,7 @@ impl Runtime {
             rates_running: false,
             rate_cancellation: Cancellation::default(),
             notices,
-            notice_clock: false,
+            notice_timer: None,
             finder_status,
             torrent_tool: None,
             handlers: Vec::new(),
@@ -1013,39 +1019,50 @@ impl Runtime {
     }
 
     fn reveal_result(&mut self, notice: Notice, reveal: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.pause_notice_clock(cx);
         self.notices.push_with_reveal(notice, reveal);
         self.update_pill(cx);
-        self.ensure_notice_clock(cx);
+        self.update_notice_clock(cx);
     }
 
-    fn ensure_notice_clock(&mut self, cx: &mut Context<Self>) {
-        if self.notice_clock || self.notices.visible().is_none() {
+    fn pause_notice_clock(&mut self, cx: &Context<Self>) {
+        if let Some((started, _timer)) = self.notice_timer.take() {
+            self.notices.advance(
+                cx.background_executor()
+                    .now()
+                    .saturating_duration_since(started),
+            );
+        }
+    }
+
+    fn update_notice_clock(&mut self, cx: &mut Context<Self>) {
+        if !self.island.pill.is_visible() {
+            if self.notice_timer.is_some() {
+                self.pause_notice_clock(cx);
+                self.update_pill(cx);
+            }
             return;
         }
-        self.notice_clock = true;
-        cx.spawn(async move |runtime, cx| {
-            let mut last = std::time::Instant::now();
-            let mut visible = false;
-            loop {
-                cx.background_executor().timer(UPDATE_INTERVAL).await;
-                let result = runtime.update(cx, |runtime, cx| {
-                    let current = runtime.island.pill.is_visible();
-                    let elapsed = last.elapsed();
-                    last = std::time::Instant::now();
-                    if visible && current {
-                        runtime.notices.advance(elapsed);
-                    }
-                    visible = current;
-                    runtime.update_pill(cx);
-                    runtime.notice_clock = runtime.notices.visible().is_some();
-                    runtime.notice_clock
-                });
-                if !matches!(result, Ok(true)) {
-                    break;
+        if self.notice_timer.is_some() {
+            return;
+        }
+        let Some(remaining) = self.notices.remaining() else {
+            return;
+        };
+        let started = cx.background_executor().now();
+        let wait = cx.background_executor().timer(remaining);
+        let timer = cx.spawn(async move |runtime, cx| {
+            wait.await;
+            let _ = runtime.update(cx, |runtime, cx| {
+                if let Some((_, timer)) = runtime.notice_timer.take() {
+                    timer.detach();
                 }
-            }
-        })
-        .detach();
+                runtime.notices.advance(remaining);
+                runtime.update_pill(cx);
+                runtime.update_notice_clock(cx);
+            });
+        });
+        self.notice_timer = Some((started, timer));
     }
 
     fn shutdown(&mut self) {
@@ -1094,9 +1111,9 @@ impl Island {
             .update(cx, |pill, cx| pill.set_download_activity(activity, cx));
         if self.download_pill_width.replace(width) != width {
             let island = self.clone();
-            cx.spawn(async move |_| {
+            cx.spawn(async move |cx| {
                 if island.pill.is_visible() {
-                    island.place_now();
+                    island.place_now(cx);
                 }
             })
             .detach();

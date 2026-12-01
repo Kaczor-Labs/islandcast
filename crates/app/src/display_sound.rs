@@ -34,7 +34,7 @@ use islandcast_mac::{
     },
 };
 use islandcast_ui::{
-    display_sound::{Feedback, Indicator, NOTICE_WIDTH},
+    display_sound::{Feedback, Indicator, MessageTone, NOTICE_WIDTH},
     settings::display_sound::{Change, Controls, DisplayRow, Options},
     theme,
 };
@@ -126,6 +126,7 @@ pub(crate) struct Feature {
     pub(crate) feedback: Entity<Feedback>,
     bindings: shortcuts::Bindings,
     width: Cell<Option<f32>>,
+    message_expiry: RefCell<Option<Task<()>>>,
     band: Option<Panel>,
     sender: Sender<Request>,
 }
@@ -283,9 +284,32 @@ impl Feature {
             feedback,
             bindings,
             width: Cell::new(None),
+            message_expiry: RefCell::new(None),
             band,
             sender,
         }
+    }
+
+    pub(crate) fn show_message(
+        &self,
+        message: islandcast_core::launcher::system_action::Feedback,
+        cx: &mut AsyncApp,
+    ) {
+        // Tinycast's message HUD dwells for 2.4 seconds. A new one replaces it and resets the timer.
+        let feedback = self.feedback.clone();
+        let tone = if message.is_no_op {
+            MessageTone::Info
+        } else {
+            MessageTone::Success
+        };
+        feedback.update(cx, |view, cx| {
+            view.message(Some((message.title.into(), tone)), cx)
+        });
+        let wait = cx.background_executor().timer(Duration::from_millis(2400));
+        *self.message_expiry.borrow_mut() = Some(cx.spawn(async move |cx| {
+            wait.await;
+            feedback.update(cx, |view, cx| view.message(None, cx));
+        }));
     }
 
     pub(crate) fn recheck_tap(&self) {
@@ -781,14 +805,15 @@ pub(crate) fn observe_feedback(island: &Rc<crate::Island>, cx: &mut App) {
         if let Some(island) = weak.upgrade() {
             let width = feedback.read(cx).width();
             if island.display_sound.width.replace(width) != width {
-                cx.spawn(async move |_| place_feedback(&island)).detach();
+                cx.spawn(async move |cx| place_feedback(&island, cx))
+                    .detach();
             }
         }
     })
     .detach();
 }
 
-pub(crate) fn place_feedback(island: &crate::Island) {
+pub(crate) fn place_feedback(island: &crate::Island, cx: &AsyncApp) {
     let resting = crate::Island::resting_frame();
     let open = if island.settings.panel.is_visible() {
         resting.map(crate::window_frame)
@@ -800,6 +825,7 @@ pub(crate) fn place_feedback(island: &crate::Island) {
     // The resting pill is as wide as the download it shows; a level being shown narrows it again.
     let pill = resting.map(|frame| island.download_pill_frame(frame));
     island.display_sound.place(&island.pill, pill, open);
+    cx.update(crate::downloads_extras::update_notice_clock);
 }
 
 pub(crate) fn dispatch(
