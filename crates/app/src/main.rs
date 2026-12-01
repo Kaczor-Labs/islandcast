@@ -152,6 +152,10 @@ fn general_values(
 
 fn start(cx: &mut App) {
     let backup_status = backup::restore_on_start();
+    let restore_failed = matches!(
+        backup_status,
+        Some(islandcast_ui::settings::backup::Status::Failure(_))
+    );
     gpui_kit::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| theme.cursor_blink = CursorBlink::steady());
@@ -333,6 +337,10 @@ fn start(cx: &mut App) {
     bound.set_animations(preferences.animations_enabled, cx);
     bound.set_shows_in_captures(preferences.island_shows_in_captures);
     bound.watch_number_format(cx);
+    if restore_failed {
+        // The user restarted for this restore; say on screen that it did not happen.
+        later_settings(&bound, Some(Tab::Backup), cx);
+    }
     cx.on_app_quit({
         let island = bound.clone();
         move |_| {
