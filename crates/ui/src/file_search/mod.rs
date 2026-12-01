@@ -295,8 +295,14 @@ impl Screen {
     }
 
     pub fn remove(&mut self, hit: &Hit, cx: &mut Context<Self>) {
-        let mut results = std::mem::take(&mut self.results);
-        results.retain(|entry| entry.path != hit.path);
+        // Built beside the current rows, so `set_results` sees the old selection and
+        // clears the preview when the last row goes.
+        let results = self
+            .results
+            .iter()
+            .filter(|entry| entry.path != hit.path)
+            .cloned()
+            .collect();
         self.set_results(results, cx);
     }
 

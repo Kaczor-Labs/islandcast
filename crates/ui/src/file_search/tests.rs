@@ -61,7 +61,7 @@ fn the_screen_requests_latest_query_and_dispatches_row_shortcuts(cx: &mut TestAp
                 true,
                 cx,
             );
-            screen.set_results(vec![first, second.clone()], cx);
+            screen.set_results(vec![first.clone(), second.clone()], cx);
         });
         window.render_frame(cx);
         window.press("down", cx);
@@ -71,4 +71,16 @@ fn the_screen_requests_latest_query_and_dispatches_row_shortcuts(cx: &mut TestAp
     assert!(
         matches!(requests.borrow().last(), Some(Request::Action(hit, Action::Reveal)) if hit == &second)
     );
+
+    // Trashing every row asks to clear the preview, so a playing file does not keep playing.
+    cx.update(|cx| {
+        screen.update(cx, |screen, cx| {
+            screen.remove(&first, cx);
+            screen.remove(&second, cx);
+        })
+    });
+    assert!(matches!(
+        requests.borrow().last(),
+        Some(Request::Inspect(None))
+    ));
 }
