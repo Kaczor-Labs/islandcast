@@ -168,6 +168,30 @@ fn listings_refuse_malformed_rows_and_excessive_expansion() {
     );
 }
 
+#[test]
+fn listings_tell_folders_from_files_in_every_engine() {
+    let tar = "drwxr-xr-x  0 me staff 0 Jan  1 12:00 one/\n\
+               -rw-r--r--  0 me staff 6 Jan  1 12:00 one/a.txt\n";
+    assert!(listing::validate(Engine::Bsdtar, tar, 400).is_ok());
+    let clash = "-rw-r--r--  0 me staff 6 Jan  1 12:00 one\n\
+                 -rw-r--r--  0 me staff 6 Jan  1 12:00 one/a.txt\n";
+    assert!(matches!(
+        listing::validate(Engine::Bsdtar, clash, 400),
+        Err(Error::Unsafe(_))
+    ));
+    let lsar = |folder| {
+        format!(
+            r#"{{"lsarContents":[{{"XADFileName":"one","XADIsDirectory":{folder}}},
+               {{"XADFileName":"one/a.txt","XADFileSize":null}}]}}"#
+        )
+    };
+    assert!(listing::validate(Engine::Unar, &lsar("1"), 400).is_ok());
+    assert!(matches!(
+        listing::validate(Engine::Unar, &lsar("false"), 400),
+        Err(Error::Unsafe(_))
+    ));
+}
+
 fn hatch_listing(names: &[&str]) -> String {
     let mut listing = String::new();
     for name in names {
@@ -192,13 +216,25 @@ fn test_tools(tool: &str) -> Option<PathBuf> {
             temp.path(),
             "hatchzip",
             r#"#!/bin/sh
+case "$1:${2##*/}" in
+list:*.listed.zip) cat "$2"; exit 0 ;;
+extract:*.listed.zip)
+  # A naive tool: it writes every listed name under the output folder, and a half-way
+  # failure stops after the first one.
+  sed '$d' "$2" | cut -c13- | while IFS= read -r entry; do
+    mkdir -p "$(dirname "$4/$entry")" && printf x > "$4/$entry"
+    case "$2" in *half*) exit 4 ;; esac
+  done
+  exit $? ;;
+esac
 case "$1" in
 list)
   case "${2##*/}" in
-    locked.zip)
+    locked.zip|proven.zip)
       [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
     recover.7z|elsewhere.7z)
       [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
+    swapped.zip) printf replaced > "$2.new" && mv "$2.new" "$2" ;;
   esac
   printf '%s\n' '       3 B  notes.txt' '1 file, 3 B uncompressed, 300 B archive' ;;
 extract)
@@ -207,6 +243,9 @@ extract)
     recover.7z) [ -f "$4/checkpoint" ] || exit 1; rm "$4/checkpoint" ;;
     elsewhere.7z) printf '%s\n' 'already partially extracted to another directory' >&2; exit 1 ;;
     nospace.zip) [ "$6" = "-y" ] || exit 3 ;;
+    proven.zip) exit 5 ;;
+    late.zip) [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
+    rewritten.zip) printf rewritten > "$2.new" && mv "$2.new" "$2" ;;
   esac
   [ "$6" != "-y" ] || rm "$2"
   printf abc > "$4/notes.txt" ;;
@@ -243,6 +282,31 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     } else {
         fs::copy(from, to).map(|_| ())
     }
+}
+
+#[test]
+fn a_password_proven_by_the_listing_is_not_asked_for_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("proven.zip");
+    fs::write(&path, "data").unwrap();
+    let tools = Tools::new(test_tools, copy, placement::exclusive);
+    let mut asked = 0;
+    let end = tools.extract(
+        &Job::new(path, false),
+        None,
+        &Cancellation::default(),
+        |question| {
+            asked += 1;
+            matches!(question, Question::Password { .. }).then(|| "right password".into())
+        },
+    );
+    assert_eq!(asked, 1);
+    assert!(
+        matches!(end.result, Err(Error::Password)),
+        "{:?}",
+        end.result
+    );
+    assert_eq!(left_in(dir.path()), ["proven.zip"]);
 }
 
 #[test]
@@ -283,6 +347,159 @@ fn extraction_asks_up_to_three_passwords_and_places_beside_the_archive() {
     assert_eq!(asked, 3);
     assert!(matches!(end.result, Err(Error::Password)));
     assert!(!job.staging().exists());
+}
+
+/// Builds an archive whose listing is its own content, for the naive test tool.
+fn listed_archive(dir: &Path, name: &str, entries: &[&str]) -> PathBuf {
+    let path = dir.join(format!("{name}.listed.zip"));
+    fs::write(&path, hatch_listing(entries)).unwrap();
+    path
+}
+
+fn left_in(dir: &Path) -> Vec<String> {
+    let mut left: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    left
+}
+
+#[test]
+fn hostile_archives_write_nothing_and_a_half_way_failure_leaves_only_the_archive() {
+    for (name, entries) in [
+        ("climb", &["notes.txt", "../escape"][..]),
+        ("absolute", &["/escape"]),
+        ("through-link", &["inside (symlink)", "inside/escape"]),
+        ("case-clash", &["Report", "report"]),
+        ("link-then-file", &["escape (symlink)", "escape"]),
+        ("file-and-folder", &["item", "item/child"]),
+        ("half", &["a.txt", "b/c.txt"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = listed_archive(dir.path(), name, entries);
+        let job = Job::new(archive.clone(), false);
+        let tools = Tools::new(test_tools, copy, placement::exclusive);
+        let end = tools.extract(&job, None, &Cancellation::default(), |_| None);
+        if name == "half" {
+            assert!(
+                matches!(end.result, Err(Error::Tool(_))),
+                "{:?}",
+                end.result
+            );
+        } else {
+            assert!(
+                matches!(end.result, Err(Error::Unsafe(_))),
+                "{name}: {:?}",
+                end.result
+            );
+        }
+        assert_eq!(
+            left_in(dir.path()),
+            [name_of(&archive)],
+            "{name}: only the archive is left"
+        );
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+#[test]
+fn compatible_repeats_and_folder_markers_extract() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = listed_archive(dir.path(), "fine", &["one/", "one/a.txt", "one/a.txt"]);
+    let tools = Tools::new(test_tools, copy, placement::exclusive);
+    let end = tools.extract(
+        &Job::new(archive, false),
+        None,
+        &Cancellation::default(),
+        |_| None,
+    );
+    let placed = end.result.unwrap().unwrap();
+    assert_eq!(placed, dir.path().join("one"));
+    assert_eq!(fs::read(placed.join("a.txt")).unwrap(), b"x");
+}
+
+#[test]
+fn an_archive_replaced_after_its_listing_passed_is_not_extracted() {
+    for (name, in_place) in [
+        ("swapped.zip", false),
+        ("swapped.zip", true),
+        ("rewritten.zip", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        fs::write(&path, "checked").unwrap();
+        let job = Job::new(path.clone(), in_place);
+        let tools = Tools::new(test_tools, copy, placement::exclusive);
+        let end = tools.extract(&job, None, &Cancellation::default(), |_| None);
+        assert!(
+            matches!(&end.result, Err(Error::Unsafe(reason)) if reason.contains("changed")),
+            "{name} in place {in_place}: {:?}",
+            end.result
+        );
+        let mut left: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [name],
+            "{name}: nothing is placed and staging is gone"
+        );
+    }
+}
+
+#[test]
+fn a_lasting_default_app_failure_is_reported_once_and_retried() {
+    let mut settings = Settings::default();
+    assert!(settings.claim_done(true, false));
+    let mut settings = Settings::decode(&settings.encode());
+    assert!(!settings.claimed);
+    assert!(!settings.claim_done(true, false));
+    assert!(settings.claim_done(false, false));
+    assert!(!settings.claim_done(false, true));
+    assert!(settings.claim_done(true, false));
+}
+
+#[test]
+fn an_archive_replaced_while_a_question_is_open_is_not_extracted() {
+    // nospace.zip asks to extract in place; late.zip asks for a password only at extraction.
+    for (name, in_place) in [("late.zip", true), ("nospace.zip", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        fs::write(&path, "checked").unwrap();
+        let swap = || {
+            fs::write(path.with_extension("new"), "replaced").unwrap();
+            fs::rename(path.with_extension("new"), &path).unwrap();
+        };
+        let tools = Tools::new(test_tools, copy, placement::exclusive);
+        let end = tools.extract(
+            &Job::new(path.clone(), in_place),
+            None,
+            &Cancellation::default(),
+            |question| match question {
+                Question::InPlace(_) => {
+                    swap();
+                    Some(String::new())
+                }
+                Question::Password { .. } => {
+                    swap();
+                    Some("right password".into())
+                }
+                _ => Some(String::new()),
+            },
+        );
+        assert!(
+            matches!(&end.result, Err(Error::Unsafe(reason)) if reason.contains("changed")),
+            "{name}: {:?}",
+            end.result
+        );
+        assert_eq!(left_in(dir.path()), [name], "{name}: nothing is placed");
+    }
 }
 
 #[test]
@@ -435,4 +652,14 @@ fn round_trip_real_tools_with_large_files_and_symbolic_links() {
             Path::new("payload")
         );
     }
+}
+
+#[test]
+fn a_bad_archive_setting_costs_only_its_own_setting() {
+    let settings = Settings::decode(
+        r#"{"enabled":true,"in_place":"yes","commands":{"Zip":{"visible":false,"alias":"z","hotkey":null}}}"#,
+    );
+    assert!(settings.enabled);
+    assert!(!settings.in_place);
+    assert_eq!(settings.binding(Command::Zip).alias, "z");
 }

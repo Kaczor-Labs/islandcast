@@ -246,7 +246,7 @@ impl Launcher {
     }
 
     /// False while the emoji picker, opened after the page, is drawn over it.
-    fn shows_page(&self) -> bool {
+    pub fn page_on_top(&self) -> bool {
         self.page.is_some()
             && !self
                 .emoji
@@ -261,6 +261,13 @@ impl Launcher {
             session.covers_page = false;
         }
         self.page_focus = None;
+    }
+
+    /// Whether the feature screen on show is this one.
+    pub fn shows_page(&self, page: gpui_kit::EntityId) -> bool {
+        self.page
+            .as_ref()
+            .is_some_and(|shown| shown.entity_id() == page)
     }
 
     fn shows_compact_bar(&self) -> bool {
@@ -453,7 +460,7 @@ impl Launcher {
             &self.input
         };
         field.update(cx, |input, cx| input.focus(window, cx));
-        if self.shows_page()
+        if self.page_on_top()
             && let Some(focus) = self.page_focus.take()
         {
             focus.focus(window, cx);
@@ -493,7 +500,7 @@ impl Launcher {
             return;
         }
         // A feature's own screen owns the keyboard; only a dialog over it comes first.
-        if self.shows_page() {
+        if self.page_on_top() {
             if self.page_closes_on_escape && stroke.key == "escape" {
                 cx.stop_propagation();
                 self.close_page(window, cx);
@@ -1715,7 +1722,7 @@ impl Launcher {
 
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(page) = self.page.clone().filter(|_| self.shows_page()) {
+        if let Some(page) = self.page.clone().filter(|_| self.page_on_top()) {
             return div()
                 .id("launcher")
                 .relative()

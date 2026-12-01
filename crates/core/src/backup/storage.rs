@@ -65,7 +65,11 @@ fn database(path: &Path) -> Option<&'static str> {
         .find_map(|(name, table)| (path == Path::new(name)).then_some(*table))
 }
 
-pub(super) fn snapshot(data: &Path, bundle: &Path) -> Result<BTreeMap<String, usize>, Error> {
+/// The staged counts, and how many clipboard images were missing and left out.
+pub(super) fn snapshot(
+    data: &Path,
+    bundle: &Path,
+) -> Result<(BTreeMap<String, usize>, usize), Error> {
     let mut counts = BTreeMap::new();
     for &(name, _) in DATABASES {
         let path = Path::new(name);
@@ -80,7 +84,7 @@ pub(super) fn snapshot(data: &Path, bundle: &Path) -> Result<BTreeMap<String, us
     for &name in JSON {
         let path = Path::new(name);
         if regular(data, path)? {
-            copy(&data.join(path), &bundle.join(path))?;
+            stage_json(&data.join(path), &bundle.join(path), name)?;
             validate_json(&bundle.join(path), name)?;
             counts.insert(name.into(), 1);
         }
@@ -103,8 +107,8 @@ pub(super) fn snapshot(data: &Path, bundle: &Path) -> Result<BTreeMap<String, us
         }
         counts.insert(name.into(), count);
     }
-    check_clipboard_images(bundle)?;
-    Ok(counts)
+    let skipped = drop_missing_clipboard_images(bundle)?;
+    Ok((counts, skipped))
 }
 
 fn snapshot_database(source: &Path, destination: &Path, name: &str) -> Result<(), Error> {
@@ -207,6 +211,25 @@ fn validate_database(path: &Path, table: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Stages a settings file as is, or, when a value in it does not read, as the app reads it, so
+/// that value costs only itself here too; restore still checks the staged file strictly.
+fn stage_json(source: &Path, destination: &Path, name: &str) -> Result<(), Error> {
+    copy(source, destination)?;
+    let normalise: fn(&str) -> String = match name {
+        stored::FILE_NAME => |text| stored::Stored::from_json(text).to_json(),
+        hyper_key::PREFERENCES_FILE_NAME => {
+            |text| hyper_key::Preferences::from_json(text).to_json()
+        }
+        _ => return Ok(()),
+    };
+    if validate_json(destination, name).is_ok() {
+        return Ok(());
+    }
+    let bytes = fs::read(destination).map_err(|error| Error::Read(name.into(), error))?;
+    fs::write(destination, normalise(&String::from_utf8_lossy(&bytes)))
+        .map_err(|error| Error::Write(name.into(), error))
+}
+
 fn validate_json(path: &Path, name: &str) -> Result<(), Error> {
     let bytes = fs::read(path).map_err(|error| Error::Read(name.into(), error))?;
     let result = match name {
@@ -219,27 +242,69 @@ fn validate_json(path: &Path, name: &str) -> Result<(), Error> {
     result.map_err(|_| Error::Damaged)
 }
 
+const CLIPBOARD_DATABASES: [&str; 2] = ["clipboard.sqlite3", "Clipboard/clipboard.sqlite3"];
+
+/// The image names the staged clipboard history refers to without carrying the image.
+fn missing_clipboard_images(connection: &Connection, path: &Path) -> rusqlite::Result<Vec<String>> {
+    let images = path.with_file_name("images");
+    let mut statement = connection.prepare("SELECT DISTINCT value FROM items WHERE kind = 2")?;
+    let names = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let mut missing = Vec::new();
+    for name in names {
+        let name = name?;
+        if !image_name(&name) || !images.join(&name).is_file() {
+            missing.push(name);
+        }
+    }
+    Ok(missing)
+}
+
+/// An image that is gone costs only its own clip, as in Tinycast's export; the rest of the
+/// backup still goes out. Returns how many clips were left out.
+fn drop_missing_clipboard_images(bundle: &Path) -> Result<usize, Error> {
+    let mut skipped = 0;
+    for name in CLIPBOARD_DATABASES {
+        let path = bundle.join(name);
+        if !path.is_file() {
+            continue;
+        }
+        let failed = |error| Error::Database(name.into(), error);
+        let connection = Connection::open(&path).map_err(failed)?;
+        let missing = missing_clipboard_images(&connection, &path).map_err(failed)?;
+        if missing.is_empty() {
+            continue;
+        }
+        for image in &missing {
+            skipped += connection
+                .execute("DELETE FROM items WHERE kind = 2 AND value = ?1", [image])
+                .map_err(failed)?;
+            // The history's own trigger queues the file for deletion, which a restore must not do.
+            connection
+                .execute("DELETE FROM deleted_images WHERE name = ?1", [image])
+                .map_err(failed)?;
+        }
+        // Leave nothing of the removed rows in free pages.
+        connection.execute_batch("VACUUM").map_err(failed)?;
+    }
+    Ok(skipped)
+}
+
 fn check_clipboard_images(bundle: &Path) -> Result<(), Error> {
-    for name in ["clipboard.sqlite3", "Clipboard/clipboard.sqlite3"] {
+    for name in CLIPBOARD_DATABASES {
         let path = bundle.join(name);
         if !path.is_file() {
             continue;
         }
         let failed = |error| Error::Database(name.into(), error);
         let connection = read_only(&path).map_err(failed)?;
-        let mut statement = connection
-            .prepare("SELECT DISTINCT value FROM items WHERE kind = 2")
-            .map_err(failed)?;
-        let mut rows = statement.query([]).map_err(failed)?;
-        let images = path.with_file_name("images");
-        while let Some(row) = rows.next().map_err(failed)? {
-            let name: String = row.get(0).map_err(failed)?;
-            if !image_name(&name) || !images.join(&name).is_file() {
-                return Err(Error::Read(
-                    name,
-                    io::Error::other("a clipboard image is missing"),
-                ));
-            }
+        if let Some(image) = missing_clipboard_images(&connection, &path)
+            .map_err(failed)?
+            .pop()
+        {
+            return Err(Error::Read(
+                image,
+                io::Error::other("a clipboard image is missing"),
+            ));
         }
     }
     Ok(())
@@ -251,7 +316,7 @@ pub(super) fn prepare_install(bundle: &Path, data: &Path, install: &Path) -> Res
     for &name in DIRECTORIES {
         let source = bundle.join(name);
         if source.is_dir() {
-            install_tree(&source, &install.join(name))?;
+            install_tree(&source, &install.join(installed_path(bundle, name)))?;
         }
     }
     for name in DATABASES
@@ -261,10 +326,26 @@ pub(super) fn prepare_install(bundle: &Path, data: &Path, install: &Path) -> Res
     {
         let source = bundle.join(name);
         if source.is_file() {
-            install_tree(&source, &install.join(name))?;
+            install_tree(&source, &install.join(installed_path(bundle, name)))?;
         }
     }
     preserve(data, install, Path::new(""))
+}
+
+/// Where an archived path is installed. The app opens clipboard history only in `Clipboard`, so
+/// an older archive's history at the top level moves there; an archive that has both keeps the
+/// `Clipboard` copy.
+fn installed_path<'a>(bundle: &Path, name: &'a str) -> &'a str {
+    let moved = match name {
+        "clipboard.sqlite3" => "Clipboard/clipboard.sqlite3",
+        "images" => "Clipboard/images",
+        _ => return name,
+    };
+    if bundle.join("Clipboard/clipboard.sqlite3").is_file() {
+        name
+    } else {
+        moved
+    }
 }
 
 fn preserve(data: &Path, install: &Path, relative: &Path) -> Result<(), Error> {

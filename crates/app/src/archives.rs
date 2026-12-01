@@ -20,7 +20,6 @@ use islandcast_core::archives::{
 use islandcast_core::chord::{self, Capture, Chord};
 use islandcast_core::island::PILL_WIDTH;
 use islandcast_core::launcher::palette::Effect;
-use islandcast_core::settings::tab::Tab;
 use islandcast_mac::{ActionShortcut, KeyCapture, archives as mac};
 use islandcast_ui::archives::{Change, Notice, Prompt, QuestionView, SettingsSection, Snapshot};
 
@@ -109,18 +108,9 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         }
     })
     .detach();
-    cx.observe(&island.settings.view, {
-        let runtime = runtime.clone();
-        move |view, cx| {
-            if view.read(cx).tab() != Tab::ClipboardFiles {
-                runtime.update(cx, |runtime, cx| runtime.finish_recording(cx));
-            }
-        }
-    })
-    .detach();
     cx.subscribe(&island.settings.view, {
         let runtime = runtime.clone();
-        move |_, _: &islandcast_ui::settings::Close, cx| {
+        move |_, _: &islandcast_ui::settings::EndRecording, cx| {
             runtime.update(cx, |runtime, cx| runtime.finish_recording(cx));
         }
     })
@@ -406,6 +396,8 @@ impl Runtime {
         let running = Running::new(Some(job.name()));
         let cancel = running.cancel.clone();
         self.extraction = Some(running);
+        // The new extraction takes the pill from the last result, so a click asks to stop it.
+        self.result = None;
         self.refresh_pill(cx);
 
         let (send, receive) = async_channel::bounded(1);
@@ -624,7 +616,9 @@ impl Runtime {
             let result = match plan {
                 Ok(plan) => {
                     let _ = this.update(cx, |runtime, cx| {
-                        if let Some(running) = &mut runtime.compression {
+                        if let Some(running) = &mut runtime.compression
+                            && !running.cancel.is_cancelled()
+                        {
                             running.label = Some(plan.label());
                         }
                         runtime.refresh_pill(cx);
@@ -715,12 +709,14 @@ impl Runtime {
             submit: "Stop",
             secret: false,
         };
+        // A late answer stops only the job it asked about, never the next one in the slot.
+        let cancel = running.cancel.clone();
         self.prompt(
             work,
             prompt,
-            Box::new(move |response, cx| {
+            Box::new(move |response, _| {
                 if response.is_some() {
-                    update(cx, |runtime, cx| runtime.stop(work, cx));
+                    cancel.cancel();
                 }
             }),
             cx,
@@ -968,7 +964,12 @@ impl Runtime {
                     if let Some(extraction) = &mut self.extraction {
                         extraction.paused_for_switch = true;
                     }
+                    // Switching off ends compression quietly: no running or stopped notice.
+                    if let Some(compression) = &mut self.compression {
+                        compression.label = None;
+                    }
                     self.stop_all_workers(cx);
+                    self.refresh_pill(cx);
                     self.finish_recording(cx);
                 }
                 self.sync_commands(cx);
@@ -1025,16 +1026,20 @@ impl Runtime {
                 .await;
             let _ = this.update(cx, |runtime, cx| {
                 runtime.association = None;
-                runtime.settings.claimed = desired;
+                // A failure leaves `claimed` as it was, so the next launch tries again.
+                let report = runtime.settings.claim_done(desired, success);
                 runtime.save_settings();
-                if !success {
+                if report {
                     runtime.failure(
                         "macOS could not change the default app for all archive types.",
                         None,
                         cx,
                     );
                 }
-                runtime.update_associations(cx);
+                let wanted = runtime.settings.enabled && runtime.settings.default_app;
+                if success || wanted != desired {
+                    runtime.update_associations(cx);
+                }
             });
         })
         .detach();

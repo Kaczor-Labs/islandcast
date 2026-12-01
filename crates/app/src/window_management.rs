@@ -17,13 +17,14 @@ use islandcast_core::window_management::{
     ActionId, CaptureKey, Invocation, ModifierTaps, RunOutcome, Shortcut, SpaceDirection,
     StoreError, TapCount, TapEvent, TapMode, WindowRunner, WindowStore, capture_key,
 };
+use islandcast_mac::ActionShortcut;
 use islandcast_mac::window_management::{
     FocusSnapshot, MacWindowBackend, Recorder, RecorderEvent, SelectedWindow,
-    shortcuts::{ChordRegistration, ModifierMonitor},
+    shortcuts::ModifierMonitor,
 };
 use islandcast_ui::settings::window_management::{Change, Values};
 
-use crate::{Island, SettingsWindow};
+use crate::{Island, SettingsWindow, app_hotkeys};
 
 pub(super) struct WindowManagement {
     store: Option<RefCell<WindowStore>>,
@@ -164,6 +165,12 @@ fn run(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
         let _ = island.window.update(cx, |_, _, cx| {
             island.morph.update(cx, |morph, cx| morph.close_now(cx));
         });
+        // The clean-up of an ordinary launcher close: File Search, previews and the kept search.
+        island.file_search.close();
+        island
+            .view
+            .update(cx, |view, cx| view.clear_file_images(cx));
+        island.remember_launcher_search(cx);
         Island::finish_hide(island, cx);
         if let Some(focus) = focus.filter(|_| !switches_space) {
             backend.restore_focus(focus);
@@ -213,7 +220,7 @@ fn run(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
 #[derive(Default)]
 struct Keys {
     generation: u64,
-    chords: Vec<ChordRegistration>,
+    chords: Vec<ActionShortcut>,
     modifier_monitor: Option<ModifierMonitor>,
     recorder: Option<(ActionId, Recorder)>,
     modifier_bindings: Vec<(ActionId, Shortcut)>,
@@ -383,7 +390,8 @@ fn register(island: &Rc<Island>, cx: &mut AsyncApp) {
                 continue;
             }
             let (owner, executor, app) = (owner.clone(), executor.clone(), cx.clone());
-            match ChordRegistration::register(chord, move || {
+            // Through the shared Carbon handler, as the launcher's and the apps' chords are.
+            match ActionShortcut::register(chord, move || {
                 let (owner, mut app) = (owner.clone(), app.clone());
                 executor
                     .spawn(async move {
@@ -413,32 +421,47 @@ fn register(island: &Rc<Island>, cx: &mut AsyncApp) {
     }
     let app = cx.clone();
     match ModifierMonitor::start(move |event| {
-        let (owner, mut app) = (owner.clone(), app.clone());
         let Some(island) = owner.upgrade() else {
             return;
         };
         let timestamp = island.window_management.clock.elapsed();
+        // Fed in the tap's callback, so typing or a click that completes nothing and moves no
+        // deadline queues no work. A re-entrant event falls back to the queue.
+        let fed = match island.window_management.keys.try_borrow_mut() {
+            Ok(mut keys) if keys.generation == generation => {
+                Some(feed(&mut keys, event, timestamp))
+            }
+            Ok(_) => return,
+            Err(_) => None,
+        };
+        if fed == Some(Fed::default()) {
+            return;
+        }
+        let mut app = app.clone();
         executor
             .spawn(async move {
-                if current(&island, generation) {
-                    modifier_event(&island, event, timestamp, &mut app);
+                if !current(&island, generation) {
+                    return;
+                }
+                match fed {
+                    Some(fed) => finish_modifier(&island, fed, &mut app),
+                    None => modifier_event(&island, event, timestamp, &mut app),
                 }
             })
             .detach();
     }) {
         Ok(monitor) => {
-            let double = keys
-                .modifier_bindings
-                .iter()
-                .filter_map(|(_, shortcut)| match shortcut {
-                    Shortcut::Modifier {
-                        key,
-                        taps: TapCount::Double,
-                    } => Some(*key),
-                    _ => None,
-                })
-                .collect();
-            keys.taps = Some(ModifierTaps::new(TapMode::Dispatch, double));
+            let bound = |count| {
+                keys.modifier_bindings
+                    .iter()
+                    .filter_map(|(_, shortcut)| match shortcut {
+                        Shortcut::Modifier { key, taps } if *taps == count => Some(*key),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let (single, double) = (bound(TapCount::Single), bound(TapCount::Double));
+            keys.taps = Some(ModifierTaps::new(TapMode::Dispatch, single, double));
             keys.modifier_monitor = Some(monitor);
         }
         Err(error) => {
@@ -463,7 +486,10 @@ fn current(island: &Island, generation: u64) -> bool {
 }
 
 fn start_recording(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
+    // The same pause as the other recorders, so a chord in force reaches this one.
     let _ = islandcast_mac::set_launcher_shortcut(None);
+    app_hotkeys::pause(island);
+    island.hyper_key.register_shortcut(None, true);
     let mut keys = island.window_management.keys.borrow_mut();
     keys.reset();
     let generation = keys.generation;
@@ -508,7 +534,11 @@ fn start_recording(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
     });
     if let Some(recorder) = recorder {
         keys.recorder = Some((action, recorder));
-        keys.taps = Some(ModifierTaps::new(TapMode::Capture, Default::default()));
+        keys.taps = Some(ModifierTaps::new(
+            TapMode::Capture,
+            Default::default(),
+            Default::default(),
+        ));
     } else {
         drop(keys);
         finish_recording(island, cx);
@@ -528,6 +558,7 @@ fn finish_recording(island: &Rc<Island>, cx: &mut AsyncApp) {
         island.register_shortcut();
     }
     register(island, cx);
+    app_hotkeys::resume(island, cx);
     refresh_page(island, cx);
 }
 
@@ -538,36 +569,66 @@ fn stop_recording(island: &Island, cx: &mut AsyncApp) {
         .update(cx, |page, cx| page.stop_recording(cx));
 }
 
-fn modifier_event(island: &Rc<Island>, event: TapEvent, timestamp: Duration, cx: &mut AsyncApp) {
-    let feature = &island.window_management;
-    let mut keys = feature.keys.borrow_mut();
-    let Some(taps) = &mut keys.taps else { return };
+/// What one modifier event leaves for the UI thread.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Fed {
+    binding: Option<Shortcut>,
+    /// The new single-tap deadline, only when it moved.
+    deadline: Option<Option<Duration>>,
+}
+
+fn feed(keys: &mut Keys, event: TapEvent, timestamp: Duration) -> Fed {
+    let Some(taps) = &mut keys.taps else {
+        return Fed::default();
+    };
+    let before = taps.deadline();
     let binding = taps.event(event, timestamp);
-    let at = taps.deadline();
-    keys.deadline = at.map(|at| {
-        let owner = Rc::downgrade(island);
-        let delay = at.saturating_sub(feature.clock.elapsed());
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(delay).await;
-            let Some(island) = owner.upgrade() else {
-                return;
-            };
-            let feature = &island.window_management;
-            let binding = feature
-                .keys
-                .borrow_mut()
-                .taps
-                .as_mut()
-                .and_then(|taps| taps.advance(feature.clock.elapsed()));
-            if let Some(binding) = binding {
-                use_modifier(&island, binding, cx);
-            }
-        })
-    });
-    drop(keys);
-    if let Some(binding) = binding {
+    let after = taps.deadline();
+    Fed {
+        binding,
+        deadline: (after != before).then_some(after),
+    }
+}
+
+fn modifier_event(island: &Rc<Island>, event: TapEvent, timestamp: Duration, cx: &mut AsyncApp) {
+    let fed = feed(
+        &mut island.window_management.keys.borrow_mut(),
+        event,
+        timestamp,
+    );
+    finish_modifier(island, fed, cx);
+}
+
+fn finish_modifier(island: &Rc<Island>, fed: Fed, cx: &mut AsyncApp) {
+    let feature = &island.window_management;
+    if let Some(at) = fed.deadline {
+        let deadline = at.map(|at| schedule_single_tap(island, at, cx));
+        feature.keys.borrow_mut().deadline = deadline;
+    }
+    if let Some(binding) = fed.binding {
         use_modifier(island, binding, cx);
     }
+}
+
+fn schedule_single_tap(island: &Rc<Island>, at: Duration, cx: &mut AsyncApp) -> Task<()> {
+    let owner = Rc::downgrade(island);
+    let delay = at.saturating_sub(island.window_management.clock.elapsed());
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(delay).await;
+        let Some(island) = owner.upgrade() else {
+            return;
+        };
+        let feature = &island.window_management;
+        let binding = feature
+            .keys
+            .borrow_mut()
+            .taps
+            .as_mut()
+            .and_then(|taps| taps.advance(feature.clock.elapsed()));
+        if let Some(binding) = binding {
+            use_modifier(&island, binding, cx);
+        }
+    })
 }
 
 fn use_modifier(island: &Rc<Island>, binding: Shortcut, cx: &mut AsyncApp) {
@@ -604,7 +665,23 @@ fn set_shortcut(
         .shortcut
         .get()
         .map(|chord| (Shortcut::Chord(chord), "Show Launcher"));
-    let conflicts: Vec<_> = launcher.into_iter().collect();
+    // Everything the recorder pauses is named. A chord macOS still refuses is held by another
+    // of Islandcast's own commands; a chord another app holds is not detected.
+    let other = match binding {
+        Some(Shortcut::Chord(chord)) => cx
+            .update(|cx| app_hotkeys::shortcut_owner(island, chord, cx))
+            .or_else(|| {
+                ActionShortcut::register(chord, || {})
+                    .is_err()
+                    .then(|| "another shortcut".to_owned())
+            })
+            .map(|owner| (Shortcut::Chord(chord), owner)),
+        _ => None,
+    };
+    let conflicts: Vec<_> = launcher
+        .into_iter()
+        .chain(other.iter().map(|(chord, owner)| (*chord, owner.as_str())))
+        .collect();
     let result = store.borrow_mut().set_shortcut(action, binding, &conflicts);
     match result {
         Ok(()) => {

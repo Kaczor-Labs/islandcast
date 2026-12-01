@@ -57,11 +57,12 @@ pub fn suggested_name() -> String {
 }
 
 /// Build the payload in a private, empty directory. Each database is a standalone SQLite snapshot.
+/// Returns how many clipboard images were missing, whose clips the backup leaves out.
 ///
 /// # Errors
 /// Returns an error if a store cannot be read consistently or staging cannot be written.
-pub fn compose(data: &Path, bundle: &Path, app_version: &str) -> Result<(), Error> {
-    let counts = storage::snapshot(data, bundle)?;
+pub fn compose(data: &Path, bundle: &Path, app_version: &str) -> Result<usize, Error> {
+    let (counts, skipped) = storage::snapshot(data, bundle)?;
     let manifest = Manifest {
         format: FORMAT,
         payload: "islandcast".into(),
@@ -73,7 +74,9 @@ pub fn compose(data: &Path, bundle: &Path, app_version: &str) -> Result<(), Erro
     };
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| Error::Write(MANIFEST.into(), error.into()))?;
-    fs::write(bundle.join(MANIFEST), bytes).map_err(|error| Error::Write(MANIFEST.into(), error))
+    fs::write(bundle.join(MANIFEST), bytes)
+        .map_err(|error| Error::Write(MANIFEST.into(), error))?;
+    Ok(skipped)
 }
 
 /// Check whether an archive entry belongs to the format before creating it in staging.
@@ -124,6 +127,45 @@ pub fn validate(bundle: &Path) -> Result<usize, Error> {
 /// Returns an error if either tree cannot be read or its files cannot be linked on this volume.
 pub fn prepare_install(bundle: &Path, data: &Path, install: &Path) -> Result<(), Error> {
     storage::prepare_install(bundle, data, install)
+}
+
+/// The name every restore stage in the data folder's parent starts with.
+pub const STAGE_PREFIX: &str = ".islandcast-restore-";
+/// The name a restore's replacement folder starts with. After the swap it holds the previous
+/// data, kept for manual recovery.
+pub const BEFORE_RESTORE_PREFIX: &str = ".islandcast-before-restore-";
+/// Marks a replacement folder that was never swapped in. The app writes it first, and removes it
+/// from the data folder after the swap and before any install, so a recovery copy never has it.
+pub const INCOMPLETE: &str = ".islandcast-incomplete";
+
+/// Remove the restore stages and unfinished replacement folders a killed run left in `parent`. Call it only while holding the data
+/// lock and before any stage of this run exists; each one is a full copy of a backup.
+///
+/// # Errors
+/// Returns an error if `parent` cannot be listed. A stage that cannot be removed is skipped.
+pub fn sweep_stages(parent: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(parent)? {
+        let entry = entry?;
+        let is_stage = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(STAGE_PREFIX));
+        let is_replacement = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(BEFORE_RESTORE_PREFIX));
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let path = entry.path();
+        if is_stage || (is_replacement && path.join(INCOMPLETE).exists()) {
+            let _ = fs::remove_dir_all(path);
+        } else if is_replacement {
+            // Removes only a replacement killed before its first file.
+            let _ = fs::remove_dir(path);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -99,8 +99,16 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
     }
     let island = island.clone();
     cx.spawn(async move |cx| {
-        runtime.refresh(&island, cx);
-        runtime.share_windows();
+        // Capture's own copy of the sharing switch is older; an opt-out on either page wins.
+        let island_shows = island.view.update(cx, |view, _| {
+            view.palette().preferences.island_shows_in_captures
+        });
+        let capture_shows = runtime.model.borrow().preferences().show_own_windows;
+        if island_shows && !capture_shows {
+            island.set_captures_shown(false, cx);
+        } else {
+            runtime.set_sharing(&island, island_shows, cx);
+        }
         if runtime.model.borrow().preferences().screenshots {
             runtime.warm(cx);
         }
@@ -191,6 +199,20 @@ impl Runtime {
         private
     }
 
+    /// Follows the one sharing setting; `Island::set_captures_shown` is the way to change it.
+    pub(crate) fn set_sharing(&self, island: &Island, shows: bool, cx: &mut AsyncApp) {
+        let mut preferences = self.model.borrow().preferences().clone();
+        if preferences.show_own_windows != shows {
+            preferences.show_own_windows = shows;
+            let result = self.model.borrow_mut().update_preferences(preferences);
+            if let Err(error) = result {
+                eprintln!("Capture could not save the sharing setting: {error}");
+            }
+        }
+        self.share_windows();
+        self.refresh(island, cx);
+    }
+
     fn share_windows(&self) {
         let sharing = self.model.borrow().preferences().into();
         platform::apply_window_sharing(sharing, &self.private_windows());
@@ -253,7 +275,10 @@ impl Runtime {
             Change::RecordingMicrophone(enabled) => preferences.recording.microphone = enabled,
             Change::RecordingCodec(codec) => preferences.recording.codec = codec,
             Change::RecordingContainer(container) => preferences.recording.container = container,
-            Change::Sharing(enabled) => preferences.show_own_windows = enabled,
+            Change::Sharing(enabled) => {
+                island.set_captures_shown(enabled, cx);
+                return;
+            }
             Change::EditAfterCapture(enabled) => preferences.edit_after_capture = enabled,
             Change::Destination(destination) => preferences.destination = destination,
             Change::Format(format) => preferences.color_format = format,

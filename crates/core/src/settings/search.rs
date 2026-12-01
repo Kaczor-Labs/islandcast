@@ -187,6 +187,23 @@ pub static ENTRIES: &[Entry] = &[
         ],
     ),
     Entry::row(
+        Anchor::GENERAL_APPEARANCE,
+        "Window mode",
+        &["compact", "expanded", "slim", "search bar", "small"],
+    ),
+    Entry::group(
+        Anchor::GENERAL_COMPACT_SHORTCUTS,
+        "Compact Shortcuts",
+        &[
+            "slots",
+            "buttons",
+            "reorder",
+            "clipboard",
+            "emoji",
+            "snippets",
+        ],
+    ),
+    Entry::row(
         Anchor::GENERAL_HYPER_KEY,
         "Hyper Key",
         &["modifier", "remap", "caps lock", "capslock"],
@@ -987,14 +1004,27 @@ mod tests {
     }
 
     #[test]
+    fn the_window_mode_and_the_compact_shortcuts_are_found() {
+        let first = |query: &str| found(query).first().map(Entry::target);
+        assert_eq!(
+            first("window mode"),
+            Some(Some(Target::Row(Anchor::GENERAL_APPEARANCE, "Window mode")))
+        );
+        assert!(finds("expanded", "Window mode"));
+        assert_eq!(
+            first("compact shortcuts"),
+            Some(Some(Target::Section(Anchor::GENERAL_COMPACT_SHORTCUTS)))
+        );
+        assert!(finds("reorder", "Compact Shortcuts"));
+    }
+
+    #[test]
     fn rows_the_source_keeps_from_its_user_are_not_listed() {
         for title in [
             "Appearance",
             "Language",
             "Show in menu bar",
             "Auto-switch input source",
-            "Window mode",
-            "Compact Shortcuts",
             "Follow the cursor across displays",
             "Drag to move the launcher",
             "Cycling",
