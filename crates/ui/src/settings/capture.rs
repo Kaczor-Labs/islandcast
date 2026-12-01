@@ -7,8 +7,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{IndexPath, Sizable};
 use gpui_kit::{
-    AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString, Window,
-    div, prelude::*, px, rgb,
+    AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
+    TestSupportExt, Window, div, prelude::*, px, rgb,
 };
 use islandcast_core::capture::{
     Codec, Color, ColorFormat, Command, CommandSettings, Container, Destination, Feature, Hotkey,
@@ -17,7 +17,8 @@ use islandcast_core::capture::{
 use islandcast_core::chord::{self, Capture, Chord};
 
 use crate::form::{self, Row, metrics};
-use crate::images::Images;
+use crate::images::{Images, Weight};
+use crate::theme::{self, font, size};
 
 const DESTINATIONS: [Destination; 3] =
     [Destination::Clipboard, Destination::File, Destination::Both];
@@ -309,7 +310,7 @@ impl CapturePage {
                     Select::new(&self.destination)
                         .id("screenshot-destination")
                         .small()
-                        .w(px(metrics::FIELD_WIDTH)),
+                        .w(px(metrics::FIELD_WIDTH + size::MENU_BUTTON)),
                 )
                 .build(),
         ];
@@ -440,21 +441,62 @@ impl CapturePage {
             .map(|(command, settings)| {
                 let command = *command;
                 let (symbol, tint) = command.icon();
-                let shortcut = if self.recording == Some(command) {
-                    "Waiting for a shortcut…".to_owned()
-                } else {
-                    settings
-                        .hotkey
-                        .and_then(chord_from_hotkey)
-                        .map_or_else(|| "Record Hotkey".to_owned(), |key| key.keycaps().join(" "))
+                let listening = self.recording == Some(command);
+                let key = settings.hotkey.and_then(chord_from_hotkey);
+                let content = match key {
+                    _ if listening => form::text(
+                        "Waiting for a shortcut…",
+                        font::KEY_CAP,
+                        theme::text_secondary(),
+                    )
+                    .into_any_element(),
+                    Some(key) => form::recorder_key_caps(&key.keycaps()).into_any_element(),
+                    None => form::text("Record Hotkey", font::KEY_CAP, theme::text_secondary())
+                        .into_any_element(),
                 };
-                let record = Button::new(("record-capture", command as usize))
-                    .label(shortcut)
-                    .small()
-                    .w(px(metrics::FIELD_WIDTH))
-                    .on_click(
-                        cx.listener(move |view, _, _, cx| view.set_recording(Some(command), cx)),
-                    );
+                let record = form::field_well(true)
+                    .id(("record-capture", command as usize))
+                    .group("capture-recorder")
+                    .relative()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(listening, |field| field.border_color(theme::white(0.45)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            view.set_recording((!listening).then_some(command), cx);
+                        }),
+                    )
+                    .child(content)
+                    .when(key.is_some() && !listening, |field| {
+                        let glyph = self.images.symbol(
+                            "xmark.circle.fill",
+                            11.,
+                            Weight::Regular,
+                            theme::text_tertiary(),
+                            metrics::RECORDER_KEY_CAP,
+                        );
+                        field.child(
+                            div()
+                                .id(("clear-capture", command as usize))
+                                .absolute()
+                                .right_0()
+                                .invisible()
+                                .rounded_full()
+                                .bg(theme::menu_surface())
+                                .group_hover("capture-recorder", |style| style.visible())
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |view, _, _, cx| {
+                                        cx.stop_propagation();
+                                        view.stop_recording(cx);
+                                        cx.emit(Change::Shortcut(command, None));
+                                    }),
+                                )
+                                .child(glyph),
+                        )
+                    });
                 let mut row = Row::new(command.title())
                     .icon(self.images.tile(symbol, tint, metrics::LIST_ICON))
                     .height(metrics::TABLE_ROW_HEIGHT);
@@ -548,12 +590,14 @@ impl Render for CapturePage {
             sections.push(self.commands(cx));
         }
         div()
+            .id("capture-settings-body")
             .size_full()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _, _, cx| view.stop_recording(cx)),
             )
             .child(form::page("settings-capture", &self.scroll, sections))
+            .test_support()
     }
 }
 

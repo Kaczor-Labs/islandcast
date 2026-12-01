@@ -728,3 +728,48 @@ impl Drop for Player {
         self.view.removeFromSuperview();
     }
 }
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = objc2::MainThreadOnly]
+    #[ivars = std::cell::Cell<bool>]
+    struct StopMenuTarget;
+
+    impl StopMenuTarget {
+        #[unsafe(method(stopRecording:))]
+        fn stop_recording(&self, _: &objc2_app_kit::NSMenuItem) {
+            self.ivars().set(true);
+        }
+    }
+);
+
+/// Open the recording indicator's contextual menu and report whether Stop was chosen.
+pub fn stop_menu() -> bool {
+    use objc2::sel;
+    use objc2_app_kit::{NSEvent, NSMenu, NSMenuItem};
+    let Some(main) = MainThreadMarker::new() else {
+        return false;
+    };
+    let menu = NSMenu::new(main);
+    // SAFETY: The target implements the selector. The menu runs synchronously while both live.
+    let target: Retained<StopMenuTarget> = unsafe {
+        let target: Retained<StopMenuTarget> = objc2::msg_send![
+            super(
+                main.alloc::<StopMenuTarget>()
+                    .set_ivars(std::cell::Cell::new(false))
+            ),
+            init
+        ];
+        let stop = NSMenuItem::initWithTitle_action_keyEquivalent(
+            main.alloc(),
+            ns_string!("Stop Recording"),
+            Some(sel!(stopRecording:)),
+            ns_string!(""),
+        );
+        stop.setTarget(Some(&target));
+        menu.addItem(&stop);
+        target
+    };
+    menu.popUpMenuPositioningItem_atLocation_inView(None, NSEvent::mouseLocation(), None);
+    target.ivars().get()
+}

@@ -27,7 +27,10 @@ pub const TRIMMER_HEIGHT: f64 = VIDEO_HEIGHT
     + 3. * spacing::XL as f64;
 
 #[derive(Clone, Copy, Debug)]
-pub struct StopRecording;
+pub enum StopRecording {
+    Button,
+    Menu,
+}
 
 pub struct RecordingStatus {
     elapsed: u64,
@@ -42,8 +45,10 @@ impl RecordingStatus {
     }
 
     pub fn tick(&mut self, elapsed: u64, cx: &mut Context<Self>) {
-        self.elapsed = elapsed;
-        cx.notify();
+        if self.elapsed != elapsed {
+            self.elapsed = elapsed;
+            cx.notify();
+        }
     }
 }
 
@@ -57,6 +62,10 @@ impl Render for RecordingStatus {
             .symbol("stop.circle", 16., Weight::Semibold, color, 18.);
         div()
             .size_full()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|_, _, _, cx| cx.emit(StopRecording::Menu)),
+            )
             .rounded_full()
             .bg(theme::control_surface())
             .border_1()
@@ -71,7 +80,7 @@ impl Render for RecordingStatus {
                     .accessibility_label("Stop Recording")
                     .child(icon)
                     .child(format!("{minutes:02}:{seconds:02}"))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(StopRecording))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(StopRecording::Button))),
             )
     }
 }
@@ -279,6 +288,7 @@ impl Render for Trimmer {
                     .flex_none()
                     .w_full()
                     .h(px(VIDEO_HEIGHT as f32))
+                    .overflow_hidden()
                     .bg(rgb(0x000000))
                     .children(
                         self.frames

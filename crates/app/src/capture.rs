@@ -16,8 +16,7 @@ use islandcast_core::capture::{
 };
 use islandcast_core::launcher::palette::Palette;
 use islandcast_mac::capture::{self as platform, Mac, SystemText};
-use islandcast_mac::window_management::shortcuts::ChordRegistration;
-use islandcast_mac::{KeyCapture, Panel};
+use islandcast_mac::{ChordRegistration, KeyCapture, Panel, ShortcutRegistrationError};
 use islandcast_ui::capture::{
     Edit, EditorView, Feedback, NoticeAction, NoticeView, Pick, Selector,
 };
@@ -50,6 +49,7 @@ pub(crate) struct Runtime {
     windows: RefCell<Vec<Surface>>,
     notice: RefCell<Option<Surface>>,
     notice_id: Cell<u64>,
+    ocr_progress: Cell<Option<u64>>,
     recording: RefCell<recording::State>,
 }
 
@@ -76,6 +76,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         windows: RefCell::default(),
         notice: RefCell::default(),
         notice_id: Cell::default(),
+        ocr_progress: Cell::default(),
         recording: RefCell::default(),
     });
     let _ = island.capture_feature.set(runtime.clone());
@@ -173,8 +174,7 @@ impl Runtime {
             .detach();
     }
 
-    fn share_windows(&self) {
-        let settings = self.model.borrow();
+    fn private_windows(&self) -> Vec<u32> {
         let mut private = self
             .windows
             .borrow()
@@ -183,7 +183,12 @@ impl Runtime {
             .collect::<Vec<_>>();
         private.extend(self.notice.borrow().as_ref().map(|surface| surface.id));
         private.extend(self.recording.borrow().private_windows());
-        platform::apply_window_sharing(settings.preferences().into(), &private);
+        private
+    }
+
+    fn share_windows(&self) {
+        let sharing = self.model.borrow().preferences().into();
+        platform::apply_window_sharing(sharing, &self.private_windows());
     }
 
     fn register_all(self: &Rc<Self>, island: &Rc<Island>, cx: &mut AsyncApp) {
@@ -202,7 +207,7 @@ impl Runtime {
         island: &Rc<Island>,
         command: Command,
         cx: &AsyncApp,
-    ) -> Result<(), islandcast_mac::window_management::shortcuts::ShortcutRegistrationError> {
+    ) -> Result<(), ShortcutRegistrationError> {
         self.shortcuts
             .borrow_mut()
             .retain(|(key, _)| *key != command);
@@ -293,6 +298,19 @@ impl Runtime {
             }
             Change::Shortcut(command, hotkey) => {
                 self.command(island, command, |settings| settings.hotkey = hotkey, cx);
+                if let Err(error) = self.register(island, command, cx) {
+                    eprintln!(
+                        "Could not register the shortcut for {}: {error}",
+                        command.title()
+                    );
+                    let mut notice = Feedback::message(
+                        "macOS did not take this shortcut. Record another one.",
+                        command.icon().0,
+                    );
+                    notice.failure = true;
+                    notice.action = Some(NoticeAction::Settings);
+                    self.feedback(island, notice, cx);
+                }
                 return;
             }
             Change::Record(recording) => {
@@ -362,6 +380,11 @@ impl Runtime {
             Ok(()) => {
                 if !screenshots {
                     self.close_windows(cx);
+                    if self.ocr_progress.take() == Some(self.notice_id.get())
+                        && let Some(surface) = self.notice.take()
+                    {
+                        surface.close(cx);
+                    }
                 } else if !previously_enabled {
                     self.warm(cx);
                 }
@@ -387,7 +410,7 @@ impl Runtime {
             return;
         }
         let start = self.model.borrow_mut().run(command, &*self.mac);
-        let mac = self.mac.clone();
+        let mac = self.mac.with_private_windows(self.private_windows());
         match start {
             Ok(Start::Busy) => {}
             Err(error) => self.error(island, error, command.icon().0, cx),
@@ -677,6 +700,7 @@ impl Runtime {
                 progress.progress = true;
                 self.feedback(island, progress, cx);
                 let notice = self.notice_id.get();
+                self.ocr_progress.set(Some(notice));
                 let (runtime, mac, island) = (self.clone(), self.mac.clone(), island.clone());
                 cx.spawn(async move |cx| {
                     let result = cx
@@ -686,6 +710,9 @@ impl Runtime {
                         .model
                         .borrow_mut()
                         .finish_text(job, result, &*runtime.mac);
+                    if runtime.ocr_progress.get() == Some(notice) {
+                        runtime.ocr_progress.set(None);
+                    }
                     if runtime.notice_id.get() == notice
                         && let Some(surface) = runtime.notice.take()
                     {

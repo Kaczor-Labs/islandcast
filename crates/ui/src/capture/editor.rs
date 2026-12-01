@@ -16,8 +16,8 @@ use gpui_kit::{
 };
 use islandcast_core::Rect;
 use islandcast_core::capture::editor::{
-    Blur, DragExport, Editor, Key, KeyAction, KeyEvent, Modifiers, PaintColor, Stroke, Style, Text,
-    Tool,
+    Blur, DragExport, Editor, Key, KeyAction, KeyEvent, Modifiers, PaintColor, Shape, Stroke,
+    Style, Text, Tool,
 };
 use islandcast_core::capture::{Error, Image, Point};
 use islandcast_core::launcher::PANEL_WIDTH;
@@ -72,7 +72,9 @@ impl<T: Text + 'static> EditorView<T> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let preview = picture(editor.image());
+        let preview = editor
+            .preview(&text)
+            .map_or_else(|_| picture(editor.image()), |preview| picture(&preview));
         let input = cx.new(|cx| InputState::new(window, cx));
         let subscription =
             cx.subscribe_in(
@@ -372,7 +374,7 @@ impl<T: Text + 'static> EditorView<T> {
                         let path = export.write(&std::env::temp_dir(), &view.text).ok()?;
                         view.promises.push(export);
                         Some(ExternalDragPayload::Files(FileDragPaths::new([(
-                            path, true,
+                            path, false,
                         )])))
                     })
                     .ok()
@@ -422,8 +424,75 @@ impl<T: Text + 'static> EditorView<T> {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release));
+        let marker = |point: Point| {
+            const EDGE: f32 = 7.;
+            let x = point.x * width / f64::from(image_width);
+            let y = point.y * height / f64::from(image_height);
+            div()
+                .absolute()
+                .left(px(x as f32 - EDGE / 2.))
+                .top(px(y as f32 - EDGE / 2.))
+                .size(px(EDGE))
+                .rounded_full()
+                .bg(theme::text_primary())
+                .border_1()
+                .border_color(theme::control_surface())
+        };
+        let handles = |rect: Rect| {
+            let at = |x: f64, y: f64| Point {
+                x: rect.x + x * rect.width,
+                y: rect.y + y * rect.height,
+            };
+            [
+                at(0., 0.),
+                at(0.5, 0.),
+                at(1., 0.),
+                at(1., 0.5),
+                at(1., 1.),
+                at(0.5, 1.),
+                at(0., 1.),
+                at(0., 0.5),
+            ]
+        };
         if let Some(rect) = self.editor.crop_draft() {
-            image = image.child(outline(rect).border_1().border_color(theme::white(1.)));
+            let w = f64::from(image_width);
+            let h = f64::from(image_height);
+            let right = rect.x + rect.width;
+            let bottom = rect.y + rect.height;
+            let shade = |x, y, width, height| {
+                outline(Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                })
+                .bg(gpui_kit::rgba(0x0000_008c))
+            };
+            image = image
+                .child(shade(0., 0., w, rect.y))
+                .child(shade(0., bottom, w, h - bottom))
+                .child(shade(0., rect.y, rect.x, rect.height))
+                .child(shade(right, rect.y, w - right, rect.height))
+                .child(outline(rect).border_1().border_color(theme::text_primary()))
+                .children(handles(rect).into_iter().map(marker));
+        } else if let Some(mark) = self.editor.selected() {
+            match mark.shape() {
+                Shape::Arrow(points) => image = image.children(points.iter().copied().map(marker)),
+                Shape::Rectangle(rect)
+                | Shape::Ellipse(rect)
+                | Shape::Highlighter(rect)
+                | Shape::Blur(rect) => {
+                    image = image.children(handles(*rect).into_iter().map(marker));
+                }
+                Shape::Text { bounds, .. } if self.editor.text_input().is_none() => {
+                    image = image.child(
+                        outline(*bounds)
+                            .border_1()
+                            .border_color(theme::text_primary()),
+                    );
+                }
+                Shape::Text { .. } => {}
+            }
         }
         let text: Option<AnyElement> = self.editor.text_input().map(|(rect, _)| {
             outline(rect)

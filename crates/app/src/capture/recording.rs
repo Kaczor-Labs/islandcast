@@ -342,9 +342,14 @@ impl Runtime {
             let window = cx
                 .open_window(panel_options(frame.width, frame.height), |_, cx| {
                     let view = cx.new(|_| RecordingStatus::new(images()));
-                    cx.subscribe(&view, move |_, _: &StopRecording, cx| {
-                        let runtime = runtime.clone();
-                        cx.spawn(async move |cx| runtime.stop_video(cx)).detach();
+                    cx.subscribe(&view, move |_, action: &StopRecording, cx| {
+                        let (runtime, action) = (runtime.clone(), *action);
+                        cx.spawn(async move |cx| {
+                            if matches!(action, StopRecording::Button) || native::stop_menu() {
+                                runtime.stop_video(cx);
+                            }
+                        })
+                        .detach();
                     })
                     .detach();
                     view_slot = Some(view.clone());

@@ -18,6 +18,7 @@ pub use symbols::{SymbolImage, SymbolWeight, symbol_image};
 pub use system_actions::{
     Failure, finder_warns_before_emptying_trash, open_url, run_system_action,
 };
+pub use window_management::shortcuts::{ChordRegistration, ShortcutRegistrationError};
 
 /// Marks every key and mouse event Islandcast posts, so its own event taps let them through.
 pub const SYNTHETIC_EVENT_TAG: i64 = 0x4953_4c44;

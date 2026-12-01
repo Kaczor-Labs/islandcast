@@ -8,6 +8,7 @@ mod text;
 use std::ffi::CStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Once};
 
 use block2::RcBlock;
 use chrono::Local;
@@ -35,7 +36,7 @@ pub use text::SystemText;
 #[derive(Debug, Default)]
 pub struct Mac {
     private_windows: Vec<u32>,
-    warm: std::sync::Once,
+    warm: Arc<Once>,
 }
 
 impl Mac {
@@ -43,7 +44,15 @@ impl Mac {
     pub fn new(private_windows: Vec<u32>) -> Self {
         Self {
             private_windows,
-            warm: std::sync::Once::new(),
+            warm: Arc::default(),
+        }
+    }
+
+    /// Keep a shared recognizer warm-up while excluding the windows open for this capture.
+    pub fn with_private_windows(&self, private_windows: Vec<u32>) -> Self {
+        Self {
+            private_windows,
+            warm: self.warm.clone(),
         }
     }
 }
@@ -217,6 +226,7 @@ pub fn choose_screenshot_folder(
     panel.setCanChooseFiles(false);
     panel.setAllowsMultipleSelection(false);
     panel.setCanCreateDirectories(true);
+    panel.setLevel(objc2_app_kit::NSStatusWindowLevel + 3);
     panel.setDirectoryURL(current.and_then(|path| file_url(path, true)).as_deref());
     begin_panel(&panel, callback);
 }
@@ -235,7 +245,7 @@ pub fn choose_save_as(
     panel.setCanCreateDirectories(true);
     panel.setDirectoryURL(folder.and_then(|path| file_url(path, true)).as_deref());
     panel.setNameFieldStringValue(&NSString::from_str(name));
-    panel.setLevel(objc2_app_kit::NSModalPanelWindowLevel);
+    panel.setLevel(objc2_app_kit::NSStatusWindowLevel + 3);
     // SAFETY: The framework exports this immutable file type.
     let png = unsafe { objc2_uniform_type_identifiers::UTTypePNG };
     panel.setAllowedContentTypes(&objc2_foundation::NSArray::from_slice(&[png]));
