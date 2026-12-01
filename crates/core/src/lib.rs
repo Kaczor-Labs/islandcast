@@ -23,7 +23,7 @@ pub mod text_items;
 mod tint;
 pub mod window_management;
 
-pub use tint::IconTint;
+pub use tint::{IconStyle, IconTint, Ramp, Rgba, TilePaint};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {

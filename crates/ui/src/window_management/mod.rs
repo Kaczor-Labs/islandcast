@@ -12,7 +12,7 @@ pub fn launcher_icon(id: &str) -> (&'static str, IconTint) {
         Some(ActionId::BuiltIn(command)) => command_symbol(command),
         _ => CUSTOM_SIZE_SYMBOL,
     };
-    (symbol, IconTint::Cyan)
+    (symbol, IconTint::Mint)
 }
 
 fn command_symbol(command: BuiltIn) -> &'static str {
