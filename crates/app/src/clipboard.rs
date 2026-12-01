@@ -476,7 +476,8 @@ impl Clipboard {
         let shown = self.notices.borrow().shown();
         if let Some(notice) = &self.notice {
             let (width, height) = (f64::from(NOTICE_SIZE.0), f64::from(NOTICE_SIZE.1));
-            let frame = island_notice::anchor(pill, launcher, None)
+            let settings = self.island.settings.native.visible_frame();
+            let frame = island_notice::anchor(pill, launcher, settings)
                 .filter(|_| shown == Some(IslandNotice::Clipboard))
                 .map(|anchor| island_notice::under(anchor, width, height));
             notice.panel.place(frame);

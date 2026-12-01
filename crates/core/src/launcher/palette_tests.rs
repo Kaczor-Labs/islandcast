@@ -248,6 +248,27 @@ fn a_pick_on_the_compact_bar_ends_with_the_window_mode_and_with_its_shortcut() {
 }
 
 #[test]
+fn a_pick_on_the_compact_bar_ends_when_its_feature_is_switched_off() {
+    // The source checks the pick against the shortcuts whose feature is on
+    // (Tinycast/Palette/RootPaletteView.swift:430-431, 756-757).
+    let nothing = HashSet::new();
+    let mut palette = Palette::new(Index::new(Vec::new(), Vec::new()));
+    palette.set_file_search(Some(std::path::Path::new("/Users/someone")));
+    press(&mut palette, Key::Right, BARE, &nothing);
+    assert_eq!(palette.compact_selection(), Some(Command::SearchFiles));
+
+    palette.set_file_search(None);
+    assert_eq!(palette.compact_selection(), None);
+    assert!(
+        press(&mut palette, Key::Return, BARE, &nothing)
+            .effects
+            .is_empty()
+    );
+    press(&mut palette, Key::Down, BARE, &nothing);
+    assert!(!palette.is_compact());
+}
+
+#[test]
 fn a_command_kept_out_of_the_lists_keeps_its_compact_button() {
     let nothing = HashSet::new();
     let snippets = Command::SearchSnippets;

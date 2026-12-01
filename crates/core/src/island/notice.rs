@@ -5,7 +5,12 @@
 //
 // Changed in the port: the queue holds the two notices Islandcast has, each in a panel of its own.
 // A notice under another keeps its dwell running, where the source pauses it, so a covered
-// Clipboard line does not come back stale.
+// Clipboard line does not come back stale. The top notice's dwell also runs while the pointer
+// is over it and while it cannot be seen, where the source stops it
+// (Tinycast/Features/Island/UI/IslandPresenter.swift:250-256, IslandNoticeQueue.swift:51-55):
+// pausing would need a pointer observer that lives as long as the notice. A new top notice is
+// not announced to VoiceOver, where the source posts an announcement
+// (IslandPresenter.swift:258-263).
 
 //! The notices under the island: what they hang from and which one shows.
 
