@@ -30,6 +30,9 @@ impl Snippets {
 
     /// Load readable entries and report per-file issues without hiding readable neighbors.
     pub fn list(&self) -> Result<Snapshot, Error> {
+        // A folder removed behind the app's back comes back empty, as every source load ensures it
+        // (Tinycast/Features/Snippets/Model/SnippetRepository.swift:135-138).
+        fs::create_dir_all(&self.folder).map_err(io_error(&self.folder))?;
         let mut snapshot = Snapshot::default();
         for entry in fs::read_dir(&self.folder).map_err(io_error(&self.folder))? {
             let path = entry.map_err(io_error(&self.folder))?.path();

@@ -746,3 +746,14 @@ fn a_deleted_snippet_file_loses_its_shortcut() {
     assert!(shortcuts.get(&key(&kept.id)).is_some());
     assert!(shortcuts.get("search-snippets").is_some());
 }
+
+// Tinycast/Features/Snippets/Model/SnippetRepository.swift:135-138 recreates a removed folder on load.
+#[test]
+fn a_removed_library_folder_is_recreated_and_usable() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Snippets::open(&dir.path().join("Snippets")).unwrap();
+    fs::remove_dir_all(library.folder()).unwrap();
+    assert!(library.list().unwrap().records.is_empty());
+    library.create(&draft("Again", "body", None)).unwrap();
+    assert_eq!(library.list().unwrap().records.len(), 1);
+}
