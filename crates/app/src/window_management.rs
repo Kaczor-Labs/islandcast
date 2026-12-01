@@ -17,13 +17,14 @@ use islandcast_core::window_management::{
     ActionId, CaptureKey, Invocation, ModifierTaps, RunOutcome, Shortcut, SpaceDirection,
     StoreError, TapCount, TapEvent, TapMode, WindowRunner, WindowStore, capture_key,
 };
+use islandcast_mac::ActionShortcut;
 use islandcast_mac::window_management::{
     FocusSnapshot, MacWindowBackend, Recorder, RecorderEvent, SelectedWindow,
     shortcuts::{ChordRegistration, ModifierMonitor},
 };
 use islandcast_ui::settings::window_management::{Change, Values};
 
-use crate::{Island, SettingsWindow};
+use crate::{Island, SettingsWindow, app_hotkeys};
 
 pub(super) struct WindowManagement {
     store: Option<RefCell<WindowStore>>,
@@ -468,7 +469,10 @@ fn current(island: &Island, generation: u64) -> bool {
 }
 
 fn start_recording(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
+    // The same pause as the other recorders, so a chord in force reaches this one.
     let _ = islandcast_mac::set_launcher_shortcut(None);
+    app_hotkeys::pause(island);
+    island.hyper_key.register_shortcut(None, true);
     let mut keys = island.window_management.keys.borrow_mut();
     keys.reset();
     let generation = keys.generation;
@@ -537,6 +541,7 @@ fn finish_recording(island: &Rc<Island>, cx: &mut AsyncApp) {
         island.register_shortcut();
     }
     register(island, cx);
+    app_hotkeys::resume(island, cx);
     refresh_page(island, cx);
 }
 
@@ -613,7 +618,23 @@ fn set_shortcut(
         .shortcut
         .get()
         .map(|chord| (Shortcut::Chord(chord), "Show Launcher"));
-    let conflicts: Vec<_> = launcher.into_iter().collect();
+    // Everything the recorder pauses is named. A chord macOS still refuses belongs to another
+    // feature's command or another app, as in the Applications recorder.
+    let other = match binding {
+        Some(Shortcut::Chord(chord)) => cx
+            .update(|cx| app_hotkeys::shortcut_owner(island, chord, cx))
+            .or_else(|| {
+                ActionShortcut::register(chord, || {})
+                    .is_err()
+                    .then(|| "another shortcut".to_owned())
+            })
+            .map(|owner| (Shortcut::Chord(chord), owner)),
+        _ => None,
+    };
+    let conflicts: Vec<_> = launcher
+        .into_iter()
+        .chain(other.iter().map(|(chord, owner)| (*chord, owner.as_str())))
+        .collect();
     let result = store.borrow_mut().set_shortcut(action, binding, &conflicts);
     match result {
         Ok(()) => {
