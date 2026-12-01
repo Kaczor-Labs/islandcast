@@ -90,6 +90,22 @@ pub(crate) fn field(entry: &Entry, visible: bool, cx: &App) -> Option<AnyElement
         Some(keys) if !recording && !failed => recorder_key_caps(&keys).into_any_element(),
         _ => text(label, font::KEY_CAP, theme::text_secondary()).into_any_element(),
     };
+    let well = field_well(true);
+    // A click anywhere else ends the recording, as
+    // Tinycast/Features/HotKeys/Service/ShortcutCaptureSession.swift:105 does.
+    let well = if recording {
+        let entity = entity.clone();
+        well.on_mouse_down_out(move |_, _, cx| {
+            entity.update(cx, |view, cx| {
+                if view.recording.take().is_some() {
+                    cx.emit(Record::Cancel);
+                    cx.notify();
+                }
+            });
+        })
+    } else {
+        well
+    };
     let button = Button::new(SharedString::from(format!(
         "display-sound-shortcut-{}",
         action.id()
@@ -115,13 +131,12 @@ pub(crate) fn field(entry: &Entry, visible: bool, cx: &App) -> Option<AnyElement
         action.name()
     )));
     Some(
-        field_well(true)
-            .opacity(if visible {
-                1.0
-            } else {
-                metrics::DISABLED_OPACITY
-            })
-            .child(button)
-            .into_any_element(),
+        well.opacity(if visible {
+            1.0
+        } else {
+            metrics::DISABLED_OPACITY
+        })
+        .child(button)
+        .into_any_element(),
     )
 }
