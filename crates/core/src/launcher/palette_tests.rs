@@ -610,6 +610,28 @@ fn an_application_with_a_hot_key_leaves_the_suggestions() {
     assert_eq!(suggested(&palette), ["Mail"]);
 }
 
+// Tinycast v0.17.0, Launcher/Model/CommandID.swift:238-246.
+#[test]
+fn a_new_user_is_offered_search_files_after_clipboard_history() {
+    let commands = [Command::SearchEmoji, Command::ClipboardHistory]
+        .map(|command| Entry::new(command.id(), command.name(), Kind::Command));
+    let mut palette = Palette::new(Index::new(Vec::new(), commands.to_vec()));
+    palette.set_file_search(Some(Path::new("/Users/example")));
+    let results = palette.index.ordered_results("", palette.stores(NOW));
+    let suggested: Vec<_> = results.entries[results.favorite_count..][..results.suggestion_count]
+        .iter()
+        .map(|&index| palette.index.entries()[index].name.as_str())
+        .collect();
+    assert_eq!(
+        suggested,
+        [
+            Command::ClipboardHistory.name(),
+            Command::SearchFiles.name(),
+            Command::SearchEmoji.name()
+        ]
+    );
+}
+
 #[test]
 fn file_favorites_share_slots_and_stay_searchable_without_indexed_hits() {
     let nothing = HashSet::new();

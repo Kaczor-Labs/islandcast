@@ -144,6 +144,7 @@ impl Command {
     pub(super) fn suggestion_priority(self) -> Option<i32> {
         match self {
             Self::ClipboardHistory => Some(80),
+            Self::SearchFiles => Some(70),
             Self::SearchEmoji => Some(50),
             Self::CreateQuicklink | Self::CreateSnippet => Some(30),
             _ => None,
