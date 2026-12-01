@@ -157,21 +157,20 @@ impl Tools {
         }
         if let Some(route) = Route::for_path(&job.archive)
             && extraction.engine == Some(Engine::HatchZip)
-            && let Some(tool) = (self.locate)("hatchzip")
         {
-            let restored = self.hatchzip(
-                &tool,
-                "restore",
-                &job.archive,
-                &extraction.staging,
-                &[],
-                None,
-                &Cancellation::default(),
-            );
-            if !extraction.in_place
-                && !restored.is_ok_and(|result| result.status == 0)
-                && job.side_file().is_file()
-            {
+            let restored = (self.locate)("hatchzip").is_some_and(|tool| {
+                self.hatchzip(
+                    &tool,
+                    "restore",
+                    &job.archive,
+                    &extraction.staging,
+                    &[],
+                    None,
+                    &Cancellation::default(),
+                )
+                .is_ok_and(|result| result.status == 0)
+            });
+            if !extraction.in_place && !restored && job.side_file().is_file() {
                 end.stopped_size = fs::metadata(&job.archive).ok().map(|file| file.len());
                 if end.stopped_size.is_some() {
                     return end;

@@ -344,7 +344,7 @@ impl Runtime {
                 .background_spawn(async move {
                     expired
                         .into_iter()
-                        .filter(|job| clear_staging(job))
+                        .filter(clear_staging)
                         .collect::<Vec<_>>()
                 })
                 .await;

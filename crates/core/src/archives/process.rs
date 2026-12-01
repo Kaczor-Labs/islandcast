@@ -4,7 +4,7 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,15 +13,28 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use super::Error;
 
 #[derive(Clone, Debug, Default)]
-pub struct Cancellation(Arc<Mutex<bool>>);
+pub struct Cancellation(Arc<Mutex<CancelState>>);
+
+#[derive(Debug, Default)]
+struct CancelState {
+    cancelled: bool,
+    group: Option<Pid>,
+}
 
 impl Cancellation {
     pub fn cancel(&self) {
-        *self.0.lock().expect("archive cancellation lock poisoned") = true;
+        let mut state = self.0.lock().expect("archive cancellation lock poisoned");
+        state.cancelled = true;
+        if let Some(group) = state.group {
+            let _ = kill_process_group(group, Signal::INT);
+        }
     }
 
     pub fn is_cancelled(&self) -> bool {
-        *self.0.lock().expect("archive cancellation lock poisoned")
+        self.0
+            .lock()
+            .expect("archive cancellation lock poisoned")
+            .cancelled
     }
 
     pub(super) fn check(&self) -> Result<(), Error> {
@@ -34,11 +47,34 @@ impl Cancellation {
         publish: impl FnOnce() -> Result<T, Error>,
     ) -> Result<T, Error> {
         let stopped = self.0.lock().expect("archive cancellation lock poisoned");
-        if *stopped {
+        if stopped.cancelled {
             Err(Error::Cancelled)
         } else {
             publish()
         }
+    }
+
+    fn spawn(&self, command: &mut Command) -> Result<(Child, ProcessGroup<'_>), Error> {
+        let mut state = self.0.lock().expect("archive cancellation lock poisoned");
+        if state.cancelled {
+            return Err(Error::Cancelled);
+        }
+        let child = command.process_group(0).spawn()?;
+        let group = Pid::from_raw(child.id() as i32);
+        state.group = group;
+        Ok((child, ProcessGroup(self)))
+    }
+}
+
+struct ProcessGroup<'a>(&'a Cancellation);
+
+impl Drop for ProcessGroup<'_> {
+    fn drop(&mut self) {
+        self.0
+            .0
+            .lock()
+            .expect("archive cancellation lock poisoned")
+            .group = None;
     }
 }
 
@@ -96,12 +132,12 @@ pub(super) fn run(
     {
         command.env_remove("HATCHZIP_PASSWORD");
     }
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(output.try_clone()?)
-        .stderr(errors.try_clone()?)
-        .process_group(0)
-        .spawn()?;
+    let (mut child, registered) = cancel.spawn(
+        command
+            .stdin(Stdio::null())
+            .stdout(output.try_clone()?)
+            .stderr(errors.try_clone()?),
+    )?;
     let group = Pid::from_raw(child.id() as i32);
     let signal = |signal| {
         if let Some(group) = group {
@@ -134,12 +170,12 @@ pub(super) fn run(
                     signal(Signal::KILL);
                 }
             } else {
-                signal(Signal::INT);
                 interrupted = Some(Instant::now());
             }
         }
         std::thread::sleep(Duration::from_millis(40));
     };
+    drop(registered);
     cancel.check()?;
     let output = if listing {
         if output.metadata()?.len() > MAX_LISTING {
