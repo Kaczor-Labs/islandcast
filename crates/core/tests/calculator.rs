@@ -345,6 +345,9 @@ fn follows_source_rules_the_port_once_missed() {
         // CalcDateTime.swift:385 takes `in` as well as `to` before a target unit.
         (FRIDAY, "tomorrow - today in hours", Some("24 hr")),
         (FRIDAY, "tomorrow - today to hours", Some("24 hr")),
+        // CalcDateTime.swift:960 reads a slash pair as month/day first.
+        (FRIDAY, "days until 3/4", Some("223 days")),
+        (FRIDAY, "days until 29/10", Some("97 days")),
         // CalcDateTime.swift:430 shifts the first moment before the difference.
         (FRIDAY, "tomorrow - today + 2 hours", Some("1 day 2 hr")),
         (FRIDAY, "today - 1.1.2026 + 1 week - 1", Some("210 days")),

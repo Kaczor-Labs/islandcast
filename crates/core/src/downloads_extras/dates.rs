@@ -579,7 +579,8 @@ fn explicit_date(text: &str, year: i32, pair: bool) -> Option<(NaiveDate, bool)>
         [a, b] if pair || text.contains('/') => (a.parse().ok()?, b.parse().ok()?, year, false),
         _ => return None,
     };
-    let (day, month) = if text.contains('/') && a <= 12 && (b > 12 || !pair) {
+    // A slash pair is month/day whenever that is a date (CalcDateTime.swift:960).
+    let (day, month) = if text.contains('/') && a <= 12 {
         (b, a)
     } else {
         (a, b)
