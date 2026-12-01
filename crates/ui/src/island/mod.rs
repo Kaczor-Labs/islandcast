@@ -82,6 +82,7 @@ pub struct Morph {
     reported: Option<Outline>,
     on_outline: Rc<OutlineHandler>,
     on_closed: Rc<dyn Fn(&mut App)>,
+    animations_enabled: bool,
 }
 
 impl Morph {
@@ -102,6 +103,7 @@ impl Morph {
             reported: None,
             on_outline: Rc::new(on_outline),
             on_closed: Rc::new(on_closed),
+            animations_enabled: true,
         }
     }
 
@@ -115,12 +117,17 @@ impl Morph {
         matches!(self.phase, Phase::Opening(_) | Phase::Open)
     }
 
+    /// Applies the app-wide motion preference alongside macOS Reduce Motion.
+    pub fn set_animations_enabled(&mut self, enabled: bool) {
+        self.animations_enabled = enabled;
+    }
+
     /// Starts growing out of the pill.
     pub fn open(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         self.phase = match self.phase {
             Phase::Open | Phase::Opening(_) => return,
-            _ if cx.reduce_motion() => Phase::Open,
+            _ if !self.animations_enabled || cx.reduce_motion() => Phase::Open,
             // A shrink that is under way turns around from where it is.
             Phase::Closing(started) => {
                 let left = 1.0 - fraction(now, started, theme::duration::EXIT);
@@ -138,7 +145,7 @@ impl Morph {
         let now = cx.background_executor().now();
         self.phase = match self.phase {
             Phase::Closed | Phase::Closing(_) => return,
-            _ if cx.reduce_motion() => {
+            _ if !self.animations_enabled || cx.reduce_motion() => {
                 self.finish(cx);
                 return;
             }

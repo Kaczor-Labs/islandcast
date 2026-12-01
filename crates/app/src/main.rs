@@ -34,6 +34,11 @@ use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
 use islandcast_ui::settings::{Close, Settings};
 
+use std::time::Instant;
+
+use islandcast_mac::app_settings::{self, MenuBarItem};
+use islandcast_mac::settings_input_source;
+
 fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -97,6 +102,11 @@ fn general_values(
             .position(|sensitivity| *sensitivity == palette.sensitivity)
             .unwrap_or_default(),
         ranking_is_empty: palette.ranking.is_empty(),
+        preferences: palette.preferences.clone(),
+        launch_at_login: app_settings::launch_at_login(),
+        login_note: None,
+        system_number_format: palette.system_number_format,
+        input_sources: settings_input_source::options(),
     }
 }
 
@@ -134,6 +144,8 @@ fn start(cx: &mut App) {
 
     let mut palette = Palette::new(scan());
     let shortcut = load(&mut palette);
+    palette.system_number_format = app_settings::number_format();
+    let preferences = palette.preferences.clone();
     let view_slot = Rc::new(OnceCell::new());
     let (window, morph) = gpui_kit::open_window(panel_options(PANEL_WIDTH, PANEL_HEIGHT), cx, {
         let view_slot = view_slot.clone();
@@ -199,8 +211,16 @@ fn start(cx: &mut App) {
         shortcut: Cell::new(shortcut),
         shortcut_note: RefCell::new(None),
         capture: RefCell::new(None),
+        launcher_closed_at: Cell::new(None),
+        menu_bar: RefCell::new(None),
+        input_source: RefCell::new(None),
+        login_note: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
+    bound.set_animations(preferences.animations_enabled, cx);
+    bound.set_menu_bar(preferences.show_in_menu_bar, cx);
+    bound.set_shows_in_captures(preferences.island_shows_in_captures);
+    bound.watch_general_preferences(cx);
 
     let place = later(Island::place);
     place(cx);
@@ -255,7 +275,7 @@ fn start(cx: &mut App) {
     cx.subscribe(&general, {
         let island = bound.clone();
         move |_, change: &Change, cx| {
-            let (island, change) = (island.clone(), *change);
+            let (island, change) = (island.clone(), change.clone());
             cx.spawn(async move |cx| island.apply(change, cx)).detach();
         }
     })
@@ -452,6 +472,14 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             None => {}
         },
         Effect::QuitIslandcast => cx.quit(),
+        Effect::HideAndPopToRoot => {
+            let island = island.clone();
+            cx.spawn(async move |cx| {
+                island.hide(cx);
+                island.launcher_closed_at.set(None);
+            })
+            .detach();
+        }
         Effect::OpenSystemSettings(bundle_id) => {
             islandcast_mac::open_url(&format!("x-apple.systempreferences:{bundle_id}"));
         }
@@ -527,6 +555,10 @@ struct Island {
     shortcut_note: RefCell<Option<SharedString>>,
     /// Hears the keys while the recorder is recording.
     capture: RefCell<Option<KeyCapture>>,
+    launcher_closed_at: Cell<Option<Instant>>,
+    menu_bar: RefCell<Option<MenuBarItem>>,
+    input_source: RefCell<Option<settings_input_source::Session>>,
+    login_note: RefCell<Option<SharedString>>,
 }
 
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
@@ -577,6 +609,15 @@ impl Island {
         let Some(frame) = Self::resting_frame() else {
             return;
         };
+        if self.launcher.is_visible()
+            && self
+                .window
+                .update(cx, |_, _, cx| self.morph.read(cx).is_opening_or_open())
+                .unwrap_or(false)
+        {
+            self.launcher.make_key();
+            return;
+        }
         if self.settings.panel.is_visible() {
             // One surface grows out of the pill at a time: Settings makes way at once.
             let settings = &self.settings;
@@ -589,21 +630,40 @@ impl Island {
             settings.panel.place(None);
         }
         let running = islandcast_mac::running_applications();
+        let closed_at = self.launcher_closed_at.take();
+        let age =
+            closed_at.map(|closed_at| cx.background_executor().now().duration_since(closed_at));
+        let mut input_source = None;
         let presented = self.window.update(cx, |_, window, cx| {
             self.view.update(cx, |view, cx| {
                 view.set_running(running, cx);
-                view.present(window, cx);
+                let preferences = &view.palette().preferences;
+                input_source.clone_from(&preferences.input_source);
+                if age.is_some_and(|age| age < preferences.pop_to_root_timeout.duration()) {
+                    view.present_preserving_search(window, cx);
+                } else {
+                    view.present(window, cx);
+                }
             });
             self.morph.update(cx, |morph, cx| morph.open(cx));
         });
-        if presented.is_err() || self.launcher.is_visible() {
+        if presented.is_err() {
             return;
         }
-        self.launcher
-            .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
-        self.launcher.place(Some(panel_frame(frame)));
-        self.pill.place(None);
+        let mut session = input_source
+            .as_deref()
+            .and_then(settings_input_source::Session::begin);
+        if !self.launcher.is_visible() {
+            self.launcher
+                .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
+            self.launcher.place(Some(panel_frame(frame)));
+            self.pill.place(None);
+        }
         self.launcher.make_key();
+        if let Some(session) = &mut session {
+            session.apply(&self.launcher);
+        }
+        self.input_source.replace(session);
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
         let app = cx.clone();
@@ -621,9 +681,18 @@ impl Island {
 
     /// Starts the shrink; `finish_hide` swaps the panels back when it is done.
     fn hide(&self, cx: &mut AsyncApp) {
-        let _ = self.window.update(cx, |_, _, cx| {
-            self.morph.update(cx, |morph, cx| morph.close(cx))
+        let closed = self.window.update(cx, |_, _, cx| {
+            self.morph.update(cx, |morph, cx| {
+                let was_open = morph.is_opening_or_open();
+                morph.close(cx);
+                was_open
+            })
         });
+        if matches!(closed, Ok(true)) {
+            self.launcher_closed_at
+                .set(Some(cx.background_executor().now()));
+            self.input_source.take();
+        }
     }
 
     fn finish_hide(island: &Rc<Self>, cx: &mut AsyncApp) {
@@ -653,10 +722,19 @@ impl Island {
             return;
         };
         // The launcher makes way at once; its own shrink would end with the pill back.
-        let _ = self.window.update(cx, |_, _, cx| {
-            self.morph.update(cx, |morph, cx| morph.close_now(cx));
+        let closed = self.window.update(cx, |_, _, cx| {
+            self.morph.update(cx, |morph, cx| {
+                let was_open = morph.is_opening_or_open();
+                morph.close_now(cx);
+                was_open
+            })
         });
+        if matches!(closed, Ok(true)) {
+            self.launcher_closed_at
+                .set(Some(cx.background_executor().now()));
+        }
         self.launcher.place(None);
+        self.input_source.take();
         let values = self.general_values(cx);
         let settings = &self.settings;
         let presented = settings.window.update(cx, |_, window, cx| {
@@ -703,7 +781,9 @@ impl Island {
     fn general_values(&self, cx: &mut AsyncApp) -> Values {
         let note = self.shortcut_note.borrow().clone();
         self.view.update(cx, |view, _| {
-            general_values(view.palette(), self.shortcut.get(), note)
+            let mut values = general_values(view.palette(), self.shortcut.get(), note);
+            values.login_note = self.login_note.borrow().clone();
+            values
         })
     }
 
@@ -761,7 +841,41 @@ impl Island {
                 }
             }
             Change::ResetRanking => self.edit_palette(cx, |palette| palette.ranking.reset_all()),
+            Change::LaunchAtLogin(enabled) => {
+                let note = app_settings::set_launch_at_login(enabled)
+                    .err()
+                    .map(SharedString::from);
+                self.login_note.replace(note);
+            }
+            Change::ShowInMenuBar(shows) => {
+                self.edit_palette(cx, |palette| palette.preferences.show_in_menu_bar = shows);
+                cx.update(|cx| self.set_menu_bar(shows, cx));
+            }
+            Change::PopToRoot(timeout) => {
+                self.edit_palette(cx, |palette| {
+                    palette.preferences.pop_to_root_timeout = timeout
+                });
+            }
+            Change::EscapeBehavior(behavior) => {
+                self.edit_palette(cx, |palette| {
+                    palette.preferences.escape_key_behavior = behavior
+                });
+            }
+            Change::InputSource(source) => {
+                self.edit_palette(cx, |palette| palette.preferences.input_source = source);
+            }
+            Change::ShowAnimations(shows) => {
+                self.edit_palette(cx, |palette| palette.preferences.animations_enabled = shows);
+                cx.update(|cx| self.set_animations(shows, cx));
+            }
+            Change::CalcNumberStyle(style) => {
+                self.edit_palette(cx, |palette| palette.preferences.calc_number_style = style);
+            }
         }
+        self.refresh_general(cx);
+    }
+
+    fn refresh_general(&self, cx: &mut AsyncApp) {
         let values = self.general_values(cx);
         let settings = &self.settings;
         let _ = settings.window.update(cx, |_, window, cx| {
@@ -785,4 +899,81 @@ impl Island {
 fn show_menu(cx: &mut App) {
     // The menu runs its own event loop, so open it after gpui has let go of the app state.
     cx.spawn(async |_| islandcast_mac::show_menu()).detach();
+}
+
+impl Island {
+    fn set_animations(&self, enabled: bool, cx: &mut App) {
+        self.morph
+            .update(cx, |morph, _| morph.set_animations_enabled(enabled));
+        self.settings
+            .morph
+            .update(cx, |morph, _| morph.set_animations_enabled(enabled));
+    }
+
+    fn set_shows_in_captures(&self, shows: bool) {
+        self.pill.set_shows_in_captures(shows);
+        self.launcher.set_shows_in_captures(shows);
+        self.settings.panel.set_shows_in_captures(shows);
+    }
+
+    fn set_menu_bar(self: &Rc<Self>, shows: bool, cx: &App) {
+        let mut item = self.menu_bar.borrow_mut();
+        if !shows {
+            item.take();
+        } else if item.is_none() {
+            let executor = cx.foreground_executor().clone();
+            let app = cx.to_async();
+            let callback = |action: fn(&Rc<Island>, &mut AsyncApp)| {
+                let island = Rc::downgrade(self);
+                let executor = executor.clone();
+                let app = app.clone();
+                move || {
+                    let island = island.clone();
+                    let mut app = app.clone();
+                    executor
+                        .spawn(async move {
+                            if let Some(island) = island.upgrade() {
+                                action(&island, &mut app);
+                            }
+                        })
+                        .detach();
+                }
+            };
+            *item = Some(MenuBarItem::new(
+                callback(Island::show),
+                callback(|island, cx| {
+                    island.show_settings(None, cx);
+                }),
+            ));
+        }
+    }
+
+    fn watch_general_preferences(self: &Rc<Self>, cx: &App) {
+        let island = Rc::downgrade(self);
+        let executor = cx.foreground_executor().clone();
+        let app = cx.to_async();
+        let refresh = move |locale_changed: bool| {
+            let island = island.clone();
+            let mut app = app.clone();
+            executor
+                .spawn(async move {
+                    let Some(island) = island.upgrade() else {
+                        return;
+                    };
+                    if locale_changed {
+                        island.view.update(&mut app, |view, cx| {
+                            view.palette_mut().system_number_format = app_settings::number_format();
+                            cx.notify();
+                        });
+                    }
+                    island.refresh_general(&mut app);
+                })
+                .detach();
+        };
+        app_settings::on_number_format_changed({
+            let refresh = refresh.clone();
+            move || refresh(true)
+        });
+        settings_input_source::on_options_changed(move || refresh(false));
+    }
 }

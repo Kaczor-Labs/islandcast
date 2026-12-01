@@ -1,6 +1,6 @@
 # Launcher
 
-Click the pill or press Control–Option–Command–Shift–Space and the pill grows into the launcher. Type to search installed applications, system actions and Islandcast's own commands, or to calculate. Up and Down select, Return opens, Command–K lists the actions for the selected row, Command–1 to Command–0 open the favourites. Escape closes the menu, then clears the field, then shrinks the launcher back into the pill, as does a click outside or the shortcut.
+Click the pill or press Control–Option–Command–Shift–Space and the pill grows into the launcher. Type to search installed applications, System Settings panes, system actions and Islandcast's own commands, or to calculate. Up and Down select, Return opens, Command–K lists the actions for the selected row, Command–1 to Command–0 open the favourites. Escape closes the menu, then clears the field, then shrinks the launcher back into the pill, as does a click outside or the shortcut. The General page sets how long an ordinary close preserves the search. Escape can also close and reset immediately.
 
 The launcher is a port of [Tinycast](https://github.com/abue-ammar/tinycast)'s. Its look and its rules are Tinycast's, with one difference: Tinycast's panel fades in at the centre of the screen, and this one grows out of the island pill and shrinks back into it.
 
@@ -19,8 +19,8 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 - Nothing runs on a timer. Frames are drawn for the 0.18 s grow and the 0.12 s shrink and then stop. The search field's caret is steady. Applications are scanned again after each hide, off the main thread. Running applications come from the workspace's launch and quit notifications.
 - Rows are told apart by bundle path. Two installed bundles with the same name are both listed, each with its version and folder.
 - Application icons come from `NSWorkspace`, so they follow the system's icon style, tinted and clear styles included.
-- Favourites, hidden entries, aliases, the two launcher settings and the shortcut are kept in `settings.json`, and what ranking learned in `launcher-ranking.json`, both in `~/Library/Application Support/Islandcast`. The keys are Tinycast's.
-- The calculator answers arithmetic, in English number format.
+- Favourites, hidden entries, aliases, the launcher settings and the shortcut are kept in `settings.json`, and what ranking learned in `launcher-ranking.json`, both in `~/Library/Application Support/Islandcast`. The keys are Tinycast's.
+- The calculator reads and writes numbers in the Mac’s Language & Region format by default. Choose English in General to use a decimal dot and comma grouping.
 - After a visible change, render the states offscreen and look at them: `cargo run -p islandcast --example shots -- <folder>`.
 
 ## Differences from Tinycast
@@ -29,4 +29,4 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 - The panel's blur is `NSVisualEffectView`. The bar's buttons, key caps and menus are tinted fills where Tinycast uses glass.
 - The caret in the search field does not blink, so an open launcher does no periodic work.
 - Fourteen system actions are listed: lock, restart, shut down, mute, five volume levels, open and empty the Trash, eject all disks, quit all applications and dismiss notifications.
-- Not ported: the calculator's units, currency, dates and worded phrases, its history and its number format setting; file search and file favourites; per-entry shortcuts; uninstalling; the volume overlay and the message shown after an action; the search folders setting.
+- Not ported: the calculator's units, currency, dates and worded phrases, and its history; file search and file favourites; per-entry shortcuts; uninstalling; the volume overlay and the message shown after an action; the search folders setting.

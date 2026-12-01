@@ -478,3 +478,39 @@ fn system_settings_panes_can_be_aliased_hidden_and_opened_by_bundle_id() {
             .is_empty()
     );
 }
+
+#[test]
+fn escape_still_clears_text_before_close_and_pop_to_root() {
+    let running = HashSet::new();
+    let mut palette = palette();
+    palette.preferences.escape_key_behavior = EscapeKeyBehavior::CloseAndPopToRoot;
+    palette.set_query("mail");
+    assert!(
+        press(&mut palette, Key::Escape, BARE, &running)
+            .effects
+            .is_empty()
+    );
+    assert_eq!(palette.query(), "");
+    assert_eq!(
+        press(&mut palette, Key::Escape, BARE, &running).effects,
+        [Effect::HideAndPopToRoot],
+    );
+}
+
+#[test]
+fn calculator_style_applies_to_the_card_and_the_text_copied_from_it() {
+    let mut palette = palette();
+    palette.system_number_format = NumberFormat::from_region(",", ".", 3, 0);
+    let running = HashSet::new();
+    palette.set_query("2,5 + 1");
+    assert_eq!(
+        press(&mut palette, Key::Return, BARE, &running).effects,
+        [Effect::Hide, Effect::Copy("3,5".to_owned())],
+    );
+    palette.preferences.calc_number_style = CalcNumberStyle::English;
+    palette.set_query("2.5 + 1");
+    assert_eq!(
+        press(&mut palette, Key::Return, BARE, &running).effects,
+        [Effect::Hide, Effect::Copy("3.5".to_owned())],
+    );
+}

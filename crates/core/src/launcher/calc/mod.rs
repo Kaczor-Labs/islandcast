@@ -15,6 +15,7 @@
 
 mod format;
 mod math;
+pub mod number_format;
 mod parser;
 mod quantity;
 pub mod syntax;

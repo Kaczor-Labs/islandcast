@@ -82,6 +82,12 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSBitmapImageRep",
     "NSImageRep",
     "NSImage",
+    "NSButton",
+    "NSControl",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSTextInputContext",
 ] }
 objc2-core-audio = { version = "0.3", default-features = false, features = [
     "std",

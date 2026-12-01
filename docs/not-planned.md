@@ -6,3 +6,6 @@ Decided, so do not propose or build these.
 - Anything that needs Xcode to build. Apple's Command Line Tools are enough.
 - A crate, trait, config layer, async runtime or plugin system before real code needs it twice.
 - A look of our own. The launcher and Settings follow Tinycast's look. A GPUI Kit component is used where its theme or options can match it, and the smallest custom view is written where none can.
+
+- Languages other than English. The interface is English only.
+- A light mode or an appearance setting. Islandcast is dark only.

@@ -3,6 +3,7 @@
 //! Ported from Tinycast file by file; each file's header names its source. `window_frame` is
 //! Islandcast's own: Settings grows out of the island pill.
 
+pub mod general;
 pub mod navigation;
 pub mod tab;
 

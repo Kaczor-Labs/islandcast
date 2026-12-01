@@ -283,6 +283,11 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                         .collect(),
                     sensitivity: 1,
                     ranking_is_empty: false,
+                    preferences: Default::default(),
+                    launch_at_login: false,
+                    login_note: None,
+                    system_number_format: Default::default(),
+                    input_sources: vec![("com.example.input".into(), "ABC".into())],
                 };
                 let general = cx.new(|cx| General::new(values, images(), window, cx));
                 let about = cx.new(|_| About::new("0.1.0", images()));

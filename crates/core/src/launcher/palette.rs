@@ -19,7 +19,8 @@
 use std::collections::HashSet;
 
 use super::aliases::Aliases;
-use super::calc::{self, CalcResult, Payload};
+use super::calc::number_format::NumberFormat;
+use super::calc::{CalcResult, Payload};
 use super::command::Command;
 use super::escape::EscapeAction;
 use super::favorites::{self, Favorites};
@@ -31,6 +32,7 @@ use super::search_text::SearchSensitivity;
 use super::shortcut::{Modifiers, PaletteShortcut};
 use super::system_action::SystemAction;
 use super::visibility::Visibility;
+use crate::settings::general::{CalcNumberStyle, EscapeKeyBehavior, Preferences};
 
 /// What the app must do after the launcher handled an input.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +62,7 @@ pub enum Effect {
     /// Favorites, visibility or ranking changed and must be stored.
     Save,
     QuitIslandcast,
+    HideAndPopToRoot,
 }
 
 /// A key the launcher answers, by what it is rather than where it sits.
@@ -293,6 +296,8 @@ pub struct Palette {
     selection: usize,
     scroll: ScrollIntent,
     menu: Option<OpenMenu>,
+    pub preferences: Preferences,
+    pub system_number_format: NumberFormat,
 }
 
 impl Palette {
@@ -312,6 +317,8 @@ impl Palette {
                 token: 0,
             },
             menu: None,
+            preferences: Preferences::default(),
+            system_number_format: NumberFormat::ENGLISH,
         }
     }
 
@@ -361,7 +368,11 @@ impl Palette {
         let stores = self.stores(environment.now);
         let ordered = self.index.ordered_results(&self.query, stores);
         let mut results = ordered.entries;
-        let calc = calc::evaluate(&self.query);
+        let format = match self.preferences.calc_number_style {
+            CalcNumberStyle::System => self.system_number_format,
+            CalcNumberStyle::English => NumberFormat::ENGLISH,
+        };
+        let calc = format.evaluate(&self.query);
         let pins_favorites = self.query.trim().is_empty();
         let favorite_count = ordered.favorite_count.min(results.len());
         let entries = self.index.entries();
@@ -396,6 +407,11 @@ impl Palette {
         self.menu = None;
         self.query.clear();
         self.land();
+    }
+
+    /// The launcher reopened before the pop-to-root delay elapsed.
+    pub fn reopened(&mut self) {
+        self.menu = None;
     }
 
     /// The search field's text changed.
@@ -743,7 +759,12 @@ impl Palette {
                 match EscapeAction::resolve(self.menu_query(), &self.query) {
                     EscapeAction::ClearMenuQuery | EscapeAction::CloseMenu => self.escape_menu(),
                     EscapeAction::ClearQuery => self.set_query(""),
-                    EscapeAction::HidePalette => effects.push(Effect::Hide),
+                    EscapeAction::HidePalette => {
+                        effects.push(match self.preferences.escape_key_behavior {
+                            EscapeKeyBehavior::NavigateBackOrClose => Effect::Hide,
+                            EscapeKeyBehavior::CloseAndPopToRoot => Effect::HideAndPopToRoot,
+                        })
+                    }
                 }
                 true
             }

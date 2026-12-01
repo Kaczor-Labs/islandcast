@@ -46,6 +46,11 @@ fn values() -> Values {
         sensitivities: vec!["Low".into(), "Medium".into(), "High".into()],
         sensitivity: 1,
         ranking_is_empty: false,
+        preferences: Default::default(),
+        launch_at_login: false,
+        login_note: None,
+        system_number_format: Default::default(),
+        input_sources: vec![("com.example.input".into(), "ABC".into())],
     }
 }
 
@@ -71,7 +76,7 @@ fn open(cx: &mut TestAppContext) -> Scene {
     cx.update(|cx| {
         let seen = changes.clone();
         cx.subscribe(&general, move |_, change: &Change, _| {
-            seen.borrow_mut().push(*change);
+            seen.borrow_mut().push(change.clone());
         })
         .detach();
         let seen = closes.clone();
