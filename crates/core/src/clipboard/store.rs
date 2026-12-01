@@ -425,15 +425,10 @@ impl History {
     /// Clears all unpinned rows, including those outside the resident window.
     pub fn clear(&mut self) -> Result<(), HistoryError> {
         self.capture.invalidate_images();
-        let store = self.store_mut()?;
-        store
-            .db
-            .execute("DELETE FROM items WHERE pinned_at IS NULL", [])?;
-        store.clean_deleted()?;
-        Ok(())
+        self.store_ref()?.clear_unpinned()
     }
 
-    /// Settings clears everything explicitly, including pins and history saved while capture was on.
+    /// Clears unpinned history from Settings, even while capture is off.
     pub fn clear_all(&mut self) -> Result<(), HistoryError> {
         self.capture.invalidate_images();
         let closed_store;
@@ -444,9 +439,7 @@ impl History {
                 &closed_store
             }
         };
-        store.db.execute("DELETE FROM items", [])?;
-        store.clean_deleted()?;
-        Ok(())
+        store.clear_unpinned()
     }
 
     /// Opens a secret prompt, suspending capture and invalidating queued image captures.
@@ -754,6 +747,12 @@ impl Store {
         trim(&transaction)?;
         transaction.commit()?;
         Ok(())
+    }
+
+    fn clear_unpinned(&self) -> Result<(), HistoryError> {
+        self.db
+            .execute("DELETE FROM items WHERE pinned_at IS NULL", [])?;
+        self.clean_deleted()
     }
 
     fn prune(&self, retention: Retention, now: i64) -> Result<(), HistoryError> {

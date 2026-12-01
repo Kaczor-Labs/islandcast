@@ -140,12 +140,12 @@ pub struct Items {
     /// Who holds the chord the recorder just refused, and the wait that takes the note away.
     conflict: Option<(SharedString, Task<()>)>,
     /// The search scopes that were last looked for on disk, and the ones that were not there.
-    /// Looked up again only when the list changes: a file check per row is too much per frame.
+    /// Refreshed when the list changes or Settings regains focus.
     missing_scopes: Option<(Vec<String>, HashSet<String>)>,
     scroll: ScrollHandle,
     images: Images,
     window: AnyWindowHandle,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl Items {
@@ -180,6 +180,11 @@ impl Items {
         });
         // The launcher's menus hide items and switch categories too.
         let changed = cx.observe(&launcher, |_, _, cx| cx.notify());
+        let activated = cx.observe_window_activation(window, |view, window, cx| {
+            if window.is_window_active() && view.missing_scopes.take().is_some() {
+                cx.notify();
+            }
+        });
         Self {
             launcher,
             kind,
@@ -192,7 +197,7 @@ impl Items {
             scroll: ScrollHandle::new(),
             images,
             window: window.window_handle(),
-            _subscriptions: [filtered, aliased, keys, changed],
+            _subscriptions: [filtered, aliased, keys, changed, activated],
         }
     }
 
@@ -226,7 +231,7 @@ impl Items {
         }
     }
 
-    /// The scopes that are not on disk, looked up when the list has changed.
+    /// The scopes that are not on disk, cached between refreshes.
     fn missing(&mut self, scopes: &[String]) -> &HashSet<String> {
         let is_current = self
             .missing_scopes

@@ -497,9 +497,10 @@ fn an_application_with_a_hot_key_leaves_the_suggestions() {
         palette.ranking.visit("com.example.notes", None, NOW);
         palette.ranking.visit("com.example.mail", None, NOW);
     }
-    assert!(suggested(&palette).is_empty(), "suggestions start off");
-    palette.shows_suggestions = true;
     assert_eq!(suggested(&palette), ["Mail", "Notes"]);
+    palette.shows_suggestions = false;
+    assert!(suggested(&palette).is_empty());
+    palette.shows_suggestions = true;
     palette
         .app_hotkeys
         .set("com.example.notes", Some(crate::launcher::DEFAULT_SHORTCUT));

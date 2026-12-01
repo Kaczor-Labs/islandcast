@@ -748,7 +748,7 @@ impl Page {
                 metrics::FIELD_WIDTH + 30.0,
             ));
         let clear = Row::new("Clear history")
-            .subtitle("Removes every item in the history.")
+            .subtitle("Removes unpinned items from the history.")
             .trailing(self.clear_button(cx));
         let excluded = div()
             .flex()

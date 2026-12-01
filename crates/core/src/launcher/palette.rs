@@ -342,7 +342,7 @@ impl Palette {
             aliases: Aliases::default(),
             app_hotkeys: AppHotkeys::default(),
             hotkey_caps: HashMap::new(),
-            shows_suggestions: false,
+            shows_suggestions: true,
             search_scopes: super::search_scopes::defaults(),
             sensitivity: SearchSensitivity::default(),
             query: String::new(),

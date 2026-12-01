@@ -96,7 +96,7 @@ impl Stored {
             Visibility::new(self.hidden_launcher_items, self.hidden_launcher_kinds);
         palette.aliases = Aliases::new(self.launcher_aliases);
         palette.app_hotkeys = AppHotkeys::new(self.application_hotkeys);
-        palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or(false);
+        palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or(true);
         palette.search_scopes = self
             .launcher_search_scopes
             .unwrap_or_else(search_scopes::defaults);
@@ -125,7 +125,7 @@ mod tests {
         palette
             .app_hotkeys
             .set("com.example.notes", Some(DEFAULT_SHORTCUT));
-        palette.shows_suggestions = true;
+        palette.shows_suggestions = false;
         palette.search_scopes = vec!["~/Applications".to_owned()];
         palette.sensitivity = SearchSensitivity::High;
         let chord = Chord {
@@ -148,9 +148,23 @@ mod tests {
 
         let mut fresh = Palette::new(Index::new(Vec::new(), Vec::new()));
         Stored::from_json("not json").apply(&mut fresh);
-        assert!(!fresh.shows_suggestions);
+        assert!(fresh.shows_suggestions);
         assert_eq!(fresh.search_scopes, search_scopes::DEFAULTS);
         assert_eq!(fresh.sensitivity, SearchSensitivity::Medium);
+    }
+
+    #[test]
+    fn suggestions_default_on_when_missing_and_honor_saved_values() {
+        let mut palette = Palette::new(Index::default());
+        for (json, expected) in [
+            (r#"{"launcherShowsSuggestions":false}"#, false),
+            ("{}", true),
+            (r#"{"launcherShowsSuggestions":true}"#, true),
+        ] {
+            palette.shows_suggestions = !expected;
+            Stored::from_json(json).apply(&mut palette);
+            assert_eq!(palette.shows_suggestions, expected, "settings {json}");
+        }
     }
 
     #[test]

@@ -2,8 +2,8 @@
 // ea30b309809b1337a7716c4239a28a119d831fc5, Tinycast/Windows/About/AboutView.swift.
 // AGPL-3.0-or-later.
 //
-// Changed in the port: Islandcast's own name, icon, description and links. It has no updater
-// or support page, and the footer credits the project the launcher is ported from.
+// Changed in the port: Islandcast's own name, description and links. The footer credits the
+// project the launcher is ported from. The updater, support page and app icon are omitted.
 
 //! The About page: what Islandcast is, its version and where its source lives.
 
@@ -48,7 +48,6 @@ const LINKS: [Link; 2] = [
 
 pub struct About {
     version: SharedString,
-    bundle: Option<String>,
     scroll: ScrollHandle,
     images: Images,
 }
@@ -59,29 +58,18 @@ impl About {
     pub fn new(version: &str, images: Images) -> Self {
         Self {
             version: format!("Version {version}").into(),
-            bundle: None,
             scroll: ScrollHandle::new(),
             images,
         }
     }
 
-    pub fn with_bundle_icon(mut self, bundle: Option<String>) -> Self {
-        self.bundle = bundle;
-        self
-    }
-
-    fn hero(&mut self) -> AnyElement {
-        let icon = self
-            .bundle
-            .as_deref()
-            .map(|bundle| self.images.file_icon(bundle, 88.0));
+    fn hero(&self) -> AnyElement {
         div()
             .flex()
             .flex_col()
             .items_center()
             .gap(px(spacing::XL))
             .py(px(spacing::LG + metrics::ROW_PADDING))
-            .children(icon)
             .child(
                 div()
                     .flex()

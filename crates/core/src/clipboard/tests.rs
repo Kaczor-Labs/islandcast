@@ -336,20 +336,22 @@ fn sequential_paste_freezes_recency_and_restarts_after_a_copy_or_timeout()
 }
 
 #[test]
-fn clearing_in_settings_removes_pins_even_while_history_is_off() -> Result<(), HistoryError> {
+fn clearing_in_settings_keeps_pins_even_while_history_is_off() -> Result<(), HistoryError> {
     let temp = tempfile::tempdir()?;
     let mut store = History::open(temp.path(), 0)?;
     let pin = add(&mut store, "pinned", 1);
     store.toggle_pin(pin, 2)?;
+    let unpinned = add(&mut store, "unpinned", 3);
     let disabled = Settings {
         history_enabled: false,
         ..Settings::default()
     };
-    store.set_settings(disabled, 3)?;
+    store.set_settings(disabled, 4)?;
     store.clear_all()?;
     assert_eq!(store.storage(), Storage::Disabled);
-    store.set_settings(Settings::default(), 4)?;
-    assert!(store.retained()?.is_empty());
+    store.set_settings(Settings::default(), 5)?;
+    assert_eq!(store.entry(pin)?.and_then(|entry| entry.pinned_at), Some(2));
+    assert!(store.entry(unpinned)?.is_none());
     Ok(())
 }
 
