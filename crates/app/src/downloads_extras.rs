@@ -34,7 +34,7 @@ use islandcast_mac::downloads_extras::{
 use islandcast_ui::downloads_extras::{
     Binding, Intent, IslandActivity, Panel, Screen, Snapshot, Toggle,
 };
-use islandcast_ui::settings::downloads_extras::{Numbers, Page};
+use islandcast_ui::settings::downloads_extras::{ExchangeRates, Page};
 
 use super::Island;
 use tools::Desktop;
@@ -201,13 +201,12 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
     });
 }
 
-pub(super) fn general(window: &mut Window, cx: &mut App) -> AnyView {
-    let numbers = cx.new(|cx| Numbers::new(window, cx));
-    cx.subscribe(&numbers, |_, intent: &Intent, cx| {
-        forward(intent.clone(), cx)
-    })
-    .detach();
-    numbers.into()
+/// The exchange-rate row for the General page's Calculator section.
+pub(super) fn calculator_rows(cx: &mut App) -> AnyView {
+    let rates = cx.new(|_| ExchangeRates);
+    cx.subscribe(&rates, |_, intent: &Intent, cx| forward(intent.clone(), cx))
+        .detach();
+    rates.into()
 }
 
 pub(super) fn panes(window: &mut Window, cx: &mut App) -> Vec<(Tab, AnyView)> {
@@ -358,11 +357,9 @@ impl Runtime {
     }
 
     fn calculator(&mut self, cx: &mut Context<Self>) {
-        let mut environment = calculator::environment(None);
+        // The General page's number format is applied by the palette, over the system's.
+        let environment = calculator::environment(None);
         self.system_number_format = environment.numbers;
-        if self.settings.english_numbers {
-            environment.numbers = NumberFormat::ENGLISH;
-        }
         let rates = self.rates.clone();
         self.island.view.update(cx, |view, cx| {
             view.palette_mut().set_calculator(environment, rates);

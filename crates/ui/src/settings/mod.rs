@@ -30,6 +30,7 @@ pub mod display_sound;
 pub mod downloads_extras;
 pub mod emoji;
 pub mod general;
+pub mod island;
 pub mod keyboard_mouse;
 pub mod text_items;
 pub mod window_management;

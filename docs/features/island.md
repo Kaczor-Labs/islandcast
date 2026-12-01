@@ -11,6 +11,7 @@ Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (th
 - The blur is the system's (`NSVisualEffectView` behind the window). Use public AppKit API only, and nothing that needs a privacy permission, such as screen capture.
 - A placement rule covers every display layout: none, one, several, built-in only. Test it in `crates/core/src/island`.
 - Move the panel from a task of its own, never while gpui's app state is borrowed: gpui drops the scale update that a move to another display causes.
-- A surface that opens from the island grows out of the pill and shrinks back into it: 0.18 s out, 0.12 s back, or at once when the system reduces motion. A shrink that is turned around keeps growing from where it was.
+- A surface that opens from the island grows out of the pill and shrinks back into it: 0.18 s out, 0.12 s back, or at once when the system reduces motion or General’s Show animations switch is off. A shrink that is turned around keeps growing from where it was.
 - The pill and the open surface are two panels. The open one is the surface's full size from the first frame, and only its outline moves, so its content never reflows while it grows. The pill hides while the surface shows and returns when the shrink ends.
 - The open surface's blur follows the outline frame by frame (`Panel::set_outline`). Frames are requested only while the outline moves.
+- The Island settings page controls AppKit window sharing for the pill and every panel. Supported capture tools honor the preference.

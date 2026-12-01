@@ -19,6 +19,7 @@
 use std::collections::HashSet;
 
 use super::aliases::Aliases;
+
 use super::command::Command;
 use super::escape::EscapeAction;
 use super::favorites::{self, Favorites};
@@ -33,6 +34,7 @@ use super::visibility::Visibility;
 use crate::downloads_extras::inline::{
     self, Action, Answer, Calculation, NumberFormat, Rates, Value,
 };
+use crate::settings::general::{CalcNumberStyle, EscapeKeyBehavior, Preferences};
 
 /// What the app must do after the launcher handled an input.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +65,7 @@ pub enum Effect {
     /// Favorites, visibility or ranking changed and must be stored.
     Save,
     QuitIslandcast,
+    HideAndPopToRoot,
 }
 
 /// A key the launcher answers, by what it is rather than where it sits.
@@ -318,6 +321,7 @@ pub struct Palette {
     menu: Option<OpenMenu>,
     calculator: inline::Environment,
     rates: Option<Rates>,
+    pub preferences: Preferences,
 }
 
 impl Palette {
@@ -348,6 +352,7 @@ impl Palette {
                 numbers: NumberFormat::ENGLISH,
             },
             rates: None,
+            preferences: Preferences::default(),
         }
     }
 
@@ -399,7 +404,22 @@ impl Palette {
         self.rates = rates;
     }
 
+    /// The format the calculator reads and writes: the system's, or English when the General
+    /// page says so.
     pub fn number_format(&self) -> NumberFormat {
+        match self.preferences.calc_number_style {
+            CalcNumberStyle::System => self.calculator.numbers,
+            CalcNumberStyle::English => NumberFormat::ENGLISH,
+        }
+    }
+
+    /// The exchange rates the calculator converts with, once they are loaded.
+    pub fn rates(&self) -> Option<&Rates> {
+        self.rates.as_ref()
+    }
+
+    /// Language & Region's format, whatever the General page chose.
+    pub fn system_number_format(&self) -> NumberFormat {
         self.calculator.numbers
     }
 
@@ -409,6 +429,7 @@ impl Palette {
         let mut results = ordered.entries;
         let calculator = inline::Environment {
             unix_seconds: environment.now as i64,
+            numbers: self.number_format(),
             ..self.calculator.clone()
         };
         let answer = inline::answer(&self.query, &calculator, self.rates.as_ref());
@@ -446,6 +467,11 @@ impl Palette {
         self.menu = None;
         self.query.clear();
         self.land();
+    }
+
+    /// The launcher reopened before the pop-to-root delay elapsed.
+    pub fn reopened(&mut self) {
+        self.menu = None;
     }
 
     /// The search field's text changed.
@@ -629,9 +655,9 @@ impl Palette {
     ) -> Option<MenuContent> {
         match screen.row(selection)? {
             Row::Calc => match screen.answer()? {
-                Answer::Calculator(result) if screen.has_primary_action(selection) => Some(
-                    menu::calc_actions(&result.localized(self.calculator.numbers)),
-                ),
+                Answer::Calculator(result) if screen.has_primary_action(selection) => {
+                    Some(menu::calc_actions(&result.localized(self.number_format())))
+                }
                 Answer::Swatch(swatch) => Some(menu::color_actions(swatch)),
                 Answer::Calculator(_) => None,
             },
@@ -796,7 +822,12 @@ impl Palette {
                 match EscapeAction::resolve(self.menu_query(), &self.query) {
                     EscapeAction::ClearMenuQuery | EscapeAction::CloseMenu => self.escape_menu(),
                     EscapeAction::ClearQuery => self.set_query(""),
-                    EscapeAction::HidePalette => effects.push(Effect::Hide),
+                    EscapeAction::HidePalette => {
+                        effects.push(match self.preferences.escape_key_behavior {
+                            EscapeKeyBehavior::NavigateBackOrClose => Effect::Hide,
+                            EscapeKeyBehavior::CloseAndPopToRoot => Effect::HideAndPopToRoot,
+                        })
+                    }
                 }
                 true
             }
@@ -973,7 +1004,7 @@ impl Palette {
                     effects.push(Effect::AcceptCalculation(
                         result.clone(),
                         Action::Copy,
-                        self.calculator.numbers,
+                        self.number_format(),
                     ));
                 }
                 Some(Answer::Swatch(swatch)) => {
@@ -1029,11 +1060,11 @@ impl Palette {
                 else {
                     return false;
                 };
-                self.set_query(&self.calculator.numbers.localized(copy));
+                self.set_query(&self.number_format().localized(copy));
                 effects.push(Effect::AcceptCalculation(
                     result.clone(),
                     Action::Chain,
-                    self.calculator.numbers,
+                    self.number_format(),
                 ));
                 true
             }
@@ -1146,7 +1177,7 @@ impl Palette {
         effects.push(Effect::AcceptCalculation(
             result.clone(),
             Action::CopyExpression,
-            self.calculator.numbers,
+            self.number_format(),
         ));
         true
     }

@@ -3,22 +3,25 @@
 // Tinycast/Features/Settings/Panes/GeneralSettingsView.swift and
 // Tinycast/Features/HotKeys/UI/ShortcutRecorder.swift. AGPL-3.0-or-later.
 //
-// Changed in the port: only the rows Islandcast has a setting behind are kept: the launcher's
-// shortcut and the Search section. The recorder has no callout, so the field's brighter edge
-// says it is waiting, and a shortcut macOS refuses is explained under the row's title. The page holds no setting itself: it shows the values the app gives
-// it and reports each change.
+// Changed in the port: the grouped form uses the shared Islandcast controls. The recorder's
+// highlighted field replaces the source's callout, and macOS registration errors appear inline.
 
-//! The General page: the launcher's shortcut and how the launcher searches.
+//! The app-wide launcher preferences.
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::{Disableable, IndexPath, Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
     Subscription, Window, div, prelude::*, px,
 };
 use islandcast_core::chord::{self, Capture, Chord};
+
+use islandcast_core::downloads_extras::inline::NumberFormat;
+use islandcast_core::settings::general::{
+    CalcNumberStyle, EscapeKeyBehavior, PopToRootTimeout, Preferences,
+};
 
 use crate::form::{self, Row, metrics, text};
 use crate::images::{Images, Weight};
@@ -30,11 +33,14 @@ pub struct Values {
     pub shortcut: Option<Chord>,
     /// Why the last recorded shortcut was not taken.
     pub shortcut_note: Option<SharedString>,
-    pub shows_suggestions: bool,
     /// The search sensitivities by title, and the one in force.
     pub sensitivities: Vec<SharedString>,
     pub sensitivity: usize,
     pub ranking_is_empty: bool,
+    pub preferences: Preferences,
+    pub launch_at_login: bool,
+    pub login_note: Option<SharedString>,
+    pub system_number_format: NumberFormat,
 }
 
 /// A change the user asked for.
@@ -44,20 +50,28 @@ pub enum Change {
     Shortcut(Option<Chord>),
     /// The recorder started or stopped listening for keys.
     Recording(bool),
-    ShowsSuggestions(bool),
     /// An index into `Values::sensitivities`.
     Sensitivity(usize),
     ResetRanking,
+    LaunchAtLogin(bool),
+    PopToRoot(PopToRootTimeout),
+    EscapeBehavior(EscapeKeyBehavior),
+    ShowAnimations(bool),
+    CalcNumberStyle(CalcNumberStyle),
 }
 
 pub struct General {
     values: Values,
     recording: bool,
     sensitivity: Entity<SelectState<Vec<SharedString>>>,
+    pop_to_root: Picker<PopToRootTimeout>,
+    escape_behavior: Picker<EscapeKeyBehavior>,
+    number_style: Picker<CalcNumberStyle>,
     scroll: ScrollHandle,
     images: Images,
     _subscriptions: [Subscription; 2],
-    calculator: Option<gpui_kit::AnyView>,
+    /// Rows the calculator feature adds under the number format.
+    calculator_rows: Option<gpui_kit::AnyView>,
 }
 
 impl EventEmitter<Change> for General {}
@@ -94,20 +108,48 @@ impl General {
                 view.set_recording(false, cx);
             }
         });
+        let pop_to_root = picker(
+            PopToRootTimeout::ALL
+                .map(|value| Choice::new(value, value.title()))
+                .into(),
+            &values.preferences.pop_to_root_timeout,
+            Change::PopToRoot,
+            window,
+            cx,
+        );
+        let escape_behavior = picker(
+            EscapeKeyBehavior::ALL
+                .map(|value| Choice::new(value, value.title()))
+                .into(),
+            &values.preferences.escape_key_behavior,
+            Change::EscapeBehavior,
+            window,
+            cx,
+        );
+        let number_style = picker(
+            calculator_choices(values.system_number_format),
+            &values.preferences.calc_number_style,
+            Change::CalcNumberStyle,
+            window,
+            cx,
+        );
         Self {
             values,
             recording: false,
             sensitivity,
+            pop_to_root,
+            escape_behavior,
+            number_style,
             scroll: ScrollHandle::new(),
             images,
             _subscriptions: [picked, resigned],
-            calculator: None,
+            calculator_rows: None,
         }
     }
 
-    /// Includes the calculator's Settings controls when the feature is present.
-    pub fn attach_calculator(&mut self, calculator: gpui_kit::AnyView) {
-        self.calculator = Some(calculator);
+    /// Adds the calculator feature's own rows to the Calculator section.
+    pub fn attach_calculator_rows(&mut self, rows: gpui_kit::AnyView) {
+        self.calculator_rows = Some(rows);
     }
 
     pub fn values(&self) -> &Values {
@@ -124,6 +166,26 @@ impl General {
             let index = IndexPath::new(values.sensitivity);
             self.sensitivity.update(cx, |select, cx| {
                 select.set_selected_index(Some(index), window, cx);
+            });
+        }
+        let previous = &self.values.preferences;
+        let next = &values.preferences;
+        if previous.pop_to_root_timeout != next.pop_to_root_timeout {
+            self.pop_to_root.update(cx, |state, cx| {
+                state.set_selected_value(&next.pop_to_root_timeout, window, cx);
+            });
+        }
+        if previous.escape_key_behavior != next.escape_key_behavior {
+            self.escape_behavior.update(cx, |state, cx| {
+                state.set_selected_value(&next.escape_key_behavior, window, cx);
+            });
+        }
+        if self.values.system_number_format != values.system_number_format
+            || previous.calc_number_style != next.calc_number_style
+        {
+            self.number_style.update(cx, |state, cx| {
+                state.set_items(calculator_choices(values.system_number_format), window, cx);
+                state.set_selected_value(&next.calc_number_style, window, cx);
             });
         }
         self.values = values;
@@ -235,6 +297,55 @@ impl General {
             .into_any_element()
     }
 
+    fn general_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut login = self.toggle(
+            "launch-at-login",
+            "Launch at login",
+            self.values.launch_at_login,
+            Change::LaunchAtLogin,
+            cx,
+        );
+        if let Some(note) = &self.values.login_note {
+            login = login.subtitle(note.clone());
+        }
+        let pop = Row::new("Pop to Root Search")
+            .subtitle("After the launcher closes.")
+            .trailing(
+                Select::new(&self.pop_to_root)
+                    .id("pop-to-root")
+                    .accessibility_label("Pop to Root Search")
+                    .small()
+                    .w(px(metrics::FIELD_WIDTH * 2.0)),
+            );
+        let escape = Row::new("Escape Key Behavior")
+            .subtitle("When the search field is empty.")
+            .trailing(
+                Select::new(&self.escape_behavior)
+                    .id("escape-behavior")
+                    .accessibility_label("Escape Key Behavior")
+                    .small()
+                    .w(px(metrics::FIELD_WIDTH * 2.0 + metrics::ROW_PADDING)),
+            );
+        form::section(
+            Some("General"),
+            vec![login.build(), pop.build(), escape.build()],
+        )
+    }
+
+    fn toggle(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        value: bool,
+        change: fn(bool) -> Change,
+        cx: &mut Context<Self>,
+    ) -> Row {
+        let this = cx.weak_entity();
+        Row::new(label).trailing(form::switch(id, label, value, move |enabled, _, cx| {
+            this.update(cx, |_, cx| cx.emit(change(enabled))).ok();
+        }))
+    }
+
     fn reset_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.weak_entity();
         Button::new("reset-ranking")
@@ -267,22 +378,10 @@ impl General {
 
 impl Render for General {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.weak_entity();
         let mut show_launcher = Row::new("Show Launcher").trailing(self.recorder(cx));
         if let Some(note) = self.values.shortcut_note.clone() {
             show_launcher = show_launcher.subtitle(note);
         }
-        let suggestions = Row::new("Show suggestions")
-            .subtitle("Shows your most-used items when the search field is empty.")
-            .trailing(form::switch(
-                "show-suggestions",
-                "Show suggestions",
-                self.values.shows_suggestions,
-                move |shown, _, cx| {
-                    this.update(cx, |_, cx| cx.emit(Change::ShowsSuggestions(shown)))
-                        .ok();
-                },
-            ));
         let sensitivity = Row::new("Search sensitivity")
             .subtitle("A lower value allows less exact matches.")
             .trailing(
@@ -292,18 +391,31 @@ impl Render for General {
                     .small()
                     .w(px(metrics::FIELD_WIDTH)),
             );
+        let animations = self.toggle(
+            "show-animations",
+            "Show animations",
+            self.values.preferences.animations_enabled,
+            Change::ShowAnimations,
+            cx,
+        );
+        let format = Row::new("Number format")
+            .subtitle("With a decimal comma, use ; to separate arguments.")
+            .trailing(
+                Select::new(&self.number_style)
+                    .id("calculator-number-style")
+                    .accessibility_label("Number format")
+                    .small()
+                    .w(px(metrics::FIELD_WIDTH * 2.0)),
+            );
         let ranking = Row::new("Learned ranking")
             .subtitle("Learned privately from the results you pick.")
             .trailing(self.reset_button(cx));
-        let mut sections = vec![form::section(
-            Some("Global Shortcuts"),
-            vec![show_launcher.build()],
-        )];
-        sections.extend(self.calculator.clone().map(IntoElement::into_any_element));
-        sections.push(form::section(
-            Some("Search"),
-            vec![suggestions.build(), sensitivity.build(), ranking.build()],
-        ));
+        let mut calculator = vec![format.build()];
+        calculator.extend(
+            self.calculator_rows
+                .clone()
+                .map(IntoElement::into_any_element),
+        );
         div()
             .size_full()
             // A click anywhere else ends a recording, then goes on to what it landed on.
@@ -311,6 +423,83 @@ impl Render for General {
                 MouseButton::Left,
                 cx.listener(|view, _, _, cx| view.set_recording(false, cx)),
             )
-            .child(form::page("settings-general", &self.scroll, sections))
+            .child(form::page(
+                "settings-general",
+                &self.scroll,
+                vec![
+                    form::section(Some("Global Shortcuts"), vec![show_launcher.build()]),
+                    self.general_section(cx),
+                    form::section(Some("Appearance"), vec![animations.build()]),
+                    // Hyper Key is inserted here, before Calculator.
+                    form::section(Some("Calculator"), calculator),
+                    form::section(Some("Search"), vec![sensitivity.build(), ranking.build()]),
+                ],
+            ))
     }
+}
+
+#[derive(Clone)]
+struct Choice<T> {
+    value: T,
+    label: SharedString,
+}
+
+impl<T> Choice<T> {
+    fn new(value: T, label: impl Into<SharedString>) -> Self {
+        Self {
+            value,
+            label: label.into(),
+        }
+    }
+}
+
+impl<T: Clone + PartialEq> SelectItem for Choice<T> {
+    type Value = T;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &T {
+        &self.value
+    }
+}
+
+type Picker<T> = Entity<SelectState<Vec<Choice<T>>>>;
+
+fn picker<T: Clone + PartialEq + 'static>(
+    items: Vec<Choice<T>>,
+    selected: &T,
+    change: fn(T) -> Change,
+    window: &mut Window,
+    cx: &mut Context<General>,
+) -> Picker<T> {
+    let index = items.iter().position(|item| item.value() == selected);
+    let picker = cx.new(|cx| SelectState::new(items, index.map(IndexPath::new), window, cx));
+    cx.subscribe(
+        &picker,
+        move |_, _, event: &SelectEvent<Vec<Choice<T>>>, cx| {
+            if let SelectEvent::Confirm(Some(value)) = event {
+                cx.emit(change(value.clone()));
+            }
+        },
+    )
+    .detach();
+    picker
+}
+
+fn calculator_choices(system_format: NumberFormat) -> Vec<Choice<CalcNumberStyle>> {
+    CalcNumberStyle::ALL
+        .into_iter()
+        .map(|style| {
+            let format = match style {
+                CalcNumberStyle::System => system_format,
+                CalcNumberStyle::English => NumberFormat::ENGLISH,
+            };
+            Choice::new(
+                style,
+                format!("{} ({})", style.title(), format.localized("1,234,567.89")),
+            )
+        })
+        .collect()
 }

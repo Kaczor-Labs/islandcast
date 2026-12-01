@@ -640,101 +640,14 @@ impl Render for Page {
     }
 }
 
-/// Number convention selector embedded in the General page.
-pub struct Numbers {
-    select: Entity<gpui_kit::component::select::SelectState<Vec<gpui_kit::SharedString>>>,
-    labels: Vec<gpui_kit::SharedString>,
-    english: bool,
-    _subscriptions: [Subscription; 2],
-}
+/// The exchange-rate row the General page shows in its Calculator section.
+pub struct ExchangeRates;
 
-impl EventEmitter<Intent> for Numbers {}
+impl EventEmitter<Intent> for ExchangeRates {}
 
-fn number_labels(state: Option<&Snapshot>) -> Vec<gpui_kit::SharedString> {
-    use islandcast_core::downloads_extras::inline::NumberFormat;
-
-    const SAMPLE: &str = "1,234,567.89";
-    let system = state.map_or(NumberFormat::ENGLISH, |state| state.system_number_format);
-    vec![
-        format!("System ({})", system.localized(SAMPLE)).into(),
-        format!("English ({SAMPLE})").into(),
-    ]
-}
-
-impl Numbers {
-    /// Retains the picker while the system formatting or the saved choice changes.
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        use gpui_kit::component::{
-            IndexPath,
-            select::{SelectEvent, SelectState},
-        };
-
-        let state = cx.try_global::<Snapshot>();
-        let labels = number_labels(state);
-        let english = state.is_some_and(|state| state.settings.english_numbers);
-        let select = cx.new(|cx| {
-            SelectState::new(
-                labels.clone(),
-                Some(IndexPath::new(usize::from(english))),
-                window,
-                cx,
-            )
-        });
-        let picked = cx.subscribe(
-            &select,
-            |view, _, event: &SelectEvent<Vec<gpui_kit::SharedString>>, cx| {
-                if let SelectEvent::Confirm(Some(label)) = event {
-                    cx.emit(Intent::Toggle(
-                        Toggle::EnglishNumbers,
-                        view.labels.get(1) == Some(label),
-                    ));
-                }
-            },
-        );
-        let changed = cx.observe_global_in::<Snapshot>(window, |view, window, cx| {
-            let state = cx.try_global::<Snapshot>();
-            let labels = number_labels(state);
-            let english = state.is_some_and(|state| state.settings.english_numbers);
-            if view.english != english || view.labels != labels {
-                view.select.update(cx, |select, cx| {
-                    if view.labels != labels {
-                        select.set_items(labels.clone(), window, cx);
-                    }
-                    select.set_selected_index(
-                        Some(IndexPath::new(usize::from(english))),
-                        window,
-                        cx,
-                    );
-                });
-                view.english = english;
-                view.labels = labels;
-                cx.notify();
-            }
-        });
-        Self {
-            select,
-            labels,
-            english,
-            _subscriptions: [picked, changed],
-        }
-    }
-}
-
-impl Render for Numbers {
+impl Render for ExchangeRates {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_kit::component::select::Select;
-
-        let numbers = Row::new("Number format")
-            .subtitle("With a decimal comma, use ; to separate arguments.")
-            .trailing(
-                Select::new(&self.select)
-                    .id("calculator-number-format")
-                    .accessibility_label("Number format")
-                    .small()
-                    .w(px(224.0)),
-            )
-            .build();
-        let rates = Row::new("Exchange rates")
+        Row::new("Exchange rates")
             .trailing(
                 Button::new("refresh-rates")
                     .label("Refresh")
@@ -742,7 +655,6 @@ impl Render for Numbers {
                     .outline()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Intent::RefreshRates))),
             )
-            .build();
-        form::section(Some("Calculator"), vec![numbers, rates])
+            .build()
     }
 }

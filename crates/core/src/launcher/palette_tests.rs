@@ -438,3 +438,46 @@ fn settings_lists_a_kind_whole_and_a_query_only_narrows_it() {
             .is_empty()
     );
 }
+
+#[test]
+fn escape_still_clears_text_before_close_and_pop_to_root() {
+    let running = HashSet::new();
+    let mut palette = palette();
+    palette.preferences.escape_key_behavior = EscapeKeyBehavior::CloseAndPopToRoot;
+    palette.set_query("mail");
+    assert!(
+        press(&mut palette, Key::Escape, BARE, &running)
+            .effects
+            .is_empty()
+    );
+    assert_eq!(palette.query(), "");
+    assert_eq!(
+        press(&mut palette, Key::Escape, BARE, &running).effects,
+        [Effect::HideAndPopToRoot],
+    );
+}
+
+#[test]
+fn calculator_style_applies_to_the_card_and_the_text_copied_from_it() {
+    /// The text the accepted calculation puts on the clipboard.
+    fn copied(palette: &mut Palette, query: &str) -> Option<String> {
+        palette.set_query(query);
+        let effects = press(palette, Key::Return, BARE, &HashSet::new()).effects;
+        let [
+            Effect::Hide,
+            Effect::AcceptCalculation(calculation, action, format),
+        ] = effects.as_slice()
+        else {
+            panic!("Return accepts the calculation, got {effects:?}");
+        };
+        calculation.action_text(*action, *format)
+    }
+
+    let mut palette = palette();
+    palette.calculator.numbers = NumberFormat::DECIMAL_COMMA;
+    assert_eq!(palette.system_number_format(), NumberFormat::DECIMAL_COMMA);
+    assert_eq!(copied(&mut palette, "2,5 + 1").as_deref(), Some("3,5"));
+    palette.preferences.calc_number_style = CalcNumberStyle::English;
+    assert_eq!(palette.number_format(), NumberFormat::ENGLISH);
+    assert_eq!(copied(&mut palette, "2.5 + 1").as_deref(), Some("3.5"));
+}

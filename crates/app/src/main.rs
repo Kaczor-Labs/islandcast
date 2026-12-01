@@ -44,6 +44,10 @@ mod downloads_extras;
 mod emoji;
 mod keyboard_mouse;
 mod window_management;
+use std::time::Instant;
+
+use islandcast_mac::app_settings;
+use islandcast_ui::settings::island::{Island as IslandSettings, ShowInCaptures};
 
 fn main() {
     let _backup_lock = match backup::lock() {
@@ -106,7 +110,6 @@ fn general_values(
     Values {
         shortcut,
         shortcut_note,
-        shows_suggestions: palette.shows_suggestions,
         sensitivities: SearchSensitivity::ALL
             .iter()
             .map(|sensitivity| sensitivity.title().into())
@@ -116,6 +119,10 @@ fn general_values(
             .position(|sensitivity| *sensitivity == palette.sensitivity)
             .unwrap_or_default(),
         ranking_is_empty: palette.ranking.is_empty(),
+        preferences: palette.preferences.clone(),
+        launch_at_login: app_settings::launch_at_login(),
+        login_note: None,
+        system_number_format: palette.system_number_format(),
     }
 }
 
@@ -166,6 +173,12 @@ fn start(cx: &mut App) {
     let shortcut = load(&mut palette);
     let window_management =
         window_management::WindowManagement::new(data_folder(), &mut palette.index);
+    // Language & Region's number format; the downloads feature adds exchange rates later.
+    palette.set_calculator(
+        islandcast_mac::downloads_extras::calculator::environment(None),
+        None,
+    );
+    let preferences = palette.preferences.clone();
     let view_slot = Rc::new(OnceCell::new());
     let (window, morph) = gpui_kit::open_window(panel_options(PANEL_WIDTH, PANEL_HEIGHT), cx, {
         let view_slot = view_slot.clone();
@@ -240,12 +253,17 @@ fn start(cx: &mut App) {
         capture_feature: OnceCell::new(),
         pill_view,
         download_pill_width: Cell::new(PILL_WIDTH),
+        launcher_search_expires: Cell::new(None),
+        login_note: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
     clipboard::setup(&bound, cx);
     bound.pill_view.update(cx, |pill, _| {
         pill.on_reveal_download(islandcast_mac::downloads_extras::desktop::reveal);
     });
+    bound.set_animations(preferences.animations_enabled, cx);
+    bound.set_shows_in_captures(preferences.island_shows_in_captures);
+    bound.watch_number_format(cx);
 
     display_sound::observe_feedback(&bound, cx);
     let place = later(Island::place);
@@ -312,6 +330,25 @@ fn start(cx: &mut App) {
         islandcast_mac::open_url(link.0);
     })
     .detach();
+    cx.subscribe(&bound.settings.island, {
+        let island = bound.clone();
+        move |_, change: &ShowInCaptures, cx| {
+            let island = island.clone();
+            let shows = change.0;
+            cx.spawn(async move |cx| {
+                island.edit_palette(cx, |palette| {
+                    palette.preferences.island_shows_in_captures = shows
+                });
+                island.set_shows_in_captures(shows);
+                island
+                    .settings
+                    .island
+                    .update(cx, |page, cx| page.set_shows(shows, cx));
+            })
+            .detach();
+        }
+    })
+    .detach();
 
     let executor = cx.foreground_executor().clone();
     let app = cx.to_async();
@@ -353,9 +390,13 @@ fn open_settings(
         let (views, launcher, island) = (views.clone(), launcher.clone(), island.clone());
         let display_sound = display_sound.clone();
         move |window, cx| {
+            let island_settings =
+                cx.new(|_| IslandSettings::new(values.preferences.island_shows_in_captures));
             let general = cx.new(|cx| General::new(values, images(), window, cx));
-            let calculator = downloads_extras::general(window, cx);
-            general.update(cx, |general, _| general.attach_calculator(calculator));
+            let calculator_rows = downloads_extras::calculator_rows(cx);
+            general.update(cx, |general, _| {
+                general.attach_calculator_rows(calculator_rows)
+            });
             let about = cx.new(|_| About::new(env!("CARGO_PKG_VERSION"), images()));
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
                 cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
@@ -416,6 +457,7 @@ fn open_settings(
                 (Tab::Emoji, emoji.clone().into()),
                 (Tab::WindowManagement, window_management.clone().into()),
                 (Tab::Capture, capture_page.clone().into()),
+                (Tab::Island, island_settings.clone().into()),
             ];
             panes.extend(text_items::panes(window, cx));
             panes.extend(clipboard::panes(window, cx));
@@ -428,6 +470,7 @@ fn open_settings(
                 emoji,
                 window_management,
                 capture_page,
+                island_settings,
             ));
             cx.new(|_| {
                 Morph::new(
@@ -452,7 +495,7 @@ fn open_settings(
         .update(cx, |_, window, _| Panel::adopt_settings(window))
         .expect("the Settings window remains open")
         .expect("the Settings window is an AppKit panel");
-    let (view, general, about, emoji, window_management, capture_page) =
+    let (view, general, about, emoji, window_management, capture_page, island) =
         views.get().expect("the Settings views were built").clone();
     SettingsWindow {
         panel,
@@ -464,6 +507,7 @@ fn open_settings(
         emoji,
         window_management,
         capture_page,
+        island,
     }
 }
 
@@ -583,6 +627,14 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
         Effect::AcceptCalculation(calculation, action, format) => {
             downloads_extras::accept(&calculation, action, format, cx);
         }
+        Effect::HideAndPopToRoot => {
+            let island = island.clone();
+            cx.spawn(async move |cx| {
+                island.hide(cx);
+                island.launcher_search_expires.set(None);
+            })
+            .detach();
+        }
     }
 }
 
@@ -645,6 +697,7 @@ struct SettingsWindow {
     emoji: Entity<islandcast_ui::settings::emoji::EmojiSettings>,
     window_management: Entity<islandcast_ui::settings::window_management::WindowManagement>,
     capture_page: Entity<islandcast_ui::settings::capture::CapturePage>,
+    island: Entity<IslandSettings>,
 }
 
 /// The three panels, the views in them and what the app itself remembers.
@@ -667,6 +720,8 @@ struct Island {
     capture_feature: OnceCell<Rc<capture::Runtime>>,
     pill_view: Entity<Pill>,
     download_pill_width: Cell<f64>,
+    launcher_search_expires: Cell<Option<Instant>>,
+    login_note: RefCell<Option<SharedString>>,
 }
 
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
@@ -737,11 +792,19 @@ impl Island {
             cx.update(text_items::launcher_opening);
         }
         let running = islandcast_mac::running_applications();
+        let preserve_search = self
+            .launcher_search_expires
+            .take()
+            .is_some_and(|expires| cx.background_executor().now() < expires);
         let presented = self.window.update(cx, |_, window, cx| {
             downloads_extras::update_calculator(cx);
             self.view.update(cx, |view, cx| {
                 view.set_running(running, cx);
-                view.present(window, cx);
+                if preserve_search {
+                    view.present_preserving_search(window, cx);
+                } else {
+                    view.present(window, cx);
+                }
             });
             self.morph.update(cx, |morph, cx| morph.open(cx));
         });
@@ -771,9 +834,26 @@ impl Island {
 
     /// Starts the shrink; `finish_hide` swaps the panels back when it is done.
     fn hide(&self, cx: &mut AsyncApp) {
-        let _ = self.window.update(cx, |_, _, cx| {
-            self.morph.update(cx, |morph, cx| morph.close(cx))
+        let closed = self.window.update(cx, |_, _, cx| {
+            self.morph.update(cx, |morph, cx| {
+                let was_open = morph.is_opening_or_open();
+                morph.close(cx);
+                was_open
+            })
         });
+        if matches!(closed, Ok(true)) {
+            self.remember_launcher_search(cx);
+        }
+    }
+
+    /// The timeout in force when the launcher closes determines whether the next summon
+    /// keeps its search. Checking the deadline on open keeps a hidden launcher timer-free.
+    fn remember_launcher_search(&self, cx: &mut AsyncApp) {
+        let delay = self.view.update(cx, |view, _| {
+            view.palette().preferences.pop_to_root_timeout.duration()
+        });
+        let expires = (!delay.is_zero()).then(|| cx.background_executor().now() + delay);
+        self.launcher_search_expires.set(expires);
     }
 
     fn finish_hide(island: &Rc<Self>, cx: &mut AsyncApp) {
@@ -808,9 +888,16 @@ impl Island {
         }
         window_management::remember_focus(self);
         // The launcher makes way at once; its own shrink would end with the pill back.
-        let _ = self.window.update(cx, |_, _, cx| {
-            self.morph.update(cx, |morph, cx| morph.close_now(cx));
+        let closed = self.window.update(cx, |_, _, cx| {
+            self.morph.update(cx, |morph, cx| {
+                let was_open = morph.is_opening_or_open();
+                morph.close_now(cx);
+                was_open
+            })
         });
+        if matches!(closed, Ok(true)) {
+            self.remember_launcher_search(cx);
+        }
         self.launcher.place(None);
         let values = self.general_values(cx);
         let settings = &self.settings;
@@ -863,7 +950,9 @@ impl Island {
     fn general_values(&self, cx: &mut AsyncApp) -> Values {
         let note = self.shortcut_note.borrow().clone();
         self.view.update(cx, |view, _| {
-            general_values(view.palette(), self.shortcut.get(), note)
+            let mut values = general_values(view.palette(), self.shortcut.get(), note);
+            values.login_note = self.login_note.borrow().clone();
+            values
         })
     }
 
@@ -916,16 +1005,42 @@ impl Island {
                 self.edit_palette(cx, |_| {});
             }
             Change::Shortcut(_) => {}
-            Change::ShowsSuggestions(shown) => {
-                self.edit_palette(cx, |palette| palette.shows_suggestions = shown);
-            }
             Change::Sensitivity(index) => {
                 if let Some(&sensitivity) = SearchSensitivity::ALL.get(index) {
                     self.edit_palette(cx, |palette| palette.sensitivity = sensitivity);
                 }
             }
             Change::ResetRanking => self.edit_palette(cx, |palette| palette.ranking.reset_all()),
+            Change::LaunchAtLogin(enabled) => {
+                let note = app_settings::set_launch_at_login(enabled)
+                    .err()
+                    .map(SharedString::from);
+                self.login_note.replace(note);
+            }
+            Change::PopToRoot(timeout) => {
+                self.edit_palette(cx, |palette| {
+                    palette.preferences.pop_to_root_timeout = timeout
+                });
+            }
+            Change::EscapeBehavior(behavior) => {
+                self.edit_palette(cx, |palette| {
+                    palette.preferences.escape_key_behavior = behavior
+                });
+            }
+            Change::ShowAnimations(shows) => {
+                self.edit_palette(cx, |palette| palette.preferences.animations_enabled = shows);
+                cx.update(|cx| self.set_animations(shows, cx));
+            }
+            Change::CalcNumberStyle(style) => {
+                self.edit_palette(cx, |palette| palette.preferences.calc_number_style = style);
+                // The calculator's own screens show numbers in the format now in force.
+                cx.update(downloads_extras::update_calculator);
+            }
         }
+        self.refresh_general(cx);
+    }
+
+    fn refresh_general(&self, cx: &mut AsyncApp) {
         let values = self.general_values(cx);
         let settings = &self.settings;
         let _ = settings.window.update(cx, |_, window, cx| {
@@ -949,4 +1064,47 @@ impl Island {
 fn show_menu(cx: &mut App) {
     // The menu runs its own event loop, so open it after gpui has let go of the app state.
     cx.spawn(async |_| islandcast_mac::show_menu()).detach();
+}
+
+impl Island {
+    fn set_animations(&self, enabled: bool, cx: &mut App) {
+        self.morph
+            .update(cx, |morph, _| morph.set_animations_enabled(enabled));
+        self.settings
+            .morph
+            .update(cx, |morph, _| morph.set_animations_enabled(enabled));
+    }
+
+    fn set_shows_in_captures(&self, shows: bool) {
+        self.pill.set_shows_in_captures(shows);
+        self.launcher.set_shows_in_captures(shows);
+        self.settings.panel.set_shows_in_captures(shows);
+    }
+
+    fn watch_number_format(self: &Rc<Self>, cx: &App) {
+        let island = Rc::downgrade(self);
+        let executor = cx.foreground_executor().clone();
+        let app = cx.to_async();
+        app_settings::on_number_format_changed(move || {
+            let island = island.clone();
+            let mut app = app.clone();
+            executor
+                .spawn(async move {
+                    let Some(island) = island.upgrade() else {
+                        return;
+                    };
+                    island.view.update(&mut app, |view, cx| {
+                        let palette = view.palette_mut();
+                        let rates = palette.rates().cloned();
+                        palette.set_calculator(
+                            islandcast_mac::downloads_extras::calculator::environment(None),
+                            rates,
+                        );
+                        cx.notify();
+                    });
+                    island.refresh_general(&mut app);
+                })
+                .detach();
+        });
+    }
 }

@@ -12,6 +12,7 @@ use super::palette::Palette;
 use super::search_text::SearchSensitivity;
 use super::visibility::Visibility;
 use crate::chord::Chord;
+use crate::settings::general::Preferences;
 
 pub const FILE_NAME: &str = "settings.json";
 
@@ -28,6 +29,8 @@ pub struct Stored {
     /// The chord that summons the launcher. A missing key means the default one.
     #[serde(rename = "hotkey.togglePalette")]
     pub launcher_shortcut: Option<StoredShortcut>,
+    #[serde(flatten)]
+    pub preferences: Preferences,
 }
 
 /// A recorded shortcut, or the record that the user removed it.
@@ -74,6 +77,7 @@ impl Stored {
             launcher_aliases: palette.aliases.all().clone(),
             launcher_shows_suggestions: Some(palette.shows_suggestions),
             root_search_sensitivity: Some(palette.sensitivity.id().to_owned()),
+            preferences: palette.preferences.clone(),
         }
     }
 
@@ -88,6 +92,7 @@ impl Stored {
             .as_deref()
             .and_then(SearchSensitivity::from_id)
             .unwrap_or_default();
+        palette.preferences = self.preferences;
     }
 }
 
@@ -127,6 +132,30 @@ mod tests {
         Stored::from_json("not json").apply(&mut fresh);
         assert!(fresh.shows_suggestions);
         assert_eq!(fresh.sensitivity, SearchSensitivity::Medium);
+    }
+
+    #[test]
+    fn app_wide_preferences_survive_saves_with_the_launcher() {
+        use crate::settings::general::{CalcNumberStyle, EscapeKeyBehavior, PopToRootTimeout};
+
+        let mut palette = Palette::new(Index::default());
+        let preferences = Preferences {
+            pop_to_root_timeout: PopToRootTimeout::AfterFifteen,
+            escape_key_behavior: EscapeKeyBehavior::CloseAndPopToRoot,
+            calc_number_style: CalcNumberStyle::English,
+            animations_enabled: false,
+            island_shows_in_captures: false,
+        };
+        palette.preferences = preferences.clone();
+        let json = Stored::of(&palette, Some(DEFAULT_SHORTCUT)).to_json();
+        assert!(json.contains("\"popToRootTimeout\": 15"));
+        assert!(json.contains("\"calculatorNumberStyle\": \"english\""));
+        let mut restored = Palette::new(Index::default());
+        Stored::from_json(&json).apply(&mut restored);
+        assert_eq!(restored.preferences, preferences);
+        Stored::from_json(r#"{"launcherShowsSuggestions":false}"#).apply(&mut restored);
+        assert_eq!(restored.preferences, Preferences::default());
+        assert!(!restored.shows_suggestions);
     }
 
     #[test]

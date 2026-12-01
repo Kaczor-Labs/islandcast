@@ -237,7 +237,20 @@ impl Launcher {
 
     /// The launcher was summoned: an empty field with the caret in it.
     pub fn present(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette.opened();
+        self.prepare_search(false, window, cx);
+    }
+
+    /// Reopens the launcher with the search it held when it closed.
+    pub fn present_preserving_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.prepare_search(true, window, cx);
+    }
+
+    fn prepare_search(&mut self, preserve: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if preserve {
+            self.palette.reopened();
+        } else {
+            self.palette.opened();
+        }
         if self.emoji.session.take().is_some() {
             self.restore_launcher_search(window, cx);
         }

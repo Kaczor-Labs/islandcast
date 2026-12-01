@@ -20,6 +20,7 @@ pub enum Tab {
     Snippets,
     WindowManagement,
     Emoji,
+    Island,
     KeyboardMouse,
     Dictation,
     DisplaySound,
@@ -31,7 +32,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::General,
         Self::Backup,
         Self::About,
@@ -42,6 +43,7 @@ impl Tab {
         Self::Snippets,
         Self::WindowManagement,
         Self::Emoji,
+        Self::Island,
         Self::KeyboardMouse,
         Self::Dictation,
         Self::DisplaySound,
@@ -77,6 +79,7 @@ impl Tab {
             Self::SmallTools => "small-tools",
             Self::ScriptCommands => "script-commands",
             Self::Dictation => "dictation",
+            Self::Island => "island",
         }
     }
 
@@ -100,6 +103,7 @@ impl Tab {
             Self::SmallTools => "Small Tools",
             Self::ScriptCommands => "Script Commands",
             Self::Dictation => "Dictation",
+            Self::Island => "Island",
         }
     }
 
@@ -123,6 +127,7 @@ impl Tab {
             Self::SmallTools => "wrench.and.screwdriver.fill",
             Self::ScriptCommands => "terminal.fill",
             Self::Dictation => "waveform",
+            Self::Island => "capsule.fill",
         }
     }
 
@@ -143,6 +148,7 @@ impl Tab {
             Self::SmallTools => IconTint::Gray,
             Self::ScriptCommands => IconTint::Gray,
             Self::Dictation => IconTint::Cyan,
+            Self::Island => IconTint::Gray,
         }
     }
 }
@@ -187,6 +193,7 @@ impl Section {
                 Tab::Emoji,
             ],
             Self::Islandcast => &[
+                Tab::Island,
                 Tab::KeyboardMouse,
                 Tab::Dictation,
                 Tab::DisplaySound,

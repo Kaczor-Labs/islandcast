@@ -296,16 +296,19 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 let values = Values {
                     shortcut: Some(DEFAULT_SHORTCUT),
                     shortcut_note: None,
-                    shows_suggestions: true,
                     sensitivities: SearchSensitivity::ALL
                         .iter()
                         .map(|sensitivity| sensitivity.title().into())
                         .collect(),
                     sensitivity: 1,
                     ranking_is_empty: false,
+                    preferences: Default::default(),
+                    launch_at_login: false,
+                    login_note: None,
+                    system_number_format: Default::default(),
                 };
                 let general = cx.new(|cx| General::new(values, images(), window, cx));
-                downloads_extras::general(&general, window, cx);
+                downloads_extras::general(&general, cx);
                 let backup_view = cx.new(|_| Backup::default());
                 let _ = backup.set(backup_view.clone());
                 let about = cx.new(|_| About::new("0.1.0", images()));
@@ -323,6 +326,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                         cx,
                     )
                 });
+                let island = cx.new(|_| islandcast_ui::settings::island::Island::new(true));
                 let mut panes = vec![
                     (Tab::General, general.into()),
                     (Tab::Backup, backup_view.into()),
@@ -343,6 +347,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                         .into(),
                     ),
                     (Tab::Capture, capture.into()),
+                    (Tab::Island, island.into()),
                 ];
                 panes.extend(text_items::panes(window, cx));
                 panes.extend(downloads_extras::panes(window, cx));
@@ -446,6 +451,9 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
         .expect("the window is open");
     cx.advance_clock(Duration::from_millis(300));
     capture(cx, window, folder, "19-settings-backup-confirm.png");
+    act(cx, "17-settings-island.png", &|window, cx| {
+        window.click("settings-tab-island", cx);
+    });
 }
 
 fn main() {

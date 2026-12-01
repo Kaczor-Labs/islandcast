@@ -30,13 +30,9 @@ pub fn panes(window: &mut gpui_kit::Window, cx: &mut App) -> Vec<(Tab, AnyView)>
         .collect()
 }
 
-pub fn general(
-    general: &Entity<islandcast_ui::settings::general::General>,
-    window: &mut gpui_kit::Window,
-    cx: &mut App,
-) {
-    let view = cx.new(|cx| islandcast_ui::settings::downloads_extras::Numbers::new(window, cx));
-    general.update(cx, |general, _| general.attach_calculator(view.into()));
+pub fn general(general: &Entity<islandcast_ui::settings::general::General>, cx: &mut App) {
+    let rows = cx.new(|_| islandcast_ui::settings::downloads_extras::ExchangeRates);
+    general.update(cx, |general, _| general.attach_calculator_rows(rows.into()));
 }
 
 pub fn seed(cx: &mut HeadlessAppContext, folder: &Path) {

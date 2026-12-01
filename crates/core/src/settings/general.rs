@@ -1,0 +1,161 @@
+// Ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
+// ea30b309809b1337a7716c4239a28a119d831fc5,
+// Tinycast/Features/Settings/AppSettings.swift, AppSettingsKey.swift and EscapeKeyBehavior.swift,
+// and Tinycast/Features/Calculator/Model/CalcNumberFormat.swift. AGPL-3.0-or-later.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+/// How long a closed launcher keeps its search before it returns to the root.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PopToRootTimeout {
+    #[default]
+    Immediately,
+    AfterFive,
+    AfterFifteen,
+    AfterThirty,
+    AfterSixty,
+    AfterNinety,
+}
+
+impl PopToRootTimeout {
+    pub const ALL: [Self; 6] = [
+        Self::Immediately,
+        Self::AfterFive,
+        Self::AfterFifteen,
+        Self::AfterThirty,
+        Self::AfterSixty,
+        Self::AfterNinety,
+    ];
+
+    pub fn duration(self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Immediately => 0,
+            Self::AfterFive => 5,
+            Self::AfterFifteen => 15,
+            Self::AfterThirty => 30,
+            Self::AfterSixty => 60,
+            Self::AfterNinety => 90,
+        })
+    }
+
+    pub fn title(self) -> String {
+        match self {
+            Self::Immediately => "Immediately".to_owned(),
+            delay => format!("After {} seconds", delay.duration().as_secs()),
+        }
+    }
+}
+
+impl Serialize for PopToRootTimeout {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(self.duration().as_secs())
+    }
+}
+
+impl<'de> Deserialize<'de> for PopToRootTimeout {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let seconds = u64::deserialize(deserializer)?;
+        Ok(Self::ALL
+            .into_iter()
+            .find(|timeout| timeout.duration().as_secs() == seconds)
+            .unwrap_or_default())
+    }
+}
+
+/// What Escape does after menus and typed text have been cleared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EscapeKeyBehavior {
+    #[default]
+    NavigateBackOrClose,
+    CloseAndPopToRoot,
+}
+
+impl EscapeKeyBehavior {
+    pub const ALL: [Self; 2] = [Self::NavigateBackOrClose, Self::CloseAndPopToRoot];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::NavigateBackOrClose => "Navigate back or close window",
+            Self::CloseAndPopToRoot => "Close window and pop to root",
+        }
+    }
+}
+
+/// Whether calculations use the system region's separators or English ones.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CalcNumberStyle {
+    #[default]
+    System,
+    English,
+}
+
+impl CalcNumberStyle {
+    pub const ALL: [Self; 2] = [Self::System, Self::English];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::English => "English",
+        }
+    }
+}
+
+/// The app-wide values stored alongside the launcher's settings. macOS owns the login item.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Preferences {
+    pub pop_to_root_timeout: PopToRootTimeout,
+    #[serde(deserialize_with = "or_default")]
+    pub escape_key_behavior: EscapeKeyBehavior,
+    #[serde(rename = "calculatorNumberStyle", deserialize_with = "or_default")]
+    pub calc_number_style: CalcNumberStyle,
+    pub animations_enabled: bool,
+    pub island_shows_in_captures: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            pop_to_root_timeout: PopToRootTimeout::default(),
+            escape_key_behavior: EscapeKeyBehavior::default(),
+            calc_number_style: CalcNumberStyle::default(),
+            animations_enabled: true,
+            island_shows_in_captures: true,
+        }
+    }
+}
+
+fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(T::deserialize(value).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absent_and_unknown_settings_keep_the_defaults() {
+        let absent: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent, Preferences::default());
+        let newer: Preferences = serde_json::from_str(
+            r#"{"popToRootTimeout":10,"calculatorNumberStyle":"future","escapeKeyBehavior":"future","animationsEnabled":false}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            newer,
+            Preferences {
+                animations_enabled: false,
+                ..absent
+            }
+        );
+    }
+}

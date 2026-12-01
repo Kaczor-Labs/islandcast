@@ -300,3 +300,17 @@ pub fn show_menu() {
     menu.addItem(&quit);
     menu.popUpMenuPositioningItem_atLocation_inView(None, NSEvent::mouseLocation(), None);
 }
+
+pub mod app_settings;
+
+impl Panel {
+    /// Applies AppKit's capture-sharing policy to this panel.
+    pub fn set_shows_in_captures(&self, shows: bool) {
+        use objc2_app_kit::NSWindowSharingType;
+        self.window.setSharingType(if shows {
+            NSWindowSharingType::ReadOnly
+        } else {
+            NSWindowSharingType::None
+        });
+    }
+}
