@@ -73,9 +73,16 @@ pub(crate) fn cancel(cx: &mut App) {
 }
 
 pub(crate) fn field(entry: &Entry, visible: bool, cx: &App) -> Option<AnyElement> {
-    let action =
-        SystemAction::for_entry_id(&entry.id).filter(|action| action.is_display_sound())?;
+    let action = SystemAction::for_entry_id(&entry.id)?;
     let entity = cx.try_global::<Installed>()?.0.clone();
+    if !action.is_display_sound() {
+        return Some(
+            div()
+                .w(px(metrics::FIELD_WIDTH))
+                .flex_none()
+                .into_any_element(),
+        );
+    }
     let state = entity.read(cx);
     let recording = state.recording == Some(action);
     let failed = state.failed == Some(action);
@@ -85,13 +92,16 @@ pub(crate) fn field(entry: &Entry, visible: bool, cx: &App) -> Option<AnyElement
     } else if failed {
         "Shortcut unavailable"
     } else {
-        "Record Shortcut"
+        "Record Hotkey"
     };
     let content = match keys {
-        Some(keys) if !recording && !failed => field_well(true)
+        Some(keys) if !recording && !failed => div()
+            .flex()
+            .items_center()
             .gap(px(spacing::XXS))
-            .children(keys.iter().map(|key| recorder_key_cap(key))),
-        _ => field_well(recording).child(text(label, font::KEY_CAP, theme::text_secondary())),
+            .children(keys.iter().map(|key| recorder_key_cap(key)))
+            .into_any_element(),
+        _ => text(label, font::KEY_CAP, theme::text_secondary()).into_any_element(),
     };
     let button = Button::new(SharedString::from(format!(
         "display-sound-shortcut-{}",
@@ -99,7 +109,10 @@ pub(crate) fn field(entry: &Entry, visible: bool, cx: &App) -> Option<AnyElement
     )))
     .ghost()
     .small()
-    .child(content)
+    .w_full()
+    .h_full()
+    .px(px(0.0))
+    .child(div().w_full().child(content))
     .on_click(move |_, _, cx| {
         entity.update(cx, |_, cx| {
             cx.emit(if recording {
@@ -115,9 +128,7 @@ pub(crate) fn field(entry: &Entry, visible: bool, cx: &App) -> Option<AnyElement
         action.name()
     )));
     Some(
-        div()
-            .w(px(metrics::FIELD_WIDTH))
-            .flex_none()
+        field_well(true)
             .opacity(if visible {
                 1.0
             } else {

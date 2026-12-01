@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -18,8 +18,9 @@ use islandcast_core::{
     Rect,
     display_sound::{
         AudioAction, AudioError, AudioLevels, BrightnessKeys, DisplayId, DisplaySpeakers,
-        Disposition, Fraction, KeyFeedback, KeyState, Level, LevelPresentation, MediaKeys,
-        MusicBlock, MusicLaunch, Preferences, Press, Screen, Switch, TapAvailability, Toggle,
+        Disposition, Fraction, Key, KeyAction, KeyFeedback, KeyState, Level, LevelPresentation,
+        MediaKeys, MusicApplications, MusicBlock, MusicLaunch, Preferences, Press, Screen, Switch,
+        TapAvailability, Toggle,
     },
     island::PILL_HEIGHT,
 };
@@ -47,7 +48,7 @@ enum Request {
     RecheckTap,
     Display(WorkspaceEvent),
     AudioChanged,
-    Music(MusicEvent),
+    MusicFailed,
     Keys,
     TapLost,
     Toggle(Toggle, Switch),
@@ -57,13 +58,42 @@ enum Request {
     ReadVolume(Sender<Option<Fraction>>),
 }
 
+#[derive(Clone, Copy)]
+struct RoutedKey {
+    replay: ReplayKey,
+    generation: u64,
+}
+
+#[derive(Default)]
+struct Cancellation {
+    brightness: AtomicU64,
+    volume: AtomicU64,
+}
+
 #[derive(Default)]
 struct Input {
-    keys: RefCell<MediaKeys<ReplayKey>>,
-    music: RefCell<MusicBlock>,
+    keys: RefCell<MediaKeys<RoutedKey>>,
+    music: Arc<Mutex<MusicBlock>>,
     key_wake: Cell<bool>,
-    generation: Arc<AtomicU64>,
+    audio_wake: Arc<AtomicBool>,
+    cancellation: Arc<Cancellation>,
     sliders: RefCell<HashMap<DisplayId, f64>>,
+}
+
+impl Input {
+    fn configure_music(&self, enabled: Switch, availability: TapAvailability) {
+        self.music
+            .lock()
+            .expect("music launch policy lock poisoned")
+            .configure(enabled, availability);
+    }
+
+    fn reset_tap(&self) {
+        self.cancellation.brightness.fetch_add(1, Ordering::AcqRel);
+        self.cancellation.volume.fetch_add(1, Ordering::AcqRel);
+        self.keys.borrow_mut().reset();
+        self.configure_music(Switch::Off, TapAvailability::Unavailable);
+    }
 }
 
 #[derive(Debug)]
@@ -151,8 +181,17 @@ impl Feature {
             let (sender, input) = (sender.clone(), input.clone());
             move |_, change: &Change, _| match change {
                 Change::Toggle(toggle, enabled) => {
-                    if *toggle != Toggle::StopMusicOpening {
-                        input.generation.fetch_add(1, Ordering::AcqRel);
+                    match toggle {
+                        Toggle::DisplayBrightness | Toggle::ExtraDimming => {
+                            input.cancellation.brightness.fetch_add(1, Ordering::AcqRel);
+                        }
+                        Toggle::VolumeInIsland => {
+                            input.cancellation.volume.fetch_add(1, Ordering::AcqRel);
+                        }
+                        Toggle::StopMusicOpening if !enabled.enabled() => {
+                            input.configure_music(Switch::Off, TapAvailability::Unavailable);
+                        }
+                        Toggle::StopMusicOpening => {}
                     }
                     if *toggle == Toggle::DisplayBrightness && !enabled.enabled() {
                         input.sliders.borrow_mut().clear();
@@ -176,10 +215,11 @@ impl Feature {
         .detach();
 
         let display_watch = WorkspaceEvents::watch_displays({
-            let (sender, generation) = (sender.clone(), input.generation.clone());
+            let (sender, cancellation) = (sender.clone(), input.cancellation.clone());
             move |event| {
                 if event == WorkspaceEvent::DisplaysSleeping {
-                    generation.fetch_add(1, Ordering::AcqRel);
+                    cancellation.brightness.fetch_add(1, Ordering::AcqRel);
+                    cancellation.volume.fetch_add(1, Ordering::AcqRel);
                 }
                 let _ = sender.try_send(Request::Display(event));
             }
@@ -298,7 +338,7 @@ enum DisplayJob {
     Configure(Switch, Switch, Option<Vec<Screen>>),
     Event(WorkspaceEvent),
     Recover(Option<Vec<Screen>>),
-    Key(Press<ReplayKey>, Option<Vec<Screen>>),
+    Key(Press<RoutedKey>, Option<Vec<Screen>>),
     Slider(DisplayId, f64),
 }
 
@@ -324,17 +364,13 @@ impl Runtime {
                     self.display(DisplayJob::Event(event), cx).await;
                 }
                 Request::AudioChanged => {
+                    self.input.audio_wake.store(false, Ordering::Release);
                     self.observe_audio(self.options.get(Toggle::VolumeInIsland), cx)
                         .await
                 }
-                Request::Music(event) => self.music(event, cx),
+                Request::MusicFailed => self.music_failed(cx),
                 Request::Keys => self.next_key(cx).await,
                 Request::TapLost => {
-                    self.input.keys.borrow_mut().reset();
-                    self.input
-                        .music
-                        .borrow_mut()
-                        .configure(Switch::Off, TapAvailability::Unavailable);
                     self.configure(cx);
                 }
                 Request::Toggle(toggle, enabled) => {
@@ -410,11 +446,7 @@ impl Runtime {
             .is_some_and(|(current, _)| Some(*current) != mode || !access.enabled())
         {
             self.key_tap = None;
-            self.input.keys.borrow_mut().reset();
-            self.input
-                .music
-                .borrow_mut()
-                .configure(Switch::Off, TapAvailability::Unavailable);
+            self.input.reset_tap();
         }
         let availability = if let Some((_, tap)) = &self.key_tap {
             tap.resume()
@@ -425,22 +457,28 @@ impl Runtime {
                     if key.key.is_transport() {
                         input
                             .music
-                            .borrow_mut()
+                            .lock()
+                            .expect("music launch policy lock poisoned")
                             .observe(key, &WorkspaceMusic::default());
                     }
-                    let disposition = input.keys.borrow_mut().route(key, replay);
+                    let generation = match key.key {
+                        Key::BrightnessDown | Key::BrightnessUp | Key::F14 | Key::F15 => {
+                            &input.cancellation.brightness
+                        }
+                        _ => &input.cancellation.volume,
+                    }
+                    .load(Ordering::Acquire);
+                    let disposition = input
+                        .keys
+                        .borrow_mut()
+                        .route(key, RoutedKey { replay, generation });
                     if disposition == Disposition::Consume && !input.key_wake.replace(true) {
                         let _ = sender.try_send(Request::Keys);
                     }
                     disposition
                 }
                 TapEvent::Disabled => {
-                    input.generation.fetch_add(1, Ordering::AcqRel);
-                    input.keys.borrow_mut().reset();
-                    input
-                        .music
-                        .borrow_mut()
-                        .configure(Switch::Off, TapAvailability::Unavailable);
+                    input.reset_tap();
                     let _ = sender.try_send(Request::TapLost);
                     Disposition::Pass
                 }
@@ -466,19 +504,43 @@ impl Runtime {
             function_keys_adjust_brightness(),
             volume,
         );
-        self.input.music.borrow_mut().configure(music, availability);
+        self.input.configure_music(music, availability);
         if music.enabled() && self.music_watch.is_none() {
-            let sender = self.sender.clone();
-            self.music_watch = Some(WorkspaceEvents::watch_music(move |event, _| {
-                let _ = sender.try_send(Request::Music(event));
-            }));
+            let (sender, policy) = (self.sender.clone(), self.input.music.clone());
+            self.music_watch = Some(WorkspaceEvents::watch_music(
+                move |event, platform| match event {
+                    MusicEvent::Launched {
+                        process,
+                        at,
+                        last_gesture,
+                    } => {
+                        let stop = {
+                            let mut policy =
+                                policy.lock().expect("music launch policy lock poisoned");
+                            if let Some(gesture) = last_gesture {
+                                policy.gesture(gesture);
+                            }
+                            policy.claim_launch(process, at)
+                        };
+                        if stop && !platform.force_quit(process) && !platform.quit(process) {
+                            let _ = sender.try_send(Request::MusicFailed);
+                        }
+                    }
+                    MusicEvent::Exited(process) => policy
+                        .lock()
+                        .expect("music launch policy lock poisoned")
+                        .exited(process),
+                },
+            ));
         } else if !music.enabled() {
             self.music_watch = None;
         }
         if volume.enabled() && self.audio_changes.is_none() {
-            let sender = self.sender.clone();
+            let (sender, pending) = (self.sender.clone(), self.input.audio_wake.clone());
             self.audio_changes = AudioChanges::watch(move || {
-                let _ = sender.try_send(Request::AudioChanged);
+                if !pending.swap(true, Ordering::AcqRel) {
+                    let _ = sender.try_send(Request::AudioChanged);
+                }
             });
         } else if !volume.enabled() {
             self.audio_changes = None;
@@ -532,8 +594,8 @@ impl Runtime {
     async fn display(&mut self, job: DisplayJob, cx: &mut AsyncApp) {
         let displays = self.displays.clone();
         let audio = self.audio.clone();
-        let generation = self.input.generation.clone();
-        let serial = generation.load(Ordering::Acquire);
+        let cancellation = self.input.cancellation.clone();
+        let slider_generation = cancellation.brightness.load(Ordering::Acquire);
         let volume = self.options.get(Toggle::VolumeInIsland);
         let result = cx
             .background_spawn(async move {
@@ -568,7 +630,13 @@ impl Runtime {
                             }
                         }
                         DisplayJob::Key(press, screens) => {
-                            let cancelled = || generation.load(Ordering::Acquire) != serial;
+                            let generation = match press.action {
+                                KeyAction::Brightness(..) => &cancellation.brightness,
+                                _ => &cancellation.volume,
+                            };
+                            let queued_generation = press.replay.generation;
+                            let cancelled =
+                                || generation.load(Ordering::Acquire) != queued_generation;
                             let Audio { levels, speakers } = &mut *audio;
                             feedback = Some(press.apply(
                                 KeyState {
@@ -583,7 +651,7 @@ impl Runtime {
                             ));
                         }
                         DisplayJob::Slider(id, value) => {
-                            if generation.load(Ordering::Acquire) == serial
+                            if cancellation.brightness.load(Ordering::Acquire) == slider_generation
                                 && let Ok(Some(write)) = brightness.request_slider(&id, value)
                             {
                                 let mut next = Some(write);
@@ -636,7 +704,7 @@ impl Runtime {
                     self.show(change.level.feedback(), cx);
                 }
                 KeyFeedback::Replay(key) => {
-                    replay_key(key);
+                    replay_key(key.replay);
                 }
                 KeyFeedback::Cancelled => {}
             }
@@ -678,37 +746,14 @@ impl Runtime {
         }));
     }
 
-    fn music(&mut self, event: MusicEvent, cx: &mut AsyncApp) {
-        let mut music = self.input.music.borrow_mut();
-        let failed = match event {
-            MusicEvent::Launched {
-                process,
-                at,
-                last_gesture,
-            } => {
-                if let Some(gesture) = last_gesture {
-                    music.gesture(gesture);
-                }
-                matches!(
-                    music.launched(process, at, &WorkspaceMusic::default()),
-                    MusicLaunch::TerminationRejected
-                )
-            }
-            MusicEvent::Exited(process) => {
-                music.exited(process);
-                false
-            }
-        };
-        drop(music);
-        if failed {
-            let feedback = self.feedback.clone();
-            feedback.update(cx, |view, cx| view.music_failed(true, cx));
-            let wait = cx.background_executor().timer(MusicLaunch::FAILURE_DWELL);
-            self.notice_expiry = Some(cx.spawn(async move |cx| {
-                wait.await;
-                feedback.update(cx, |view, cx| view.music_failed(false, cx));
-            }));
-        }
+    fn music_failed(&mut self, cx: &mut AsyncApp) {
+        let feedback = self.feedback.clone();
+        feedback.update(cx, |view, cx| view.music_failed(true, cx));
+        let wait = cx.background_executor().timer(MusicLaunch::FAILURE_DWELL);
+        self.notice_expiry = Some(cx.spawn(async move |cx| {
+            wait.await;
+            feedback.update(cx, |view, cx| view.music_failed(false, cx));
+        }));
     }
 }
 
@@ -743,7 +788,7 @@ pub(crate) fn dispatch(
     action: islandcast_core::launcher::system_action::SystemAction,
     cx: &mut App,
 ) -> bool {
-    use islandcast_core::display_sound::{Direction, Key};
+    use islandcast_core::display_sound::Direction;
     use islandcast_core::launcher::system_action::SystemAction;
 
     let audio = match action {
