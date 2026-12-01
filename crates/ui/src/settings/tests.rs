@@ -389,3 +389,37 @@ fn leaving_the_page_ends_its_recording(cx: &mut TestAppContext) {
         [Change::Recording(true), Change::Recording(false)]
     );
 }
+
+#[gpui_kit::test]
+fn a_search_result_scrolls_to_the_secure_input_switch(cx: &mut TestAppContext) {
+    use islandcast_core::hyper_key::{PhysicalKey, Preferences};
+
+    use super::hyper_key::Snapshot;
+
+    let scene = open(cx);
+    scene.act(cx, |window, cx| {
+        scene.general.update(cx, |general, cx| {
+            let snapshot = Snapshot {
+                preferences: Preferences {
+                    key: PhysicalKey::CapsLock,
+                    ..Preferences::default()
+                },
+                status: Default::default(),
+                takeover: None,
+                diagnostics: None,
+            };
+            general.set_hyper_key(snapshot, window, cx);
+        });
+    });
+    scene.act(cx, |window, cx| window.press("cmd-f", cx));
+    scene.act(cx, |window, cx| window.input("secure input", cx));
+    scene.click(
+        cx,
+        "settings-result-General/Hyper Key/Secure Input Compatibility",
+    );
+    for _ in 0..3 {
+        scene.act(cx, |_, _| {});
+    }
+    let offset = cx.update(|cx| scene.general.read(cx).scroll_handle().offset().y);
+    assert!(offset < gpui_kit::px(0.0), "the page stayed at {offset:?}");
+}
