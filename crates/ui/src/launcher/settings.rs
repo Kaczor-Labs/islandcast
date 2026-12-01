@@ -181,7 +181,11 @@ impl Items {
         // The launcher's menus hide items and switch categories too.
         let changed = cx.observe(&launcher, |_, _, cx| cx.notify());
         let activated = cx.observe_window_activation(window, |view, window, cx| {
-            if window.is_window_active() && view.missing_scopes.take().is_some() {
+            if !window.is_window_active() {
+                // Leaving Settings ends a recording, so the shortcuts it paused listen again
+                // (Tinycast/Features/HotKeys/Service/ShortcutCaptureSession.swift:118-135).
+                view.stop_recording(cx);
+            } else if view.missing_scopes.take().is_some() {
                 cx.notify();
             }
         });
