@@ -9,7 +9,9 @@ use gpui_kit::{
     rgba,
 };
 use islandcast_core::Rect;
-use islandcast_core::capture::{DisplayStill, Frozen, Point, Selection};
+use islandcast_core::capture::{
+    Command, DisplayStill, Frozen, Point, RecordingTarget, RecordingTargets, Selection,
+};
 
 use super::picture;
 
@@ -19,11 +21,16 @@ pub enum Pick {
     Display,
 }
 
+enum Source {
+    Still(Rc<Frozen>),
+    Recording(Rc<RecordingTargets>, Command),
+}
+
 pub struct Selector {
-    frozen: Rc<Frozen>,
+    source: Source,
     display: u32,
     frame: Rect,
-    still: Arc<RenderImage>,
+    still: Option<Arc<RenderImage>>,
     start: Option<Point>,
     cursor: Option<Point>,
     focus: FocusHandle,
@@ -34,10 +41,28 @@ impl EventEmitter<Pick> for Selector {}
 impl Selector {
     pub fn new(frozen: Rc<Frozen>, display: &DisplayStill, cx: &mut Context<Self>) -> Self {
         Self {
-            frozen,
+            source: Source::Still(frozen),
             display: display.id,
             frame: display.frame,
-            still: picture(&display.image),
+            still: Some(picture(&display.image)),
+            start: None,
+            cursor: None,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    pub fn recording(
+        targets: Rc<RecordingTargets>,
+        command: Command,
+        display: u32,
+        frame: Rect,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            source: Source::Recording(targets, command),
+            display,
+            frame,
+            still: None,
             start: None,
             cursor: None,
             focus: cx.focus_handle(),
@@ -68,6 +93,18 @@ impl Selector {
                 height: (reference.y + reference.height - frame.y).clamp(0., frame.height) - y,
             }
         };
+        if let Source::Recording(targets, command) = &self.source {
+            return if *command == Command::RecordWindow {
+                targets.window_at(cursor).map(|window| edge(window.frame))
+            } else if let Some(RecordingTarget::Area(_, area)) = self
+                .start
+                .and_then(|start| targets.area(self.display, start, cursor))
+            {
+                Some(edge(area))
+            } else {
+                None
+            };
+        }
         if let Some(start) = self.start
             && ((start.x - cursor.x).abs() >= 4.0 || (start.y - cursor.y).abs() >= 4.0)
         {
@@ -78,7 +115,10 @@ impl Selector {
                 height: (start.y - cursor.y).abs(),
             }));
         }
-        match self.frozen.window_at(cursor) {
+        let Source::Still(frozen) = &self.source else {
+            return None;
+        };
+        match frozen.window_at(cursor) {
             Some((window, true)) => Some(edge(window.frame)),
             Some((_, false)) => None,
             None => Some(edge(frame)),
@@ -119,7 +159,7 @@ impl Render for Selector {
             .overflow_hidden()
             .track_focus(&self.focus)
             .cursor_crosshair()
-            .child(img(self.still.clone()).size_full())
+            .children(self.still.clone().map(|still| img(still).size_full()))
             .map(|view| match self.highlight() {
                 Some(Rect {
                     x,
@@ -167,10 +207,10 @@ impl Render for Selector {
                     cx.emit(Pick::Selection(Selection::Cancel));
                 }),
             )
-            .on_key_down(cx.listener(|_, event: &gpui_kit::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|view, event: &gpui_kit::KeyDownEvent, _, cx| {
                 match event.keystroke.key.as_str() {
                     "escape" => cx.emit(Pick::Selection(Selection::Cancel)),
-                    "space" | "enter" => cx.emit(Pick::Display),
+                    "space" | "enter" if view.still.is_some() => cx.emit(Pick::Display),
                     _ => return,
                 }
                 cx.stop_propagation();

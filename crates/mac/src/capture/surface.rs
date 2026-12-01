@@ -53,3 +53,17 @@ pub fn editor_screen() -> Option<Rect> {
         height: frame.size.height,
     })
 }
+
+/// Whether a notice takes clicks or lets them reach the island behind it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoticeInteraction {
+    Clickable,
+    PassThrough,
+}
+
+/// Set whether a notice has an interaction.
+pub fn set_notice_interaction(panel: &Panel, interaction: NoticeInteraction) {
+    panel
+        .window
+        .setIgnoresMouseEvents(interaction == NoticeInteraction::PassThrough);
+}

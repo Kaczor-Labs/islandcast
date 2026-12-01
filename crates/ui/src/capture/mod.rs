@@ -7,10 +7,14 @@ use image::{Frame, RgbaImage};
 
 mod editor;
 mod notice;
+mod recording;
 mod selector;
 
 pub use editor::{Edit, EditorView};
-pub use notice::{Feedback, NoticeView};
+pub use notice::{Feedback, NoticeAction, NoticeView};
+pub use recording::{
+    RecordingStatus, StopRecording, TRIMMER_HEIGHT, TrimAction, Trimmer, VIDEO_HEIGHT, VIDEO_WIDTH,
+};
 pub use selector::{Pick, Selector};
 
 fn picture(image: &islandcast_core::capture::Image) -> Arc<RenderImage> {

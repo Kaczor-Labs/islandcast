@@ -2,11 +2,19 @@
 // ColorPicker/Service/ColorPickerModule.swift (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
 // AGPL-3.0-or-later.
 
-use gpui_kit::{Context, Render, Window, div, prelude::*, px, rgb};
+use std::path::PathBuf;
+
+use gpui_kit::{Context, EventEmitter, Render, Window, div, prelude::*, px, rgb};
 use islandcast_core::capture::Color;
 
 use crate::images::{Images, Weight};
 use crate::theme::{self, spacing};
+
+#[derive(Clone, Debug)]
+pub enum NoticeAction {
+    Settings,
+    Reveal(PathBuf),
+}
 
 #[derive(Debug)]
 pub struct Feedback {
@@ -15,6 +23,7 @@ pub struct Feedback {
     pub color: Option<Color>,
     pub progress: bool,
     pub failure: bool,
+    pub action: Option<NoticeAction>,
 }
 
 impl Feedback {
@@ -25,6 +34,16 @@ impl Feedback {
             color: None,
             progress: false,
             failure: false,
+            action: None,
+        }
+    }
+}
+
+impl Feedback {
+    pub fn file(text: impl Into<String>, path: PathBuf) -> Self {
+        Self {
+            action: Some(NoticeAction::Reveal(path)),
+            ..Self::message(text, "checkmark.circle")
         }
     }
 }
@@ -40,14 +59,21 @@ impl NoticeView {
     }
 }
 
+impl EventEmitter<NoticeAction> for NoticeView {}
+
 impl Render for NoticeView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let color = if self.feedback.failure {
             rgb(0xff6a60).into()
         } else {
             theme::text_primary()
         };
         div()
+            .id("capture-notice")
+            .when_some(self.feedback.action.clone(), |row, action| {
+                row.cursor_pointer()
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(action.clone())))
+            })
             .size_full()
             .rounded_full()
             .bg(theme::control_surface())

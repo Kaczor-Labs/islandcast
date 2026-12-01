@@ -176,7 +176,10 @@ impl Capture {
                 editor.set_blur_seed(system.editor_seed()?);
                 (Stage::Editing, Start::Edit(job, Box::new(editor)))
             }
-            Command::PickColor => return Err(Error::Inactive),
+            Command::PickColor
+            | Command::RecordArea
+            | Command::RecordWindow
+            | Command::RecordScreen => return Err(Error::Inactive),
         };
         self.still = Some((job, stage));
         self.worker = Some(cancellation);

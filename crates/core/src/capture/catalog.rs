@@ -1,5 +1,5 @@
 // Ported from the Swift capture reference, Screenshots/ScreenshotsAddon.swift and
-// ColorPicker/ColorPickerAddon.swift (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
+// ScreenRecording/ScreenRecordingAddon.swift and ColorPicker/ColorPickerAddon.swift (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
 // AGPL-3.0-or-later.
 
 use crate::IconTint;
@@ -20,6 +20,9 @@ impl Command {
             Self::Screen => "camera",
             Self::Edit => "pencil.tip.crop.circle",
             Self::Text => "text.viewfinder",
+            Self::RecordArea => "rectangle.dashed.badge.record",
+            Self::RecordWindow => "macwindow",
+            Self::RecordScreen => "record.circle",
             Self::PickColor => "eyedropper",
         };
         (symbol, IconTint::Blue)
@@ -49,6 +52,9 @@ mod tests {
             "camera",
             "pencil.tip.crop.circle",
             "text.viewfinder",
+            "rectangle.dashed.badge.record",
+            "macwindow",
+            "record.circle",
             "eyedropper",
         ];
         for (command, symbol) in Command::ALL.into_iter().zip(symbols) {

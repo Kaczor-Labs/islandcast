@@ -4,6 +4,7 @@ mod catalog;
 pub mod editor;
 mod image;
 mod recognize;
+mod recording;
 #[cfg(feature = "storage")]
 mod session;
 mod settings;
@@ -16,6 +17,9 @@ pub use image::{
     covering_display, same_window_frame,
 };
 pub use recognize::{Color, ColorFormat, Observation, order_text, preferred_languages};
+pub use recording::{
+    Codec, Container, RecordingSettings, RecordingTarget, RecordingTargets, Trim, recording_size,
+};
 #[cfg(feature = "storage")]
 pub use session::{Capture, Job, Notice, Output, Start};
 pub use settings::{Command, CommandSettings, Destination, Feature, Hotkey, Preferences};

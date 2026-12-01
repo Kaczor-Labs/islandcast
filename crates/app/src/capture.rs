@@ -18,10 +18,14 @@ use islandcast_core::launcher::palette::Palette;
 use islandcast_mac::capture::{self as platform, Mac, SystemText};
 use islandcast_mac::window_management::shortcuts::ChordRegistration;
 use islandcast_mac::{KeyCapture, Panel};
-use islandcast_ui::capture::{Edit, EditorView, Feedback, NoticeView, Pick, Selector};
+use islandcast_ui::capture::{
+    Edit, EditorView, Feedback, NoticeAction, NoticeView, Pick, Selector,
+};
 use islandcast_ui::settings::capture::{Change, Values, chord_from_hotkey};
 
 use crate::{Island, data_folder, panel_options};
+
+mod recording;
 
 struct Surface {
     window: AnyWindowHandle,
@@ -46,6 +50,7 @@ pub(crate) struct Runtime {
     windows: RefCell<Vec<Surface>>,
     notice: RefCell<Option<Surface>>,
     notice_id: Cell<u64>,
+    recording: RefCell<recording::State>,
 }
 
 pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
@@ -71,6 +76,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         windows: RefCell::default(),
         notice: RefCell::default(),
         notice_id: Cell::default(),
+        recording: RefCell::default(),
     });
     let _ = island.capture_feature.set(runtime.clone());
     {
@@ -98,6 +104,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
             runtime.warm(cx);
         }
         runtime.register_all(&island, cx);
+        recording::recover(cx);
     })
     .detach();
 }
@@ -175,6 +182,7 @@ impl Runtime {
             .map(|surface| surface.id)
             .collect::<Vec<_>>();
         private.extend(self.notice.borrow().as_ref().map(|surface| surface.id));
+        private.extend(self.recording.borrow().private_windows());
         platform::apply_window_sharing(settings.preferences().into(), &private);
     }
 
@@ -230,7 +238,11 @@ impl Runtime {
         match change {
             Change::Feature(Feature::Screenshots, enabled) => preferences.screenshots = enabled,
             Change::Feature(Feature::ColorPicker, enabled) => preferences.color_picker = enabled,
-            Change::Feature(Feature::Recording, _) => return,
+            Change::Feature(Feature::Recording, enabled) => preferences.recording.enabled = enabled,
+            Change::RecordingAudio(enabled) => preferences.recording.system_audio = enabled,
+            Change::RecordingMicrophone(enabled) => preferences.recording.microphone = enabled,
+            Change::RecordingCodec(codec) => preferences.recording.codec = codec,
+            Change::RecordingContainer(container) => preferences.recording.container = container,
             Change::Sharing(enabled) => preferences.show_own_windows = enabled,
             Change::EditAfterCapture(enabled) => preferences.edit_after_capture = enabled,
             Change::Destination(destination) => preferences.destination = destination,
@@ -243,26 +255,32 @@ impl Runtime {
                 }
                 return;
             }
-            Change::Folder => {
+            Change::Folder | Change::RecordingFolder => {
+                let recording = matches!(change, Change::RecordingFolder);
+                let current = if recording {
+                    preferences.recording.folder.as_deref()
+                } else {
+                    preferences.screenshot_folder.as_deref()
+                };
                 let runtime = self.clone();
                 let island = island.clone();
                 let (executor, app) = (cx.foreground_executor().clone(), cx.clone());
-                platform::choose_screenshot_folder(
-                    preferences.screenshot_folder.as_deref(),
-                    move |folder| {
-                        if let Some(folder) = folder {
-                            executor
-                                .spawn(async move {
-                                    let mut app = app;
-                                    let mut preferences =
-                                        runtime.model.borrow().preferences().clone();
+                platform::choose_screenshot_folder(current, move |folder| {
+                    if let Some(folder) = folder {
+                        executor
+                            .spawn(async move {
+                                let mut app = app;
+                                let mut preferences = runtime.model.borrow().preferences().clone();
+                                if recording {
+                                    preferences.recording.folder = Some(folder);
+                                } else {
                                     preferences.screenshot_folder = Some(folder);
-                                    runtime.preferences(&island, preferences, &mut app);
-                                })
-                                .detach();
-                        }
-                    },
-                );
+                                }
+                                runtime.preferences(&island, preferences, &mut app);
+                            })
+                            .detach();
+                    }
+                });
                 return;
             }
             Change::Alias(command, alias) => {
@@ -337,6 +355,7 @@ impl Runtime {
         cx: &mut AsyncApp,
     ) {
         let screenshots = preferences.screenshots;
+        let recording = preferences.recording.enabled;
         let previously_enabled = self.model.borrow().preferences().screenshots;
         let result = self.model.borrow_mut().update_preferences(preferences);
         match result {
@@ -345,6 +364,9 @@ impl Runtime {
                     self.close_windows(cx);
                 } else if !previously_enabled {
                     self.warm(cx);
+                }
+                if !recording {
+                    self.disable_recording(island, cx);
                 }
                 self.share_windows();
             }
@@ -359,6 +381,10 @@ impl Runtime {
                 island.morph.update(cx, |morph, cx| morph.close_now(cx));
             });
             Island::finish_hide(island, cx);
+        }
+        if command.feature() == Feature::Recording {
+            self.record_command(island, command, cx).await;
+            return;
         }
         let start = self.model.borrow_mut().run(command, &*self.mac);
         let mac = self.mac.clone();
@@ -684,10 +710,13 @@ impl Runtime {
         }
         let mut feedback = Feedback::message(error.to_string(), symbol);
         feedback.failure = true;
+        if matches!(error, Error::Off(_)) {
+            feedback.action = Some(NoticeAction::Settings);
+        }
         self.feedback(island, feedback, cx);
     }
 
-    fn feedback(self: &Rc<Self>, _: &Rc<Island>, feedback: Feedback, cx: &mut AsyncApp) {
+    fn feedback(self: &Rc<Self>, island: &Rc<Island>, feedback: Feedback, cx: &mut AsyncApp) {
         if let Some(surface) = self.notice.take() {
             surface.close(cx);
         }
@@ -705,15 +734,49 @@ impl Runtime {
         let id = self.notice_id.get().wrapping_add(1);
         self.notice_id.set(id);
         let progress = feedback.progress;
+        let clickable = feedback.action.is_some();
+        let owner = island.clone();
+        let runtime = self.clone();
         let created = cx.update(|cx| {
             let window = cx
                 .open_window(panel_options(width, height), |_, cx| {
-                    cx.new(|_| NoticeView::new(feedback, images()))
+                    let view = cx.new(|_| NoticeView::new(feedback, images()));
+                    cx.subscribe(&view, move |_, action: &NoticeAction, cx| {
+                        let (runtime, owner, action) =
+                            (runtime.clone(), owner.clone(), action.clone());
+                        cx.spawn(async move |cx| {
+                            if runtime.notice_id.get() == id
+                                && let Some(surface) = runtime.notice.take()
+                            {
+                                surface.close(cx);
+                            }
+                            match action {
+                                NoticeAction::Settings => owner.show_settings(
+                                    Some(islandcast_core::settings::tab::Tab::Capture),
+                                    cx,
+                                ),
+                                NoticeAction::Reveal(path) => {
+                                    islandcast_mac::show_in_finder(&path.to_string_lossy())
+                                }
+                            }
+                        })
+                        .detach();
+                    })
+                    .detach();
+                    view
                 })
                 .ok()?;
             adopt(window.into(), cx)
         });
         if let Some(surface) = created {
+            platform::set_notice_interaction(
+                &surface.panel,
+                if clickable {
+                    platform::NoticeInteraction::Clickable
+                } else {
+                    platform::NoticeInteraction::PassThrough
+                },
+            );
             surface.panel.place(Some(frame));
             self.notice.replace(Some(surface));
         }

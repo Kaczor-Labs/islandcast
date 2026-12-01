@@ -37,10 +37,13 @@ use islandcast_core::Rect;
 use islandcast_core::capture::editor::{Editor, Tool};
 use islandcast_core::capture::{
     Color, Command as CaptureCommand, Destination, DisplayStill, Frozen, Image, Point, Preferences,
-    Window as CaptureWindow, WindowStills,
+    RecordingSettings, RecordingTargets, Trim, Window as CaptureWindow, WindowStills,
 };
 use islandcast_mac::capture::SystemText;
-use islandcast_ui::capture::{EditorView, Feedback, NoticeView, Selector};
+use islandcast_ui::capture::{
+    EditorView, Feedback, NoticeView, RecordingStatus, Selector, TRIMMER_HEIGHT, Trimmer,
+    VIDEO_WIDTH,
+};
 use islandcast_ui::settings::capture::{CapturePage, Values as CaptureValues};
 
 const STAGE: (f32, f32) = (1000.0, 640.0);
@@ -419,6 +422,7 @@ fn main() {
     type_query(&mut cx, "zzqqx", "07-empty.png");
     type_query(&mut cx, "", "08-open-again.png");
     type_query(&mut cx, "capture", "18-capture-commands.png");
+    type_query(&mut cx, "record", "22-recording-commands.png");
 
     // The shrink.
     cx.update_window(window, |_, _, cx| {
@@ -436,6 +440,10 @@ fn capture_values() -> CaptureValues {
         preferences: Preferences {
             color_picker: true,
             destination: Destination::Both,
+            recording: RecordingSettings {
+                enabled: true,
+                ..RecordingSettings::default()
+            },
             ..Preferences::default()
         },
         commands: CaptureCommand::ALL
@@ -511,7 +519,7 @@ fn capture_surfaces(cx: &mut HeadlessAppContext, folder: &Path) {
     .expect("selector stays open offscreen");
     capture(cx, selector.into(), folder, "19-capture-selector.png");
 
-    let mut editor = Editor::new(image);
+    let mut editor = Editor::new(image.clone());
     let text = SystemText;
     editor.pick_tool(Tool::Arrow);
     editor.pointer_down(Point { x: 240., y: 214. });
@@ -543,4 +551,54 @@ fn capture_surfaces(cx: &mut HeadlessAppContext, folder: &Path) {
         })
         .expect("notice opens offscreen");
     capture(cx, window.into(), folder, "21-capture-notice.png");
+
+    let recording = cx
+        .update(|cx| {
+            cx.open_window(options((112., 32.)), |_, cx| {
+                let view = cx.new(|_| RecordingStatus::new(images()));
+                view.update(cx, |view, cx| view.tick(37, cx));
+                view
+            })
+        })
+        .expect("recording indicator opens offscreen");
+    capture(cx, recording.into(), folder, "23-recording-indicator.png");
+
+    let mut trim = Trim::new(37.);
+    trim.set_start(4.5);
+    trim.set_end(30.);
+    let frames = vec![image; 8];
+    let trimmer = cx
+        .update(|cx| {
+            cx.open_window(
+                options((VIDEO_WIDTH as f32, TRIMMER_HEIGHT as f32)),
+                |_, cx| cx.new(|cx| Trimmer::new(trim, &frames, cx)),
+            )
+        })
+        .expect("recording trimmer opens offscreen");
+    capture(cx, trimmer.into(), folder, "24-recording-trimmer.png");
+
+    let recording_selector = cx
+        .update(|cx| {
+            cx.open_window(options((width as f32, height as f32)), |_, cx| {
+                let targets = Rc::new(RecordingTargets {
+                    displays: vec![(1, frame)],
+                    windows: vec![sample],
+                });
+                cx.new(|cx| {
+                    Selector::recording(targets, CaptureCommand::RecordWindow, 1, frame, cx)
+                })
+            })
+        })
+        .expect("recording selector opens offscreen");
+    cx.update_window(recording_selector.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.simulate_mouse_move(gpui_kit::point(px(300.), px(175.)), cx);
+    })
+    .expect("recording selector stays open offscreen");
+    capture(
+        cx,
+        recording_selector.into(),
+        folder,
+        "25-recording-selector.png",
+    );
 }

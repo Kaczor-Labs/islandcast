@@ -1,5 +1,6 @@
 //! Native still capture, Vision, clipboard, eyedropper and file dialogs.
 
+pub mod recording;
 mod screen;
 mod surface;
 mod text;
@@ -25,7 +26,9 @@ use objc2_foundation::{
 };
 
 pub use screen::{pointer, request_screen_access, screen_access};
-pub use surface::{editor_screen, selection_frame, surface};
+pub use surface::{
+    NoticeInteraction, editor_screen, selection_frame, set_notice_interaction, surface,
+};
 pub use text::SystemText;
 
 /// Native adapter. Supply the IDs of selector/editor surfaces to exclude from every capture.
@@ -214,7 +217,7 @@ pub fn choose_screenshot_folder(
     panel.setCanChooseFiles(false);
     panel.setAllowsMultipleSelection(false);
     panel.setCanCreateDirectories(true);
-    panel.setDirectoryURL(current.and_then(file_url).as_deref());
+    panel.setDirectoryURL(current.and_then(|path| file_url(path, true)).as_deref());
     begin_panel(&panel, callback);
 }
 
@@ -230,7 +233,7 @@ pub fn choose_save_as(
     };
     let panel = NSSavePanel::savePanel(main);
     panel.setCanCreateDirectories(true);
-    panel.setDirectoryURL(folder.and_then(file_url).as_deref());
+    panel.setDirectoryURL(folder.and_then(|path| file_url(path, true)).as_deref());
     panel.setNameFieldStringValue(&NSString::from_str(name));
     panel.setLevel(objc2_app_kit::NSModalPanelWindowLevel);
     // SAFETY: The framework exports this immutable file type.
@@ -262,13 +265,13 @@ fn file_path(url: &NSURL) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
 }
 
-fn file_url(path: &Path) -> Option<objc2::rc::Retained<NSURL>> {
+fn file_url(path: &Path, is_directory: bool) -> Option<objc2::rc::Retained<NSURL>> {
     let bytes = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: The path is NUL terminated and remains alive for the initializer.
     Some(unsafe {
         NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(
             std::ptr::NonNull::new(bytes.as_ptr().cast_mut())?,
-            true,
+            is_directory,
             None,
         )
     })

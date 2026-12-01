@@ -692,3 +692,35 @@ fn edit_after_capture_retains_original_without_writing_until_export() {
         "manual editing reopens the same original"
     );
 }
+
+#[test]
+fn recording_preferences_enable_the_record_commands_and_survive_restart() {
+    use islandcast_core::capture::{Codec, Container};
+
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::open(folder.path()).unwrap();
+    let mut preferences = store.preferences().unwrap();
+    assert!(store.search("record").unwrap().is_empty());
+    assert!(preferences.recording.system_audio);
+    assert!(!preferences.recording.microphone);
+
+    preferences.recording.enabled = true;
+    preferences.recording.system_audio = false;
+    preferences.recording.microphone = true;
+    preferences.recording.codec = Codec::Hevc;
+    preferences.recording.container = Container::Mp4;
+    preferences.recording.folder = Some(folder.path().join("Movies"));
+    store.save_preferences(&preferences).unwrap();
+    drop(store);
+
+    let store = Store::open(folder.path()).unwrap();
+    assert_eq!(store.preferences().unwrap(), preferences);
+    assert_eq!(
+        store.search("record").unwrap(),
+        [
+            Command::RecordArea,
+            Command::RecordWindow,
+            Command::RecordScreen,
+        ]
+    );
+}

@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-use super::{Color, ColorFormat, Command, CommandSettings, Destination, Hotkey, Preferences};
+use super::{
+    Codec, Color, ColorFormat, Command, CommandSettings, Container, Destination, Hotkey,
+    Preferences, RecordingSettings,
+};
 
 /// An error reading or writing capture preferences.
 #[derive(Debug, thiserror::Error)]
@@ -36,7 +39,12 @@ impl Store {
                 id TEXT PRIMARY KEY, alias TEXT, key_code INTEGER,
                 modifiers INTEGER, shown INTEGER NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS recent_colors (hex TEXT NOT NULL UNIQUE);",
+            CREATE TABLE IF NOT EXISTS recent_colors (hex TEXT NOT NULL UNIQUE);
+            CREATE TABLE IF NOT EXISTS recording_preferences (
+                slot INTEGER PRIMARY KEY CHECK(slot = 0),
+                enabled INTEGER NOT NULL, system_audio INTEGER NOT NULL, microphone INTEGER NOT NULL,
+                codec INTEGER NOT NULL, container INTEGER NOT NULL, folder BLOB
+            );",
         )?;
         let has_edit_preference = migration.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('preferences') WHERE name = 'edit_after_capture')",
@@ -56,7 +64,7 @@ impl Store {
     /// # Errors
     /// Returns an error if the database cannot be read.
     pub fn preferences(&self) -> Result<Preferences, StoreError> {
-        Ok(self
+        let mut preferences = self
             .0
             .query_row(
                 "SELECT screenshots, color_picker, destination, folder,
@@ -77,11 +85,42 @@ impl Store {
                         show_own_windows: row.get(4)?,
                         color_format: ColorFormat::from_storage(row.get(5)?),
                         edit_after_capture: row.get(6)?,
+                        recording: RecordingSettings::default(),
                     })
                 },
             )
             .optional()?
-            .unwrap_or_default())
+            .unwrap_or_default();
+        preferences.recording = self
+            .0
+            .query_row(
+                "SELECT enabled, system_audio, microphone, codec, container, folder
+             FROM recording_preferences WHERE slot = 0",
+                [],
+                |row| {
+                    Ok(RecordingSettings {
+                        enabled: row.get(0)?,
+                        system_audio: row.get(1)?,
+                        microphone: row.get(2)?,
+                        codec: if row.get::<_, i64>(3)? == 1 {
+                            Codec::Hevc
+                        } else {
+                            Codec::H264
+                        },
+                        container: if row.get::<_, i64>(4)? == 1 {
+                            Container::Mp4
+                        } else {
+                            Container::Mov
+                        },
+                        folder: row
+                            .get::<_, Option<Vec<u8>>>(5)?
+                            .map(|bytes| PathBuf::from(std::ffi::OsString::from_vec(bytes))),
+                    })
+                },
+            )
+            .optional()?
+            .unwrap_or_default();
+        Ok(preferences)
     }
 
     /// Replace the preferences as one atomic update.
@@ -98,7 +137,8 @@ impl Store {
             .screenshot_folder
             .as_deref()
             .map(|path| path.as_os_str().as_bytes());
-        self.0.execute(
+        let transaction = self.0.unchecked_transaction()?;
+        transaction.execute(
             "INSERT OR REPLACE INTO preferences VALUES (0, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 preferences.screenshots,
@@ -110,6 +150,22 @@ impl Store {
                 preferences.edit_after_capture
             ],
         )?;
+        let recording = &preferences.recording;
+        transaction.execute(
+            "INSERT OR REPLACE INTO recording_preferences VALUES (0, ?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                recording.enabled,
+                recording.system_audio,
+                recording.microphone,
+                i64::from(recording.codec == Codec::Hevc),
+                i64::from(recording.container == Container::Mp4),
+                recording
+                    .folder
+                    .as_deref()
+                    .map(|path| path.as_os_str().as_bytes())
+            ],
+        )?;
+        transaction.commit()?;
         Ok(())
     }
 

@@ -11,7 +11,8 @@ use gpui_kit::{
     div, prelude::*, px, rgb,
 };
 use islandcast_core::capture::{
-    Color, ColorFormat, Command, CommandSettings, Destination, Feature, Hotkey, Preferences,
+    Codec, Color, ColorFormat, Command, CommandSettings, Container, Destination, Feature, Hotkey,
+    Preferences,
 };
 use islandcast_core::chord::{self, Capture, Chord};
 
@@ -33,6 +34,11 @@ pub enum Change {
     Sharing(bool),
     Destination(Destination),
     EditAfterCapture(bool),
+    RecordingAudio(bool),
+    RecordingMicrophone(bool),
+    RecordingCodec(Codec),
+    RecordingContainer(Container),
+    RecordingFolder,
     Folder,
     Format(ColorFormat),
     Copy(Color),
@@ -54,6 +60,8 @@ pub struct CapturePage {
     images: Images,
     destination: Entity<SelectState<Vec<SharedString>>>,
     format: Entity<SelectState<Vec<SharedString>>>,
+    codec: Entity<SelectState<Vec<SharedString>>>,
+    container: Entity<SelectState<Vec<SharedString>>>,
     aliases: Vec<(Command, Entity<InputState>)>,
     scroll: ScrollHandle,
     recording: Option<Command>,
@@ -93,6 +101,48 @@ impl CapturePage {
                 cx,
             )
         });
+        let codec = cx.new(|cx| {
+            SelectState::new(
+                vec!["H.264".into(), "HEVC".into()],
+                codec_index(&values.preferences),
+                window,
+                cx,
+            )
+        });
+        let container = cx.new(|cx| {
+            SelectState::new(
+                vec!["MOV".into(), "MP4".into()],
+                container_index(&values.preferences),
+                window,
+                cx,
+            )
+        });
+        cx.subscribe(
+            &codec,
+            |_, _, event: &SelectEvent<Vec<SharedString>>, cx| {
+                if let SelectEvent::Confirm(Some(title)) = event {
+                    cx.emit(Change::RecordingCodec(if title.as_str() == "HEVC" {
+                        Codec::Hevc
+                    } else {
+                        Codec::H264
+                    }));
+                }
+            },
+        )
+        .detach();
+        cx.subscribe(
+            &container,
+            |_, _, event: &SelectEvent<Vec<SharedString>>, cx| {
+                if let SelectEvent::Confirm(Some(title)) = event {
+                    cx.emit(Change::RecordingContainer(if title.as_str() == "MP4" {
+                        Container::Mp4
+                    } else {
+                        Container::Mov
+                    }));
+                }
+            },
+        )
+        .detach();
         cx.subscribe(
             &destination,
             |_, _, event: &SelectEvent<Vec<SharedString>>, cx| {
@@ -157,6 +207,8 @@ impl CapturePage {
             images,
             destination,
             format,
+            codec,
+            container,
             aliases,
             scroll: ScrollHandle::new(),
             recording: None,
@@ -169,6 +221,12 @@ impl CapturePage {
         });
         self.format.update(cx, |state, cx| {
             state.set_selected_index(format_index(&values.preferences), window, cx);
+        });
+        self.codec.update(cx, |state, cx| {
+            state.set_selected_index(codec_index(&values.preferences), window, cx);
+        });
+        self.container.update(cx, |state, cx| {
+            state.set_selected_index(container_index(&values.preferences), window, cx);
         });
         for (command, input) in &self.aliases {
             let alias = values
@@ -273,6 +331,65 @@ impl CapturePage {
             );
         }
         form::section(Some("Screenshots"), rows)
+    }
+
+    fn recording_options(&self, cx: &mut Context<Self>) -> AnyElement {
+        let options = &self.values.preferences.recording;
+        let path = options
+            .folder
+            .as_deref()
+            .map_or_else(|| "Desktop".to_owned(), |path| path.display().to_string());
+        form::section(
+            Some("Screen Recording"),
+            vec![
+                Row::new("Record system audio")
+                    .subtitle("Sound from other apps.")
+                    .trailing(self.switch(
+                        "record-system-audio",
+                        "Record system audio",
+                        options.system_audio,
+                        Change::RecordingAudio,
+                        cx,
+                    ))
+                    .build(),
+                Row::new("Record microphone")
+                    .subtitle("Asks for Microphone access the first time.")
+                    .trailing(self.switch(
+                        "record-microphone",
+                        "Record microphone",
+                        options.microphone,
+                        Change::RecordingMicrophone,
+                        cx,
+                    ))
+                    .build(),
+                Row::new("Video codec")
+                    .subtitle("HEVC files are smaller; H.264 plays everywhere.")
+                    .trailing(
+                        Select::new(&self.codec)
+                            .id("recording-codec")
+                            .small()
+                            .w(px(metrics::FIELD_WIDTH)),
+                    )
+                    .build(),
+                Row::new("File format")
+                    .trailing(
+                        Select::new(&self.container)
+                            .id("recording-format")
+                            .small()
+                            .w(px(metrics::FIELD_WIDTH)),
+                    )
+                    .build(),
+                Row::new("Recording folder")
+                    .subtitle(path)
+                    .trailing(
+                        Button::new("recording-folder")
+                            .label("Choose…")
+                            .small()
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Change::RecordingFolder))),
+                    )
+                    .build(),
+            ],
+        )
     }
 
     fn colors(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -380,6 +497,11 @@ impl Render for CapturePage {
                 "Capture an area, window or display, or copy its text.",
             ),
             (
+                "recording-enabled",
+                Feature::Recording,
+                "Record an area, window or screen, then trim it.",
+            ),
+            (
                 "color-picker-enabled",
                 Feature::ColorPicker,
                 "Copy a color from anywhere on the screen.",
@@ -416,10 +538,13 @@ impl Render for CapturePage {
         if preferences.screenshots {
             sections.push(self.screenshots(cx));
         }
+        if preferences.recording.enabled {
+            sections.push(self.recording_options(cx));
+        }
         if preferences.color_picker {
             sections.push(self.colors(cx));
         }
-        if preferences.screenshots || preferences.color_picker {
+        if !self.values.commands.is_empty() {
             sections.push(self.commands(cx));
         }
         div()
@@ -458,4 +583,16 @@ fn format_index(preferences: &Preferences) -> Option<IndexPath> {
         .iter()
         .position(|&value| value == preferences.color_format)
         .map(IndexPath::new)
+}
+
+fn codec_index(prefs: &Preferences) -> Option<IndexPath> {
+    Some(IndexPath::new(usize::from(
+        prefs.recording.codec == Codec::Hevc,
+    )))
+}
+
+fn container_index(prefs: &Preferences) -> Option<IndexPath> {
+    Some(IndexPath::new(usize::from(
+        prefs.recording.container == Container::Mp4,
+    )))
 }
