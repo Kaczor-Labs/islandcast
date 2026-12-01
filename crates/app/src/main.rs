@@ -19,7 +19,7 @@ use islandcast_core::launcher::stored::{self, Stored};
 use islandcast_core::launcher::system_action::{self, Confirmation, SystemAction};
 use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH, panel_frame};
 use islandcast_mac::{Panel, displays, on_displays_changed, register_launcher_shortcut};
-use islandcast_ui::island::{Morph, Outline, Pill};
+use islandcast_ui::island::{Morph, Outline, Pill, open_clear_window};
 use islandcast_ui::launcher::{Answer, Dialog, Launcher};
 
 fn main() {
@@ -97,7 +97,7 @@ fn start(cx: &mut App) {
     let mut palette = Palette::new(scan());
     load(&mut palette);
     let view_slot = Rc::new(OnceCell::new());
-    let (window, morph) = gpui_kit::open_window(panel_options(PANEL_WIDTH, PANEL_HEIGHT), cx, {
+    let (window, morph) = open_clear_window(panel_options(PANEL_WIDTH, PANEL_HEIGHT), cx, {
         let view_slot = view_slot.clone();
         let outline_island = island.clone();
         let closed = later(Island::finish_hide);

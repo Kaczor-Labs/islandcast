@@ -1124,6 +1124,8 @@ impl Launcher {
             .flex()
             .items_center()
             .justify_center()
+            // gpui cuts children off at a rectangle, so the dimming rounds its own corners.
+            .rounded(px(radius::PANEL - size::HAIRLINE))
             .bg(theme::black(0.34))
             .child(
                 div()
