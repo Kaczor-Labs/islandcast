@@ -1,0 +1,461 @@
+// Ported from the Swift capture reference, Screenshots/UI/ScreenshotsSettingsView.swift and
+// ColorPicker/UI/ColorPickerSettingsView.swift (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
+// AGPL-3.0-or-later.
+
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::{IndexPath, Sizable};
+use gpui_kit::{
+    AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString, Window,
+    div, prelude::*, px, rgb,
+};
+use islandcast_core::capture::{
+    Color, ColorFormat, Command, CommandSettings, Destination, Feature, Hotkey, Preferences,
+};
+use islandcast_core::chord::{self, Capture, Chord};
+
+use crate::form::{self, Row, metrics};
+use crate::images::Images;
+
+const DESTINATIONS: [Destination; 3] =
+    [Destination::Clipboard, Destination::File, Destination::Both];
+const FORMATS: [ColorFormat; 4] = [
+    ColorFormat::Hex,
+    ColorFormat::Rgb,
+    ColorFormat::Hsl,
+    ColorFormat::SwiftUi,
+];
+
+#[derive(Clone, Debug)]
+pub enum Change {
+    Feature(Feature, bool),
+    Sharing(bool),
+    Destination(Destination),
+    EditAfterCapture(bool),
+    Folder,
+    Format(ColorFormat),
+    Copy(Color),
+    Alias(Command, String),
+    Visibility(Command, bool),
+    Record(bool),
+    Shortcut(Command, Option<Hotkey>),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Values {
+    pub preferences: Preferences,
+    pub commands: Vec<(Command, CommandSettings)>,
+    pub recent: Vec<Color>,
+}
+
+pub struct CapturePage {
+    values: Values,
+    images: Images,
+    destination: Entity<SelectState<Vec<SharedString>>>,
+    format: Entity<SelectState<Vec<SharedString>>>,
+    aliases: Vec<(Command, Entity<InputState>)>,
+    scroll: ScrollHandle,
+    recording: Option<Command>,
+}
+
+impl EventEmitter<Change> for CapturePage {}
+
+impl CapturePage {
+    pub fn new(
+        values: Values,
+        images: Images,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let destination = cx.new(|cx| {
+            SelectState::new(
+                vec![
+                    "Clipboard".into(),
+                    "File".into(),
+                    "Clipboard and file".into(),
+                ],
+                destination_index(&values.preferences),
+                window,
+                cx,
+            )
+        });
+        let format = cx.new(|cx| {
+            SelectState::new(
+                vec![
+                    "#RRGGBB".into(),
+                    "rgb()".into(),
+                    "hsl()".into(),
+                    "SwiftUI Color()".into(),
+                ],
+                format_index(&values.preferences),
+                window,
+                cx,
+            )
+        });
+        cx.subscribe(
+            &destination,
+            |_, _, event: &SelectEvent<Vec<SharedString>>, cx| {
+                if let SelectEvent::Confirm(Some(title)) = event {
+                    let value = match title.as_str() {
+                        "File" => Destination::File,
+                        "Clipboard and file" => Destination::Both,
+                        _ => Destination::Clipboard,
+                    };
+                    cx.emit(Change::Destination(value));
+                }
+            },
+        )
+        .detach();
+        cx.subscribe(
+            &format,
+            |_, _, event: &SelectEvent<Vec<SharedString>>, cx| {
+                if let SelectEvent::Confirm(Some(title)) = event {
+                    let value = match title.as_str() {
+                        "rgb()" => ColorFormat::Rgb,
+                        "hsl()" => ColorFormat::Hsl,
+                        "SwiftUI Color()" => ColorFormat::SwiftUi,
+                        _ => ColorFormat::Hex,
+                    };
+                    cx.emit(Change::Format(value));
+                }
+            },
+        )
+        .detach();
+        cx.observe_window_activation(window, |view, window, cx| {
+            if !window.is_window_active() {
+                view.set_recording(None, cx);
+            }
+        })
+        .detach();
+        let aliases = Command::ALL
+            .into_iter()
+            .map(|command| {
+                let alias = values
+                    .commands
+                    .iter()
+                    .find(|(key, _)| *key == command)
+                    .and_then(|(_, settings)| settings.alias.clone())
+                    .unwrap_or_default();
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder("Add Alias")
+                        .default_value(alias)
+                });
+                cx.subscribe(&input, move |_, input, event, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.emit(Change::Alias(command, input.read(cx).value().to_string()));
+                    }
+                })
+                .detach();
+                (command, input)
+            })
+            .collect();
+
+        Self {
+            values,
+            images,
+            destination,
+            format,
+            aliases,
+            scroll: ScrollHandle::new(),
+            recording: None,
+        }
+    }
+
+    pub fn set_values(&mut self, values: Values, window: &mut Window, cx: &mut Context<Self>) {
+        self.destination.update(cx, |state, cx| {
+            state.set_selected_index(destination_index(&values.preferences), window, cx);
+        });
+        self.format.update(cx, |state, cx| {
+            state.set_selected_index(format_index(&values.preferences), window, cx);
+        });
+        for (command, input) in &self.aliases {
+            let alias = values
+                .commands
+                .iter()
+                .find(|(key, _)| key == command)
+                .and_then(|(_, settings)| settings.alias.as_deref())
+                .unwrap_or("");
+            // Preserve a blank draft while the user is in the middle of typing an alias.
+            if input.read(cx).value().trim() != alias.trim() {
+                input.update(cx, |input, cx| {
+                    input.set_value(alias.to_owned(), window, cx)
+                });
+            }
+        }
+        self.values = values;
+        cx.notify();
+    }
+
+    pub fn key_pressed(&mut self, chord: Chord, cx: &mut Context<Self>) {
+        let Some(command) = self.recording else {
+            return;
+        };
+        match chord::capture(chord) {
+            Capture::Ignore => return,
+            Capture::Cancel => {}
+            Capture::Clear => cx.emit(Change::Shortcut(command, None)),
+            Capture::Bind(chord) => cx.emit(Change::Shortcut(
+                command,
+                Some(Hotkey {
+                    key_code: Some(chord.key_code),
+                    modifiers: chord.modifiers.carbon(),
+                }),
+            )),
+        }
+        self.set_recording(None, cx);
+    }
+
+    pub fn stop_recording(&mut self, cx: &mut Context<Self>) {
+        self.set_recording(None, cx);
+    }
+
+    fn set_recording(&mut self, command: Option<Command>, cx: &mut Context<Self>) {
+        if self.recording.is_some() != command.is_some() {
+            cx.emit(Change::Record(command.is_some()));
+        }
+        self.recording = command;
+        cx.notify();
+    }
+
+    fn switch(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        checked: bool,
+        change: impl Fn(bool) -> Change + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view = cx.weak_entity();
+        form::switch(id, label, checked, move |checked, _, cx| {
+            view.update(cx, |_, cx| cx.emit(change(checked))).ok();
+        })
+    }
+
+    fn screenshots(&self, cx: &mut Context<Self>) -> AnyElement {
+        let preferences = &self.values.preferences;
+        let mut rows = vec![
+            Row::new("Edit after capture")
+                .subtitle("Open each new screenshot in the editor before it is copied or saved.")
+                .trailing(self.switch(
+                    "edit-after-capture",
+                    "Edit after capture",
+                    preferences.edit_after_capture,
+                    Change::EditAfterCapture,
+                    cx,
+                ))
+                .build(),
+            Row::new("Screenshot destination")
+                .trailing(
+                    Select::new(&self.destination)
+                        .id("screenshot-destination")
+                        .small()
+                        .w(px(metrics::FIELD_WIDTH)),
+                )
+                .build(),
+        ];
+        if preferences.destination != Destination::Clipboard || preferences.edit_after_capture {
+            let path = preferences
+                .screenshot_folder
+                .as_deref()
+                .map_or_else(|| "Downloads".to_owned(), |path| path.display().to_string());
+            rows.push(
+                Row::new("Screenshot folder")
+                    .subtitle(path)
+                    .trailing(
+                        Button::new("screenshot-folder")
+                            .label("Choose…")
+                            .small()
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Change::Folder))),
+                    )
+                    .build(),
+            );
+        }
+        form::section(Some("Screenshots"), rows)
+    }
+
+    fn colors(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut rows = vec![
+            Row::new("Color format")
+                .trailing(
+                    Select::new(&self.format)
+                        .id("color-format")
+                        .small()
+                        .w(px(metrics::FIELD_WIDTH)),
+                )
+                .build(),
+        ];
+        if !self.values.recent.is_empty() {
+            rows.push(Row::new("Recent picks").build());
+        }
+        for (index, &color) in self.values.recent.iter().enumerate() {
+            let [r, g, b] = color.rgb8();
+            let value = color.format(self.values.preferences.color_format);
+            rows.push(
+                Row::new(value.clone())
+                    .icon(
+                        div()
+                            .size(px(metrics::ROW_ICON))
+                            .rounded_full()
+                            .bg(rgb(u32::from_be_bytes([0, r, g, b])))
+                            .into_any_element(),
+                    )
+                    .trailing(
+                        Button::new(("copy-recent-color", index))
+                            .label("Copy")
+                            .small()
+                            .accessibility_label(format!("Copy {value}"))
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Change::Copy(color)))),
+                    )
+                    .build(),
+            );
+        }
+        form::section(Some("Color Picker"), rows)
+    }
+
+    fn commands(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self
+            .values
+            .commands
+            .iter()
+            .filter(|(command, _)| self.values.preferences.enabled(command.feature()))
+            .map(|(command, settings)| {
+                let command = *command;
+                let (symbol, tint) = command.icon();
+                let shortcut = if self.recording == Some(command) {
+                    "Waiting for a shortcut…".to_owned()
+                } else {
+                    settings
+                        .hotkey
+                        .and_then(chord_from_hotkey)
+                        .map_or_else(|| "Record Hotkey".to_owned(), |key| key.keycaps().join(" "))
+                };
+                let record = Button::new(("record-capture", command as usize))
+                    .label(shortcut)
+                    .small()
+                    .w(px(metrics::FIELD_WIDTH))
+                    .on_click(
+                        cx.listener(move |view, _, _, cx| view.set_recording(Some(command), cx)),
+                    );
+                let mut row = Row::new(command.title())
+                    .icon(self.images.tile(symbol, tint, metrics::LIST_ICON))
+                    .height(metrics::TABLE_ROW_HEIGHT);
+                if !settings.shown {
+                    row = row.label_opacity(metrics::DISABLED_OPACITY);
+                }
+                if let Some((_, input)) = self.aliases.iter().find(|(key, _)| *key == command) {
+                    row = row.trailing(
+                        Input::new(input)
+                            .small()
+                            .cleanable(true)
+                            .w(px(metrics::FIELD_WIDTH)),
+                    );
+                }
+                let view = cx.weak_entity();
+                row.trailing(record)
+                    .trailing(form::checkbox(
+                        ("show-capture", command as usize),
+                        "Show in launcher",
+                        settings.shown,
+                        move |shown, _, cx| {
+                            view.update(cx, |_, cx| cx.emit(Change::Visibility(command, shown)))
+                                .ok();
+                        },
+                    ))
+                    .build()
+            })
+            .collect::<Vec<_>>();
+        form::section(Some("Commands"), rows)
+    }
+}
+
+impl Render for CapturePage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let preferences = &self.values.preferences;
+        let options = [
+            (
+                "screenshots-enabled",
+                Feature::Screenshots,
+                "Capture an area, window or display, or copy its text.",
+            ),
+            (
+                "color-picker-enabled",
+                Feature::ColorPicker,
+                "Copy a color from anywhere on the screen.",
+            ),
+        ];
+        let mut rows: Vec<_> = options
+            .into_iter()
+            .map(|(id, feature, subtitle)| {
+                Row::new(feature.title())
+                    .subtitle(subtitle)
+                    .feature()
+                    .trailing(self.switch(
+                        id,
+                        feature.title(),
+                        preferences.enabled(feature),
+                        move |on| Change::Feature(feature, on),
+                        cx,
+                    ))
+                    .build()
+            })
+            .collect();
+        rows.push(
+            Row::new("Show in screenshots and videos")
+                .trailing(self.switch(
+                    "capture-sharing",
+                    "Show in screenshots and videos",
+                    preferences.show_own_windows,
+                    Change::Sharing,
+                    cx,
+                ))
+                .build(),
+        );
+        let mut sections = vec![form::section(None, rows)];
+        if preferences.screenshots {
+            sections.push(self.screenshots(cx));
+        }
+        if preferences.color_picker {
+            sections.push(self.colors(cx));
+        }
+        if preferences.screenshots || preferences.color_picker {
+            sections.push(self.commands(cx));
+        }
+        div()
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _, _, cx| view.stop_recording(cx)),
+            )
+            .child(form::page("settings-capture", &self.scroll, sections))
+    }
+}
+
+pub fn chord_from_hotkey(hotkey: Hotkey) -> Option<Chord> {
+    let mask = hotkey.modifiers;
+    Some(Chord {
+        key_code: hotkey.key_code?,
+        modifiers: chord::Modifiers {
+            command: mask & (1 << 8) != 0,
+            shift: mask & (1 << 9) != 0,
+            option: mask & (1 << 11) != 0,
+            control: mask & (1 << 12) != 0,
+            function: mask & (1 << 17) != 0,
+        },
+    })
+}
+
+fn destination_index(preferences: &Preferences) -> Option<IndexPath> {
+    DESTINATIONS
+        .iter()
+        .position(|&value| value == preferences.destination)
+        .map(IndexPath::new)
+}
+
+fn format_index(preferences: &Preferences) -> Option<IndexPath> {
+    FORMATS
+        .iter()
+        .position(|&value| value == preferences.color_format)
+        .map(IndexPath::new)
+}

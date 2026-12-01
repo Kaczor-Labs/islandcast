@@ -34,6 +34,8 @@ use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
 use islandcast_ui::settings::{Close, Settings};
 
+mod capture;
+
 fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -199,6 +201,7 @@ fn start(cx: &mut App) {
         shortcut: Cell::new(shortcut),
         shortcut_note: RefCell::new(None),
         capture: RefCell::new(None),
+        capture_feature: OnceCell::new(),
     });
     let _ = island.set(bound.clone());
 
@@ -281,6 +284,7 @@ fn start(cx: &mut App) {
         eprintln!("Islandcast cannot hear the launcher shortcut: {error}");
     }
     bound.register_shortcut();
+    capture::setup(&bound, cx);
 }
 
 /// Opens the hidden Settings window: its pages, and the surface that grows it out of the pill.
@@ -301,6 +305,14 @@ fn open_settings(
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
                 cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
             };
+            let capture_page = cx.new(|cx| {
+                islandcast_ui::settings::capture::CapturePage::new(
+                    Default::default(),
+                    images(),
+                    window,
+                    cx,
+                )
+            });
             let panes = vec![
                 (Tab::General, general.clone().into()),
                 (
@@ -312,9 +324,10 @@ fn open_settings(
                     items(Kind::SystemAction, window, cx).into(),
                 ),
                 (Tab::About, about.clone().into()),
+                (Tab::Capture, capture_page.clone().into()),
             ];
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
-            let _ = views.set((view.clone(), general, about));
+            let _ = views.set((view.clone(), general, about, capture_page));
             cx.new(|_| {
                 Morph::new(
                     view.into(),
@@ -338,7 +351,8 @@ fn open_settings(
         .update(cx, |_, window, _| Panel::adopt_settings(window))
         .expect("the Settings window remains open")
         .expect("the Settings window is an AppKit panel");
-    let (view, general, about) = views.get().expect("the Settings views were built").clone();
+    let (view, general, about, capture_page) =
+        views.get().expect("the Settings views were built").clone();
     SettingsWindow {
         panel,
         window,
@@ -346,6 +360,7 @@ fn open_settings(
         view,
         general,
         about,
+        capture_page,
     }
 }
 
@@ -437,7 +452,7 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             Some(Command::Settings) => later_settings(island, None, cx),
             Some(Command::About) => later_settings(island, Some(Tab::About), cx),
             Some(Command::Quit) => cx.quit(),
-            None => {}
+            None => capture::run(island, &id, cx),
         },
         Effect::QuitIslandcast => cx.quit(),
     }
@@ -496,6 +511,7 @@ struct SettingsWindow {
     view: Entity<Settings>,
     general: Entity<General>,
     about: Entity<About>,
+    capture_page: Entity<islandcast_ui::settings::capture::CapturePage>,
 }
 
 /// The three panels, the views in them and what the app itself remembers.
@@ -512,6 +528,7 @@ struct Island {
     shortcut_note: RefCell<Option<SharedString>>,
     /// Hears the keys while the recorder is recording.
     capture: RefCell<Option<KeyCapture>>,
+    capture_feature: OnceCell<Rc<capture::Runtime>>,
 }
 
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
@@ -618,10 +635,14 @@ impl Island {
         }
         // The next summon lists what is installed now.
         let view = island.view.clone();
+        let capture_feature = island.capture_feature.get().cloned();
         cx.spawn(async move |cx| {
             let index = cx.background_spawn(async { scan() }).await;
             view.update(cx, |view, cx| {
                 view.palette_mut().index = index;
+                if let Some(feature) = &capture_feature {
+                    feature.populate(view.palette_mut());
+                }
                 cx.notify();
             });
         })
@@ -674,6 +695,9 @@ impl Island {
             settings
                 .general
                 .update(cx, |general, cx| general.stop_recording(cx));
+            settings
+                .capture_page
+                .update(cx, |page, cx| page.stop_recording(cx));
             settings.morph.update(cx, |morph, cx| morph.close(cx));
         });
     }

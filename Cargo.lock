@@ -3936,6 +3936,7 @@ name = "islandcast-ui"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "image",
  "islandcast-core",
 ]
 

@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 gpui-kit.workspace = true
 islandcast-core.workspace = true
+image = { version = "0.25", default-features = false }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

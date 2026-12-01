@@ -362,6 +362,17 @@ impl Index {
         Self { search_entries }
     }
 
+    /// Replace the launcher rows owned by a feature, preserving the rest of the index.
+    pub fn replace_commands(
+        &mut self,
+        owns: impl Fn(&str) -> bool,
+        entries: impl IntoIterator<Item = Entry>,
+    ) {
+        self.search_entries
+            .retain(|entry| entry.kind != Kind::Command || !owns(&entry.id));
+        self.search_entries.extend(entries);
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.search_entries
     }

@@ -1,7 +1,7 @@
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::{Color, ColorFormat, Command, CommandSettings, Destination, Hotkey, Preferences};
 
@@ -23,8 +23,9 @@ impl Store {
         Self::initialize(Connection::open(directory.join("capture.sqlite3"))?)
     }
 
-    fn initialize(connection: Connection) -> Result<Self, StoreError> {
-        connection.execute_batch(
+    fn initialize(mut connection: Connection) -> Result<Self, StoreError> {
+        let migration = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        migration.execute_batch(
             "CREATE TABLE IF NOT EXISTS preferences (
                 slot INTEGER PRIMARY KEY CHECK(slot = 0),
                 screenshots INTEGER NOT NULL, color_picker INTEGER NOT NULL,
@@ -37,6 +38,16 @@ impl Store {
             );
             CREATE TABLE IF NOT EXISTS recent_colors (hex TEXT NOT NULL UNIQUE);",
         )?;
+        let has_edit_preference = migration.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('preferences') WHERE name = 'edit_after_capture')",
+            [], |row| row.get::<_, bool>(0),
+        )?;
+        if !has_edit_preference {
+            migration.execute_batch(
+                "ALTER TABLE preferences ADD COLUMN edit_after_capture INTEGER NOT NULL DEFAULT 0",
+            )?;
+        }
+        migration.commit()?;
         Ok(Self(connection))
     }
 
@@ -49,7 +60,7 @@ impl Store {
             .0
             .query_row(
                 "SELECT screenshots, color_picker, destination, folder,
-            show_own_windows, color_format FROM preferences WHERE slot = 0",
+            show_own_windows, color_format, edit_after_capture FROM preferences WHERE slot = 0",
                 [],
                 |row| {
                     Ok(Preferences {
@@ -65,6 +76,7 @@ impl Store {
                             .map(|bytes| PathBuf::from(std::ffi::OsString::from_vec(bytes))),
                         show_own_windows: row.get(4)?,
                         color_format: ColorFormat::from_storage(row.get(5)?),
+                        edit_after_capture: row.get(6)?,
                     })
                 },
             )
@@ -87,14 +99,15 @@ impl Store {
             .as_deref()
             .map(|path| path.as_os_str().as_bytes());
         self.0.execute(
-            "INSERT OR REPLACE INTO preferences VALUES (0, ?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT OR REPLACE INTO preferences VALUES (0, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 preferences.screenshots,
                 preferences.color_picker,
                 destination,
                 folder,
                 preferences.show_own_windows,
-                preferences.color_format.storage()
+                preferences.color_format.storage(),
+                preferences.edit_after_capture
             ],
         )?;
         Ok(())

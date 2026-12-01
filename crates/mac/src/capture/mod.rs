@@ -1,6 +1,7 @@
 //! Native still capture, Vision, clipboard, eyedropper and file dialogs.
 
 mod screen;
+mod surface;
 mod text;
 
 use std::ffi::CStr;
@@ -24,6 +25,7 @@ use objc2_foundation::{
 };
 
 pub use screen::{pointer, request_screen_access, screen_access};
+pub use surface::{editor_screen, selection_frame, surface};
 pub use text::SystemText;
 
 /// Native adapter. Supply the IDs of selector/editor surfaces to exclude from every capture.

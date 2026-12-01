@@ -1,5 +1,6 @@
 //! Settings, still selection, manual editing, OCR and color sampling.
 
+mod catalog;
 pub mod editor;
 mod image;
 mod recognize;

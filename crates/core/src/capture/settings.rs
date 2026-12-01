@@ -149,6 +149,8 @@ pub struct Preferences {
     pub color_picker: bool,
     /// Output for completed still captures.
     pub destination: Destination,
+    /// Open a new still in the editor before writing output.
+    pub edit_after_capture: bool,
     /// User-selected directory. Downloads is used when absent.
     pub screenshot_folder: Option<PathBuf>,
     /// Allow app windows designated as shareable in stills and shared screens.
@@ -163,6 +165,7 @@ impl Default for Preferences {
             screenshots: true,
             color_picker: false,
             destination: Destination::Clipboard,
+            edit_after_capture: false,
             screenshot_folder: None,
             show_own_windows: true,
             color_format: ColorFormat::Hex,

@@ -356,9 +356,11 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
                 (action.sf_symbol(), action.tint())
             }),
         Kind::Command => Command::for_entry_id(&entry.id)
-            .map_or(("command", IconTint::Graphite), |command| {
-                (command.sf_symbol(), command.tint())
-            }),
+            .map(|command| (command.sf_symbol(), command.tint()))
+            .or_else(|| {
+                islandcast_core::capture::Command::from_id(&entry.id).map(|command| command.icon())
+            })
+            .unwrap_or(("command", IconTint::Graphite)),
     };
     images.tile(symbol, tint, side)
 }

@@ -668,3 +668,27 @@ fn disabling_screenshots_cancels_the_worker_and_rejects_late_results() {
     ));
     assert!(fake.events.borrow().is_empty());
 }
+
+#[test]
+fn edit_after_capture_retains_original_without_writing_until_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut capture = Capture::new(Store::open(dir.path()).unwrap()).unwrap();
+    let mut preferences = capture.preferences().clone();
+    preferences.edit_after_capture = true;
+    capture.update_preferences(preferences).unwrap();
+    let fake = Fake::default();
+    let Output::Edit(job, editor) = screen(&mut capture, &fake).unwrap() else {
+        panic!("edit after capture opens the editor")
+    };
+    assert!(
+        fake.events.borrow().is_empty(),
+        "opening the editor must not publish the still"
+    );
+    capture.cancel(job);
+    let (_, original) = edit(&mut capture, &fake);
+    assert_eq!(
+        original,
+        *editor.image(),
+        "manual editing reopens the same original"
+    );
+}
