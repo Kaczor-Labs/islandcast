@@ -15,3 +15,4 @@ Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (th
 - The pill and the open surface are two panels. The open one is the surface's full size from the first frame, and only its outline moves, so its content never reflows while it grows. The pill hides while the surface shows and returns when the shrink ends.
 - The open surface's blur follows the outline frame by frame (`Panel::set_outline`). Frames are requested only while the outline moves.
 - The Island settings page controls AppKit window sharing for the pill and every panel. Supported capture tools honor the preference.
+- The open surface's window shows nothing outside the outline. Open it with `island::open_clear_window`: the Kit root otherwise fills the whole window with the theme background, which also hides the blur. gpui cuts a surface's children off at a rectangle, not at its rounded corners, so a fill that reaches the surface's corners rounds them itself.

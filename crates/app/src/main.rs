@@ -34,7 +34,7 @@ use islandcast_mac::hyper_key::KeyCapture;
 use islandcast_mac::{
     Panel, displays, on_displays_changed, on_launcher_shortcut, set_launcher_shortcut,
 };
-use islandcast_ui::island::{Morph, Outline, Pill};
+use islandcast_ui::island::{Morph, Outline, Pill, open_clear_window};
 use islandcast_ui::launcher::settings::Items;
 use islandcast_ui::launcher::{Answer, Dialog, Launcher};
 use islandcast_ui::settings::about::{About, OpenLink};
@@ -183,7 +183,7 @@ fn start(cx: &mut App) {
     );
     let preferences = palette.preferences.clone();
     let view_slot = Rc::new(OnceCell::new());
-    let (window, morph) = gpui_kit::open_window(panel_options(PANEL_WIDTH, PANEL_HEIGHT), cx, {
+    let (window, morph) = open_clear_window(panel_options(PANEL_WIDTH, PANEL_HEIGHT), cx, {
         let view_slot = view_slot.clone();
         let outline_island = island.clone();
         let closed = later(Island::finish_hide);
@@ -413,7 +413,7 @@ fn open_settings(
     let values = general_values(launcher.read(cx).palette(), shortcut, None);
     let window_values = window_management.values();
     let views = Rc::new(OnceCell::new());
-    let (window, morph) = gpui_kit::open_window(panel_options(WINDOW_WIDTH, WINDOW_HEIGHT), cx, {
+    let (window, morph) = open_clear_window(panel_options(WINDOW_WIDTH, WINDOW_HEIGHT), cx, {
         let (views, launcher, island) = (views.clone(), launcher.clone(), island.clone());
         let display_sound = display_sound.clone();
         move |window, cx| {

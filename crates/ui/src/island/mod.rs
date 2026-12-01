@@ -3,12 +3,36 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui_kit::{AnyView, App, Context, MouseButton, Window, div, prelude::*, px};
+use gpui_kit::base::Root;
+use gpui_kit::{
+    AnyView, AnyWindowHandle, App, Context, Entity, MouseButton, Result, Window, WindowOptions,
+    div, prelude::*, px, transparent_black,
+};
 
 use crate::theme;
 
 #[cfg(test)]
 mod tests;
+
+/// Opens a window for a surface that draws its own shape. The Kit root keeps its layers and
+/// loses its opaque fill, so the window stays clear wherever the view paints nothing.
+///
+/// # Errors
+///
+/// Fails when the platform cannot open the window.
+pub fn open_clear_window<V: Render>(
+    options: WindowOptions,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> Result<(AnyWindowHandle, Entity<V>)> {
+    let (window, view) = gpui_kit::open_window(options, cx, build)?;
+    window.update(cx, |_, window, cx| {
+        Root::update(window, cx, |root, _, _| {
+            root.style().background = Some(transparent_black().into());
+        });
+    })?;
+    Ok((window, view))
+}
 
 /// The resting island: a dark tint and a thin light edge over the window's blur.
 pub struct Pill {
