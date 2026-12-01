@@ -332,6 +332,8 @@ fn uses_regional_week_boundaries_at_the_start_of_the_year() {
 fn follows_source_rules_the_port_once_missed() {
     // Friday 24 July 2026, 01:38 in London.
     const FRIDAY: i64 = 1_784_853_480;
+    // Wednesday 1 July 2026, 13:00 in London.
+    const FIRST_OF_JULY: i64 = 1_782_907_200;
     let rates = rates();
     for (now, query, expected) in [
         // Tinycast/Features/Calculator/Model/CalcRounding.swift:76 multiplies by 10^places.
@@ -354,6 +356,10 @@ fn follows_source_rules_the_port_once_missed() {
         // CalcDateTime.swift:1304: two-digit years up to 68 are 20xx.
         (FRIDAY, "weekday on 31.12.69", Some("Wednesday")),
         (FRIDAY, "weekday on 31.12.68", Some("Monday")),
+        // CalcDateTime.swift:938 keeps today for `next` and `last` month names.
+        (FIRST_OF_JULY, "next july", Some("1 July")),
+        (FIRST_OF_JULY, "last july", Some("1 July")),
+        (FIRST_OF_JULY, "next august", Some("1 August")),
     ] {
         let env = Environment {
             unix_seconds: now,

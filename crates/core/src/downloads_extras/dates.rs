@@ -532,9 +532,11 @@ fn parse_day(phrase: &str, today: NaiveDate, bias: Bias, pair: bool) -> Option<N
         return Some(day);
     }
     let date = named_date(name, today.year(), pair)?;
+    // `next May` on 1 May is today (CalcDateTime.swift:938); other named days skip today.
+    let skips_today = month(name).is_none();
     let adjust = match (relative, bias) {
-        (Some(1), _) if date <= today => 1,
-        (Some(-1), _) if date >= today => -1,
+        (Some(1), _) if date < today || date == today && skips_today => 1,
+        (Some(-1), _) if date > today || date == today && skips_today => -1,
         (_, Bias::Future) if date < today => 1,
         (_, Bias::Past) if date > today => -1,
         _ => 0,
