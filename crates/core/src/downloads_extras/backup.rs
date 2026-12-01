@@ -115,6 +115,18 @@ fn save_journal(store: &Store, entry: &Journal) -> Result<(), Error> {
     if store.read(JOURNAL)?.as_ref() != Some(entry) {
         return Err(Error::UnverifiedJournal);
     }
+    Ok(clear_skip(store)?)
+}
+
+#[cfg(feature = "storage")]
+/// A journal that loads again ends the quiet skip
+/// (Tinycast/Features/Notchcast/IPhoneBackup/Service/IPhoneBackupStore.swift:82 and :150).
+fn clear_skip(store: &Store) -> Result<(), StoreError> {
+    let mut state = state(store)?;
+    if state.skip_corrupt_restore {
+        state.skip_corrupt_restore = false;
+        store.write(STATE, &state)?;
+    }
     Ok(())
 }
 
@@ -232,8 +244,11 @@ pub fn disable(store: &Store, system: &mut impl System) -> Result<Status, Error>
 /// Recovers a pending restore or clears a stale enabled flag after launch.
 pub fn reconcile(store: &Store, system: &mut impl System) -> Result<(), Error> {
     let state = state(store)?;
-    if state.toggle == Toggle::Off || state.skip_corrupt_restore {
+    if state.toggle == Toggle::Off {
         return restore(store, system);
+    }
+    if state.skip_corrupt_restore {
+        return Ok(());
     }
     match journal(store) {
         Ok(Some(entry)) if system.read().map_err(Error::Restore)? == entry.applied => Ok(()),
@@ -250,12 +265,11 @@ pub fn reconcile(store: &Store, system: &mut impl System) -> Result<(), Error> {
 
 #[cfg(feature = "storage")]
 fn restore(store: &Store, system: &mut impl System) -> Result<(), Error> {
-    if state(store)?.skip_corrupt_restore {
-        return Ok(());
-    }
+    let skipping = state(store)?.skip_corrupt_restore;
     let entry = match journal(store) {
         Ok(Some(entry)) => entry,
-        Ok(None) => return Ok(()),
+        Ok(None) => return Ok(clear_skip(store)?),
+        Err(_) if skipping => return Ok(()),
         Err(error) => return mark_corrupt(store, error),
     };
     if entry.applied != DISABLED {
@@ -268,7 +282,7 @@ fn restore(store: &Store, system: &mut impl System) -> Result<(), Error> {
         system.write(&entry.previous).map_err(Error::Restore)?;
     }
     clear_journal(store)?;
-    Ok(())
+    Ok(clear_skip(store)?)
 }
 
 #[cfg(feature = "storage")]
@@ -361,6 +375,24 @@ mod tests {
         reconcile(&store, &mut system).unwrap();
         assert_eq!(system.value, Preference::Absent);
         assert!(journal(&store).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_repaired_journal_restores_again() {
+        let store = Store::memory();
+        let mut system = Fake::new(Preference::Boolean(false));
+        request(&store).unwrap();
+        confirm(&store, &mut system).unwrap();
+        store.write(JOURNAL, &"bad").unwrap();
+        assert!(disable(&store, &mut system).is_err());
+        assert!(disable(&store, &mut system).is_ok());
+        let repaired = Journal {
+            previous: Preference::Boolean(false),
+            applied: DISABLED,
+        };
+        store.write(JOURNAL, &repaired).unwrap();
+        disable(&store, &mut system).unwrap();
+        assert_eq!(system.value, Preference::Boolean(false));
     }
 
     #[test]

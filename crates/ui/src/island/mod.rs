@@ -143,10 +143,15 @@ impl Render for Pill {
                             .is_none_or(|level| !level.read(cx).is_showing(cx))
                     {
                         action(cx);
-                    } else if let Some(path) = pill
-                        .download_activity
-                        .as_ref()
-                        .and_then(|item| item.reveal.as_deref())
+                    } else if pill.archive.is_none()
+                        && pill
+                            .level_indicator
+                            .as_ref()
+                            .is_none_or(|level| !level.read(cx).is_showing(cx))
+                        && let Some(path) = pill
+                            .download_activity
+                            .as_ref()
+                            .and_then(|item| item.reveal.as_deref())
                         && let Some(reveal) = &pill.reveal_download
                     {
                         reveal(path);

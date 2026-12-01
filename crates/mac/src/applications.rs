@@ -443,7 +443,7 @@ pub fn is_application_running(bundle_id: &str, path: &str) -> bool {
 }
 
 /// What Quit All Applications would quit: every regular application but Finder and Islandcast.
-fn quit_all_targets() -> Vec<Retained<NSRunningApplication>> {
+fn quit_all_candidates() -> Vec<Retained<NSRunningApplication>> {
     let own = std::process::id();
     NSWorkspace::sharedWorkspace()
         .runningApplications()
@@ -458,12 +458,21 @@ fn quit_all_targets() -> Vec<Retained<NSRunningApplication>> {
         .collect()
 }
 
-pub fn quit_all_target_count() -> usize {
-    quit_all_targets().len()
+/// The process IDs Quit All Applications would quit now, counted for its confirmation.
+pub fn quit_all_targets() -> Vec<i32> {
+    quit_all_candidates()
+        .iter()
+        .map(|app| app.processIdentifier())
+        .collect()
 }
 
-pub(crate) fn quit_all_applications() {
-    for app in quit_all_targets() {
-        app.terminate();
+/// Quits the confirmed `targets` that are still running, so an application opened while the
+/// confirmation was up is left alone, as the source keeps the counted list
+/// (Tinycast/Features/SystemActions/UI/SystemActionCoordinator.swift:116).
+pub(crate) fn quit_all_applications(targets: &[i32]) {
+    for app in quit_all_candidates() {
+        if targets.contains(&app.processIdentifier()) {
+            app.terminate();
+        }
     }
 }

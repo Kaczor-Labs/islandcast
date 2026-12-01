@@ -126,8 +126,8 @@ pub fn calculate(query: &str, env: &Environment, rates: Option<&Rates>) -> Optio
     if query.is_empty() || query.graphemes(true).count() > 256 || Swatch::parse(query).is_some() {
         return None;
     }
-    if let Some((value, target)) = text_transform(query) {
-        return Some(super::calculator::card(query, "Text", target, value));
+    if let Some(card) = text_card(query) {
+        return Some(card);
     }
     let canonical = env.numbers.canonical(query)?;
     let canonical_env = Environment {
@@ -193,6 +193,12 @@ pub(super) fn numeric_display(number: &str, format: NumberFormat) -> String {
     format.localized(&result)
 }
 
+/// The card for a transform of quoted text, such as `length of "abc"`.
+pub(super) fn text_card(query: &str) -> Option<Calculation> {
+    let (value, target) = text_transform(query)?;
+    Some(super::calculator::card(query, "Text", target, value))
+}
+
 fn text_transform(query: &str) -> Option<(Value, &'static str)> {
     use unicode_segmentation::UnicodeSegmentation;
 
@@ -246,18 +252,22 @@ fn text_transform(query: &str) -> Option<(Value, &'static str)> {
         "lowercase" | "lower case" | "lower" => value.to_lowercase(),
         "reverse" | "reversed" => value.graphemes(true).rev().collect(),
         "trim" | "trimmed" => value.trim().into(),
-        "capitalize" | "capitalized" | "title case" => value
-            .split_whitespace()
-            .map(|word| {
-                let lower = word.to_lowercase();
-                let mut letters = lower.chars();
-                letters
-                    .next()
-                    .map(|first| format!("{}{}", first.to_uppercase(), letters.as_str()))
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
+        // Each word's first letter up and the rest down, keeping the text's own spacing, as
+        // Foundation's `capitalized` does (Tinycast/Features/Calculator/Model/CalcText.swift:54).
+        "capitalize" | "capitalized" | "title case" => {
+            let mut starts_word = true;
+            value
+                .chars()
+                .flat_map(|ch| {
+                    let first = std::mem::replace(&mut starts_word, ch.is_whitespace());
+                    if first {
+                        ch.to_uppercase().collect::<Vec<_>>()
+                    } else {
+                        ch.to_lowercase().collect()
+                    }
+                })
+                .collect()
+        }
         _ => {
             let words: Vec<_> = words.split_whitespace().collect();
             let [side @ ("first" | "last"), count, kind] = words.as_slice() else {
@@ -449,6 +459,32 @@ pub struct HistoryEntry {
     pub result: String,
 }
 
+impl HistoryEntry {
+    /// The answer without grouping commas, the form a copy pastes
+    /// (Tinycast/Features/Calculator/Service/CalculatorHistoryStore.swift:10).
+    pub fn copy_text(&self) -> String {
+        self.result.replace(',', "")
+    }
+
+    /// Whether a history search typed in `format` finds this row. History is stored canonical,
+    /// so the query is read in the same spelling and also meets the ungrouped answer
+    /// (Tinycast/Features/Calculator/UI/CalculatorHistoryScreen.swift:25 and
+    /// CalculatorHistoryStore.swift:82).
+    pub fn matches(&self, query: &str, format: NumberFormat) -> bool {
+        let query = query.trim();
+        if query.is_empty() {
+            return true;
+        }
+        let query = format
+            .canonical(query)
+            .unwrap_or_else(|| query.to_owned())
+            .to_lowercase();
+        [&self.expression, &self.result, &self.copy_text()]
+            .iter()
+            .any(|field| field.to_lowercase().contains(&query))
+    }
+}
+
 impl Calculation {
     /// Returns localized copy text or a new query for the requested action.
     pub fn action_text(&self, action: Action, format: NumberFormat) -> Option<String> {
@@ -494,6 +530,11 @@ impl Calculation {
             result: display.clone(),
         };
         store.update::<Vec<HistoryEntry>, _>(HISTORY, |entries| {
+            // Copying the same answer again stacks no duplicate
+            // (Tinycast/Features/Calculator/Service/CalculatorHistoryStore.swift:51).
+            if entries.first() == Some(&row) {
+                return Ok(());
+            }
             entries.insert(0, row);
             entries.truncate(HISTORY_LIMIT);
             Ok(())
@@ -565,7 +606,7 @@ impl Swatch {
         ]
         .into_iter()
         .filter(|format| {
-            self.0.a < 1.0
+            self.has_alpha()
                 || !matches!(
                     format,
                     ColorFormat::HexWithAlpha | ColorFormat::HslWithAlpha
@@ -573,9 +614,15 @@ impl Swatch {
         })
     }
 
+    /// Every notation states 8 bits, so alpha that rounds back to opaque is opaque
+    /// (Tinycast/Features/Clipboard/Model/ColorValue.swift:24).
+    fn has_alpha(&self) -> bool {
+        (self.0.a * 255.0).round() < 255.0
+    }
+
     /// Copies the shortest hex notation preserving alpha.
     pub fn primary(&self) -> String {
-        self.format(if self.0.a < 1.0 {
+        self.format(if self.has_alpha() {
             ColorFormat::HexWithAlpha
         } else {
             ColorFormat::Hex
@@ -658,6 +705,13 @@ mod tests {
                 .any(|format| format == ColorFormat::HslWithAlpha)
         );
         assert!(Swatch::parse("oklch(50% 0.1 40)").is_some());
+        let nearly_opaque = Swatch::parse("rgba(10, 20, 30, 0.999)").unwrap();
+        assert_eq!(nearly_opaque.primary(), "#0A141E");
+        assert!(
+            !nearly_opaque
+                .formats()
+                .any(|format| format == ColorFormat::HexWithAlpha)
+        );
         assert!(Swatch::parse("red").is_none());
         let value = calculate("12*4.5", &env, None).unwrap();
         let mut store = Store::memory();
@@ -669,6 +723,45 @@ mod tests {
             Some("12×4.5 = 54")
         );
         assert_eq!(history(&store).unwrap()[0].result, "54");
+    }
+
+    #[test]
+    fn history_keeps_one_row_per_repeated_copy_and_copies_without_grouping() {
+        let env = environment();
+        let mut store = Store::memory();
+        for query in ["12345*1", "12345*1", "2+2", "12345*1"] {
+            calculate(query, &env, None)
+                .unwrap()
+                .accept(&mut store, Action::Copy)
+                .unwrap();
+        }
+        let rows = history(&store).unwrap();
+        let results: Vec<_> = rows.iter().map(|row| row.result.as_str()).collect();
+        assert_eq!(results, ["12,345", "4", "12,345"]);
+        assert_eq!(rows[0].copy_text(), "12345");
+    }
+
+    #[test]
+    fn history_search_reads_the_query_in_the_active_format() {
+        let row = HistoryEntry {
+            expression: "12345.5*1".into(),
+            result: "12,345.5".into(),
+        };
+        let other = HistoryEntry {
+            expression: "617.25*20".into(),
+            result: "12,345".into(),
+        };
+        let german = NumberFormat::DECIMAL_COMMA;
+        for (query, format, expected) in [
+            ("", NumberFormat::ENGLISH, true),
+            ("12345", NumberFormat::ENGLISH, true),
+            ("12,345.5", NumberFormat::ENGLISH, true),
+            ("12.345,5", german, true),
+            ("99", NumberFormat::ENGLISH, false),
+        ] {
+            assert_eq!(row.matches(query, format), expected, "{query}");
+        }
+        assert!(other.matches("12345", NumberFormat::ENGLISH));
     }
 
     #[test]

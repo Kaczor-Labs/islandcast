@@ -314,11 +314,16 @@ impl SystemAction {
     }
 
     /// What to ask before running, or `None` to run at once. Quit All asks through
-    /// [`quit_all_prompt`], once its targets are counted.
-    pub fn prompt(self, finder_warns_before_emptying_trash: bool) -> Option<Prompt> {
+    /// [`quit_all_prompt`], once its targets are counted. Finder's Trash warning is read only
+    /// for the action that follows it, as
+    /// Tinycast/Features/SystemActions/UI/SystemActionCoordinator.swift:43 does.
+    pub fn prompt(
+        self,
+        finder_warns_before_emptying_trash: impl FnOnce() -> bool,
+    ) -> Option<Prompt> {
         let (title, message) = match self.confirmation() {
             Confirmation::None | Confirmation::Computed => return None,
-            Confirmation::FollowsFinder { .. } if !finder_warns_before_emptying_trash => {
+            Confirmation::FollowsFinder { .. } if !finder_warns_before_emptying_trash() => {
                 return None;
             }
             Confirmation::Required { title, message }
@@ -401,21 +406,22 @@ mod tests {
 
     #[test]
     fn a_prompt_follows_finder_and_the_target_count() {
-        assert_eq!(SystemAction::LockScreen.prompt(true), None);
+        let unread = || panic!("only Empty Trash reads Finder's warning");
+        assert_eq!(SystemAction::LockScreen.prompt(unread), None);
         let restart = SystemAction::Restart
-            .prompt(false)
+            .prompt(unread)
             .expect("restart always asks");
         assert_eq!(restart.title, "Restart your Mac?");
         assert_eq!(restart.confirm_title, "Restart");
         let log_out = SystemAction::LogOut
-            .prompt(false)
+            .prompt(|| false)
             .expect("log out always asks");
         assert_eq!(log_out.title, "Log out now?");
         assert_eq!(log_out.confirm_title, "Log Out");
         assert_eq!(log_out.message, SESSION_ENDING_MESSAGE);
-        assert!(SystemAction::EmptyTrash.prompt(true).is_some());
-        assert_eq!(SystemAction::EmptyTrash.prompt(false), None);
-        assert_eq!(SystemAction::QuitAllApps.prompt(true), None);
+        assert!(SystemAction::EmptyTrash.prompt(|| true).is_some());
+        assert_eq!(SystemAction::EmptyTrash.prompt(|| false), None);
+        assert_eq!(SystemAction::QuitAllApps.prompt(|| true), None);
         assert_eq!(quit_all_prompt(0), None);
         assert_eq!(
             quit_all_prompt(3).map(|prompt| prompt.title).as_deref(),

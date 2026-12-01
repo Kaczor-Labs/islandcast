@@ -990,6 +990,10 @@ pub(crate) fn stop_recording(island: &Rc<crate::Island>, cx: &mut AsyncApp) {
     shortcuts::cancel(island, cx);
 }
 
+pub(crate) fn hyper_key_changed(island: &Rc<crate::Island>, cx: &mut AsyncApp) {
+    shortcuts::retarget(island, cx);
+}
+
 pub(crate) fn apply_volume(island: &Rc<crate::Island>, level: Fraction, cx: &mut App) {
     let island = island.clone();
     cx.spawn(async move |cx| {

@@ -168,7 +168,7 @@ pub(super) fn tokenize(input: &str) -> Option<Vec<Token>> {
                         Some(Token::Number(..) | Token::Integer(..) | Token::Op(')'))
                     ) && prior.is_some_and(char::is_whitespace)
                         && next.trim_start().starts_with(|c: char| c.is_ascii_digit())
-                        && !next.trim_end().ends_with('%') =>
+                        && !operand_has_percent(next) =>
                     {
                         (Token::Word("mod".into()), next)
                     }
@@ -413,6 +413,8 @@ pub(super) struct Parser<'a> {
     pub(super) used_dimension: bool,
     pub(super) issue: Option<String>,
     pub(super) currency_codes: Vec<&'static str>,
+    /// A currency per unit, such as `usd/gal`, that is shown as written and needs no rate.
+    pub(super) currency_compound: bool,
 }
 
 impl Parser<'_> {
@@ -588,6 +590,7 @@ impl Parser<'_> {
                         break;
                     };
                     self.record(&unit);
+                    self.currency_compound |= unit.currency.is_some();
                     if unit.dimension == Some(Dimension::default()) {
                         quantity.amount *= unit.factor;
                         quantity.unit = None;
@@ -947,7 +950,17 @@ impl Parser<'_> {
     }
 }
 
-fn reciprocal(from: &Unit, to: &Unit) -> bool {
+/// Whether the number after a spaced `%` carries its own `%`, which makes the first one a
+/// percent too: `12 % 5%` (Tinycast/Features/Calculator/Model/CalcTokenizer.swift:366).
+fn operand_has_percent(after: &str) -> bool {
+    after
+        .trim_start()
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.')
+        .trim_start()
+        .starts_with('%')
+}
+
+pub(super) fn reciprocal(from: &Unit, to: &Unit) -> bool {
     let inverse = from
         .dimension
         .zip(to.dimension)

@@ -121,6 +121,17 @@ impl Row {
         let name = self.draft.name.trim();
         (!name.is_empty() && !self.draft.script.trim().is_empty()).then_some(name)
     }
+
+    /// The launcher row: the terminal glyph, found by `script` and `shell` too
+    /// (Tinycast/Features/Notchcast/ScriptCommands/Service/ScriptCommandsModule.swift:9 and :121).
+    pub fn entry(&self) -> Option<crate::launcher::index::Entry> {
+        use crate::launcher::index::{Entry, Kind};
+
+        let mut entry = Entry::new(self.id.entry_id(), self.title()?, Kind::Command);
+        entry.symbol = Some("terminal".into());
+        entry.keywords = vec!["script".into(), "shell".into()];
+        Some(entry)
+    }
 }
 
 #[cfg(feature = "storage")]
@@ -169,6 +180,13 @@ pub trait Environment {
 }
 
 impl Invocation {
+    /// The shell's flags before the body: always a login shell, and interactive too when the
+    /// row loads the shell environment, so aliases from `.zshrc` resolve
+    /// (Tinycast/Features/CustomCommands/Service/ShellCommandRunner.swift:352).
+    pub fn shell_flags(&self) -> &'static str {
+        if self.load_environment { "-ilc" } else { "-lc" }
+    }
+
     /// Resolves the working folder and quotes a single executable file path.
     pub fn prepare(row: &Row, env: &impl Environment) -> Result<Self, RunError> {
         Self::with_arguments(row, &[], env)
@@ -554,6 +572,14 @@ mod tests {
         assert_eq!(invocation.shell, Path::new("/bin/zsh"));
         assert_eq!(invocation.body, "exec '/home/test/A B/it'\\''s.sh'");
         assert_eq!(invocation.timeout, Duration::from_secs(60));
+        assert_eq!(invocation.shell_flags(), "-lc");
+        let entry = row.entry().expect("a named script has a launcher row");
+        assert_eq!(entry.name, "Run");
+        assert_eq!(entry.symbol.as_deref(), Some("terminal"));
+        assert_eq!(entry.keywords, ["script", "shell"]);
+        row.draft.load_environment = true;
+        let invocation = Invocation::prepare(&row, &Env).unwrap();
+        assert_eq!(invocation.shell_flags(), "-ilc");
         row.draft.folder = "~/Missing".into();
         assert_eq!(
             Invocation::prepare(&row, &Env),

@@ -73,6 +73,8 @@ pub enum Intent {
     DismissBackup,
     DisableBackup,
     ClosePanel,
+    /// A history answer went to the clipboard.
+    CopiedHistory,
 }
 
 /// The view's current state. Workers never write directly to it.

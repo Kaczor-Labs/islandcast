@@ -160,7 +160,9 @@ impl Unit {
             "d" | "day" | "days" => Self::Day,
             "weekday" | "weekdays" | "business day" | "business days" | "businessday"
             | "businessdays" | "work day" | "work days" | "workday" | "workdays" | "week day"
-            | "week days" => Self::Weekday,
+            | "week days" | "working day" | "working days" | "workingday" | "workingdays" => {
+                Self::Weekday
+            }
             "w" | "wk" | "wks" | "week" | "weeks" => Self::Week,
             "mo" | "mos" | "month" | "months" => Self::Month,
             "yr" | "yrs" | "year" | "years" => Self::Year,
@@ -372,8 +374,11 @@ pub(super) fn parse_clock(raw: &str, allow_plain_hour: bool) -> Option<NaiveTime
     }
     let mut fields = body.split(':');
     let hour: u32 = fields.next()?.parse().ok()?;
+    // One-digit minutes count, as in Tinycast/Features/Calculator/Model/CalcTimeZone.swift:372.
     let minute = fields.next().map_or(Some(0), |value| {
-        (value.len() == 2).then(|| value.parse().ok()).flatten()
+        matches!(value.len(), 1 | 2)
+            .then(|| value.parse().ok())
+            .flatten()
     })?;
     let second = fields.next().map_or(Some(0), |value| {
         (value.len() == 2).then(|| value.parse().ok()).flatten()
@@ -429,6 +434,11 @@ pub(super) fn moment(
     } else {
         parse_day(day, today, bias, pair)?
     };
+    // A bare weekday in the past is never today: `days since friday` on a Friday is a week ago
+    // (Tinycast/Features/Calculator/Model/CalcDateTime.swift:1028).
+    if time.is_none() && matches!(bias, Bias::Past) && date == today && weekday(day).is_some() {
+        date = date.checked_sub_signed(Duration::days(7))?;
+    }
     let time_present = time.is_some();
     let time = time.unwrap_or(NaiveTime::MIN);
     let mut instant = zone.instant(date.and_time(time))?;
@@ -532,9 +542,11 @@ fn parse_day(phrase: &str, today: NaiveDate, bias: Bias, pair: bool) -> Option<N
         return Some(day);
     }
     let date = named_date(name, today.year(), pair)?;
+    // `next May` on 1 May is today (CalcDateTime.swift:938); other named days skip today.
+    let skips_today = month(name).is_none();
     let adjust = match (relative, bias) {
-        (Some(1), _) if date <= today => 1,
-        (Some(-1), _) if date >= today => -1,
+        (Some(1), _) if date < today || date == today && skips_today => 1,
+        (Some(-1), _) if date > today || date == today && skips_today => -1,
         (_, Bias::Future) if date < today => 1,
         (_, Bias::Past) if date > today => -1,
         _ => 0,
@@ -579,7 +591,8 @@ fn explicit_date(text: &str, year: i32, pair: bool) -> Option<(NaiveDate, bool)>
         [a, b] if pair || text.contains('/') => (a.parse().ok()?, b.parse().ok()?, year, false),
         _ => return None,
     };
-    let (day, month) = if text.contains('/') && a <= 12 && (b > 12 || !pair) {
+    // A slash pair is month/day whenever that is a date (CalcDateTime.swift:960).
+    let (day, month) = if text.contains('/') && a <= 12 {
         (b, a)
     } else {
         (a, b)
@@ -590,7 +603,7 @@ fn explicit_date(text: &str, year: i32, pair: bool) -> Option<(NaiveDate, bool)>
 fn date_year(text: &str) -> Option<i32> {
     let year: i32 = text.parse().ok()?;
     let year = if text.len() == 2 {
-        if year < 70 { year + 2000 } else { year + 1900 }
+        if year <= 68 { year + 2000 } else { year + 1900 }
     } else {
         year
     };
@@ -820,7 +833,7 @@ fn measure(start: DateTime<Utc>, end: DateTime<Utc>, zone: Zone, unit: Unit) -> 
     let days = (last - first).num_days();
     match unit {
         Unit::Day => days as f64,
-        Unit::Week => (days / 7) as f64,
+        Unit::Week => days as f64 / 7.0,
         Unit::Weekday => {
             let (first, last, sign) = if first <= last {
                 (first, last, 1)
@@ -864,6 +877,15 @@ fn arithmetic(
     zone: Zone,
     env: &Environment,
 ) -> Option<Calculation> {
+    // Tinycast/Features/Calculator/Model/CalcDateTime.swift:385 takes a trailing time unit after
+    // `to` or `in` before splitting the terms.
+    let (query, target) = [" to ", " in "]
+        .into_iter()
+        .find_map(|connector| {
+            let (head, unit) = query.rsplit_once(connector)?;
+            Some((head, Some(Unit::parse(unit)?)))
+        })
+        .unwrap_or((query, None));
     let mut sections = query.split_whitespace();
     let mut left = Vec::new();
     let mut tail = Vec::new();
@@ -880,9 +902,9 @@ fn arithmetic(
         return None;
     }
     let left = left.join(" ");
-    let mut stop = tail
+    let stop = tail
         .iter()
-        .position(|word| matches!(*word, "+" | "-" | "to"))
+        .position(|word| matches!(*word, "+" | "-"))
         .unwrap_or(tail.len());
     if stop == 0 {
         return None;
@@ -911,31 +933,18 @@ fn arithmetic(
     if op == "-"
         && let Some(other) = moment(&first, now, zone, other_bias, false)
     {
-        let target = tail
-            .get(stop..)
-            .and_then(|words| words.strip_prefix(&["to"]))
-            .and_then(|words| Unit::parse(&words.join(" ")));
-        let unit = target.unwrap_or(if base.time || other.time {
+        // Trailing terms shift the first moment before the difference, as
+        // Tinycast/Features/Calculator/Model/CalcDateTime.swift:430 does.
+        let end = match tail[stop..].split_first() {
+            Some((next, rest)) => chain(base, next, rest, zone)?,
+            None => base,
+        };
+        let unit = target.unwrap_or(if end.time || other.time {
             Unit::Second
         } else {
             Unit::Day
         });
-        let mut amount = measure(other.instant, base.instant, zone, unit);
-        while let Some(&next @ ("+" | "-")) = tail.get(stop) {
-            let end = tail[stop + 1..]
-                .iter()
-                .position(|word| matches!(*word, "+" | "-"))
-                .map_or(tail.len(), |index| stop + 1 + index);
-            for (count, step) in durations(&tail[stop + 1..end].join(" "), Some(unit))? {
-                let days = match step {
-                    Unit::Day => 1.0,
-                    Unit::Week => 7.0,
-                    _ => return None,
-                };
-                amount += count * days * if next == "+" { 1.0 } else { -1.0 };
-            }
-            stop = end;
-        }
+        let amount = measure(other.instant, end.instant, zone, unit);
         let value = if target.is_some() {
             format!("{} {}", display(amount), unit.short())
         } else if unit == Unit::Second {
@@ -956,27 +965,34 @@ fn arithmetic(
             text(value, false),
         ));
     }
-    let mut result = base;
-    let mut start = 0;
-    let mut next = op;
+    if target.is_some() {
+        return None;
+    }
+    let result = chain(base, op, &tail, zone)?;
+    Some(moment_card(raw, result, base, now, zone, env))
+}
+
+/// Applies `+ 3 days - 2h …` left to right; a bare number counts days on a date, hours on a clock.
+fn chain<'a>(
+    mut moment: Moment,
+    mut op: &'a str,
+    mut words: &[&'a str],
+    zone: Zone,
+) -> Option<Moment> {
     loop {
-        let unit = if result.time { Unit::Hour } else { Unit::Day };
-        let steps = durations(&tail[start..stop].join(" "), Some(unit))?;
-        result = shift(result, &steps, if next == "+" { 1.0 } else { -1.0 }, zone)?;
-        let Some(&following) = tail.get(stop) else {
-            break;
-        };
-        if !matches!(following, "+" | "-") {
-            return None;
-        }
-        next = following;
-        start = stop + 1;
-        stop = tail[start..]
+        let end = words
             .iter()
             .position(|word| matches!(*word, "+" | "-"))
-            .map_or(tail.len(), |index| start + index);
+            .unwrap_or(words.len());
+        let unit = if moment.time { Unit::Hour } else { Unit::Day };
+        let steps = durations(&words[..end].join(" "), Some(unit))?;
+        moment = shift(moment, &steps, if op == "+" { 1.0 } else { -1.0 }, zone)?;
+        let Some((next, rest)) = words[end..].split_first() else {
+            return Some(moment);
+        };
+        op = next;
+        words = rest;
     }
-    Some(moment_card(raw, result, base, now, zone, env))
 }
 
 fn interval_words(
@@ -1077,11 +1093,7 @@ fn interval_words(
         }
         unit => {
             let unit = unit.unwrap_or(Unit::Day);
-            let amount = if unit == Unit::Week {
-                measure(from.instant, to.instant, zone, Unit::Day) / 7.0
-            } else {
-                measure(from.instant, to.instant, zone, unit)
-            };
+            let amount = measure(from.instant, to.instant, zone, unit);
             let amount = if whole { amount.trunc() } else { amount };
             let (one, many) = if unit == Unit::Weekday {
                 ("workday", "workdays")
@@ -1153,9 +1165,13 @@ fn timestamp(
         target,
         "unix"
             | "unix ms"
+            | "unix s"
             | "unix seconds"
             | "unix milliseconds"
+            | "unix timestamp"
             | "timestamp"
+            | "timestamp ms"
+            | "timestamp milliseconds"
             | "epoch"
             | "iso"
             | "iso8601"
@@ -1212,7 +1228,8 @@ fn timestamp(
             local.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
         ),
         "date" => ("Date", moment_text(moment, today, zone, env, false)),
-        "unix ms" | "unix milliseconds" => (
+        // Tinycast/Features/Calculator/Model/CalcTimestamp.swift:67 lists every scale's spelling.
+        "unix ms" | "unix milliseconds" | "timestamp ms" | "timestamp milliseconds" => (
             "Unix Milliseconds",
             display(moment.instant.timestamp_millis() as f64),
         ),
@@ -1420,11 +1437,7 @@ fn period_count(
         zone.instant(start.and_time(NaiveTime::MIN))?
     };
     let to = zone.instant(end.and_time(NaiveTime::MIN))?;
-    let count = if unit == Unit::Week {
-        measure(from, to, zone, Unit::Day) / 7.0
-    } else {
-        measure(from, to, zone, unit)
-    };
+    let count = measure(from, to, zone, unit);
     let pattern = match months {
         0 => "%A, %-d %B",
         12 => "%Y",

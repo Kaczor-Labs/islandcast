@@ -67,12 +67,7 @@ pub fn execute(run: &Run, line: impl FnMut(&str)) -> (Exit, Vec<u8>) {
         command
     } else {
         let mut command = Command::new(&invocation.shell);
-        let flags = if invocation.load_environment {
-            "-lic"
-        } else {
-            "-c"
-        };
-        command.args([flags, &invocation.body, "Islandcast"]);
+        command.args([invocation.shell_flags(), &invocation.body, "Islandcast"]);
         command
     };
     command
