@@ -36,6 +36,7 @@ use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
 use islandcast_ui::settings::{Close, Settings};
 
+mod capture;
 mod emoji;
 mod keyboard_mouse;
 mod window_management;
@@ -219,6 +220,7 @@ fn start(cx: &mut App) {
         display_sound,
         emoji: emoji::Emoji::default(),
         window_management,
+        capture_feature: OnceCell::new(),
     });
     let _ = island.set(bound.clone());
 
@@ -306,6 +308,7 @@ fn start(cx: &mut App) {
     bound.register_shortcut();
     emoji::start(&bound, cx);
     window_management::wire(&bound, cx);
+    capture::setup(&bound, cx);
 }
 
 /// Opens the hidden Settings window: its pages, and the surface that grows it out of the pill.
@@ -347,6 +350,14 @@ fn open_settings(
                     cx,
                 )
             });
+            let capture_page = cx.new(|cx| {
+                islandcast_ui::settings::capture::CapturePage::new(
+                    Default::default(),
+                    images(),
+                    window,
+                    cx,
+                )
+            });
             let panes = vec![
                 (Tab::General, general.clone().into()),
                 (
@@ -376,9 +387,17 @@ fn open_settings(
                 ),
                 (Tab::Emoji, emoji.clone().into()),
                 (Tab::WindowManagement, window_management.clone().into()),
+                (Tab::Capture, capture_page.clone().into()),
             ];
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
-            let _ = views.set((view.clone(), general, about, emoji, window_management));
+            let _ = views.set((
+                view.clone(),
+                general,
+                about,
+                emoji,
+                window_management,
+                capture_page,
+            ));
             cx.new(|_| {
                 Morph::new(
                     view.into(),
@@ -402,7 +421,7 @@ fn open_settings(
         .update(cx, |_, window, _| Panel::adopt_settings(window))
         .expect("the Settings window remains open")
         .expect("the Settings window is an AppKit panel");
-    let (view, general, about, emoji, window_management) =
+    let (view, general, about, emoji, window_management, capture_page) =
         views.get().expect("the Settings views were built").clone();
     SettingsWindow {
         panel,
@@ -413,6 +432,7 @@ fn open_settings(
         about,
         emoji,
         window_management,
+        capture_page,
     }
 }
 
@@ -508,7 +528,10 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 let island = island.clone();
                 cx.spawn(async move |cx| emoji::show(&island, cx)).detach();
             }
-            None => window_management::launch(island, &id, cx),
+            None => {
+                window_management::launch(island, &id, cx);
+                capture::run(island, &id, cx);
+            }
         },
         Effect::QuitIslandcast => cx.quit(),
     }
@@ -572,6 +595,7 @@ struct SettingsWindow {
     about: Entity<About>,
     emoji: Entity<islandcast_ui::settings::emoji::EmojiSettings>,
     window_management: Entity<islandcast_ui::settings::window_management::WindowManagement>,
+    capture_page: Entity<islandcast_ui::settings::capture::CapturePage>,
 }
 
 /// The three panels, the views in them and what the app itself remembers.
@@ -591,6 +615,7 @@ struct Island {
     display_sound: display_sound::Feature,
     emoji: emoji::Emoji,
     window_management: window_management::WindowManagement,
+    capture_feature: OnceCell<Rc<capture::Runtime>>,
 }
 
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
@@ -701,6 +726,7 @@ impl Island {
         display_sound::place_feedback(island);
         // The next summon lists what is installed now.
         let view = island.view.clone();
+        let capture_feature = island.capture_feature.get().cloned();
         let island = Rc::downgrade(island);
         cx.spawn(async move |cx| {
             let mut index = cx.background_spawn(async { scan() }).await;
@@ -709,6 +735,9 @@ impl Island {
             }
             view.update(cx, |view, cx| {
                 view.palette_mut().index = index;
+                if let Some(feature) = &capture_feature {
+                    feature.populate(view.palette_mut());
+                }
                 cx.notify();
             });
         })
@@ -769,6 +798,9 @@ impl Island {
                 .general
                 .update(cx, |general, cx| general.stop_recording(cx));
             window_management::leave_settings(settings, window, cx);
+            settings
+                .capture_page
+                .update(cx, |page, cx| page.stop_recording(cx));
             settings.morph.update(cx, |morph, cx| morph.close(cx));
         });
     }

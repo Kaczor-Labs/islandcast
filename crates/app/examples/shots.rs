@@ -33,6 +33,7 @@ use islandcast_ui::settings::about::About;
 use islandcast_ui::settings::general::{General, Values};
 use islandcast_ui::settings::{Settings, WINDOW};
 
+mod capture_shots;
 #[path = "shots/keyboard_mouse.rs"]
 mod keyboard_mouse;
 
@@ -161,6 +162,7 @@ fn palette() -> (Palette, HashSet<String>) {
     })
     .collect();
     let mut palette = Palette::new(Index::new(applications, command::entries()));
+    capture_shots::register(&mut palette);
     for key in [
         "com.apple.Safari",
         "com.apple.Notes",
@@ -299,6 +301,14 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 let system_actions = cx.new(|cx| {
                     Items::new(launcher.clone(), Kind::SystemAction, images(), window, cx)
                 });
+                let capture = cx.new(|cx| {
+                    islandcast_ui::settings::capture::CapturePage::new(
+                        capture_shots::values(),
+                        images(),
+                        window,
+                        cx,
+                    )
+                });
                 let panes = vec![
                     (Tab::General, general.into()),
                     (Tab::Applications, applications.into()),
@@ -317,6 +327,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                         })
                         .into(),
                     ),
+                    (Tab::Capture, capture.into()),
                 ];
                 let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
                 let report = outline.clone();
@@ -382,6 +393,14 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
     act(cx, "17-settings-emoji.png", &|window, cx| {
         window.click("settings-tab-emoji", cx);
     });
+    act(cx, "17-settings-capture.png", &|window, cx| {
+        window.click("settings-tab-capture", cx);
+    });
+    act(
+        cx,
+        "26-settings-capture-commands.png",
+        &capture_shots::scroll_to_commands,
+    );
 }
 
 fn main() {
@@ -455,6 +474,8 @@ fn main() {
     type_query(&mut cx, "128*4+16", "06-calculator.png");
     type_query(&mut cx, "zzqqx", "07-empty.png");
     type_query(&mut cx, "", "08-open-again.png");
+    type_query(&mut cx, "capture", "18-capture-commands.png");
+    type_query(&mut cx, "record", "22-recording-commands.png");
 
     // The shrink.
     cx.update_window(window, |_, _, cx| {
@@ -467,6 +488,7 @@ fn main() {
     keyboard_mouse::take(&mut cx, &folder);
     level_shots(&mut cx, &folder);
     window_management_shots(&mut cx, &folder);
+    capture_shots::surfaces(&mut cx, &folder);
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| view.present(window, cx));
         morph.update(cx, |morph, cx| morph.open(cx));

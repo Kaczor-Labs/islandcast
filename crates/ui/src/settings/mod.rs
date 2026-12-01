@@ -24,6 +24,7 @@ use crate::images::{Images, Weight};
 use crate::theme::{self, spacing};
 
 pub mod about;
+pub mod capture;
 pub mod display_sound;
 pub mod emoji;
 pub mod general;

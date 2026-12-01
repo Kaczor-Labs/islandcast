@@ -18,10 +18,11 @@ pub enum Tab {
     DisplaySound,
     Emoji,
     WindowManagement,
+    Capture,
 }
 
 impl Tab {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Applications,
         Self::SystemActions,
@@ -30,6 +31,7 @@ impl Tab {
         Self::KeyboardMouse,
         Self::DisplaySound,
         Self::Emoji,
+        Self::Capture,
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
@@ -47,6 +49,7 @@ impl Tab {
             Self::DisplaySound => "display-sound",
             Self::Emoji => "emoji",
             Self::WindowManagement => "window-management",
+            Self::Capture => "capture",
         }
     }
 
@@ -60,6 +63,7 @@ impl Tab {
             Self::DisplaySound => "Display & Sound",
             Self::Emoji => "Emoji & Symbols",
             Self::WindowManagement => "Window Management",
+            Self::Capture => "Capture",
         }
     }
 
@@ -73,6 +77,7 @@ impl Tab {
             Self::DisplaySound => "speaker.wave.2",
             Self::Emoji => "face.smiling.inverse",
             Self::WindowManagement => "macwindow",
+            Self::Capture => "camera.viewfinder",
         }
     }
 
@@ -85,6 +90,7 @@ impl Tab {
             Self::DisplaySound => IconTint::Gray,
             Self::Emoji => IconTint::Orange,
             Self::WindowManagement => IconTint::Cyan,
+            Self::Capture => IconTint::Blue,
         }
     }
 }
@@ -125,6 +131,7 @@ impl Section {
                 Tab::DisplaySound,
                 Tab::Emoji,
                 Tab::WindowManagement,
+                Tab::Capture,
             ],
         }
     }

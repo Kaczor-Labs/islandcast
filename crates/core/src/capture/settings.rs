@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 
-use super::ColorFormat;
+use super::{ColorFormat, RecordingSettings};
 
 /// Capture features with master switches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Feature {
     /// Still screenshots, OCR and the manual editor.
     Screenshots,
-    /// Screen video, reserved for Settings and disabled in this release.
+    /// Screen video and trimming.
     Recording,
     /// System eyedropper and recent colors.
     ColorPicker,
@@ -38,17 +38,26 @@ pub enum Command {
     Edit,
     /// Freeze displays and recognize text in the selection.
     Text,
+    /// Record a selected area.
+    RecordArea,
+    /// Record a selected window.
+    RecordWindow,
+    /// Record the screen at the pointer.
+    RecordScreen,
     /// Start the system eyedropper.
     PickColor,
 }
 
 impl Command {
     /// Built-in commands in their display order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Area,
         Self::Screen,
         Self::Edit,
         Self::Text,
+        Self::RecordArea,
+        Self::RecordWindow,
+        Self::RecordScreen,
         Self::PickColor,
     ];
 
@@ -59,6 +68,9 @@ impl Command {
             Self::Screen => "command:nc-screenshot-display",
             Self::Edit => "command:nc-edit-last-screenshot",
             Self::Text => "command:nc-capture-text",
+            Self::RecordArea => "command:nc-record-area",
+            Self::RecordWindow => "command:nc-record-window",
+            Self::RecordScreen => "command:nc-record-screen",
             Self::PickColor => "command:nc-pick-color",
         }
     }
@@ -75,6 +87,9 @@ impl Command {
             Self::Screen => "Capture Screen",
             Self::Edit => "Edit Last Screenshot",
             Self::Text => "Capture Text",
+            Self::RecordArea => "Record Area",
+            Self::RecordWindow => "Record Window",
+            Self::RecordScreen => "Record Screen",
             Self::PickColor => "Pick Color",
         }
     }
@@ -82,7 +97,11 @@ impl Command {
     /// Search terms supplied alongside the title and user alias.
     pub fn keywords(self) -> &'static [&'static str] {
         match self {
-            Self::Area | Self::Screen => &[],
+            Self::Area
+            | Self::Screen
+            | Self::RecordArea
+            | Self::RecordWindow
+            | Self::RecordScreen => &[],
             Self::Edit => &["annotate", "markup", "capture editor"],
             Self::Text => &["ocr", "copy text", "recognize"],
             Self::PickColor => &["eyedropper", "hex", "rgb", "hsl", "sample"],
@@ -93,6 +112,7 @@ impl Command {
     pub fn feature(self) -> Feature {
         match self {
             Self::PickColor => Feature::ColorPicker,
+            Self::RecordArea | Self::RecordWindow | Self::RecordScreen => Feature::Recording,
             _ => Feature::Screenshots,
         }
     }
@@ -140,15 +160,19 @@ pub enum Destination {
     Both,
 }
 
-/// Capture-wide settings. Recording remains off for this release.
+/// The capture-wide settings loaded from the app's capture store.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Preferences {
     /// Enable screenshots, OCR and the editor.
     pub screenshots: bool,
     /// Enable the eyedropper and its Settings actions.
     pub color_picker: bool,
+    /// Screen video options.
+    pub recording: RecordingSettings,
     /// Output for completed still captures.
     pub destination: Destination,
+    /// Open a new still in the editor before writing output.
+    pub edit_after_capture: bool,
     /// User-selected directory. Downloads is used when absent.
     pub screenshot_folder: Option<PathBuf>,
     /// Allow app windows designated as shareable in stills and shared screens.
@@ -162,7 +186,9 @@ impl Default for Preferences {
         Self {
             screenshots: true,
             color_picker: false,
+            recording: RecordingSettings::default(),
             destination: Destination::Clipboard,
+            edit_after_capture: false,
             screenshot_folder: None,
             show_own_windows: true,
             color_format: ColorFormat::Hex,
@@ -175,7 +201,7 @@ impl Preferences {
     pub fn enabled(&self, feature: Feature) -> bool {
         match feature {
             Feature::Screenshots => self.screenshots,
-            Feature::Recording => false,
+            Feature::Recording => self.recording.enabled,
             Feature::ColorPicker => self.color_picker,
         }
     }

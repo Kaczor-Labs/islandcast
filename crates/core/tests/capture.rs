@@ -668,3 +668,59 @@ fn disabling_screenshots_cancels_the_worker_and_rejects_late_results() {
     ));
     assert!(fake.events.borrow().is_empty());
 }
+
+#[test]
+fn edit_after_capture_retains_original_without_writing_until_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut capture = Capture::new(Store::open(dir.path()).unwrap()).unwrap();
+    let mut preferences = capture.preferences().clone();
+    preferences.edit_after_capture = true;
+    capture.update_preferences(preferences).unwrap();
+    let fake = Fake::default();
+    let Output::Edit(job, editor) = screen(&mut capture, &fake).unwrap() else {
+        panic!("edit after capture opens the editor")
+    };
+    assert!(
+        fake.events.borrow().is_empty(),
+        "opening the editor must not publish the still"
+    );
+    capture.cancel(job);
+    let (_, original) = edit(&mut capture, &fake);
+    assert_eq!(
+        original,
+        *editor.image(),
+        "manual editing reopens the same original"
+    );
+}
+
+#[test]
+fn recording_preferences_enable_the_record_commands_and_survive_restart() {
+    use islandcast_core::capture::{Codec, Container};
+
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::open(folder.path()).unwrap();
+    let mut preferences = store.preferences().unwrap();
+    assert!(store.search("record").unwrap().is_empty());
+    assert!(preferences.recording.system_audio);
+    assert!(!preferences.recording.microphone);
+
+    preferences.recording.enabled = true;
+    preferences.recording.system_audio = false;
+    preferences.recording.microphone = true;
+    preferences.recording.codec = Codec::Hevc;
+    preferences.recording.container = Container::Mp4;
+    preferences.recording.folder = Some(folder.path().join("Movies"));
+    store.save_preferences(&preferences).unwrap();
+    drop(store);
+
+    let store = Store::open(folder.path()).unwrap();
+    assert_eq!(store.preferences().unwrap(), preferences);
+    assert_eq!(
+        store.search("record").unwrap(),
+        [
+            Command::RecordArea,
+            Command::RecordWindow,
+            Command::RecordScreen,
+        ]
+    );
+}

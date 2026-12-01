@@ -49,6 +49,8 @@ pub enum Start {
 /// The result of completing or cancelling a capture step.
 #[derive(Debug)]
 pub enum Output {
+    /// Open the editor for a new still before any output.
+    Edit(Job, Box<Editor>),
     /// The operation completed without a notice.
     Silent,
     /// Show this notice in the island.
@@ -174,7 +176,10 @@ impl Capture {
                 editor.set_blur_seed(system.editor_seed()?);
                 (Stage::Editing, Start::Edit(job, Box::new(editor)))
             }
-            Command::PickColor => return Err(Error::Inactive),
+            Command::PickColor
+            | Command::RecordArea
+            | Command::RecordWindow
+            | Command::RecordScreen => return Err(Error::Inactive),
         };
         self.still = Some((job, stage));
         self.worker = Some(cancellation);
@@ -255,7 +260,7 @@ impl Capture {
         self.clear_still();
         match selected? {
             None => Ok(Output::Silent),
-            Some(image) => self.publish(image, system),
+            Some(image) => self.publish(job, image, system),
         }
     }
 
@@ -270,7 +275,7 @@ impl Capture {
         system: &impl System,
     ) -> Result<Output, Error> {
         self.end(job, Stage::Screen)?;
-        self.publish(result?, system)
+        self.publish(job, result?, system)
     }
 
     /// Publish locally recognized text and return its first line for the progress notice.
@@ -394,8 +399,15 @@ impl Capture {
         Ok(())
     }
 
-    fn publish(&mut self, image: Image, system: &impl System) -> Result<Output, Error> {
+    fn publish(&mut self, job: Job, image: Image, system: &impl System) -> Result<Output, Error> {
         let png = image.png()?;
+        if self.preferences.edit_after_capture {
+            self.original = Some((png, image.scale()));
+            let mut editor = Editor::new(image);
+            editor.set_blur_seed(system.editor_seed()?);
+            self.still = Some((job, Stage::Editing));
+            return Ok(Output::Edit(job, Box::new(editor)));
+        }
         let result = match self.preferences.destination {
             Destination::Clipboard => system.copy_png(&png),
             Destination::File => self.save(&png, system).map(|_| ()),
