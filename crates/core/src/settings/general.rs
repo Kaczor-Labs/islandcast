@@ -56,10 +56,14 @@ impl Serialize for PopToRootTimeout {
 
 impl<'de> Deserialize<'de> for PopToRootTimeout {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let seconds = u64::deserialize(deserializer)?;
-        Ok(Self::ALL
-            .into_iter()
-            .find(|timeout| timeout.duration().as_secs() == seconds)
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(value
+            .as_u64()
+            .and_then(|seconds| {
+                Self::ALL
+                    .into_iter()
+                    .find(|timeout| timeout.duration().as_secs() == seconds)
+            })
             .unwrap_or_default())
     }
 }

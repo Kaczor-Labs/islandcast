@@ -4,7 +4,7 @@ Choose "Islandcast Settings" or "About Islandcast" in the launcher, pick Setting
 
 The window is a port of [Tinycast](https://github.com/abue-ammar/tinycast)'s Settings: 900 by 700 points, a sidebar with a search field over grouped pages with their icons, a toolbar with back, forward and the page's title, and pages built as grouped forms. One thing differs: Tinycast's is an ordinary window, and this one grows out of the island pill and shrinks back into it.
 
-Search: type in the field at the top of the sidebar, or press Command–F to put the caret there. The pages give way to a list of results, each a page, a section or a single setting, with the page and section under its name. Click a result, or walk the list with the Down and Up arrows from the field: the result's page opens, the setting scrolls to the middle and its name is lit for two seconds. Escape in the field clears the query and brings the pages back.
+Search: type in the field at the top of the sidebar, or press Command–F to put the caret there. The pages give way to a list of results, each a page, a section or a single setting, with the page and section under its name. Click a result, or walk the list with the Down and Up arrows from the field: the result's page opens, the setting scrolls to the middle and its name is lit for two seconds. Escape in the field clears the query and brings the pages back. Reopening Settings starts with an empty query.
 
 Pages:
 
@@ -38,7 +38,7 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - An application's hot key brings the application forward, opens it when it is not running, and hides it when it is already in front. It is kept by bundle identifier in `settings.json` under `hotkey.app`, so it is part of a backup. An application that is deleted loses its hot key at the next scan.
 - A system action's hot key does what its launcher row does. An action that asks first brings the launcher up with the question. Settings search can find the added system actions by name and land on their rows.
 - An application's recorder refuses a chord that is taken and says who holds it for a second and a half: the launcher, a window command or another application by name, any other command as "another shortcut". While it waits, the launcher's shortcut, the window commands and the applications' hot keys are unregistered so the chord in force can be pressed again.
-- Changing Include Shift of the Hyper Key moves the applications' Hyper hot keys to the new chord, except onto a chord something else holds.
+- Changing Include Shift of the Hyper Key moves the launcher's and applications' Hyper hot keys to the new chord when it is available.
 - An alias is stored on Return, on Tab (which goes on to the item below) and on a click anywhere else. Escape puts the stored one back. A blank alias removes it.
 - Nothing else runs on a timer. Frames are drawn for the grow, the shrink and a search result's fade and then stop. A hidden Settings window draws nothing.
 - The capture setting applies the same AppKit sharing type to the pill, launcher and Settings panels. macOS and capture tools may ignore the legacy exclusion flag.

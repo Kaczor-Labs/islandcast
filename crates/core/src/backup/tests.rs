@@ -89,6 +89,43 @@ fn round_trip_with_real_stores_and_uncheckpointed_wal() {
 }
 
 #[test]
+fn backup_restores_hyper_key_preferences_but_keeps_the_local_recovery_journal() {
+    use crate::hyper_key::{PhysicalKey, Preferences, QuickPress};
+
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    let old_data = tempdir().unwrap();
+    let install = tempdir().unwrap();
+    let prefs = Preferences {
+        key: PhysicalKey::CapsLock,
+        includes_shift: false,
+        quick_press: QuickPress::Escape,
+        secure_input_compatibility: true,
+    };
+    let journal = "hyper-key-recovery.json";
+    fs::write(source.path().join("hyper-key.json"), prefs.to_json()).unwrap();
+    fs::write(source.path().join(journal), "other boot").unwrap();
+    fs::write(old_data.path().join("hyper-key.json"), "{}").unwrap();
+    fs::write(old_data.path().join(journal), "local boot").unwrap();
+
+    compose(source.path(), bundle.path(), "0.1.0").unwrap();
+    assert_eq!(validate(bundle.path()).unwrap(), 1);
+    assert!(!bundle.path().join(journal).exists());
+    prepare_install(bundle.path(), old_data.path(), install.path()).unwrap();
+    assert_eq!(
+        Preferences::from_json(&fs::read_to_string(install.path().join("hyper-key.json")).unwrap()),
+        prefs
+    );
+    assert_eq!(
+        fs::read_to_string(install.path().join(journal)).unwrap(),
+        "local boot"
+    );
+
+    fs::write(bundle.path().join("hyper-key.json"), "invalid JSON").unwrap();
+    assert!(matches!(validate(bundle.path()), Err(Error::Damaged)));
+}
+
+#[test]
 fn rejects_both_other_versions_before_checking_the_payload() {
     let source = tempdir().unwrap();
     let bundle = tempdir().unwrap();
@@ -118,4 +155,45 @@ fn rejects_missing_unlisted_or_damaged_payloads() {
     fs::write(&settings, "{}").unwrap();
     fs::write(bundle.path().join("unknown"), "unlisted").unwrap();
     assert!(matches!(validate(bundle.path()), Err(Error::Damaged)));
+}
+
+#[test]
+fn rejects_a_quicklinks_database_the_app_cannot_open() {
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    text_items::quicklinks::Quicklinks::open(source.path()).unwrap();
+    compose(source.path(), bundle.path(), "0.1.0").unwrap();
+    let path = bundle.path().join("quicklinks.sqlite3");
+    let db = Connection::open(path).unwrap();
+    db.pragma_update(None, "user_version", 99).unwrap();
+    assert!(matches!(validate(bundle.path()), Err(Error::Damaged)));
+}
+
+#[cfg(unix)]
+#[test]
+fn restore_keeps_snippet_links_that_were_excluded_from_the_archive() {
+    use std::os::unix::fs::symlink;
+
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    let install = tempdir().unwrap();
+    let external = tempdir().unwrap();
+    let target = external.path().join("personal.md");
+    fs::write(&target, "external snippet").unwrap();
+    let snippets = source.path().join("Snippets");
+    fs::create_dir(&snippets).unwrap();
+    symlink(&target, snippets.join("linked.md")).unwrap();
+    fs::write(snippets.join("local.md"), "local snippet").unwrap();
+    compose(source.path(), bundle.path(), "0.1.0").unwrap();
+    assert_eq!(validate(bundle.path()).unwrap(), 1);
+
+    prepare_install(bundle.path(), source.path(), install.path()).unwrap();
+    assert_eq!(
+        fs::read_link(install.path().join("Snippets/linked.md")).unwrap(),
+        target
+    );
+    assert_eq!(
+        fs::read_to_string(install.path().join("Snippets/local.md")).unwrap(),
+        "local snippet"
+    );
 }

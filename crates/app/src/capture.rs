@@ -423,10 +423,7 @@ impl Runtime {
                 let result = cx
                     .background_spawn(async move { mac.screen(sharing, &cancel) })
                     .await;
-                let output = self
-                    .model
-                    .borrow_mut()
-                    .finish_screen(job, result, &*self.mac);
+                let output = self.model.borrow_mut().finish_screen(job, result);
                 self.output(island, output, cx);
             }
             Ok(Start::Freeze(job, sharing, cancel)) => {
@@ -546,10 +543,7 @@ impl Runtime {
             Pick::Selection(selection) => selection,
             Pick::Display => Selection::Display(platform::pointer().unwrap_or_default()),
         };
-        let output = self
-            .model
-            .borrow_mut()
-            .select(job, frozen, selection, &*self.mac);
+        let output = self.model.borrow_mut().select(job, frozen, selection);
         if matches!(output, Err(Error::WindowUnavailable | Error::Inactive)) {
             return;
         }
@@ -696,6 +690,21 @@ impl Runtime {
         cx: &mut AsyncApp,
     ) {
         match result {
+            Ok(Output::Encode(job, image)) => {
+                let (runtime, island) = (self.clone(), island.clone());
+                cx.spawn(async move |cx| {
+                    let result = cx
+                        .background_spawn(async move { image.png().map(|png| (image, png)) })
+                        .await;
+                    let output =
+                        runtime
+                            .model
+                            .borrow_mut()
+                            .finish_still(job, result, &*runtime.mac);
+                    runtime.output(&island, output, cx);
+                })
+                .detach();
+            }
             Ok(Output::Silent) => {}
             Ok(Output::Edit(job, editor)) => self.editor(island, job, editor, cx),
             Ok(Output::Notice(notice)) => self.feedback(island, feedback(notice), cx),

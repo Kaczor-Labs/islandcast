@@ -1,6 +1,8 @@
 // Ported from Tinycast, Tinycast/Features/{Quicklinks/UI/QuicklinkCoordinator,Snippets/UI/SnippetCoordinator}.swift,
 // ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
 
+use std::io::{self, Write as _};
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui_kit::{App, AppContext, PathPromptOptions};
@@ -522,7 +524,7 @@ impl Runtime {
         cx.spawn(async move |cx| {
             if let Ok(Ok(Some(path))) = result.await {
                 let written = cx
-                    .background_spawn(async move { std::fs::write(path, bytes) })
+                    .background_spawn(async move { write_export(&path, &bytes) })
                     .await;
                 if let Err(error) = written {
                     cx.update(|cx| runtime.error(error, cx));
@@ -571,5 +573,38 @@ impl Runtime {
         } else {
             self.error("This Islandcast route is unavailable.", cx);
         }
+    }
+}
+
+fn write_export(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing export directory"))?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_export;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn export_replaces_the_destination_without_writing_through_a_link() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("original.json");
+        fs::write(&original, b"existing export").unwrap();
+        let destination = directory.path().join("Quicklinks.json");
+        symlink(&original, &destination).unwrap();
+
+        write_export(&destination, b"new export").unwrap();
+
+        assert_eq!(fs::read(&original).unwrap(), b"existing export");
+        assert_eq!(fs::read(&destination).unwrap(), b"new export");
+        assert!(!fs::symlink_metadata(destination).unwrap().is_symlink());
     }
 }

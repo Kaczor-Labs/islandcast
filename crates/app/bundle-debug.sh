@@ -33,6 +33,8 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Include microphone audio in screen recordings when you turn it on.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Islandcast sends Apple events to Finder and System Events when you run actions that need them.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>

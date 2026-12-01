@@ -14,6 +14,8 @@
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Include microphone audio in screen recordings when you turn it on.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Islandcast sends Apple events when you run system actions, AirDrop a Finder selection, or shorten a browser link.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
