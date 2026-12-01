@@ -5,8 +5,8 @@ use gpui_kit::component::Selectable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, Bounds, Context, Entity, FontWeight, MouseButton, ScrollHandle, Subscription,
-    Window, canvas, div, fill, point, prelude::*, px, size,
+    AnyElement, Bounds, Context, Entity, Focusable, FontWeight, KeystrokeEvent, MouseButton,
+    ScrollHandle, Subscription, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use islandcast_core::chord::{self, Capture, Chord};
 use islandcast_core::emoji::{Catalog, Columns, Preferences, Tone};
@@ -32,7 +32,7 @@ pub struct EmojiSettings {
     recording: bool,
     scroll: ScrollHandle,
     images: Images,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl EmojiSettings {
@@ -83,6 +83,11 @@ impl EmojiSettings {
                 view.stop_recording(cx);
             }
         });
+        let page = cx.weak_entity();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            page.update(cx, |page, cx| page.alias_key(event, window, cx))
+                .ok();
+        });
         Self {
             launcher,
             alias,
@@ -90,12 +95,38 @@ impl EmojiSettings {
             recording: false,
             scroll: ScrollHandle::new(),
             images,
-            _subscriptions: [aliased, changed, resigned],
+            _subscriptions: [aliased, changed, resigned, keys],
         }
     }
 
     fn send(&self, request: Request, cx: &mut Context<Self>) {
         self.launcher.update(cx, |_, cx| cx.emit(request));
+    }
+
+    fn alias_key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let chord = &event.keystroke;
+        let modifiers = chord.modifiers;
+        let alias = self.alias.read(cx);
+        if !alias.focus_handle(cx).is_focused(window)
+            || alias.is_composing()
+            || modifiers.platform
+            || modifiers.alt
+            || modifiers.control
+            || modifiers.shift
+        {
+            return;
+        }
+        match chord.key.as_str() {
+            "escape" => {
+                self.alias.update(cx, |alias, cx| {
+                    alias.set_value(self.saved_alias.as_str(), window, cx)
+                });
+                window.blur(cx);
+                cx.stop_propagation();
+            }
+            "tab" => self.commit_alias(window, cx),
+            _ => {}
+        }
     }
 
     fn commit_alias(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -171,12 +202,7 @@ impl EmojiSettings {
                 .items_center()
                 .justify_center()
                 .gap(px(spacing::XS))
-                .children(
-                    chord
-                        .keycaps()
-                        .iter()
-                        .map(|cap| form::recorder_key_cap(cap)),
-                )
+                .child(form::recorder_key_caps(&chord.keycaps()))
                 .child(
                     div()
                         .id("emoji-clear-shortcut")

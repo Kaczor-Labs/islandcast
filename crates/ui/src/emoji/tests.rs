@@ -167,3 +167,57 @@ fn category_menu_can_find_a_filter_and_keeps_it_during_search(cx: &mut TestAppCo
         matches!(scene.requests.borrow().as_slice(), [Request::Deliver(entry, _)] if entry.glyph() == "€")
     );
 }
+
+#[gpui_kit::test]
+fn settings_alias_tab_commits_and_escape_discards(cx: &mut TestAppContext) {
+    use crate::settings::emoji::EmojiSettings;
+
+    let scene = Scene::new(cx);
+    let launcher = scene.view.clone();
+    let (window, _) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| EmojiSettings::new(launcher, Images::none(), window, cx))
+            })
+        })
+        .expect("open the emoji settings page");
+    assert_eq!(
+        scene.effects.borrow().last(),
+        None,
+        "merely opening Settings never saves an alias"
+    );
+    let edit = |cx: &mut TestAppContext, text: &str, key: &str| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("emoji-command-alias", cx);
+            window.press("cmd-a", cx);
+            window.input(text, cx);
+            window.press(key, cx);
+            window.render_frame(cx);
+        })
+        .expect("edit the alias in the test window");
+    };
+    let alias = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            scene
+                .view
+                .read(cx)
+                .palette()
+                .aliases
+                .alias(Command::SearchEmoji.id())
+                .map(str::to_owned)
+        })
+    };
+    edit(cx, "emo", "tab");
+    assert_eq!(
+        alias(cx).as_deref(),
+        Some("emo"),
+        "Tab saves the typed alias"
+    );
+    edit(cx, "discard", "escape");
+    assert_eq!(
+        alias(cx).as_deref(),
+        Some("emo"),
+        "Escape keeps the saved alias"
+    );
+}

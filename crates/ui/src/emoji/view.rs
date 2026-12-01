@@ -420,6 +420,7 @@ impl Launcher {
                                 .bg(theme::separator()),
                         )
                     })
+                    .when(!item.enabled, |line| line.opacity(0.45))
                     .child(button)
                     .on_mouse_move(cx.listener(move |view, _, _, cx| {
                         if item.enabled

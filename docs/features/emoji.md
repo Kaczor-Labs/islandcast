@@ -4,7 +4,7 @@ The picker backend lives in `crates/core/src/emoji`. It can build the local cata
 
 ## Launcher and Settings
 
-- Search Emoji & Symbols opens the picker inside the launcher. Settings › Features › Emoji & Symbols shows the command's alias, global shortcut and visibility in that order. The shortcut is unassigned by default. It toggles the picker from another app or from the launcher. Returning from a picker opened in the launcher restores the launcher search.
+- Search Emoji & Symbols opens the picker inside the launcher. Settings › Features › Emoji & Symbols shows the command's alias, global shortcut and visibility in that order. The shortcut is unassigned by default. It toggles the picker from another app or from the launcher. Escape clears the query first, then goes back to the original launcher search or closes the picker. Backspace on an empty field goes back to the launcher. Tab carries the picker search back to the launcher.
 - The category menu (⌘P) filters the grid. Actions (⌘K or right-click) shows the current glyph's name and the available paste, copy, pin, reorder and zoom actions. A click selects and a double-click pastes. The menu and the picker have separate search fields.
 - Settings offer five column-count previews and six skin-tone samples. ⌘+/⌘− change the open grid, and ⌘0 restores the configured count. ⌘. toggles a pin and ⌥⌘↑/↓ moves a pinned glyph. ↵ pastes, ⌘↵ copies and ⌥↵ pastes without closing.
 - Catalog construction runs off the UI thread after launch. Render only the visible grid rows and a small margin. The launcher captures its external paste target before it takes keyboard focus, and reuses it when the picker opens from within the launcher.
