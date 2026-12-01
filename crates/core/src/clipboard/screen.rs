@@ -809,9 +809,13 @@ pub mod notice {
         )
     }
 
-    /// What Copy Path says after copying the links of a tab selection.
+    /// What Copy Path says after copying the links of a tab selection: one link is a path.
     pub fn copied_links(count: usize) -> String {
-        format!("Copied {count} links")
+        if count > 1 {
+            format!("Copied {count} links")
+        } else {
+            COPIED_PATH.to_owned()
+        }
     }
 }
 
@@ -828,6 +832,12 @@ mod tests {
         this_week: 7 * DAY,
         this_month: 3 * DAY,
     };
+
+    #[test]
+    fn one_copied_link_is_reported_as_a_path() {
+        assert_eq!(notice::copied_links(1), "Copied path");
+        assert_eq!(notice::copied_links(3), "Copied 3 links");
+    }
 
     fn entry(id: i64, content: Content, copied_at: i64, pinned_at: Option<i64>) -> Entry {
         Entry {
