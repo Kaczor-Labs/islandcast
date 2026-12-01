@@ -75,14 +75,6 @@ thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
 
-const COMMANDS: [Command; 5] = [
-    Command::History,
-    Command::PastePlainText,
-    Command::CopyPath,
-    Command::RenameInFinder,
-    Command::PasteSequentially,
-];
-
 /// The global shortcuts of the clipboard commands, registered until dropped or replaced.
 #[derive(Debug)]
 pub struct CommandHotkeys {
@@ -132,7 +124,7 @@ impl CommandHotkeys {
         let Some(shortcut) = shortcut else {
             return true;
         };
-        let Some(id) = COMMANDS.iter().position(|known| *known == command) else {
+        let Some(id) = Command::ALL.iter().position(|known| *known == command) else {
             return false;
         };
         let mut binding = ptr::null_mut();
@@ -172,7 +164,7 @@ impl Drop for CommandHotkeys {
 }
 
 fn dispatch(id: HotKeyId) -> i32 {
-    let command = COMMANDS
+    let command = Command::ALL
         .get(id.id as usize)
         .filter(|_| id.signature == SIGNATURE);
     let press = PRESS.with(|slot| slot.borrow().clone());
@@ -235,17 +227,10 @@ mod tests {
         assert_eq!(pressed.get(), None);
         let copy_path = HotKeyId {
             signature: SIGNATURE,
-            id: 2,
+            id: 3,
         };
         assert_eq!(dispatch(copy_path), 0);
         assert_eq!(pressed.get(), Some(Command::CopyPath));
         PRESS.with(|slot| slot.take());
-    }
-
-    #[test]
-    fn every_clipboard_command_can_take_a_shortcut() {
-        for command in Command::ALL {
-            assert!(COMMANDS.contains(&command), "{command:?} has no hot key");
-        }
     }
 }
