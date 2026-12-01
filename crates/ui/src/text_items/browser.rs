@@ -131,6 +131,15 @@ impl Browser {
         editor::first_field_of(fields, &missing)
     }
 
+    /// Whether an input method is still composing in the search or an argument field.
+    pub fn composing(&self, cx: &App) -> bool {
+        self.query.read(cx).is_composing()
+            || self
+                .arguments
+                .as_ref()
+                .is_some_and(|(_, fields)| editor::composing(fields, cx))
+    }
+
     /// Escape in an argument field goes back to the search field
     /// (Tinycast/Palette/RootPaletteView.swift:636).
     pub fn leave_argument(&self, window: &mut Window, cx: &mut Context<TextItems>) -> bool {

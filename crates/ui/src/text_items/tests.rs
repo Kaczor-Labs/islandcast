@@ -238,3 +238,40 @@ fn a_required_choice_starts_on_its_first_option(cx: &mut TestAppContext) {
     };
     assert_eq!(values.get("Mood").map(String::as_str), Some("calm"));
 }
+
+#[gpui_kit::test]
+fn return_while_composing_stays_with_the_input_method(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler;
+
+    let planet = Argument {
+        name: "Planet".into(),
+        options: vec![],
+        default: None,
+        required: true,
+    };
+    let (window, view, events) = open(
+        Screen::Arguments(
+            "Planet search".into(),
+            vec![planet.clone()],
+            Arguments::new(),
+            "Open Quicklink",
+        ),
+        cx,
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let Page::Arguments(_, fields, _) = &view.read(cx).page else {
+            panic!("the prompt is open");
+        };
+        let input = super::editor::first_field_of(fields, &[planet]).expect("the field");
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "ka", None, window, cx)
+        });
+        window.press("enter", cx);
+    })
+    .expect("the prompt is open");
+    assert!(
+        events.borrow().is_empty(),
+        "Return confirms the candidate only"
+    );
+}

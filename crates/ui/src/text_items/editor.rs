@@ -610,6 +610,13 @@ pub(super) fn first_field_of(
         .map(|field| field.input.clone())
 }
 
+/// Whether an input method is still composing text in one of the fields.
+pub(super) fn composing(fields: &[ArgumentField], cx: &App) -> bool {
+    fields
+        .iter()
+        .any(|field| field.input.read(cx).is_composing())
+}
+
 pub(super) fn argument_focused(fields: &[ArgumentField], window: &Window, cx: &App) -> bool {
     fields
         .iter()

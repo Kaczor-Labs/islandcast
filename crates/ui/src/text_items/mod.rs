@@ -347,6 +347,16 @@ impl TextItems {
 
     fn key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
+        // Keys that confirm or cancel an input method's candidate stay with it
+        // (Tinycast/Palette/RootPaletteView.swift:541, :603-609, :623-626).
+        let composing = match &self.page {
+            Page::Browse(browser) => browser.composing(cx),
+            Page::Arguments(_, fields, _) => editor::composing(fields, cx),
+            _ => false,
+        };
+        if composing {
+            return;
+        }
         if let Page::Browse(browser) = &self.page {
             if stroke.key == "k" && stroke.modifiers.platform {
                 let open = !browser.actions_open();
