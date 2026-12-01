@@ -215,19 +215,17 @@ impl DisplaySound {
         cx.notify();
     }
 
-    fn toggle(&self, toggle: Toggle, options: &Options) -> AnyElement {
+    fn toggle(&self, toggle: Toggle, options: &Options, on: bool) -> AnyElement {
         let label = toggle.label();
         let controls = self.controls.clone();
         let enabled = options.get(toggle).enabled();
-        let mut row = Row::new(label).feature().trailing(form::switch(
-            label,
-            label,
-            enabled,
-            move |on, _, cx| {
+        let mut row = Row::new(label).feature().trailing(
+            form::switch(label, label, enabled, move |on, _, cx| {
                 let switch = if on { Switch::On } else { Switch::Off };
                 controls.update(cx, |_, cx| cx.emit(Change::Toggle(toggle, switch)));
-            },
-        ));
+            })
+            .disabled(!on),
+        );
         let subtitle = match toggle {
             Toggle::DisplayBrightness => {
                 "Brightness keys control every display, external ones too."
@@ -247,7 +245,12 @@ impl DisplaySound {
         row.build()
     }
 
-    fn display(&mut self, row: &DisplayRow, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn display(
+        &mut self,
+        row: &DisplayRow,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let slider = self.sliders.get(&row.screen.id)?;
         let value = slider.state.read(cx).value().start();
         let minimum = slider.minimum;
@@ -275,7 +278,7 @@ impl DisplaySound {
                 .trailing(
                     div().w(px(160.0)).child(
                         Slider::new(&slider.state)
-                            .disabled(!row.enabled)
+                            .disabled(!row.enabled || !on)
                             .accessibility_label(format!("Brightness of {}", row.screen.label())),
                     ),
                 )
@@ -308,26 +311,30 @@ impl Render for DisplaySound {
                 cx,
             ));
         }
-        let display = vec![self.toggle(Toggle::DisplayBrightness, &options)];
+        let display = vec![self.toggle(Toggle::DisplayBrightness, &options, true)];
         sections.push(form::section(Some("Display"), display));
-        if options.get(Toggle::DisplayBrightness).enabled() {
-            let mut brightness = vec![self.toggle(Toggle::ExtraDimming, &options)];
-            if let Some(rows) = rows {
-                if rows.is_empty() {
-                    brightness.push(Row::new("No display can be controlled.").build());
-                }
-                brightness.extend(rows.iter().filter_map(|row| self.display(row, cx)));
+        let brightens = options.get(Toggle::DisplayBrightness).enabled();
+        let mut brightness = vec![self.toggle(Toggle::ExtraDimming, &options, brightens)];
+        if let Some(rows) = rows {
+            if rows.is_empty() {
+                brightness.push(Row::new("No display can be controlled.").build());
             }
-            sections.push(form::section(
-                Some(Toggle::DisplayBrightness.label()),
-                brightness,
-            ));
+            brightness.extend(
+                rows.iter()
+                    .filter_map(|row| self.display(row, brightens, cx)),
+            );
         }
-        let mut sound = vec![self.toggle(Toggle::StopMusicOpening, &options)];
-        if options.get(Toggle::StopMusicOpening).enabled() {
-            sound.push(self.toggle(Toggle::ResumeLastPlayer, &options));
-        }
-        sound.push(self.toggle(Toggle::VolumeInIsland, &options));
+        sections.push(form::gated(
+            brightens,
+            form::section(Some(Toggle::DisplayBrightness.label()), brightness),
+        ));
+        let mut sound = vec![self.toggle(Toggle::StopMusicOpening, &options, true)];
+        let stops = options.get(Toggle::StopMusicOpening).enabled();
+        sound.push(form::gated(
+            stops,
+            self.toggle(Toggle::ResumeLastPlayer, &options, stops),
+        ));
+        sound.push(self.toggle(Toggle::VolumeInIsland, &options, true));
         sections.push(form::section(Some("Sound"), sound));
         form::page("display-sound-settings", &self.scroll, sections)
     }

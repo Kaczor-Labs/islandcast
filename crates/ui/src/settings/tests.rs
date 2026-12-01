@@ -38,7 +38,7 @@ fn bare(key_code: u16) -> Chord {
     }
 }
 
-fn values() -> Values {
+pub(super) fn values() -> Values {
     Values {
         shortcut: Some(COMMAND_K),
         shortcut_note: None,

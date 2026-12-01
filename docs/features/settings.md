@@ -2,7 +2,7 @@
 
 Choose "Islandcast Settings" or "About Islandcast" in the launcher, or press Command–comma while the launcher is open. The launcher returns to the pill and Settings opens as a regular window. Close it with the red button or Command–W.
 
-Settings opens at 900 by 700 points and can grow from that size. The sidebar is 232 points wide and groups pages below a search field. The toolbar places Back and Forward beside the page title. The forms stay centred at wide window sizes. Backup and About belong to Advanced at the bottom of the sidebar.
+Settings opens at 900 by 700 points and can grow from that size. The sidebar is 232 points wide and groups pages below a search field. The toolbar places Back and Forward beside the page title. The forms stay centred at wide window sizes. The sidebar has Tinycast's four sections in its order: General (General, Island), Launcher (Applications, System Actions, Script Commands, Quicklinks), Features (Clipboard, Clipboard & Files, Snippets, File Search, Window Management, Keyboard & Mouse, Display & Sound, Emoji & Symbols, Capture, Downloads, Small Tools) and Advanced (Backup, About).
 
 Search: type in the field at the top of the sidebar, or press Command–F to put the caret there. The pages give way to a list of results, each a page, a section or a single setting, with the page and section under its name. Click a result, or walk the list with the Down and Up arrows from the field: the result's page opens, the setting scrolls to the middle and its name is lit for two seconds. Escape in the field clears the query and brings the pages back. Reopening Settings starts with an empty query.
 
@@ -20,8 +20,9 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 
 - The rules are ports. Each file names its Tinycast source and what the port changed.
 - A page holds no setting. General shows the values the app hands it and reports a `Change`; the app applies it, stores it and hands the new values back. The item pages change the launcher's own `Palette` and emit its `Effect::Save`. So every page is tested in a headless window and nothing is stored by a test.
-- A new page is one variant of `Tab` in `crates/core/src/settings/tab.rs`, placed in a `Section`, and one `(Tab, AnyView)` the app hands to `Settings::new`. The page's view lives in its own feature's folder in `ui`; `ui/src/settings` holds only the window and the pages no feature owns.
+- A new page is one variant of `Tab` in `crates/core/src/settings/tab.rs`, placed in the `Section` whose pages are of the same kind, and one `(Tab, AnyView)` the app hands to `Settings::new`. The page's view lives in its own feature's folder in `ui`; `ui/src/settings` holds only the window and the pages no feature owns.
 - Every page is built from `crates/ui/src/form.rs`: `page`, `section`, `Row`, `switch`, `checkbox`, `field_well`. A new control goes there once, not into a page.
+- A switch that is off leaves every control it governs on the page, dimmed and taking no click, as Tinycast's `settingsEnabled` does: `form::gated`. Only the switch itself stays live. Its "Show in launcher" switch, options, commands, lists and folders count as governed. A notice that reports the feature's state while it runs (a missing permission, a failure) shows only while the switch is on, and a control that exists only for one choice of a picker (Quick Press for Caps Lock) stays hidden for the others. `settings::switches_off` walks every feature switch.
 - Only the launcher morphs out of the pill. Settings opens as an ordinary titled, resizable, minimizable window at the normal level. macOS remembers its frame.
 - Settings activates Islandcast while it has keyboard focus. The launcher retains its non-activating panel.
 - Settings stays open when the user clicks another application, and Escape does not close it. Only the close button and Command–W do.

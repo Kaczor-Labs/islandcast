@@ -135,19 +135,22 @@ impl Section {
                     .build(),
             );
         }
-        if configured {
-            rows.push(
-                Row::new("Include Shift (⇧)")
-                    .trailing(toggle(
+        // Flipping it re-points recorded chords, so it needs a chord to mean.
+        rows.push(form::gated(
+            configured,
+            Row::new("Include Shift (⇧)")
+                .trailing(
+                    toggle(
                         "hyper-include-shift",
                         "Include Shift (⇧)",
                         prefs.includes_shift,
                         Change::IncludeShift,
                         cx,
-                    ))
-                    .build(),
-            );
-        }
+                    )
+                    .disabled(!configured),
+                )
+                .build(),
+        ));
         if prefs.key == PhysicalKey::CapsLock {
             rows.push(wrapped_row(
                 "Secure Input Compatibility",
@@ -295,6 +298,7 @@ fn select(
         id,
         label,
         metrics::FIELD_WIDTH + 2.0 * metrics::ROW_ICON,
+        true,
     )
 }
 
@@ -304,7 +308,7 @@ fn toggle(
     checked: bool,
     change: fn(bool) -> Change,
     cx: &mut Context<General>,
-) -> AnyElement {
+) -> form::Toggle {
     let this = cx.weak_entity();
     form::switch(id, label, checked, move |checked, _, cx| {
         this.update(cx, |_, cx| {

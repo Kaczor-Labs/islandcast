@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, App, ElementId, Entity, SharedString, TestAppContext, Window, WindowOptions,
-    prelude::*,
+    AnyWindowHandle, App, Bounds, ElementId, Entity, Point, SharedString, TestAppContext, Window,
+    WindowBounds, WindowOptions, prelude::*, px, size,
 };
 use islandcast_core::chord::{Chord, Modifiers};
 use islandcast_core::clipboard::{Command, Settings, Shortcut, Storage, Switch};
@@ -41,7 +41,15 @@ fn open(cx: &mut TestAppContext, kind: Kind, values: Values) -> Scene {
     cx.update(gpui_kit::init);
     let (window, page) = cx
         .update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+            // Tall enough for every section, the dimmed ones of switches that are off too.
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Point::default(),
+                    size(px(900.0), px(2400.0)),
+                ))),
+                ..WindowOptions::default()
+            };
+            gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| Page::new(kind, values, Images::none(), window, cx))
             })
         })
@@ -119,13 +127,6 @@ fn an_off_history_still_offers_to_clear_its_saved_copies(cx: &mut TestAppContext
     let scene = open(cx, Kind::History, values);
     assert!(scene.shows(cx, "enable-clipboard-history"));
     assert!(scene.shows(cx, "clear-history"));
-    for hidden in ["clipboard-retention", "exclude-application"] {
-        assert!(
-            !scene.shows(cx, hidden),
-            "{hidden} shows while history is off"
-        );
-    }
-    assert!(!scene.shows(cx, recorder(Command::History)));
 
     scene.click(cx, "enable-clipboard-history");
     assert_eq!(scene.take_changes(), [Change::HistoryEnabled(true)]);
@@ -220,9 +221,8 @@ fn the_history_page_reports_its_switches_and_the_apps_it_lists(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn a_switch_that_is_on_brings_its_command_and_the_pages_one_grant_notice(cx: &mut TestAppContext) {
+fn a_switch_that_is_on_brings_the_pages_one_grant_notice(cx: &mut TestAppContext) {
     let scene = open(cx, Kind::Files, Values::default());
-    assert!(!scene.shows(cx, recorder(Command::PastePlainText)));
     assert!(!scene.shows(cx, "grant-access"));
 
     scene.click(cx, ("Clipboard", 0usize));
@@ -238,9 +238,6 @@ fn a_switch_that_is_on_brings_its_command_and_the_pages_one_grant_notice(cx: &mu
             page.set_values(values, window, cx);
         });
     });
-    assert!(scene.shows(cx, recorder(Command::PastePlainText)));
-    assert!(!scene.shows(cx, recorder(Command::CopyPath)));
-
     scene.click(cx, "grant-access");
     assert_eq!(scene.take_changes(), [Change::GrantAccess]);
 

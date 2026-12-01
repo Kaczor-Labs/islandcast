@@ -235,7 +235,8 @@ impl Settings {
                     cx.notify();
                 });
             },
-        );
+        )
+        .disabled(!enabled);
         let mut row = Row::new(COMMAND.name())
             .icon(
                 self.images
@@ -360,22 +361,25 @@ impl Settings {
         rows.push(
             Row::new("Include hidden files")
                 .subtitle("Files and folders whose names start with a dot, like ~/.config.")
-                .trailing(form::switch(
-                    "file-search-hidden",
-                    "Include hidden files",
-                    prefs.include_hidden,
-                    {
-                        let view = cx.weak_entity();
-                        move |value, _, cx| {
-                            if enabled {
-                                view.update(cx, |view, cx| {
-                                    view.edit(|prefs| prefs.include_hidden = value, cx)
-                                })
-                                .ok();
+                .trailing(
+                    form::switch(
+                        "file-search-hidden",
+                        "Include hidden files",
+                        prefs.include_hidden,
+                        {
+                            let view = cx.weak_entity();
+                            move |value, _, cx| {
+                                if enabled {
+                                    view.update(cx, |view, cx| {
+                                        view.edit(|prefs| prefs.include_hidden = value, cx)
+                                    })
+                                    .ok();
+                                }
                             }
-                        }
-                    },
-                ))
+                        },
+                    )
+                    .disabled(!enabled),
+                )
                 .build(),
         );
         form::section(Some(Anchor::FILE_SEARCH_SCOPES.title()), rows)
@@ -484,19 +488,22 @@ impl Render for Settings {
             ))
             .build();
         let show = Row::new("Show in launcher")
-            .trailing(form::switch(
-                "file-search-in-launcher",
-                "Show in launcher",
-                prefs.show_in_launcher,
-                move |value, _, cx| {
-                    if enabled {
-                        weak.update(cx, |view, cx| {
-                            view.edit(|prefs| prefs.show_in_launcher = value, cx)
-                        })
-                        .ok();
-                    }
-                },
-            ))
+            .trailing(
+                form::switch(
+                    "file-search-in-launcher",
+                    "Show in launcher",
+                    prefs.show_in_launcher,
+                    move |value, _, cx| {
+                        if enabled {
+                            weak.update(cx, |view, cx| {
+                                view.edit(|prefs| prefs.show_in_launcher = value, cx)
+                            })
+                            .ok();
+                        }
+                    },
+                )
+                .disabled(!enabled),
+            )
             .build();
         let granted = self.values.granted;
         let access = Row::new("Full Disk Access")
@@ -543,7 +550,7 @@ impl Render for Settings {
                     .ghost()
                     .compact()
                     .label("Rebuild Index")
-                    .disabled(!self.values.status.can_rebuild())
+                    .disabled(!enabled || !self.values.status.can_rebuild())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsRequest::Rebuild)))
                     .into_any_element(),
             )
@@ -551,13 +558,16 @@ impl Render for Settings {
         let sections = vec![
             form::section(
                 Some(Anchor::FILE_SEARCH.title()),
-                vec![enabled_toggle, show],
+                vec![enabled_toggle, form::gated(enabled, show)],
             ),
             form::section(Some(Anchor::FILE_SEARCH_ACCESS.title()), vec![access]),
-            form::section(Some(Anchor::FILE_SEARCH_INDEX.title()), vec![index]),
-            self.command(cx),
-            self.scopes(cx),
-            self.ignores(cx),
+            form::gated(
+                enabled,
+                form::section(Some(Anchor::FILE_SEARCH_INDEX.title()), vec![index]),
+            ),
+            form::gated(enabled, self.command(cx)),
+            form::gated(enabled, self.scopes(cx)),
+            form::gated(enabled, self.ignores(cx)),
         ];
         form::page("settings-file-search", &self.scroll, sections)
     }

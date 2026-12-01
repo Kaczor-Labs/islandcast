@@ -2,7 +2,7 @@
 
 The settings order is Hide with ⌘M, Show Desktop with F3, Quit Protection and Trackpad middle click. Each defaults to on. Quit Protection defaults to holding ⌘Q and retains its mode when switched off. The legacy quit gate defaults to on and is separate from the visible switch.
 
-Open **Settings → Keyboard & Mouse** to change the four switches. The **Confirm by** picker appears in its own Quit Protection section while that switch is on. A switch that is on without Accessibility shows a **Grant Access…** button beneath it. The button opens macOS Accessibility settings without requesting a grant, and Islandcast refreshes access when the settings window becomes active again.
+Open **Settings → Keyboard & Mouse** to change the four switches. The **Confirm by** picker sits in its own Quit Protection section, dimmed while that switch is off. A switch that is on without Accessibility shows a **Grant Access…** button beneath it. The button opens macOS Accessibility settings without requesting a grant, and Islandcast refreshes access when the settings window becomes active again.
 
 Islandcast loads the saved preferences and starts the enabled modules during app startup. Each edit is saved before it is applied to the running modules. If preferences cannot be loaded, the modules stay off and the page shows the load error.
 

@@ -20,6 +20,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::base::Disableable;
 use gpui_kit::base::{Switch, SwitchThumb, SwitchTrack, TestSupportExt, spring};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
@@ -354,6 +355,24 @@ pub fn section(header: Option<&str>, rows: Vec<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
+/// The id over a part whose switch is off, so every element in it has this id in its path.
+pub const GATED_OFF: &str = "gated-off";
+
+/// `settingsEnabled`: what a switch that is off governs stays on the page, dimmed and deaf to the
+/// pointer, so the switch itself is the one live control. Scrolling still reaches the page.
+pub fn gated(on: bool, part: AnyElement) -> AnyElement {
+    if on {
+        return part;
+    }
+    div()
+        .id(GATED_OFF)
+        .relative()
+        .opacity(metrics::DISABLED_OPACITY)
+        .child(part)
+        .child(div().absolute().inset_0().block_mouse_except_scroll())
+        .into_any_element()
+}
+
 /// A row: an icon, a title over an optional subtitle, and a control at the trailing edge.
 #[derive(Default)]
 pub struct Row {
@@ -469,14 +488,14 @@ pub fn switch(
     label: impl Into<SharedString>,
     checked: bool,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
-) -> AnyElement {
+) -> Toggle {
     Toggle {
         id: id.into(),
         label: label.into(),
         checked,
+        disabled: false,
         on_change: Rc::new(on_change),
     }
-    .into_any_element()
 }
 
 type ToggleHandler = dyn Fn(bool, &mut Window, &mut App);
@@ -485,11 +504,20 @@ type ToggleHandler = dyn Fn(bool, &mut Window, &mut App);
 /// switch has a round thumb in a narrower track, so this draws one on the Kit's switch behaviour
 /// and in the Kit's colours.
 #[derive(IntoElement)]
-struct Toggle {
+pub struct Toggle {
     id: ElementId,
     label: SharedString,
     checked: bool,
+    disabled: bool,
     on_change: Rc<ToggleHandler>,
+}
+
+impl Toggle {
+    /// Off for the pointer and the keyboard, as a control a switch that is off governs is.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for Toggle {
@@ -523,6 +551,7 @@ impl RenderOnce for Toggle {
         let on_change = self.on_change;
         Switch::new(self.id.clone())
             .checked(self.checked)
+            .disabled(self.disabled)
             .accessibility_label(self.label)
             .on_change(move |next, _, window, cx| on_change(next, window, cx))
             .track_focus(&focus)
@@ -555,12 +584,14 @@ impl RenderOnce for Toggle {
 
 /// A pop-up button as a grouped form draws it: the chosen value at the row's trailing edge with
 /// a round up-and-down control after it, and no box around the two. `menu_width` is the width of
-/// the list it opens, which the value's own width would make too narrow.
+/// the list it opens, which the value's own width would make too narrow. One that is not
+/// `enabled` opens for neither the pointer nor the keyboard.
 pub fn popup<D>(
     state: &Entity<SelectState<D>>,
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     menu_width: f32,
+    enabled: bool,
 ) -> gpui_kit::Div
 where
     D: SearchableListDelegate + 'static,
@@ -586,6 +617,7 @@ where
         .id(id)
         .accessibility_label(label)
         .appearance(false)
+        .disabled(!enabled)
         .icon(Icon::new(IconName::ChevronsUpDown).ml(px(metrics::POPUP_SPACING)))
         .menu_width(px(menu_width))
         .small()
@@ -648,6 +680,7 @@ pub fn grant_notice(
 pub fn button_row(
     id: impl Into<ElementId>,
     title: &'static str,
+    enabled: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let label = Name {
@@ -665,6 +698,7 @@ pub fn button_row(
             Button::new(id)
                 .small()
                 .outline()
+                .disabled(!enabled)
                 .child(label)
                 .on_click(move |_, window, cx| on_click(window, cx)),
         )
@@ -678,6 +712,7 @@ pub fn filter_field(
     clear: impl Into<ElementId>,
     label: impl Into<SharedString>,
     filter: &Entity<InputState>,
+    enabled: bool,
     images: &mut Images,
     cx: &App,
 ) -> AnyElement {
@@ -689,7 +724,7 @@ pub fn filter_field(
         16.0,
     );
     let has_query = !filter.read(cx).value().is_empty();
-    let clear = has_query.then(|| {
+    let clear = (has_query && enabled).then(|| {
         let glyph = images.symbol(
             "xmark.circle.fill",
             12.0,
@@ -724,6 +759,7 @@ pub fn filter_field(
                 .id(id)
                 .aria_label(label)
                 .appearance(false)
+                .disabled(!enabled)
                 .flex_1()
                 .h(px(metrics::FIELD_HEIGHT))
                 .px(px(0.0))
@@ -735,15 +771,6 @@ pub fn filter_field(
 
 /// The checkbox a list row is shown in the launcher with.
 pub fn checkbox(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    checked: bool,
-    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    visibility_checkbox(id, label, checked, on_change).into_any_element()
-}
-
-pub fn visibility_checkbox(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     checked: bool,

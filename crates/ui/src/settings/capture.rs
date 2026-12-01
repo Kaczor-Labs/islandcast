@@ -2,6 +2,7 @@
 // ColorPicker/UI/ColorPickerSettingsView.swift (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
 // AGPL-3.0-or-later.
 
+use gpui_kit::base::Disableable;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SelectEvent, SelectState};
@@ -285,7 +286,7 @@ impl CapturePage {
         checked: bool,
         change: impl Fn(bool) -> Change + 'static,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> form::Toggle {
         let view = cx.weak_entity();
         form::switch(id, label, checked, move |checked, _, cx| {
             view.update(cx, |_, cx| cx.emit(change(checked))).ok();
@@ -294,16 +295,20 @@ impl CapturePage {
 
     fn screenshots(&self, cx: &mut Context<Self>) -> AnyElement {
         let preferences = &self.values.preferences;
+        let on = preferences.screenshots;
         let mut rows = vec![
             Row::new("Edit after capture")
                 .subtitle("Open each new screenshot in the editor before it is copied or saved.")
-                .trailing(self.switch(
-                    "edit-after-capture",
-                    "Edit after capture",
-                    preferences.edit_after_capture,
-                    Change::EditAfterCapture,
-                    cx,
-                ))
+                .trailing(
+                    self.switch(
+                        "edit-after-capture",
+                        "Edit after capture",
+                        preferences.edit_after_capture,
+                        Change::EditAfterCapture,
+                        cx,
+                    )
+                    .disabled(!on),
+                )
                 .build(),
             Row::new("Screenshot destination")
                 .trailing(form::popup(
@@ -311,6 +316,7 @@ impl CapturePage {
                     "screenshot-destination",
                     "Screenshot destination",
                     metrics::FIELD_WIDTH + size::MENU_BUTTON,
+                    on,
                 ))
                 .build(),
         ];
@@ -326,6 +332,7 @@ impl CapturePage {
                         Button::new("screenshot-folder")
                             .label("Choose…")
                             .small()
+                            .disabled(!on)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Change::Folder))),
                     )
                     .build(),
@@ -336,6 +343,7 @@ impl CapturePage {
 
     fn recording_options(&self, cx: &mut Context<Self>) -> AnyElement {
         let options = &self.values.preferences.recording;
+        let on = options.enabled;
         let path = options
             .folder
             .as_deref()
@@ -345,23 +353,29 @@ impl CapturePage {
             vec![
                 Row::new("Record system audio")
                     .subtitle("Sound from other apps.")
-                    .trailing(self.switch(
-                        "record-system-audio",
-                        "Record system audio",
-                        options.system_audio,
-                        Change::RecordingAudio,
-                        cx,
-                    ))
+                    .trailing(
+                        self.switch(
+                            "record-system-audio",
+                            "Record system audio",
+                            options.system_audio,
+                            Change::RecordingAudio,
+                            cx,
+                        )
+                        .disabled(!on),
+                    )
                     .build(),
                 Row::new("Record microphone")
                     .subtitle("Asks for Microphone access the first time.")
-                    .trailing(self.switch(
-                        "record-microphone",
-                        "Record microphone",
-                        options.microphone,
-                        Change::RecordingMicrophone,
-                        cx,
-                    ))
+                    .trailing(
+                        self.switch(
+                            "record-microphone",
+                            "Record microphone",
+                            options.microphone,
+                            Change::RecordingMicrophone,
+                            cx,
+                        )
+                        .disabled(!on),
+                    )
                     .build(),
                 Row::new("Video codec")
                     .subtitle("HEVC files are smaller; H.264 plays everywhere.")
@@ -370,6 +384,7 @@ impl CapturePage {
                         "recording-codec",
                         "Video codec",
                         metrics::FIELD_WIDTH,
+                        on,
                     ))
                     .build(),
                 Row::new("File format")
@@ -378,6 +393,7 @@ impl CapturePage {
                         "recording-format",
                         "File format",
                         metrics::FIELD_WIDTH,
+                        on,
                     ))
                     .build(),
                 Row::new("Recording folder")
@@ -386,6 +402,7 @@ impl CapturePage {
                         Button::new("recording-folder")
                             .label("Choose…")
                             .small()
+                            .disabled(!on)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Change::RecordingFolder))),
                     )
                     .build(),
@@ -394,6 +411,7 @@ impl CapturePage {
     }
 
     fn colors(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.values.preferences.color_picker;
         let mut rows = vec![
             Row::new("Color format")
                 .trailing(form::popup(
@@ -401,6 +419,7 @@ impl CapturePage {
                     "color-format",
                     "Color format",
                     metrics::FIELD_WIDTH,
+                    on,
                 ))
                 .build(),
         ];
@@ -424,6 +443,7 @@ impl CapturePage {
                             .label("Copy")
                             .small()
                             .accessibility_label(format!("Copy {value}"))
+                            .disabled(!on)
                             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Change::Copy(color)))),
                     )
                     .build(),
@@ -437,10 +457,10 @@ impl CapturePage {
             .values
             .commands
             .iter()
-            .filter(|(command, _)| self.values.preferences.enabled(command.feature()))
             .map(|(command, settings)| {
                 let command = *command;
                 let (symbol, tint) = command.icon();
+                let on = self.values.preferences.enabled(command.feature());
                 let listening = self.recording == Some(command);
                 let key = settings.hotkey.and_then(chord_from_hotkey);
                 let caps = key.map(|key| key.keycaps());
@@ -495,12 +515,15 @@ impl CapturePage {
                     row = row.label_opacity(metrics::DISABLED_OPACITY);
                 }
                 if let Some((_, input)) = self.aliases.iter().find(|(key, _)| *key == command) {
-                    row = row.trailing(form::field_well(true).child(form::alias_editor(input)));
+                    row = row.trailing(
+                        form::field_well(true).child(form::alias_editor(input).disabled(!on)),
+                    );
                 }
                 let view = cx.weak_entity();
-                row.trailing(record)
+                let row = row
+                    .trailing(record)
                     .trailing(
-                        form::visibility_checkbox(
+                        form::checkbox(
                             ("show-capture", command as usize),
                             "Show in launcher",
                             settings.shown,
@@ -511,9 +534,11 @@ impl CapturePage {
                                 .ok();
                             },
                         )
-                        .label("Show in launcher"),
+                        .label("Show in launcher")
+                        .disabled(!on),
                     )
-                    .build()
+                    .build();
+                form::gated(on, row)
             })
             .collect::<Vec<_>>();
         form::section(Some("Commands"), rows)
@@ -568,15 +593,11 @@ impl Render for CapturePage {
                 .build(),
         );
         let mut sections = vec![form::section(None, rows)];
-        if preferences.screenshots {
-            sections.push(self.screenshots(cx));
-        }
-        if preferences.recording.enabled {
-            sections.push(self.recording_options(cx));
-        }
-        if preferences.color_picker {
-            sections.push(self.colors(cx));
-        }
+        sections.extend([
+            form::gated(preferences.screenshots, self.screenshots(cx)),
+            form::gated(preferences.recording.enabled, self.recording_options(cx)),
+            form::gated(preferences.color_picker, self.colors(cx)),
+        ]);
         if !self.values.commands.is_empty() {
             sections.push(self.commands(cx));
         }

@@ -842,7 +842,18 @@ pub static ENTRIES: &[Entry] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::tab::Section;
+
+    /// Islandcast's own pages, in the order the index lists them.
+    const OWN: [Tab; 8] = [
+        Tab::Island,
+        Tab::KeyboardMouse,
+        Tab::DisplaySound,
+        Tab::Capture,
+        Tab::ClipboardFiles,
+        Tab::Downloads,
+        Tab::SmallTools,
+        Tab::ScriptCommands,
+    ];
 
     fn found(query: &str) -> Vec<Entry> {
         results(query, RESULT_LIMIT)
@@ -855,7 +866,7 @@ mod tests {
     fn own_rows() -> Vec<&'static Entry> {
         ENTRIES
             .iter()
-            .filter(|entry| Section::Islandcast.tabs().contains(&entry.tab()))
+            .filter(|entry| OWN.contains(&entry.tab()))
             .collect()
     }
 
@@ -1075,11 +1086,7 @@ mod tests {
             .filter(|entry| entry.anchor().is_none())
             .map(|entry| entry.tab())
             .collect();
-        assert_eq!(
-            panes,
-            Section::Islandcast.tabs(),
-            "a page row has no anchor"
-        );
+        assert_eq!(panes, OWN, "a page row has no anchor");
     }
 
     #[test]
@@ -1138,7 +1145,7 @@ mod tests {
                 .any(|entry| entry.target() == Some(archive_app))
         );
         assert!(islandcast.iter().all(|entry| {
-            Section::Islandcast.tabs().contains(&entry.tab())
+            OWN.contains(&entry.tab())
                 && (entry.target().is_none() || entry.target() == Some(archive_app))
         }));
     }
