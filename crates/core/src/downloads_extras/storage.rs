@@ -1,6 +1,6 @@
 //! SQLite persistence shared by the feature's Settings and queue records.
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
@@ -34,8 +34,11 @@ impl Store {
     }
 
     fn from_connection(connection: Connection) -> Result<Self, StoreError> {
+        // The launcher also uses this store on the main thread.
+        connection.busy_timeout(Duration::from_millis(250))?;
         connection.execute_batch(
-            "PRAGMA synchronous = FULL;
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = FULL;
              CREATE TABLE IF NOT EXISTS feature_records (
                 name TEXT PRIMARY KEY, payload BLOB NOT NULL
              );",
@@ -111,4 +114,30 @@ fn write<T: Serialize>(connection: &Connection, name: &str, value: &T) -> Result
         (name, serde_json::to_vec(value)?),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upgrades_existing_store_and_commits_while_a_reader_holds_a_snapshot() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut reader = Connection::open(folder.path().join("downloads-extras.sqlite3")).unwrap();
+        reader
+            .execute_batch(
+                "CREATE TABLE feature_records (name TEXT PRIMARY KEY, payload BLOB NOT NULL);",
+            )
+            .unwrap();
+        write(&reader, "record", &1).unwrap();
+        let writer = Store::open(folder.path()).unwrap();
+        writer.0.busy_timeout(Duration::ZERO).unwrap();
+
+        let snapshot = reader.transaction().unwrap();
+        assert_eq!(read::<u32>(&snapshot, "record").unwrap(), Some(1));
+        writer.write("record", &2).unwrap();
+        assert_eq!(read::<u32>(&snapshot, "record").unwrap(), Some(1));
+        snapshot.commit().unwrap();
+        assert_eq!(read::<u32>(&reader, "record").unwrap(), Some(2));
+    }
 }

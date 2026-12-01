@@ -19,7 +19,8 @@ pub use shortcut::{
 };
 pub use symbols::{SymbolImage, SymbolWeight, symbol_image};
 pub use system_actions::{
-    Failure, finder_warns_before_emptying_trash, open_url, run_system_action,
+    Failure, finder_warns_before_emptying_trash, frontmost_application_pid, open_url,
+    run_system_action,
 };
 pub use window_management::shortcuts::{ChordRegistration, ShortcutRegistrationError};
 
@@ -33,11 +34,11 @@ use islandcast_core::launcher::romanization::{self, Transform};
 use islandcast_core::{Display, Rect};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, MainThreadOnly, sel};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, sel};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
-    NSApplicationDidChangeScreenParametersNotification, NSAutoresizingMaskOptions, NSEvent,
-    NSEventMask, NSMainMenuWindowLevel, NSMenu, NSMenuItem, NSPanel, NSScreen, NSView,
+    NSApplicationDidChangeScreenParametersNotification, NSAutoresizingMaskOptions, NSColor,
+    NSEvent, NSEventMask, NSMainMenuWindowLevel, NSMenu, NSMenuItem, NSPanel, NSScreen, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
     NSWindowCollectionBehavior, NSWindowLevel, NSWindowOrderingMode, NSWindowStyleMask,
 };
@@ -46,7 +47,7 @@ use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, NSString,
     NSStringTransformMandarinToLatin, NSStringTransformToLatin, ns_string,
 };
-use objc2_quartz_core::kCACornerCurveContinuous;
+use objc2_quartz_core::{CALayer, CATransaction, kCACornerCurveContinuous};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 pub mod display_sound;
 pub mod hyper_key;
@@ -112,6 +113,7 @@ pub fn on_displays_changed(callback: impl Fn() + 'static) {
 /// The island's window: a borderless panel over the menu bar with the system's blur behind it.
 pub struct Panel {
     window: Retained<NSPanel>,
+    view: Retained<NSView>,
     blur: Option<Retained<NSVisualEffectView>>,
     outside_click: RefCell<Option<OutsideClick>>,
 }
@@ -151,20 +153,43 @@ impl Panel {
         Some(panel)
     }
 
-    /// Moves the blur to `outline`, given in the window's points from its top left corner, and
-    /// rounds it by `radius`. The window's shadow follows.
+    /// Clips the painted content to `outline`, in window points from the top left.
+    /// The backdrop, when present, moves with it. The window's shadow follows.
     pub fn set_outline(&self, outline: Rect, radius: f64) {
-        let (Some(blur), Some(content)) = (&self.blur, self.window.contentView()) else {
+        let Some(content) = self.window.contentView() else {
             return;
         };
-        let height = content.bounds().size.height;
-        blur.setFrame(NSRect::new(
-            NSPoint::new(outline.x, height - outline.y - outline.height),
+        let frame = NSRect::new(
+            NSPoint::new(
+                outline.x,
+                content.bounds().size.height - outline.y - outline.height,
+            ),
             NSSize::new(outline.width, outline.height),
-        ));
-        if let Some(layer) = blur.layer() {
-            layer.setCornerRadius(radius);
+        );
+
+        // GPUI supplies each animation frame. Core Animation must use that geometry immediately.
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        if let Some(blur) = &self.blur {
+            blur.setFrame(frame);
+            if let Some(layer) = blur.layer() {
+                layer.setCornerRadius(radius);
+            }
         }
+        // GPUI composites its children and window overlays into this layer. The native blur is
+        // a sibling with its own rounded clip, so it can still sample behind the window.
+        if let Some(layer) = self.view.layer() {
+            let mask = layer.mask().unwrap_or_else(|| {
+                let mask = CALayer::new();
+                mask.setBackgroundColor(Some(&NSColor::whiteColor().CGColor()));
+                // SAFETY: The new mask has no superlayer, and Core Animation retains it.
+                unsafe { layer.setMask(Some(&mask)) };
+                mask
+            });
+            mask.setFrame(self.view.convertRect_fromView(frame, Some(&content)));
+            mask.setCornerRadius(radius);
+        }
+        CATransaction::commit();
         self.window.invalidateShadow();
     }
 
@@ -194,6 +219,7 @@ impl Panel {
         window.setHasShadow(true);
         Some(Self {
             window,
+            view: view.retain(),
             blur: None,
             outside_click: RefCell::new(None),
         })

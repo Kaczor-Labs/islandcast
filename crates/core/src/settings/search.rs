@@ -13,6 +13,7 @@
 use super::anchor::{Anchor, Target};
 use super::tab::Tab;
 use crate::fuzzy::{self, Query};
+use crate::launcher::system_action::SystemAction;
 
 /// How many results the sidebar lists.
 pub const RESULT_LIMIT: usize = 50;
@@ -46,6 +47,10 @@ impl Entry {
             title,
             keywords,
         }
+    }
+
+    const fn system_action(action: SystemAction) -> Self {
+        Self::row(Anchor::SYSTEM_ACTIONS_SYSTEM_ACTIONS, action.name(), &[])
     }
 
     const fn pane(tab: Tab, keywords: &'static [&'static str]) -> Self {
@@ -257,6 +262,17 @@ pub static ENTRIES: &[Entry] = &[
         "Enable System Actions",
         &["hide", "visibility"],
     ),
+    Entry::system_action(SystemAction::HideOtherApps),
+    Entry::system_action(SystemAction::LogOut),
+    Entry::system_action(SystemAction::ShowDesktop),
+    Entry::system_action(SystemAction::ShowScreenSaver),
+    Entry::system_action(SystemAction::Sleep),
+    Entry::system_action(SystemAction::ToggleBluetooth),
+    Entry::system_action(SystemAction::ToggleHiddenFiles),
+    Entry::system_action(SystemAction::ToggleMicrophoneMute),
+    Entry::system_action(SystemAction::ToggleStageManager),
+    Entry::system_action(SystemAction::ToggleAppearance),
+    Entry::system_action(SystemAction::UnhideAllApps),
     // Quicklinks
     Entry::pane(Tab::Quicklinks, &["url", "bookmark", "link"]),
     Entry::row(
@@ -775,6 +791,34 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), ENTRIES.len(), "ids are unique");
+    }
+
+    #[test]
+    fn system_action_search_lands_on_the_named_row() {
+        for action in [
+            SystemAction::Sleep,
+            SystemAction::LogOut,
+            SystemAction::ShowScreenSaver,
+            SystemAction::ToggleMicrophoneMute,
+            SystemAction::ShowDesktop,
+            SystemAction::ToggleAppearance,
+            SystemAction::ToggleStageManager,
+            SystemAction::ToggleHiddenFiles,
+            SystemAction::HideOtherApps,
+            SystemAction::UnhideAllApps,
+            SystemAction::ToggleBluetooth,
+        ] {
+            let matching = found(action.name())
+                .into_iter()
+                .find(|entry| entry.title() == action.name());
+            assert_eq!(
+                matching.and_then(|entry| entry.target()),
+                Some(Target::Row(
+                    Anchor::SYSTEM_ACTIONS_SYSTEM_ACTIONS,
+                    action.name(),
+                ))
+            );
+        }
     }
 
     #[test]

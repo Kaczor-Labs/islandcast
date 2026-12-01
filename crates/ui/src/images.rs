@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::{
     AnyElement, Hsla, Image, ImageFormat, div, img, linear_color_stop, linear_gradient, prelude::*,
     px, rgb,
@@ -78,7 +79,7 @@ impl Images {
             .clone()
     }
 
-    /// An SF Symbol centred in a square `slot` points wide.
+    /// A system glyph centred in a square `slot` points wide.
     pub fn symbol(
         &mut self,
         name: &str,
@@ -87,6 +88,23 @@ impl Images {
         color: Hsla,
         slot: f32,
     ) -> AnyElement {
+        let cell = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(slot));
+        // Tinycast bundles this glyph because Bluetooth is not an SF Symbol.
+        if name == "bluetooth" {
+            return cell
+                .child(
+                    Icon::default()
+                        .data(include_bytes!("../assets/bluetooth.svg"))
+                        .with_size(px(size))
+                        .text_color(color),
+                )
+                .into_any_element();
+        }
         let rgba = color.to_rgb();
         let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
         let request = Request::Symbol {
@@ -101,13 +119,7 @@ impl Images {
             ],
         };
         let picture = self.get(request);
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(slot))
-            .children(picture.map(|(image, width, height)| img(image).w(px(width)).h(px(height))))
+        cell.children(picture.map(|(image, width, height)| img(image).w(px(width)).h(px(height))))
             .into_any_element()
     }
 

@@ -271,6 +271,7 @@ fn start(cx: &mut App) {
         download_pill_width: Cell::new(PILL_WIDTH),
         launcher_search_expires: Cell::new(None),
         application_scan: RefCell::new(None),
+        previous_app_pid: Cell::new(None),
         login_note: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
@@ -296,9 +297,13 @@ fn start(cx: &mut App) {
     {
         let executor = cx.foreground_executor().clone();
         let island = bound.clone();
+        let app = cx.to_async();
         on_displays_changed(move || {
             let island = island.clone();
-            executor.spawn(async move { island.place_now() }).detach();
+            let app = app.clone();
+            executor
+                .spawn(async move { island.place_now(&app) })
+                .detach();
         });
     }
     {
@@ -704,21 +709,39 @@ fn request_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App
     }
 }
 
-/// Puts the launcher away, runs the action off the main thread, and brings the launcher back
-/// only to say why an action failed.
+/// Puts the launcher away, runs the action off the main thread, and reports the result.
 fn run_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App) {
     if display_sound::dispatch(island, action, cx) {
         return;
     }
     let island = island.clone();
     cx.spawn(async move |cx| {
+        let previous_app_pid = if action == SystemAction::HideOtherApps {
+            if island.launcher_is_open(cx) {
+                island.previous_app_pid.get()
+            } else {
+                islandcast_mac::frontmost_application_pid()
+            }
+        } else {
+            None
+        };
         island.hide(cx);
         let outcome = cx
-            .background_spawn(async move { islandcast_mac::run_system_action(action) })
+            .background_spawn(
+                async move { islandcast_mac::run_system_action(action, previous_app_pid) },
+            )
             .await;
-        let Err(failure) = outcome else { return };
+        let failure = match outcome {
+            Err(failure) => failure,
+            Ok(feedback) => {
+                if let Some(feedback) = feedback {
+                    island.display_sound.show_message(feedback, cx);
+                }
+                return;
+            }
+        };
         let dialog = Dialog {
-            symbol: "exclamationmark.triangle",
+            symbol: action.sf_symbol(),
             title: format!("“{}” Failed", action.name()),
             message: failure.message,
             confirm_title: failure
@@ -790,6 +813,7 @@ struct Island {
     download_pill_width: Cell<f64>,
     launcher_search_expires: Cell<Option<Instant>>,
     application_scan: RefCell<Option<Task<()>>>,
+    previous_app_pid: Cell<Option<i32>>,
     login_note: RefCell<Option<SharedString>>,
     hyper_key: hyper_key::HyperKey,
 }
@@ -809,19 +833,19 @@ impl Island {
         pill_frame(&displays())
     }
 
-    fn place(island: &Rc<Self>, _: &mut AsyncApp) {
-        island.place_now();
+    fn place(island: &Rc<Self>, cx: &mut AsyncApp) {
+        island.place_now(cx);
     }
 
     /// Puts whichever panel is showing where the displays now say it belongs.
-    fn place_now(&self) {
+    fn place_now(&self, cx: &AsyncApp) {
         let frame = Self::resting_frame();
         if self.settings.panel.is_visible() {
             self.settings.panel.place(frame.map(window_frame));
         } else if self.launcher.is_visible() {
             self.launcher.place(frame.map(panel_frame));
         }
-        display_sound::place_feedback(self);
+        display_sound::place_feedback(self, cx);
     }
 
     fn launcher_is_open(&self, cx: &mut AsyncApp) -> bool {
@@ -843,6 +867,10 @@ impl Island {
         let Some(frame) = Self::resting_frame() else {
             return;
         };
+        if !self.launcher_is_open(cx) {
+            self.previous_app_pid
+                .set(islandcast_mac::frontmost_application_pid());
+        }
         if !self.launcher.is_visible() && !self.settings.panel.is_visible() {
             self.emoji.capture_target();
         }
@@ -892,7 +920,7 @@ impl Island {
             .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
         self.launcher.place(Some(panel_frame(frame)));
         self.pill.place(None);
-        display_sound::place_feedback(self);
+        display_sound::place_feedback(self, cx);
         self.launcher.make_key();
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
@@ -938,7 +966,7 @@ impl Island {
             return;
         }
         island.launcher.place(None);
-        display_sound::place_feedback(island);
+        display_sound::place_feedback(island, cx);
         cx.update(text_items::launcher_closed);
         // The next summon lists what is installed now.
         let weak = Rc::downgrade(island);
@@ -1008,7 +1036,7 @@ impl Island {
         }
         settings.panel.make_key();
         self.display_sound.recheck_tap();
-        display_sound::place_feedback(self);
+        display_sound::place_feedback(self, cx);
     }
 
     /// Starts the shrink; `finish_hide_settings` swaps the panels back when it is done.
@@ -1038,7 +1066,7 @@ impl Island {
             return;
         }
         settings.panel.place(None);
-        display_sound::place_feedback(island);
+        display_sound::place_feedback(island, cx);
     }
 
     fn general_values(&self, cx: &mut AsyncApp) -> Values {

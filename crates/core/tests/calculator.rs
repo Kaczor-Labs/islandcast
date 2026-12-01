@@ -132,7 +132,12 @@ fn normalizes_fiat_and_coin_feeds_and_drives_only_full_cache_refreshes() {
         br#"{"success":true,"source":"USD","quotes":{"USDEUR":0.9,"EURGBP":0.8,"USDBAD":-1}}"#;
     let crypto = br#"{"success":true,"target":"USD","rates":{"BTC":20000}}"#;
     let wrong_base = br#"{"success":true,"target":"EUR","rates":{"BTC":20000}}"#;
-    for body in [None, Some(wrong_base.as_slice())] {
+    let wrong_symbols = br#"{"success":true,"target":"USD","rates":{"EUR":2,"UNKNOWN":3}}"#;
+    for body in [
+        None,
+        Some(wrong_base.as_slice()),
+        Some(wrong_symbols.as_slice()),
+    ] {
         let (partial, complete) = Rates::from_feeds(fiat, body, 50).unwrap();
         assert!(!complete);
         assert_eq!(partial.rate("USD"), Some(1.0));

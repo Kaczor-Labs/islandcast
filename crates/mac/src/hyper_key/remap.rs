@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::fs::File;
 use std::io::{self, Write};
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -62,7 +62,15 @@ impl InstanceLock {
     }
 
     pub(super) fn release(&mut self) {
-        self.file = None;
+        let Some(file) = self.file.take() else { return };
+        // SAFETY: file owns a live descriptor. Unlock before closing it because a
+        // concurrent spawn may still hold a copy.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) } != 0 {
+            log::warn!(
+                "Could not release the Hyper Key lock: {}",
+                io::Error::last_os_error()
+            );
+        }
     }
 }
 

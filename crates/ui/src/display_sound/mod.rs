@@ -2,12 +2,12 @@
 // fa0347111, AGPL-3.0-or-later.
 
 use gpui_kit::base::slider::{SliderEvent, SliderState};
-use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::slider::Slider;
+use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, MouseButton, Subscription, Window, div, prelude::*, px,
-    relative,
+    App, Context, Entity, EventEmitter, MouseButton, SharedString, Subscription, Window, div,
+    prelude::*, px, relative,
 };
 use islandcast_core::display_sound::{
     Direction, Fraction, Level, LevelIcon, MusicLaunch, launcher_volume_step,
@@ -28,10 +28,18 @@ pub(crate) const READOUT: f32 = 38.0;
 pub const WIDTH: f32 = 2.0 * spacing::LG + GLYPH_CELL + TRACK + 2.0 * spacing::SM + READOUT;
 pub const NOTICE_WIDTH: f32 = 256.0;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// The meaning of a message on the island's feedback surface.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MessageTone {
+    Info,
+    Success,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Feedback {
     level: Option<Level>,
     music_notice: Option<MusicNotice>,
+    message: Option<(SharedString, MessageTone)>,
 }
 
 /// A failure to stop or resume a player, shown briefly in the island.
@@ -61,6 +69,9 @@ impl EventEmitter<OpenAutomationSettings> for Feedback {}
 impl Feedback {
     pub fn level(&mut self, level: Option<Level>, cx: &mut Context<Self>) {
         self.level = level;
+        if level.is_some() {
+            self.message = None;
+        }
         cx.notify();
     }
 
@@ -72,11 +83,25 @@ impl Feedback {
 
     /// Reports whether the visible notice can open System Settings.
     pub fn opens_automation_settings(&self) -> bool {
-        self.level.is_none() && self.music_notice == Some(MusicNotice::AutomationRefused)
+        self.message.is_none()
+            && self.level.is_none()
+            && self.music_notice == Some(MusicNotice::AutomationRefused)
+    }
+
+    /// Presents the action's success or informational message on the island's feedback surface.
+    pub fn message(
+        &mut self,
+        message: Option<(SharedString, MessageTone)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.message = message;
+        cx.notify();
     }
 
     pub fn width(&self) -> Option<f32> {
-        if self.level.is_some() {
+        if self.message.is_some() {
+            Some(NOTICE_WIDTH)
+        } else if self.level.is_some() {
             Some(WIDTH)
         } else {
             self.music_notice.map(|_| NOTICE_WIDTH)
@@ -102,7 +127,7 @@ impl Indicator {
 
 impl Render for Indicator {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let feedback = *self.feedback.read(cx);
+        let feedback = self.feedback.read(cx);
         let mut row = div()
             .size_full()
             .flex()
@@ -110,6 +135,28 @@ impl Render for Indicator {
             .justify_center()
             .gap(px(spacing::SM))
             .px(px(spacing::LG));
+        if let Some((title, tone)) = &feedback.message {
+            let (symbol, tint) = match tone {
+                MessageTone::Info => ("info", theme::text_secondary()),
+                MessageTone::Success => ("checkmark", cx.theme().success),
+            };
+            return row
+                .id("system-action-message")
+                .role(gpui_kit::accesskit::Role::Status)
+                .child(self.images.symbol(
+                    symbol,
+                    font::MENU_SYMBOL,
+                    Weight::Medium,
+                    tint,
+                    GLYPH_CELL,
+                ))
+                .child(text(
+                    title.clone(),
+                    font::ROW_TRAILING,
+                    theme::text_primary(),
+                ))
+                .into_any_element();
+        }
         if let Some(level) = feedback.level {
             let below = match level {
                 Level::Brightness { level } => {
