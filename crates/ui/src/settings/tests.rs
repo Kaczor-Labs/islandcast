@@ -8,7 +8,7 @@ use islandcast_core::settings::tab::Tab;
 
 use super::about::{About, OpenLink};
 use super::general::{Change, General, Values};
-use super::{Close, Settings};
+use super::{Close, EndRecording, Settings};
 use crate::images::Images;
 
 struct Scene {
@@ -81,6 +81,12 @@ fn open(cx: &mut TestAppContext) -> Scene {
         let seen = closes.clone();
         cx.subscribe(&settings, move |_, _: &Close, _| seen.set(seen.get() + 1))
             .detach();
+        // As the app does: every recorder ends when Settings asks.
+        let page = general.clone();
+        cx.subscribe(&settings, move |_, _: &EndRecording, cx| {
+            page.update(cx, |general, cx| general.stop_recording(cx));
+        })
+        .detach();
         let seen = links.clone();
         cx.subscribe(&about, move |_, link: &OpenLink, _| {
             seen.borrow_mut().push(link.0);
@@ -358,5 +364,28 @@ fn a_link_on_the_about_page_asks_for_its_address(cx: &mut TestAppContext) {
     assert_eq!(
         scene.links.borrow().as_slice(),
         ["https://github.com/Kaczor-Labs/islandcast"]
+    );
+}
+
+#[gpui_kit::test]
+fn leaving_the_page_ends_its_recording(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.click(cx, "record-show-launcher");
+    scene.click(cx, "settings-tab-about");
+    assert_eq!(
+        scene.take_changes(),
+        [Change::Recording(true), Change::Recording(false)]
+    );
+
+    scene.click(cx, "settings-tab-general");
+    scene.click(cx, "record-show-launcher");
+    scene.act(cx, |window, cx| {
+        scene.settings.update(cx, |settings, cx| {
+            settings.present(Some(Tab::About), true, window, cx);
+        });
+    });
+    assert_eq!(
+        scene.take_changes(),
+        [Change::Recording(true), Change::Recording(false)]
     );
 }

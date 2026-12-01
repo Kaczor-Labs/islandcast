@@ -41,7 +41,7 @@ use islandcast_ui::launcher::settings::{Items, ScopesChange};
 use islandcast_ui::launcher::{Answer, Dialog, Launcher};
 use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
-use islandcast_ui::settings::{Close, Settings};
+use islandcast_ui::settings::{Close, EndRecording, Settings};
 
 mod capture;
 mod clipboard;
@@ -396,6 +396,14 @@ fn start(cx: &mut App) {
         move |_, _: &Close, cx| {
             let island = island.clone();
             cx.spawn(async move |cx| island.hide_settings(cx)).detach();
+        }
+    })
+    .detach();
+    cx.subscribe(&settings_view, {
+        let island = bound.clone();
+        move |_, _: &EndRecording, cx| {
+            let island = island.clone();
+            cx.spawn(async move |cx| island.end_recordings(cx)).detach();
         }
     })
     .detach();
@@ -1196,21 +1204,36 @@ impl Island {
 
     /// Puts the Settings window away and ends whatever its pages were recording.
     fn hide_settings(self: &Rc<Self>, cx: &mut AsyncApp) {
-        display_sound::stop_recording(self, cx);
-        app_hotkeys::stop_recording(self, cx);
+        self.end_recordings(cx);
         let settings = &self.settings;
         let _ = settings.window.update(cx, |_, window, cx| {
-            settings
-                .general
-                .update(cx, |general, cx| general.stop_recording(cx));
             window_management::leave_settings(settings, window, cx);
-            settings
-                .capture_page
-                .update(cx, |page, cx| page.stop_recording(cx));
         });
         settings.native.close();
         display_sound::place_feedback(self, cx);
         clipboard::place_notice();
+    }
+
+    /// Ends every Settings shortcut recorder, which resumes the shortcuts it paused.
+    fn end_recordings(self: &Rc<Self>, cx: &mut AsyncApp) {
+        display_sound::stop_recording(self, cx);
+        app_hotkeys::stop_recording(self, cx);
+        let settings = &self.settings;
+        settings
+            .general
+            .update(cx, |general, cx| general.stop_recording(cx));
+        settings
+            .window_management
+            .update(cx, |page, cx| page.stop_recording(cx));
+        settings
+            .capture_page
+            .update(cx, |page, cx| page.stop_recording(cx));
+        settings
+            .emoji
+            .update(cx, |page, cx| page.stop_recording(cx));
+        settings
+            .file_search
+            .update(cx, |page, cx| page.stop_recording(cx));
     }
 
     fn general_values(&self, cx: &mut AsyncApp) -> Values {
