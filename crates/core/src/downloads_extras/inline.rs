@@ -403,7 +403,10 @@ impl Rates {
             && crypto.target == fiat.source
         {
             for (code, price) in crypto.rates {
-                if usable(price) && usable(1.0 / price) {
+                if Self::crypto_codes().contains(&code.as_str())
+                    && usable(price)
+                    && usable(1.0 / price)
+                {
                     per_base.insert(code, 1.0 / price);
                     complete = true;
                 }
@@ -689,6 +692,27 @@ mod tests {
                 "{query}: {value:?}"
             );
         }
+    }
+
+    #[test]
+    fn distinguishes_explicit_epoch_units_from_inferred_milliseconds() {
+        let env = environment();
+        for (query, expected) in [
+            ("unix 100000000000 to unix", "100000000000"),
+            ("unix 1500 ms to unix ms", "1500"),
+            ("timestamp 1500 milliseconds to unix ms", "1500"),
+        ] {
+            let card =
+                calculate(query, &env, None).unwrap_or_else(|| panic!("no answer for {query}"));
+            assert!(
+                matches!(card.value, Value::Answer { ref copy, .. } if copy == expected),
+                "{query}: {card:?}"
+            );
+        }
+        let bare = calculate("100000000000 to date", &env, None).unwrap();
+        let explicit = calculate("unix 100000000000 ms", &env, None).unwrap();
+        assert_eq!(bare.value, explicit.value);
+        assert!(calculate("unix 8210266876799999", &env, None).is_none());
     }
 
     #[test]

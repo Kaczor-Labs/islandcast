@@ -99,6 +99,11 @@ objc2-core-audio = { version = "0.3", default-features = false, features = [
     "objc2",
     "objc2-core-audio-types",
 ] }
+objc2-core-services = { version = "0.3", default-features = false, features = [
+    "AE",
+    "AEDataModel",
+    "AppleEvents",
+] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
     "libc",
@@ -124,6 +129,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
+    "libc",
     "NSAppleEventDescriptor",
     "NSAppleScript",
     "NSArray",
@@ -165,7 +171,13 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSRunLoop",
     "NSTimer",
 ] }
-objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "CALayer",
+    "CATransaction",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
 raw-window-handle = "0.6"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 getrandom = "0.4"
@@ -236,6 +248,7 @@ objc2-quick-look-thumbnailing = { version = "0.3", default-features = false, fea
     "objc2-core-foundation",
     "objc2-core-graphics",
 ] }
+sha1 = "0.10"
 sha2 = "0.10"
 objc2-core-ml = { version = "0.3", default-features = false, features = [
     "std", "MLModel", "MLModelConfiguration", "MLFeatureValue", "MLFeatureProvider",

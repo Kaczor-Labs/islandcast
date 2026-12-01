@@ -405,6 +405,12 @@ pub(super) fn moment(
             time: true,
         });
     }
+    if let Some(instant) = epoch(query) {
+        return Some(Moment {
+            instant,
+            time: true,
+        });
+    }
     if let Ok(date) = DateTime::parse_from_rfc3339(&query.replace('t', "T").replace('z', "Z")) {
         return Some(Moment {
             instant: date.to_utc(),
@@ -1092,6 +1098,35 @@ fn interval_words(
     Some(card(raw, labels.0, labels.1, text(answer, false)))
 }
 
+fn epoch(query: &str) -> Option<DateTime<Utc>> {
+    let words: Vec<_> = query.split_whitespace().collect();
+    let (number, milliseconds) = match words.as_slice() {
+        ["unix" | "timestamp", number] | [number, "unix" | "timestamp"] => (*number, false),
+        ["unix", "ms", number]
+        | ["unix" | "timestamp", number, "ms" | "milliseconds"]
+        | [number, "unix" | "timestamp", "ms" | "milliseconds"] => (*number, true),
+        ["unix" | "timestamp", number, "s" | "seconds"]
+        | [number, "unix" | "timestamp", "s" | "seconds"] => (*number, false),
+        _ => return None,
+    };
+    epoch_instant(number.replace(',', "").parse().ok()?, milliseconds)
+}
+
+fn epoch_instant(number: f64, milliseconds: bool) -> Option<DateTime<Utc>> {
+    let seconds = if milliseconds {
+        number / 1000.0
+    } else {
+        number
+    };
+    // Match Tinycast's epoch range and keep local dates representable near either end.
+    if !(-62_135_596_800.0..253_402_300_800.0).contains(&seconds) {
+        return None;
+    }
+    let whole = seconds.floor();
+    let nanos = ((seconds - whole) * 1e9).round() as i64;
+    DateTime::from_timestamp(whole as i64, 0)?.checked_add_signed(Duration::nanoseconds(nanos))
+}
+
 fn timestamp(
     query: &str,
     raw: &str,
@@ -1109,14 +1144,10 @@ fn timestamp(
     };
     let (source, target) = if let Some((source, target)) = query.rsplit_once(" to ") {
         (source, target)
-    } else if let Some(source) = query.strip_prefix("unix ms ") {
-        (source, "unix input ms")
-    } else if let Some(source) = query.strip_prefix("unix ") {
-        (source, "unix input")
-    } else if let Some(source) = query.strip_suffix(" unix ms") {
-        (source, "unix input ms")
+    } else if epoch(query).is_some() {
+        (query, "date")
     } else {
-        (query.strip_suffix(" unix")?, "unix input")
+        return None;
     };
     if !matches!(
         target,
@@ -1129,32 +1160,14 @@ fn timestamp(
             | "iso"
             | "iso8601"
             | "date"
-            | "unix input"
-            | "unix input ms"
     ) {
         return None;
     }
-    let source_ms = source.strip_prefix("unix ms ");
-    let numeric = source_ms
-        .or_else(|| source.strip_prefix("unix "))
-        .unwrap_or(source)
-        .replace(',', "");
-    let moment = if let Ok(number) = numeric.parse::<f64>()
-        && number.is_finite()
+    let moment = if target == "date"
+        && let Ok(number) = source.replace(',', "").parse::<f64>()
     {
-        if target != "date" && !target.starts_with("unix input") && !source.starts_with("unix ") {
-            return None;
-        }
-        let millis = if source_ms.is_some()
-            || number.abs() >= 100_000_000_000.0
-            || target == "unix input ms"
-        {
-            number
-        } else {
-            number * 1000.0
-        };
         Moment {
-            instant: DateTime::from_timestamp_millis(millis.round() as i64)?,
+            instant: epoch_instant(number, number.abs() >= 100_000_000_000.0)?,
             time: true,
         }
     } else {
@@ -1198,9 +1211,7 @@ fn timestamp(
             "ISO 8601",
             local.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
         ),
-        "date" | "unix input" | "unix input ms" => {
-            ("Date", moment_text(moment, today, zone, env, false))
-        }
+        "date" => ("Date", moment_text(moment, today, zone, env, false)),
         "unix ms" | "unix milliseconds" => (
             "Unix Milliseconds",
             display(moment.instant.timestamp_millis() as f64),

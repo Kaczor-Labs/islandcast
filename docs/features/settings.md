@@ -4,7 +4,7 @@ Choose "Islandcast Settings" or "About Islandcast" in the launcher, pick Setting
 
 The window is a port of [Tinycast](https://github.com/abue-ammar/tinycast)'s Settings: 900 by 700 points, a sidebar with a search field over grouped pages with their icons, a toolbar with back, forward and the page's title, and pages built as grouped forms. One thing differs: Tinycast's is an ordinary window, and this one grows out of the island pill and shrinks back into it.
 
-Search: type in the field at the top of the sidebar, or press Command–F to put the caret there. The pages give way to a list of results, each a page, a section or a single setting, with the page and section under its name. Click a result, or walk the list with the Down and Up arrows from the field: the result's page opens, the setting scrolls to the middle and its name is lit for two seconds. Escape in the field clears the query and brings the pages back.
+Search: type in the field at the top of the sidebar, or press Command–F to put the caret there. The pages give way to a list of results, each a page, a section or a single setting, with the page and section under its name. Click a result, or walk the list with the Down and Up arrows from the field: the result's page opens, the setting scrolls to the middle and its name is lit for two seconds. Escape in the field clears the query and brings the pages back. Reopening Settings starts with an empty query.
 
 Pages:
 
@@ -30,15 +30,16 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - The recorded chord is kept in `settings.json` under Tinycast's key, `hotkey.togglePalette`. A missing key means the default chord; a stored empty one means the user removed it.
 - The sidebar scrolls: the pages no longer fit the window's height. Opening a page brings its sidebar row into view once, so a later scroll by hand is left alone.
 - A setting is searchable only once `ENTRIES` in `crates/core/src/settings/search.rs` lists it, under an `Anchor` whose title is the header its page draws. A row entry's title is the title the page gives `Row::new` (or `form::row_title`); a section entry lights the header. A page names nothing itself: `form` finds the header or title in the one mark the window shows. Add or rename a row and its entry in the same change.
+- In Display & Sound, the dependent play-key resume switch contributes its terms to the Apple Music launch blocker's search result. That result opens the page and highlights the parent control.
 - Search results are ranked as in Tinycast: every word of the query must match the title, a keyword or the breadcrumb; a title match outranks the others; a page outranks its own rows; equal scores keep the catalog's order.
 - A row Tinycast's fork keeps from its user is not listed, and neither is a row Islandcast does not draw.
 - The pulse is the one timer in the window: two seconds lit, then a 0.6 second fade. Any other navigation puts it out at once. The page scrolls to the lit name once and leaves later scrolling alone.
 - The application list builds only the rows in view. Keep it that way: every row draws an icon.
 - A command's row is the same on every page: its alias, its hot key recorder, then the checkbox that shows it in the launcher. The checkbox only hides the row from the launcher. The hot key stays registered and still runs the command. A hot key goes away when its category or its feature is switched off, never when one row is hidden.
 - An application's hot key brings the application forward, opens it when it is not running, and hides it when it is already in front. It is kept by bundle identifier in `settings.json` under `hotkey.app`, so it is part of a backup. An application that is deleted loses its hot key at the next scan.
-- A system action's hot key does what its launcher row does. An action that asks first brings the launcher up with the question.
+- A system action's hot key does what its launcher row does. An action that asks first brings the launcher up with the question. Settings search can find the added system actions by name and land on their rows.
 - An application's recorder refuses a chord that is taken and says who holds it for a second and a half: the launcher, a window command or another application by name, any other command as "another shortcut". While it waits, the launcher's shortcut, the window commands and the applications' hot keys are unregistered so the chord in force can be pressed again.
-- Changing Include Shift of the Hyper Key moves the applications' Hyper hot keys to the new chord, except onto a chord something else holds.
+- Changing Include Shift of the Hyper Key moves the launcher's and applications' Hyper hot keys to the new chord when it is available.
 - An alias is stored on Return, on Tab (which goes on to the item below) and on a click anywhere else. Escape puts the stored one back. A blank alias removes it.
 - Nothing else runs on a timer. Frames are drawn for the grow, the shrink and a search result's fade and then stop. A hidden Settings window draws nothing.
 - The capture setting applies the same AppKit sharing type to the pill, launcher and Settings panels. macOS and capture tools may ignore the legacy exclusion flag.

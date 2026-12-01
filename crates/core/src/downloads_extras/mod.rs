@@ -113,6 +113,11 @@ impl NoticeStack {
         self.0.last().map(|item| &item.notice)
     }
 
+    /// Returns the time the current notice still needs on screen.
+    pub fn remaining(&self) -> Option<Duration> {
+        self.0.last().map(|item| item.remaining)
+    }
+
     /// Spends time only on the notice the island displayed during this interval.
     pub fn advance(&mut self, elapsed: Duration) {
         if let Some(item) = self.0.last_mut() {
@@ -144,6 +149,7 @@ mod tests {
             failure: false,
         });
         notices.advance(Duration::from_secs(2));
+        assert_eq!(notices.remaining(), Some(Duration::from_millis(400)));
         notices.push(Notice {
             text: "The download failed".into(),
             failure: true,

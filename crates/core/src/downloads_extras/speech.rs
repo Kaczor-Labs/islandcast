@@ -25,7 +25,14 @@ pub const COMPONENTS: &[&str] = &[
 pub struct ModelFile {
     pub path: String,
     pub size: u64,
-    pub sha256: Option<String>,
+    pub digest: ModelDigest,
+}
+
+/// The content identifier for a regular Git blob or an LFS object in the pinned tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelDigest {
+    GitBlob(String),
+    LfsSha256(String),
 }
 
 impl ModelFile {
@@ -78,6 +85,7 @@ impl Manifest {
             #[serde(rename = "type")]
             kind: String,
             size: Option<i64>,
+            oid: Option<String>,
             lfs: Option<Lfs>,
         }
 
@@ -99,28 +107,38 @@ impl Manifest {
             if !COMPONENTS.contains(&first) {
                 continue;
             }
-            let size = entry.size.and_then(|size| u64::try_from(size).ok());
-            let sha256 = entry.lfs.map(|lfs| lfs.oid);
             let invalid_path = |segment: &str| {
                 segment.is_empty()
                     || matches!(segment, "." | "..")
                     || segment.bytes().any(|byte| matches!(byte, 0 | b'\\'))
             };
-            let malformed_hash = sha256.as_ref().is_some_and(|hash| {
-                hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-            });
-            if segments.any(invalid_path) || malformed_hash || !paths.insert(entry.path.clone()) {
+            if first.ends_with(".mlmodelc") != entry.path.contains('/')
+                || segments.any(invalid_path)
+                || !paths.insert(entry.path.clone())
+            {
                 return Err(ManifestError::InvalidFile(entry.path));
             }
-            let Some(size) = size else {
+            let Some(size) = entry
+                .size
+                .and_then(|size| u64::try_from(size).ok())
+                .filter(|size| *size > 0)
+            else {
                 return Err(ManifestError::InvalidFile(entry.path));
+            };
+            let valid_hash = |hash: &str, length| {
+                hash.len() == length && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            };
+            let digest = match (entry.lfs, entry.oid) {
+                (Some(lfs), _) if valid_hash(&lfs.oid, 64) => ModelDigest::LfsSha256(lfs.oid),
+                (None, Some(oid)) if valid_hash(&oid, 40) => ModelDigest::GitBlob(oid),
+                _ => return Err(ManifestError::InvalidFile(entry.path)),
             };
             total = total.checked_add(size).ok_or(ManifestError::Size)?;
             components.insert(first.to_owned());
             files.push(ModelFile {
                 path: entry.path,
                 size,
-                sha256,
+                digest,
             });
         }
         if components.len() != COMPONENTS.len() {
@@ -148,5 +166,29 @@ pub struct ModelProgress {
 impl ModelProgress {
     pub fn fraction(self) -> Option<f64> {
         (self.total > 0).then(|| self.received.min(self.total) as f64 / self.total as f64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_model_files_without_content_digests() {
+        let entries: Vec<_> = COMPONENTS
+            .iter()
+            .map(|component| {
+                let path = if component.ends_with(".mlmodelc") {
+                    format!("{component}/model.mil")
+                } else {
+                    (*component).to_owned()
+                };
+                serde_json::json!({"path": path, "type": "file", "size": 3})
+            })
+            .collect();
+        assert!(matches!(
+            Manifest::parse(&serde_json::to_vec(&entries).unwrap()),
+            Err(ManifestError::InvalidFile(_))
+        ));
     }
 }

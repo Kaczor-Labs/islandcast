@@ -1,13 +1,13 @@
 //! Media arguments, caption fallback, local speech orchestration, and output publication.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
-use tempfile::{NamedTempFile, TempDir};
+use tempfile::{NamedTempFile, TempDir, TempPath};
 use thiserror::Error;
 use url::Url;
 
@@ -344,8 +344,8 @@ fn media<S: System>(
     } else {
         &["-x", "--audio-format", "mp3", "--audio-quality", "0"]
     };
-    let command = |aria: Option<&Path>, restart| {
-        let mut command = common(executable.clone(), destination);
+    let command = |stage: &Path, aria: Option<&Path>, restart| {
+        let mut command = common(executable.clone(), stage);
         command.extend(&["--ffmpeg-location"]);
         command.args.push(ffmpeg.as_os_str().into());
         if restart {
@@ -369,8 +369,15 @@ fn media<S: System>(
         command
     };
 
+    let destination = destination.canonicalize()?;
+    let stage = || {
+        tempfile::Builder::new()
+            .prefix(".islandcast-media-")
+            .tempdir_in(&destination)
+    };
+    let mut attempt = stage()?;
     let mut output = system.run(
-        &command(aria.as_deref(), false),
+        &command(attempt.path(), aria.as_deref(), false),
         &run.cancellation,
         &mut |line| {
             if let Some(mut value) = media_progress(line) {
@@ -385,16 +392,20 @@ fn media<S: System>(
         && output.stderr.contains("403")
     {
         progress(Progress::default());
-        output = system.run(&command(None, true), &run.cancellation, &mut |line| {
-            if let Some(value) = media_progress(line) {
-                progress(value);
-            }
-        })?;
+        attempt = stage()?;
+        output = system.run(
+            &command(attempt.path(), None, true),
+            &run.cancellation,
+            &mut |line| {
+                if let Some(value) = media_progress(line) {
+                    progress(value);
+                }
+            },
+        )?;
     }
     check(&run.cancellation)?;
     let stdout = success(output)?.stdout;
-    let root = destination.canonicalize()?;
-    stdout
+    let file = stdout
         .lines()
         .rev()
         .filter_map(|line| line.strip_prefix("MEDIA_FILE "))
@@ -402,9 +413,12 @@ fn media<S: System>(
         .find_map(|file| {
             file.canonicalize()
                 .ok()
-                .filter(|file| file.starts_with(&root) && file.is_file())
+                .filter(|file| file.starts_with(attempt.path()) && file.is_file())
         })
-        .ok_or(Error::Output)
+        .ok_or(Error::Output)?;
+    let name = file.file_name().ok_or(Error::Output)?.to_owned();
+    let staged = TempPath::try_from_path(file)?;
+    Ok(persist_download(staged, &destination, &name)?)
 }
 
 /// Parses one yt-dlp progress marker, preferring actual byte totals.
@@ -762,16 +776,31 @@ pub fn publish(folder: &Path, stem: &str, suffix: &str, bytes: &[u8]) -> io::Res
     let mut staged = NamedTempFile::new_in(folder)?;
     staged.write_all(bytes)?;
     staged.as_file().sync_all()?;
+    persist_download(
+        staged.into_temp_path(),
+        folder,
+        OsStr::new(&format!("{stem}{suffix}")),
+    )
+}
+
+fn persist_download(mut staged: TempPath, folder: &Path, name: &OsStr) -> io::Result<PathBuf> {
+    let filename = Path::new(name);
     for index in 1..=10_000 {
-        let name = if index == 1 {
-            format!("{stem}{suffix}")
+        let path = if index == 1 {
+            folder.join(filename)
         } else {
-            format!("{stem} ({index}){suffix}")
+            let mut numbered = filename.file_stem().unwrap_or(name).to_owned();
+            numbered.push(format!(" ({index})"));
+            let mut path = folder.join(numbered);
+            if let Some(extension) = filename.extension() {
+                path.as_mut_os_string().push(".");
+                path.as_mut_os_string().push(extension);
+            }
+            path
         };
-        let path = folder.join(name);
         match staged.persist_noclobber(&path) {
-            Ok(_) => return Ok(path),
-            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => staged = error.file,
+            Ok(()) => return Ok(path),
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => staged = error.path,
             Err(error) => return Err(error.error),
         }
     }
@@ -792,18 +821,18 @@ mod tests {
         aria: bool,
         blocked: bool,
         ready: bool,
-        destination: PathBuf,
+        fail_media: bool,
         calls: Vec<Vec<OsString>>,
         waits: Vec<Duration>,
     }
 
     impl Fake {
-        fn new(dirs: &Directories) -> Self {
+        fn new() -> Self {
             Self {
                 aria: false,
                 blocked: false,
                 ready: true,
-                destination: dirs.downloads.clone(),
+                fail_media: false,
                 calls: Vec::new(),
                 waits: Vec::new(),
             }
@@ -830,7 +859,17 @@ mod tests {
                 });
             }
             if has("--progress-template") {
-                let out = self.destination.join("movie.mp4");
+                let index = command
+                    .args
+                    .iter()
+                    .position(|arg| arg == "--paths")
+                    .unwrap();
+                let folder = PathBuf::from(&command.args[index + 1]);
+                if self.fail_media {
+                    fs::write(folder.join("movie.mp4.part"), b"partial")?;
+                    return Ok(Output::default());
+                }
+                let out = folder.join("movie.mp4");
                 fs::write(&out, b"fixture")?;
                 let marker = format!("MEDIA_FILE {}", serde_json::to_string(&out).unwrap());
                 line("MEDIA_PROGRESS 25 50 100");
@@ -978,7 +1017,7 @@ mod tests {
         let mut fake = Fake {
             aria: true,
             blocked: true,
-            ..Fake::new(&dirs)
+            ..Fake::new()
         };
         let mut progress = Vec::new();
         let outcome = execute(&run, &dirs, &mut fake, |value| progress.push(value));
@@ -994,6 +1033,41 @@ mod tests {
     }
 
     #[test]
+    fn media_discards_failed_output_and_keeps_existing_files() {
+        let settings = Settings {
+            downloads: true,
+            ..Settings::default()
+        };
+        let (_temp, dirs, _queue, run) =
+            planned(JobKind::Video, "https://example.com/movie.mp4", &settings);
+        fs::create_dir(&dirs.downloads).unwrap();
+        let existing = dirs.downloads.join("movie.mp4");
+        fs::write(&existing, b"existing").unwrap();
+        let mut fake = Fake {
+            fail_media: true,
+            ..Fake::new()
+        };
+
+        assert!(matches!(
+            execute(&run, &dirs, &mut fake, |_| {}),
+            Outcome::Failed(_)
+        ));
+        assert_eq!(fs::read_dir(&dirs.downloads).unwrap().count(), 1);
+
+        fake.fail_media = false;
+        let Outcome::Saved(path) = execute(&run, &dirs, &mut fake, |_| {}) else {
+            panic!("the fixture download should succeed");
+        };
+        assert_eq!(
+            path,
+            dirs.downloads.join("movie (2).mp4").canonicalize().unwrap()
+        );
+        assert_eq!(fs::read(path).unwrap(), b"fixture");
+        assert_eq!(fs::read(existing).unwrap(), b"existing");
+        assert_eq!(fs::read_dir(&dirs.downloads).unwrap().count(), 2);
+    }
+
+    #[test]
     fn caption_order_throttling_and_model_holds_are_deterministic() {
         let settings = Settings {
             downloads: true,
@@ -1004,7 +1078,7 @@ mod tests {
             "https://youtube.com/watch?v=fixture",
             &settings,
         );
-        let mut fake = Fake::new(&dirs);
+        let mut fake = Fake::new();
         let outcome = execute(&run, &dirs, &mut fake, |_| {});
         let Outcome::Saved(path) = outcome else {
             panic!("expected usable captions: {outcome:?}");
@@ -1018,7 +1092,7 @@ mod tests {
 
         let mut fake = Fake {
             blocked: true,
-            ..Fake::new(&dirs)
+            ..Fake::new()
         };
         assert_eq!(
             execute(&run, &dirs, &mut fake, |_| {}),
@@ -1028,7 +1102,7 @@ mod tests {
 
         let mut fake = Fake {
             ready: false,
-            ..Fake::new(&dirs)
+            ..Fake::new()
         };
         assert_eq!(
             execute(&run, &dirs, &mut fake, |_| {}),
