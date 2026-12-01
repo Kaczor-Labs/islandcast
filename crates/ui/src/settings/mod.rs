@@ -13,7 +13,7 @@
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{
     AnyElement, AnyView, AnyWindowHandle, Context, EventEmitter, FontWeight, KeystrokeEvent,
-    SharedString, Subscription, Window, div, prelude::*, px, rgb,
+    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, rgb,
 };
 use islandcast_core::settings::navigation::Navigation;
 use islandcast_core::settings::tab::{Section, Tab};
@@ -67,6 +67,9 @@ pub struct Settings {
     panes: Vec<(Tab, AnyView)>,
     images: Images,
     window: AnyWindowHandle,
+    sidebar_scroll: ScrollHandle,
+    /// The page whose sidebar row was last brought into view.
+    revealed: Option<Tab>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -95,6 +98,8 @@ impl Settings {
             panes,
             images,
             window: window.window_handle(),
+            sidebar_scroll: ScrollHandle::new(),
+            revealed: None,
             _subscriptions: [keys, activation],
         }
     }
@@ -194,17 +199,27 @@ impl Settings {
     }
 
     fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        // One flat list, so the scroll handle can bring a page's row into view: with every
+        // page the app has, the sidebar is taller than the window.
         let mut list = div()
+            .id("settings-sidebar")
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.sidebar_scroll)
             .px(px(SIDEBAR_PADDING))
-            .gap(px(spacing::XL));
+            .pb(px(SIDEBAR_PADDING))
+            .gap(px(spacing::XXS));
         // A section with no pages is not drawn, as in the source's sidebar.
         let sections = Section::ALL
             .into_iter()
             .filter(|section| !section.tabs().is_empty());
-        for section in sections {
-            let mut group = div().flex().flex_col().gap(px(spacing::XXS)).child(
+        let current = self.navigation.tab();
+        let mut children = 0;
+        for (position, section) in sections.enumerate() {
+            list = list.child(
                 text(
                     section.title(),
                     SIDEBAR_HEADER_FONT,
@@ -212,13 +227,22 @@ impl Settings {
                 )
                 .font_weight(FontWeight::SEMIBOLD)
                 .px(px(spacing::MD))
-                .pb(px(spacing::XS)),
+                .pb(px(spacing::XS))
+                .when(position > 0, |header| {
+                    header.mt(px(spacing::XL - spacing::XXS))
+                }),
             );
+            children += 1;
             for &tab in section.tabs() {
-                group = group.child(self.sidebar_row(tab, cx));
+                if tab == current && self.revealed != Some(current) {
+                    self.sidebar_scroll.scroll_to_item(children);
+                    self.revealed = Some(current);
+                }
+                list = list.child(self.sidebar_row(tab, cx));
+                children += 1;
             }
-            list = list.child(group);
         }
+        let list = list.test_support();
         div()
             .flex()
             .flex_col()

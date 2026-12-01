@@ -26,6 +26,7 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - While the recorder records, the launcher's hot key is unregistered, so the chord in force can be recorded again, and every key pressed in the window goes to the recorder. Bare Escape keeps the binding, bare Delete removes it, and a chord needs Command, Option or Control unless it is a function key. A click elsewhere or the window losing the keyboard ends the recording.
 - Launch at login uses the signed application bundle's macOS login item. The row reads macOS's registration state and reports when registration failed. A bare Cargo executable has no login item. To package a debug build without launching it, run `sh crates/app/bundle-debug.sh target/debug/islandcast target/debug/Islandcast.app`.
 - The recorded chord is kept in `settings.json` under Tinycast's key, `hotkey.togglePalette`. A missing key means the default chord; a stored empty one means the user removed it.
+- The sidebar scrolls: the pages no longer fit the window's height. Opening a page brings its sidebar row into view once, so a later scroll by hand is left alone.
 - The application list builds only the rows in view. Keep it that way: every row draws an icon.
 - An alias is stored on Return, on Tab (which goes on to the item below) and on a click anywhere else. Escape puts the stored one back. A blank alias removes it.
 - Nothing runs on a timer. Frames are drawn for the grow and the shrink and then stop. A hidden Settings window draws nothing.

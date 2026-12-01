@@ -21,7 +21,7 @@ use islandcast_ui::island::{Morph, Outline};
 use islandcast_ui::settings::clipboard::{Excluded, Kind, Page, Values};
 use islandcast_ui::settings::{Settings as SettingsView, WINDOW};
 
-use super::{PILL, SETTINGS_STAGE, STAGE, Stage, capture, launcher, options, palette};
+use super::{PILL, SETTINGS_STAGE, STAGE, Stage, capture, choose_tab, launcher, options, palette};
 
 const HOUR: i64 = 3_600_000;
 /// A fixed moment, so the sections never depend on the day the shots are taken.
@@ -395,7 +395,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path) {
         capture(cx, window, folder, name);
     };
     act(cx, "clipboard-13-settings.png", &|window, cx| {
-        window.click("settings-tab-clipboard", cx);
+        choose_tab(window, cx, "clipboard");
     });
     act(cx, "clipboard-14-settings-recording.png", &|window, cx| {
         window.click(("record-shortcut", Command::History as usize), cx);
@@ -411,7 +411,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path) {
         history.update(cx, |page, cx| page.set_values(values, window, cx));
     });
     act(cx, "clipboard-17-settings-files.png", &|window, cx| {
-        window.click("settings-tab-clipboard-files", cx);
+        choose_tab(window, cx, "clipboard-files");
     });
 }
 

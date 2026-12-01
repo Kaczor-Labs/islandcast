@@ -19,13 +19,13 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 ## Map
 
 - `crates/core`: pure logic with no OS calls, one folder per feature (`island`: where the pill goes).
-- `crates/core/src/launcher`: the launcher's rules, ported from Tinycast: search, ranking, sections, keys, menus, system actions and the calculator.
+- `crates/core/src/launcher`: the launcher's rules, ported from Tinycast: search, ranking, sections, keys, menus and system actions.
 - `crates/core/src/settings` and `crates/ui/src/settings`: [the Settings window](docs/features/settings.md), its pages and the form they are built from (`crates/ui/src/form.rs`).
 - `keyboard_mouse` in `crates/core` and `crates/mac`: input rules, preferences and macOS event delivery.
 - `crates/core/src/text_items`: quicklink and snippet libraries, search, activation rules and shared placeholders.
 - `crates/core/src/emoji`: the offline emoji and symbols catalog, picker rules, and storage.
 - `capture`: command preferences, selection, editing and output in core, with native services in mac.
-- `downloads_extras` in core and mac holds download queues, launcher extras and iPhone backup preferences.
+- `downloads_extras` in core and mac holds download queues, launcher extras (the calculator among them) and iPhone backup preferences.
 - `crates/ui`: the gpui views, one folder per feature.
 - `crates/mac`: everything that touches macOS, through objc2.
 - `crates/app`: the `islandcast` binary, which wires the three together.

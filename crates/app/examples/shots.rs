@@ -426,7 +426,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
     });
     act(cx, "13-settings-applications.png", &|window, cx| {
         window.press("escape", cx);
-        window.click("settings-tab-applications", cx);
+        choose_tab(window, cx, "applications");
     });
     act(
         cx,
@@ -437,19 +437,19 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
         },
     );
     act(cx, "15-settings-system-actions.png", &|window, cx| {
-        window.click("settings-tab-system-actions", cx);
+        choose_tab(window, cx, "system-actions");
     });
     act(cx, "16-settings-about.png", &|window, cx| {
-        window.click("settings-tab-about", cx);
+        choose_tab(window, cx, "about");
     });
     act(cx, "17-settings-display-sound.png", &|window, cx| {
-        window.click("settings-tab-display-sound", cx);
+        choose_tab(window, cx, "display-sound");
     });
     act(cx, "17-settings-emoji.png", &|window, cx| {
-        window.click("settings-tab-emoji", cx);
+        choose_tab(window, cx, "emoji");
     });
     act(cx, "17-settings-capture.png", &|window, cx| {
-        window.click("settings-tab-capture", cx);
+        choose_tab(window, cx, "capture");
     });
     act(
         cx,
@@ -457,19 +457,23 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
         &capture_shots::scroll_to_commands,
     );
     act(cx, "17-settings-quicklinks.png", &|window, cx| {
-        window.click("settings-tab-quicklinks", cx);
+        choose_tab(window, cx, "quicklinks");
     });
     act(cx, "18-settings-snippets.png", &|window, cx| {
-        window.click("settings-tab-snippets", cx);
+        choose_tab(window, cx, "snippets");
     });
     for (index, tab) in downloads_extras::PAGES.into_iter().enumerate() {
         let name = format!("{}-settings-{}.png", 21 + index, tab.slug());
         act(cx, &name, &|window, cx| {
-            window.click(format!("settings-tab-{}", tab.slug()), cx);
+            choose_tab(window, cx, tab.slug());
         });
     }
+    act(cx, "17-settings-island.png", &|window, cx| {
+        choose_tab(window, cx, "island");
+    });
+    // Last: the restore confirmation stays open over the window.
     act(cx, "17-settings-backup.png", &|window, cx| {
-        window.click("settings-tab-backup", cx);
+        choose_tab(window, cx, "backup");
     });
     act(cx, "18-settings-backup-ready.png", &|_, cx| {
         backup
@@ -484,9 +488,23 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
         .expect("the window is open");
     cx.advance_clock(Duration::from_millis(300));
     capture(cx, window, folder, "19-settings-backup-confirm.png");
-    act(cx, "17-settings-island.png", &|window, cx| {
-        window.click("settings-tab-island", cx);
-    });
+}
+
+/// Chooses a Settings page in the sidebar, wheeling the list until its row is on screen.
+fn choose_tab(window: &mut Window, cx: &mut App, slug: &str) {
+    let id = gpui_kit::SharedString::from(format!("settings-tab-{slug}"));
+    // Far enough to reach either end; the list stops at its bounds.
+    for wheel in [-4000.0, 4000.0] {
+        if window.try_find(id.clone()).is_some_and(|row| row.visible()) {
+            break;
+        }
+        window.scroll(
+            "settings-sidebar",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.0), px(wheel))),
+            cx,
+        );
+    }
+    window.click(id, cx);
 }
 
 fn main() {
