@@ -1,6 +1,7 @@
 //! Everything that touches macOS. Public AppKit API only, called on the main thread.
 
 pub mod capture;
+pub mod clipboard;
 use std::ptr::NonNull;
 
 use block2::RcBlock;
@@ -19,7 +20,7 @@ use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, ns_string,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-pub mod clipboard;
+pub mod display_sound;
 pub mod window_management;
 
 pub mod emoji;

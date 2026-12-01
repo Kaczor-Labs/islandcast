@@ -12,6 +12,7 @@ workspace = true
 islandcast-core = { workspace = true }
 block2 = "0.6"
 dispatch2 = "0.3"
+libc = "0.2"
 objc2 = "0.6"
 objc2-application-services = { version = "0.3", default-features = false, features = [
     "std",
@@ -30,8 +31,9 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
     "CFString",
     "CFAttributedString",
     "CFData",
-    "objc2",
     "CFRunLoop",
+    "CFUUID",
+    "objc2",
     "CFURL",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
@@ -42,6 +44,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSApplication",
     "NSEvent",
     "NSGraphics",
+    "NSGraphicsContext",
     "NSMenu",
     "NSMenuItem",
     "NSPanel",
@@ -54,6 +57,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSVisualEffectView",
     "NSWindow",
     "NSWorkspace",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
     "objc2-quartz-core",
     "block2",
     "NSColor",
@@ -68,11 +73,13 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSImageRep",
     "NSImage",
 ] }
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "block2", "dispatch2", "objc2", "objc2-core-audio-types"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
     "libc",
     "CGDirectDisplay",
     "CGDisplayConfiguration",
+    "CGError",
     "CGEvent",
     "CGEventSource",
     "CGEventTypes",
@@ -86,6 +93,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "CGGeometry",
     "CGImage",
     "CGWindow",
+    "objc2",
     "CGPDFPage",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
@@ -99,7 +107,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSLocale",
     "NSNotification",
     "NSOperation",
+    "NSProcessInfo",
     "NSString",
+    "NSURL",
     "NSUserDefaults",
     "NSValue",
     "block2",
