@@ -457,6 +457,18 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
             cx.notify();
         });
     });
+    act(cx, "11c-settings-hyper-tap-refused.png", &|window, cx| {
+        general.update(cx, |general, cx| {
+            let snapshot = Snapshot {
+                status: Status::TapRefused,
+                ..hyper_snapshot(false)
+            };
+            general.set_hyper_key(snapshot, window, cx);
+            general
+                .scroll_handle()
+                .set_offset(point(px(0.0), px(-400.0)));
+        });
+    });
     cx.update_window(window, |_, window, cx| {
         general.update(cx, |general, cx| {
             general.set_hyper_key(hyper_snapshot(false), window, cx);

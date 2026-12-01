@@ -334,6 +334,8 @@ pub enum Status {
     Off,
     Active,
     NeedsAccessibility,
+    /// Accessibility reads as granted, yet macOS refused the keyboard event tap.
+    TapRefused,
     Blocked(String),
     RemapUnavailable,
     Paused,
