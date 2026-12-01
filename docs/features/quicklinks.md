@@ -29,3 +29,4 @@ Quicklinks are saved destinations with an optional app, icon, shortcut and templ
 - Settings manages the library, behavior, shortcuts and JSON transfer. The launcher exposes Create Quicklink, Search Quicklinks, Import Quicklinks and Export Quicklinks when the feature is listed.
 - The same activation path serves a root row, the quicklink browser and a global shortcut. A shortcut can still open a row hidden from root search.
 - The browser uses the launcher header and groups pinned records above Quicklinks. Hide from Root Search writes the row's Show in root search preference and retains the browser row.
+- A selected root quicklink with placeholders puts its fields beside the query. Tab moves between those fields and the search. Return opens the quicklink with the values entered there.

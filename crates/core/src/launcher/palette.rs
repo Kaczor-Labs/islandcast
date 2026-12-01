@@ -426,6 +426,14 @@ impl Palette {
         }
     }
 
+    /// The entry highlighted in root search, when the selection is a regular row.
+    pub fn selected_entry(&self, environment: Environment<'_>) -> Option<&Entry> {
+        let screen = self.screen(environment);
+        screen
+            .entry(self.selection(&screen))
+            .and_then(|index| self.index.entries().get(index))
+    }
+
     /// Replaces the hot keys of the entries one feature owns.
     pub fn replace_hotkey_caps(
         &mut self,
@@ -946,6 +954,9 @@ impl Palette {
                 else {
                     return false;
                 };
+                if self.is_compact() {
+                    return false;
+                }
                 if !self.perform(shortcut, environment, effects) {
                     return false;
                 }
@@ -968,19 +979,16 @@ impl Palette {
         match key {
             Key::Left | Key::Right if bare => {
                 let commands: Vec<_> = self.compact_commands().collect();
-                let selected = self
+                let position = self
                     .compact_selection()
-                    .and_then(|current| commands.iter().position(|&command| command == current));
-                self.compact_selection = if key == Key::Right {
-                    commands
-                        .get(selected.map_or(0, |index| index + 1))
-                        .copied()
-                        .or(self.compact_selection())
+                    .and_then(|current| commands.iter().position(|&command| command == current))
+                    .map_or(0, |index| index + 1);
+                let next = if key == Key::Right {
+                    (position + 1).min(commands.len())
                 } else {
-                    selected
-                        .and_then(|index| index.checked_sub(1))
-                        .map(|index| commands[index])
+                    position.saturating_sub(1)
                 };
+                self.compact_selection = next.checked_sub(1).map(|index| commands[index]);
                 Some(true)
             }
             Key::Down | Key::Return if bare => {
@@ -994,12 +1002,6 @@ impl Palette {
             }
             Key::Down | Key::Up | Key::Return => Some(false),
             Key::Character('k' | 'K') if modifiers.command => Some(true),
-            Key::Character(character)
-                if modifiers.command && favorites::slot_for_digit(character).is_some() =>
-            {
-                None
-            }
-            Key::Character(character) if character != ',' && modifiers.command => Some(false),
             _ => None,
         }
     }

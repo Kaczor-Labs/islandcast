@@ -307,6 +307,7 @@ fn start(cx: &mut App) {
         }
     })
     .detach();
+    text_items::launcher_ready(cx);
     clipboard::setup(&bound, cx);
     bound.pill_view.update(cx, |pill, _| {
         pill.on_reveal_download(islandcast_mac::downloads_extras::desktop::reveal);
@@ -673,8 +674,10 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             }
         },
         Effect::TextItem(id, action) => {
-            let query = view.read(cx).palette().query().to_owned();
-            text_items::root_item(&id, action, query, cx);
+            let launcher = view.read(cx);
+            let query = launcher.palette().query().to_owned();
+            let arguments = launcher.quicklink_arguments(&id, cx);
+            text_items::root_item(&id, action, query, arguments, cx);
         }
         Effect::QuitIslandcast => cx.quit(),
         Effect::AcceptCalculation(calculation, action, format) => {

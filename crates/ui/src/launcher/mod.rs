@@ -27,7 +27,7 @@ use gpui_kit::{
 use islandcast_core::IconTint;
 use islandcast_core::downloads_extras::{
     card_syntax as syntax,
-    inline::{Answer as InlineAnswer, Calculation, Swatch, Value},
+    inline::{Answer as InlineAnswer, Calculation, Value},
 };
 use islandcast_core::hyper_key;
 use islandcast_core::launcher::command::Command;
@@ -46,6 +46,7 @@ use crate::images::{Images, Weight};
 use crate::island::{COMPACT_BUTTON, COMPACT_HEIGHT};
 use crate::theme::{self, font, radius, size, spacing};
 
+mod arguments;
 pub mod settings;
 
 #[path = "../emoji/launcher.rs"]
@@ -59,6 +60,7 @@ pub struct Launcher {
     palette: Palette,
     input: Entity<InputState>,
     menu_input: Entity<InputState>,
+    root_arguments: arguments::RootArguments,
     scroll: ScrollHandle,
     applied_scroll: Option<u64>,
     menu_scroll: ScrollHandle,
@@ -133,7 +135,7 @@ impl Launcher {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search for apps and commands…"));
         let menu_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search for actions…"));
-        let typed = cx.subscribe(&input, |view, input, event, cx| {
+        let typed = cx.subscribe_in(&input, window, |view, input, event, window, cx| {
             if matches!(event, InputEvent::Change) {
                 let query = input.read(cx).value();
                 if view.emoji_query(&query) {
@@ -141,6 +143,7 @@ impl Launcher {
                     return;
                 }
                 view.palette.set_query(&query);
+                view.sync_root_arguments(window, cx);
                 view.hovered_row = None;
                 cx.notify();
             }
@@ -180,6 +183,7 @@ impl Launcher {
             palette,
             input,
             menu_input,
+            root_arguments: Default::default(),
             scroll: ScrollHandle::new(),
             applied_scroll: None,
             menu_scroll: ScrollHandle::new(),
@@ -310,6 +314,9 @@ impl Launcher {
         self.volume_picker = None;
         self.command_held = false;
         self.hovered_row = None;
+        if !preserve {
+            self.root_arguments = Default::default();
+        }
         self.sync(window, cx);
     }
 
@@ -391,6 +398,9 @@ impl Launcher {
             &self.input
         };
         field.update(cx, |input, cx| input.focus(window, cx));
+        if !self.emoji_is_open() {
+            self.sync_root_arguments(window, cx);
+        }
         cx.notify();
     }
 
@@ -435,6 +445,14 @@ impl Launcher {
             return;
         }
         if self.emoji_is_open() && !self.palette.is_menu_open() {
+            return;
+        }
+        if !self.palette.is_menu_open()
+            && let Some(handled) = self.root_argument_key(stroke, window, cx)
+        {
+            if handled {
+                cx.stop_propagation();
+            }
             return;
         }
         let key = match stroke.key.as_str() {
@@ -805,37 +823,62 @@ impl Launcher {
                         .bg(theme::control_surface())
                 }))
         };
+        let arrow = |images: &mut Images| {
+            images.symbol(
+                "arrow.right",
+                font::CALC_ARROW,
+                Weight::Semibold,
+                theme::text_tertiary(),
+                24.0,
+            )
+        };
         let content = match result {
-            InlineAnswer::Swatch(swatch) => color_card(swatch),
+            InlineAnswer::Swatch(swatch) => {
+                let rgba = swatch.rgba();
+                let badge = if rgba[3] == u8::MAX {
+                    "Hex"
+                } else {
+                    "Hex with Alpha"
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .child(column(
+                        swatch.primary(),
+                        FontWeight::MEDIUM,
+                        Some(badge.to_owned()),
+                    ))
+                    .child(arrow(&mut self.images))
+                    .child(
+                        div().flex().flex_1().justify_center().child(
+                            div()
+                                .w(px(108.0))
+                                .h(px(50.0))
+                                .rounded(px(radius::CARD))
+                                .bg(gpui_kit::rgba(u32::from_be_bytes(rgba))),
+                        ),
+                    )
+            }
             InlineAnswer::Calculator(Calculation {
                 value: Value::Answer { display, .. },
                 expression,
                 source_badge,
                 target_badge,
                 ..
-            }) => {
-                let arrow = self.images.symbol(
-                    "arrow.right",
-                    font::CALC_ARROW,
-                    Weight::Semibold,
-                    theme::text_tertiary(),
-                    24.0,
-                );
-                div()
-                    .flex()
-                    .items_center()
-                    .child(column(
-                        expression.clone(),
-                        FontWeight::MEDIUM,
-                        source_badge.clone(),
-                    ))
-                    .child(arrow)
-                    .child(column(
-                        display.clone(),
-                        FontWeight::SEMIBOLD,
-                        target_badge.clone(),
-                    ))
-            }
+            }) => div()
+                .flex()
+                .items_center()
+                .child(column(
+                    expression.clone(),
+                    FontWeight::MEDIUM,
+                    source_badge.clone(),
+                ))
+                .child(arrow(&mut self.images))
+                .child(column(
+                    display.clone(),
+                    FontWeight::SEMIBOLD,
+                    target_badge.clone(),
+                )),
             InlineAnswer::Calculator(Calculation {
                 value: Value::Error(message),
                 ..
@@ -1095,6 +1138,9 @@ impl Launcher {
             Vec::new()
         };
         let selected = self.palette.compact_selection();
+        let arguments = (!compact).then(|| self.argument_strip()).flatten();
+        let query_width =
+            (self.palette.query().chars().count() as f32 * 12.0 + 14.0).clamp(60.0, 320.0);
         let shortcuts = shortcuts
             .into_iter()
             .map(|command| {
@@ -1145,16 +1191,16 @@ impl Launcher {
                     .gap(px(spacing::XL))
                     .child(glass)
                     .child(
-                        Input::new(&self.input)
-                            .id("launcher-search")
-                            .aria_label("Search for apps and commands")
-                            .appearance(false)
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(size::HEADER_HEIGHT))
-                            .px(px(0.0))
-                            .text_size(px(font::SEARCH_FIELD)),
+                        page_search(
+                            &self.input,
+                            "launcher-search",
+                            "Search for apps and commands",
+                        )
+                        .when(arguments.is_some(), |field| {
+                            field.flex_none().w(px(query_width))
+                        }),
                     )
+                    .children(arguments)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|view, _, _, cx| {
@@ -1584,23 +1630,4 @@ impl Render for Launcher {
             .children(dialog)
             .into_any_element()
     }
-}
-
-fn color_card(swatch: &Swatch) -> gpui_kit::Div {
-    let color = gpui_kit::rgba(u32::from_be_bytes(swatch.rgba()));
-    div()
-        .flex()
-        .items_center()
-        .gap(px(spacing::XL))
-        .child(
-            div()
-                .size(px(size::RESULT_ROW_ICON))
-                .rounded(px(radius::CARD))
-                .bg(color),
-        )
-        .child(text(
-            swatch.primary(),
-            font::CALC_RESULT,
-            theme::text_primary(),
-        ))
 }

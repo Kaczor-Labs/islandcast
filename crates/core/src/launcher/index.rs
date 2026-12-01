@@ -193,6 +193,8 @@ pub struct Entry {
     /// A per-item SF Symbol where the kind supports authored icons.
     pub symbol: Option<String>,
     pub text_item_menu: Option<crate::text_items::launcher::TextItemMenu>,
+    /// Ordered argument fields for a quicklink selected in root search.
+    pub arguments: Vec<crate::text_items::placeholders::Argument>,
     /// Ranked like the name: a translation, a rename, `CFBundleAlternateNames`.
     pub alternate_titles: Vec<String>,
     /// Found by, never ranked by: a declared name.
