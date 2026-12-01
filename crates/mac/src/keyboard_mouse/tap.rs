@@ -10,7 +10,7 @@ use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType};
 
 /// Marks the events Islandcast posts itself, so its own handlers let them through. The other
 /// features that post keys use the same value, as the source has one tag for the whole app.
-pub(super) const EVENT_TAG: i64 = 0x4953_4c44;
+pub(super) const EVENT_TAG: i64 = crate::SYNTHETIC_EVENT_TAG;
 
 /// Names one subscriber, one activation or one generation; never reused within a run.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

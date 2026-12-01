@@ -2,7 +2,7 @@
 // Tinycast/Features/Clipboard/Service/Paster.swift.
 
 use std::cell::{Cell, RefCell};
-use std::ffi::c_void;
+use std::ffi::{c_ulong, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -26,7 +26,7 @@ use objc2_core_graphics::{
 use super::access::MatchStyle;
 use super::{MacBoard, accessibility_granted, request_accessibility};
 
-const TAG: i64 = 0x4953_4c44;
+const TAG: i64 = crate::SYNTHETIC_EVENT_TAG;
 const COMMAND: CGEventFlags = CGEventFlags::MaskCommand;
 const MODIFIERS: CGEventFlags = CGEventFlags::MaskCommand
     .union(CGEventFlags::MaskShift)
@@ -48,8 +48,8 @@ unsafe extern "C-unwind" {
         kind: u32,
         options: u32,
         dead_key: *mut u32,
-        capacity: u32,
-        count: *mut u32,
+        capacity: c_ulong,
+        count: *mut c_ulong,
         output: *mut u16,
     ) -> i32;
 }

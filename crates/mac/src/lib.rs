@@ -18,6 +18,9 @@ pub use system_actions::{
     Failure, finder_warns_before_emptying_trash, open_settings_url, run_system_action,
 };
 
+/// Marks every key and mouse event Islandcast posts, so its own event taps let them through.
+pub const SYNTHETIC_EVENT_TAG: i64 = 0x4953_4c44;
+
 use std::{cell::RefCell, ptr::NonNull};
 
 use block2::RcBlock;
