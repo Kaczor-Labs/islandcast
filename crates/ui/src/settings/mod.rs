@@ -24,6 +24,7 @@ use crate::theme::{self, spacing};
 
 pub mod about;
 pub mod general;
+pub mod window_management;
 
 #[cfg(test)]
 mod tests;

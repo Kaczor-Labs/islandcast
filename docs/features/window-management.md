@@ -20,3 +20,9 @@ The backend places the last-used window using an ordinary global shortcut, a mod
 ## Boundaries
 
 The backend exposes the active catalogue, Settings data and window actions. Launcher visibility and aliases, cycling, presets, layouts, Rooms, Space switching, display moves and the other inactive built-ins are outside this implementation. The app supplies focus restoration, shortcut registration lifecycle, the Settings recorder, link consent and continuation scheduling.
+
+## App integration
+
+- When enabled, Window Management publishes its built-ins and custom sizes as one launcher category. The category switch and per-row visibility leave shortcuts active. Aliases, visibility, favorites and ranking use the stable action ID. Deleting a custom size removes those references.
+- The Settings page offers the gap, the custom size editor and a recorder for each action. Editing a binding pauses the active registrations. Escape cancels, Delete clears the binding, and a conflicting binding leaves the previous one in place.
+- The launcher snapshots the previous focus before showing either panel. Running a placement from the launcher closes the panel and restores that focus. A global shortcut with no panel showing resolves the current window.

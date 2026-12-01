@@ -200,9 +200,8 @@ struct Scene {
     view: Entity<Launcher>,
 }
 
-fn launcher(cx: &mut HeadlessAppContext) -> Scene {
+fn launcher(cx: &mut HeadlessAppContext, (palette, running): (Palette, HashSet<String>)) -> Scene {
     let slot = Rc::new(Cell::new(None));
-    let (palette, running) = palette();
     let (window, _) = cx
         .update(|cx| {
             let slot = slot.clone();
@@ -348,14 +347,19 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
 }
 
 fn main() {
-    let folder = std::env::args()
-        .nth(1)
+    let mut args = std::env::args().skip(1);
+    let folder = args
+        .next()
         .map_or_else(|| PathBuf::from("target/shots"), PathBuf::from);
     std::fs::create_dir_all(folder.join("motion")).expect("the folder can be made");
     let mut cx = context();
+    if args.next().as_deref() == Some("--window-management") {
+        window_management_shots(&mut cx, &folder);
+        return;
+    }
     pill(&mut cx, &folder);
 
-    let scene = launcher(&mut cx);
+    let scene = launcher(&mut cx, palette());
     let (window, morph, view) = (scene.window, scene.morph, scene.view);
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| view.present(window, cx));
@@ -408,4 +412,94 @@ fn main() {
     record(&mut cx, 12);
 
     settings(&mut cx, &folder, &view);
+}
+
+/// Renders the feature with synthetic preferences and entries, without scanning installed apps.
+fn window_management_shots(cx: &mut HeadlessAppContext, folder: &Path) {
+    use islandcast_core::launcher::index::Entry;
+    use islandcast_core::window_management::{
+        ActionId, BuiltIn, CustomSize, Settings as PlacementSettings, Shortcut, SizeDraft,
+    };
+    use islandcast_ui::settings::window_management::{Values, WindowManagement};
+
+    let custom = CustomSize {
+        id: "00000000-0000-4000-8000-000000000001"
+            .parse()
+            .expect("a fixture UUID"),
+        draft: SizeDraft {
+            name: "Wide Center".into(),
+            ..Default::default()
+        },
+    };
+    let mut index = Index::new(Vec::new(), command::entries());
+    index.set_window_commands(
+        BuiltIn::ALL
+            .into_iter()
+            .map(|command| {
+                Entry::new(
+                    ActionId::BuiltIn(command).to_string(),
+                    command.title(),
+                    Kind::WindowCommand,
+                )
+            })
+            .chain([Entry::new(
+                ActionId::Custom(custom.id).to_string(),
+                custom.draft.name.clone(),
+                Kind::WindowCommand,
+            )])
+            .collect(),
+    );
+    let Scene {
+        window,
+        morph,
+        view,
+    } = launcher(cx, (Palette::new(index), HashSet::new()));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.present(window, cx));
+        morph.update(cx, |morph, cx| morph.open(cx));
+    })
+    .expect("the launcher stage is open");
+    cx.advance_clock(Duration::from_millis(400));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("window management", cx);
+    })
+    .expect("the launcher stage is open");
+    capture(cx, window, folder, "17-window-management-launcher.png");
+
+    let (window, _) = cx
+        .update(|cx| {
+            gpui_kit::open_window(options(WINDOW), cx, move |window, cx| {
+                let values = Values::new(
+                    PlacementSettings {
+                        enabled: true,
+                        gap: 8,
+                    },
+                    vec![custom],
+                    vec![(
+                        ActionId::BuiltIn(BuiltIn::LeftHalf),
+                        Shortcut::Chord(DEFAULT_SHORTCUT),
+                    )],
+                )
+                .with_reference(Some((1440., 900.)));
+                let pane = cx.new(|cx| WindowManagement::new(view, values, images(), window, cx));
+                cx.new(|cx| {
+                    let mut settings = Settings::new(
+                        vec![(Tab::WindowManagement, pane.into())],
+                        images(),
+                        window,
+                        cx,
+                    );
+                    settings.present(Some(Tab::WindowManagement), false, cx);
+                    settings
+                })
+            })
+        })
+        .expect("the Settings stage opens");
+    cx.simulate_window_scale_factor_change(window, 2.0);
+    capture(cx, window, folder, "18-window-management-settings.png");
+    cx.update_window(window, |_, window, cx| window.click("new-custom-size", cx))
+        .expect("the Settings stage is open");
+    cx.advance_clock(Duration::from_millis(500));
+    capture(cx, window, folder, "19-window-management-editor.png");
 }

@@ -4,10 +4,15 @@
 // Tinycast/Features/WindowManagement/Service/WindowTarget.swift @ 788237c12519a29b27635d2c1b8e18a4b7cdcbec
 // Tinycast/Platform/FrontmostApp.swift @ 788237c12519a29b27635d2c1b8e18a4b7cdcbec
 
+// Tinycast/Palette/PaletteWindowController.swift @ ea30b309809b1337a7716c4239a28a119d831fc5
+
 //! Main-thread AppKit and Accessibility operations for window placement.
 
 mod accessibility;
 pub mod shortcuts;
+
+mod recorder;
+pub use recorder::{Recorder, RecorderEvent};
 
 use std::ptr;
 
@@ -18,8 +23,8 @@ use islandcast_core::window_management::{
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSApplication, NSRunningApplication, NSScreen, NSWindow, NSWindowCollectionBehavior,
-    NSWindowStyleMask, NSWorkspace,
+    NSApplication, NSApplicationActivationOptions, NSRunningApplication, NSScreen, NSWindow,
+    NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
@@ -118,6 +123,22 @@ impl MacWindowBackend {
                 .filter(|app| app.processIdentifier() != own_pid)
                 .as_deref()
                 .map(RunningApp::capture),
+        }
+    }
+
+    /// Gives focus back to the window or application remembered before the launcher opened.
+    pub fn restore_focus(&self, focus: FocusSnapshot) {
+        let own = focus.own.and_then(|number| {
+            NSApplication::sharedApplication(self.main).windowWithWindowNumber(number)
+        });
+        if let Some(window) = own.filter(|window| window.isVisible()) {
+            window.makeKeyAndOrderFront(None);
+        } else if let Some(app) = focus
+            .external
+            .filter(|app| app.is_running())
+            .and_then(|app| NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid))
+        {
+            app.activateWithOptions(NSApplicationActivationOptions::empty());
         }
     }
 

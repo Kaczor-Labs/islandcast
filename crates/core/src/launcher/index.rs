@@ -32,6 +32,7 @@ pub enum Kind {
     Application,
     SystemAction,
     Command,
+    WindowCommand,
 }
 
 /// Fixed per kind.
@@ -49,7 +50,12 @@ pub struct KindDescriptor {
 }
 
 impl Kind {
-    pub const ALL: [Self; 3] = [Self::Application, Self::SystemAction, Self::Command];
+    pub const ALL: [Self; 4] = [
+        Self::Application,
+        Self::SystemAction,
+        Self::Command,
+        Self::WindowCommand,
+    ];
 
     /// The value stored in settings.
     pub fn id(self) -> &'static str {
@@ -57,6 +63,7 @@ impl Kind {
             Self::Application => "application",
             Self::SystemAction => "systemAction",
             Self::Command => "command",
+            Self::WindowCommand => "windowCommand",
         }
     }
 
@@ -86,6 +93,15 @@ impl Kind {
                 open_verb: "Run Command",
                 // Settings has no page that lists the commands, so nothing could put one back.
                 can_hide_from_search: false,
+                can_reveal_in_finder: false,
+                is_symbol_icon: true,
+                rank_priority: 3,
+            },
+            Self::WindowCommand => KindDescriptor {
+                label: "Window Command",
+                section_title: "Window Management",
+                open_verb: "Move Window",
+                can_hide_from_search: true,
                 can_reveal_in_finder: false,
                 is_symbol_icon: true,
                 rank_priority: 3,
@@ -360,6 +376,13 @@ impl Index {
         search_entries.extend(named(system_action_entries()));
         search_entries.extend(named(commands));
         Self { search_entries }
+    }
+
+    /// Replaces the window actions after their settings or library change.
+    pub fn set_window_commands(&mut self, entries: Vec<Entry>) {
+        self.search_entries
+            .retain(|entry| entry.kind != Kind::WindowCommand);
+        self.search_entries.extend(named(entries));
     }
 
     pub fn entries(&self) -> &[Entry] {

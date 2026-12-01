@@ -359,6 +359,7 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
             .map_or(("command", IconTint::Graphite), |command| {
                 (command.sf_symbol(), command.tint())
             }),
+        Kind::WindowCommand => crate::window_management::launcher_icon(&entry.id),
     };
     images.tile(symbol, tint, side)
 }

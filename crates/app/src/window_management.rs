@@ -1,0 +1,647 @@
+// Ported to Rust on 2026-12-01 from Tinycast (AGPL-3.0-or-later).
+// Tinycast/Features/WindowManagement/UI/WindowCommandCoordinator.swift @ bd0cbf93927dc52bde9a635943323fe74991fd50
+// Tinycast/Features/Launcher/Service/AppIndex.swift @ 876b61dc64397444a8f1c45629530e5657552d3e
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::WindowExt;
+use gpui_kit::{App, AsyncApp, SharedString, Task, Window};
+use islandcast_core::launcher::index::{Entry, Index, Kind, caseless_compare};
+use islandcast_core::settings::tab::Tab;
+use islandcast_core::window_management::{
+    ActionId, BuiltIn, CaptureKey, Invocation, ModifierTaps, RunOutcome, Shortcut, StoreError,
+    TapCount, TapEvent, TapMode, WindowRunner, WindowStore, capture_key,
+};
+use islandcast_mac::window_management::{
+    FocusSnapshot, MacWindowBackend, Recorder, RecorderEvent, SelectedWindow,
+    shortcuts::{ChordRegistration, ModifierMonitor},
+};
+use islandcast_ui::settings::window_management::{Change, Values};
+
+use crate::{Island, SettingsWindow};
+
+pub(super) struct WindowManagement {
+    store: Option<RefCell<WindowStore>>,
+    focus: Cell<Option<FocusSnapshot>>,
+    runner: RefCell<WindowRunner<SelectedWindow>>,
+    clock: Instant,
+    keys: RefCell<Keys>,
+}
+
+impl WindowManagement {
+    pub(super) fn new(folder: Option<PathBuf>, index: &mut Index) -> Self {
+        let store = folder.and_then(|folder| match WindowStore::open(&folder) {
+            Ok(store) => Some(RefCell::new(store)),
+            Err(error) => {
+                eprintln!("Islandcast could not open Window Management: {error}");
+                None
+            }
+        });
+        let feature = Self {
+            store,
+            focus: Cell::new(None),
+            runner: RefCell::default(),
+            clock: Instant::now(),
+            keys: RefCell::default(),
+        };
+        feature.project(index);
+        feature
+    }
+
+    pub(super) fn values(&self) -> Values {
+        let values = self
+            .store
+            .as_ref()
+            .map(|store| {
+                let store = store.borrow();
+                Ok::<_, StoreError>(Values::new(
+                    store.settings()?,
+                    store.custom_sizes()?,
+                    store
+                        .actions()?
+                        .into_iter()
+                        .filter_map(|row| row.shortcut.map(|key| (row.id, key)))
+                        .collect(),
+                ))
+            })
+            .transpose()
+            .unwrap_or_else(|error| {
+                eprintln!("Islandcast could not read Window Management: {error}");
+                None
+            })
+            .unwrap_or_default();
+        values
+            .with_registration_notes(self.keys.borrow().notes.clone())
+            .with_reference(
+                MacWindowBackend::new().and_then(|backend| backend.editor_reference_size()),
+            )
+    }
+
+    pub(super) fn project(&self, index: &mut Index) {
+        let entries = self
+            .store
+            .as_ref()
+            .map(|store| entries(&store.borrow()))
+            .transpose()
+            .unwrap_or_else(|error| {
+                eprintln!("Islandcast could not list window commands: {error}");
+                None
+            })
+            .unwrap_or_default();
+        index.set_window_commands(entries);
+    }
+}
+
+fn entries(
+    store: &WindowStore,
+) -> Result<Vec<Entry>, islandcast_core::window_management::StoreError> {
+    if !store.settings()?.enabled {
+        return Ok(Vec::new());
+    }
+    let mut entries: Vec<_> = BuiltIn::ALL
+        .into_iter()
+        .map(|command| {
+            Entry::new(
+                ActionId::BuiltIn(command).to_string(),
+                command.title(),
+                Kind::WindowCommand,
+            )
+        })
+        .collect();
+    entries.sort_by(|first, second| caseless_compare(&first.name, &second.name));
+    entries.extend(store.custom_sizes()?.into_iter().map(|size| {
+        Entry::new(
+            ActionId::Custom(size.id).to_string(),
+            size.draft.name,
+            Kind::WindowCommand,
+        )
+    }));
+    Ok(entries)
+}
+
+/// Take this snapshot before either overlay makes its own window key.
+pub(super) fn remember_focus(island: &Island) {
+    if !island.launcher.is_visible() && !island.settings.panel.is_visible() {
+        let focus = MacWindowBackend::new().map(|backend| backend.capture_focus());
+        island.window_management.focus.set(focus);
+    }
+}
+
+pub(super) fn launch(island: &Rc<Island>, entry_id: &str, cx: &mut App) {
+    let Some(action) = ActionId::from_entry_id(entry_id) else {
+        return;
+    };
+    let island = island.clone();
+    cx.spawn(async move |cx| run(&island, action, cx)).detach();
+}
+
+fn run(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
+    let feature = &island.window_management;
+    let (Some(store), Some(mut backend)) = (&feature.store, MacWindowBackend::new()) else {
+        return;
+    };
+    let overlays_visible = island.launcher.is_visible() || island.settings.panel.is_visible();
+    let focus = if overlays_visible {
+        feature.focus.get()
+    } else {
+        None
+    };
+    if island.launcher.is_visible() {
+        let _ = island.window.update(cx, |_, _, cx| {
+            island.morph.update(cx, |morph, cx| morph.close_now(cx));
+        });
+        Island::finish_hide(island, cx);
+        if let Some(focus) = focus {
+            backend.restore_focus(focus);
+        }
+    }
+    let outcome = feature.runner.borrow_mut().run(
+        &store.borrow(),
+        &mut backend,
+        focus.as_ref(),
+        Invocation::Action(action),
+        || feature.clock.elapsed(),
+    );
+    match outcome {
+        Ok(RunOutcome::Pending(wakeup)) => {
+            let island = Rc::downgrade(island);
+            cx.spawn(async move |cx| {
+                let mut next = wakeup;
+                loop {
+                    let Some(owner) = island.upgrade() else { break };
+                    let delay = next
+                        .at
+                        .saturating_sub(owner.window_management.clock.elapsed());
+                    drop(owner);
+                    cx.background_executor().timer(delay).await;
+                    let Some(owner) = island.upgrade() else { break };
+                    let feature = &owner.window_management;
+                    let Some(mut backend) = MacWindowBackend::new() else {
+                        break;
+                    };
+                    let outcome = feature
+                        .runner
+                        .borrow_mut()
+                        .resume(&mut backend, next, || feature.clock.elapsed());
+                    match outcome {
+                        RunOutcome::Pending(wakeup) => next = wakeup,
+                        _ => break,
+                    }
+                }
+            })
+            .detach();
+        }
+        Ok(_) => {}
+        Err(error) => eprintln!("Islandcast could not run a window command: {error}"),
+    }
+}
+
+#[derive(Default)]
+struct Keys {
+    generation: u64,
+    chords: Vec<ChordRegistration>,
+    modifier_monitor: Option<ModifierMonitor>,
+    recorder: Option<(ActionId, Recorder)>,
+    modifier_bindings: Vec<(ActionId, Shortcut)>,
+    taps: Option<ModifierTaps>,
+    deadline: Option<Task<()>>,
+    conflict: Option<Task<()>>,
+    notes: Vec<(ActionId, SharedString)>,
+}
+
+impl Keys {
+    fn reset(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.chords.clear();
+        self.modifier_monitor = None;
+        self.recorder = None;
+        self.modifier_bindings.clear();
+        self.taps = None;
+        self.deadline = None;
+        self.conflict = None;
+    }
+}
+
+pub(super) fn wire(island: &Rc<Island>, cx: &mut App) {
+    let owner = Rc::downgrade(island);
+    cx.subscribe(
+        &island.settings.window_management,
+        move |_, change: &Change, cx| {
+            let (owner, change) = (owner.clone(), change.clone());
+            cx.spawn(async move |cx| {
+                if let Some(island) = owner.upgrade() {
+                    apply_change(&island, change, cx);
+                }
+            })
+            .detach();
+        },
+    )
+    .detach();
+    let owner = Rc::downgrade(island);
+    cx.observe(&island.settings.view, move |settings, cx| {
+        let Some(island) = owner.upgrade() else {
+            return;
+        };
+        let tab = settings.read(cx).tab();
+        if tab != Tab::WindowManagement {
+            island
+                .settings
+                .window_management
+                .update(cx, |page, cx| page.stop_recording(cx));
+        }
+        if tab != Tab::General {
+            island
+                .settings
+                .general
+                .update(cx, |page, cx| page.stop_recording(cx));
+        }
+    })
+    .detach();
+    let island = Rc::downgrade(island);
+    cx.spawn(async move |cx| {
+        if let Some(island) = island.upgrade() {
+            register(&island, cx);
+            refresh_page(&island, cx);
+        }
+    })
+    .detach();
+}
+
+pub(super) fn leave_settings(settings: &SettingsWindow, window: &mut Window, cx: &mut App) {
+    settings
+        .window_management
+        .update(cx, |page, cx| page.stop_recording(cx));
+    window.close_dialog(cx);
+}
+
+pub(super) fn launcher_shortcut_changed(island: &Rc<Island>, cx: &mut AsyncApp) {
+    if island.window_management.keys.borrow().recorder.is_none() {
+        register(island, cx);
+        refresh_page(island, cx);
+    }
+}
+
+fn refresh_page(island: &Island, cx: &mut AsyncApp) {
+    let values = island.window_management.values();
+    island
+        .settings
+        .window_management
+        .update(cx, |page, cx| page.set_values(values, cx));
+}
+
+fn register(island: &Rc<Island>, cx: &mut AsyncApp) {
+    let feature = &island.window_management;
+    let mut keys = feature.keys.borrow_mut();
+    keys.reset();
+    keys.notes.clear();
+    let Some(store) = &feature.store else { return };
+    let bindings = match store.borrow().active_shortcuts() {
+        Ok(bindings) => bindings,
+        Err(error) => {
+            eprintln!("Islandcast could not read window command shortcuts: {error}");
+            return;
+        }
+    };
+    let generation = keys.generation;
+    let executor = cx.foreground_executor().clone();
+    let owner = Rc::downgrade(island);
+    for (action, shortcut) in bindings {
+        if let Shortcut::Chord(chord) = shortcut {
+            if island.shortcut.get() == Some(chord) {
+                keys.notes
+                    .push((action, "This shortcut belongs to Show Launcher.".into()));
+                continue;
+            }
+            let (owner, executor, app) = (owner.clone(), executor.clone(), cx.clone());
+            match ChordRegistration::register(chord, move || {
+                let (owner, mut app) = (owner.clone(), app.clone());
+                executor
+                    .spawn(async move {
+                        if let Some(island) =
+                            owner.upgrade().filter(|island| current(island, generation))
+                        {
+                            run(&island, action, &mut app);
+                        }
+                    })
+                    .detach();
+            }) {
+                Ok(chord) => keys.chords.push(chord),
+                Err(error) => {
+                    eprintln!("Islandcast could not register {action}: {error}");
+                    keys.notes.push((
+                        action,
+                        "macOS did not take this shortcut. Record another one.".into(),
+                    ));
+                }
+            }
+        } else {
+            keys.modifier_bindings.push((action, shortcut));
+        }
+    }
+    if keys.modifier_bindings.is_empty() {
+        return;
+    }
+    let app = cx.clone();
+    match ModifierMonitor::start(move |event| {
+        let (owner, mut app) = (owner.clone(), app.clone());
+        let Some(island) = owner.upgrade() else {
+            return;
+        };
+        let timestamp = island.window_management.clock.elapsed();
+        executor
+            .spawn(async move {
+                if current(&island, generation) {
+                    modifier_event(&island, event, timestamp, &mut app);
+                }
+            })
+            .detach();
+    }) {
+        Ok(monitor) => {
+            let double = keys
+                .modifier_bindings
+                .iter()
+                .filter_map(|(_, shortcut)| match shortcut {
+                    Shortcut::Modifier {
+                        key,
+                        taps: TapCount::Double,
+                    } => Some(*key),
+                    _ => None,
+                })
+                .collect();
+            keys.taps = Some(ModifierTaps::new(TapMode::Dispatch, double));
+            keys.modifier_monitor = Some(monitor);
+        }
+        Err(error) => {
+            eprintln!("Islandcast could not listen for modifier shortcuts: {error}");
+            let notes: Vec<_> = keys
+                .modifier_bindings
+                .iter()
+                .map(|(action, _)| {
+                    (
+                        *action,
+                        "macOS did not allow modifier-only shortcuts.".into(),
+                    )
+                })
+                .collect();
+            keys.notes.extend(notes);
+        }
+    }
+}
+
+fn current(island: &Island, generation: u64) -> bool {
+    island.window_management.keys.borrow().generation == generation
+}
+
+fn start_recording(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
+    let _ = islandcast_mac::set_launcher_shortcut(None);
+    let mut keys = island.window_management.keys.borrow_mut();
+    keys.reset();
+    let generation = keys.generation;
+    let owner = Rc::downgrade(island);
+    let executor = cx.foreground_executor().clone();
+    let app = cx.clone();
+    let recorder = Recorder::start(move |event| {
+        let Some(island) = owner.upgrade() else {
+            return;
+        };
+        let timestamp = island.window_management.clock.elapsed();
+        let mut app = app.clone();
+        executor
+            .spawn(async move {
+                if !current(&island, generation) {
+                    return;
+                }
+                match event {
+                    RecorderEvent::Modifier(event) => {
+                        modifier_event(&island, event, timestamp, &mut app)
+                    }
+                    RecorderEvent::Key(chord) => {
+                        modifier_event(&island, TapEvent::Interrupt, timestamp, &mut app);
+                        match capture_key(chord) {
+                            CaptureKey::Ignore => {}
+                            CaptureKey::Cancel => stop_recording(&island, &mut app),
+                            CaptureKey::Clear => set_shortcut(&island, action, None, &mut app),
+                            CaptureKey::Bind(binding) => {
+                                set_shortcut(&island, action, Some(binding), &mut app)
+                            }
+                        }
+                    }
+                }
+            })
+            .detach();
+    });
+    if let Some(recorder) = recorder {
+        keys.recorder = Some((action, recorder));
+        keys.taps = Some(ModifierTaps::new(TapMode::Capture, Default::default()));
+    } else {
+        drop(keys);
+        finish_recording(island, cx);
+        island.settings.window_management.update(cx, |page, cx| {
+            page.stop_recording(cx);
+            page.set_error(Some("Could not start shortcut recording.".into()), cx);
+        });
+    }
+}
+
+fn finish_recording(island: &Rc<Island>, cx: &mut AsyncApp) {
+    if !island
+        .settings
+        .general
+        .read_with(cx, |general, _| general.is_recording())
+    {
+        island.register_shortcut();
+    }
+    register(island, cx);
+    refresh_page(island, cx);
+}
+
+fn stop_recording(island: &Island, cx: &mut AsyncApp) {
+    island
+        .settings
+        .window_management
+        .update(cx, |page, cx| page.stop_recording(cx));
+}
+
+fn modifier_event(island: &Rc<Island>, event: TapEvent, timestamp: Duration, cx: &mut AsyncApp) {
+    let feature = &island.window_management;
+    let mut keys = feature.keys.borrow_mut();
+    let Some(taps) = &mut keys.taps else { return };
+    let binding = taps.event(event, timestamp);
+    let at = taps.deadline();
+    keys.deadline = at.map(|at| {
+        let owner = Rc::downgrade(island);
+        let delay = at.saturating_sub(feature.clock.elapsed());
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(delay).await;
+            let Some(island) = owner.upgrade() else {
+                return;
+            };
+            let feature = &island.window_management;
+            let binding = feature
+                .keys
+                .borrow_mut()
+                .taps
+                .as_mut()
+                .and_then(|taps| taps.advance(feature.clock.elapsed()));
+            if let Some(binding) = binding {
+                use_modifier(&island, binding, cx);
+            }
+        })
+    });
+    drop(keys);
+    if let Some(binding) = binding {
+        use_modifier(island, binding, cx);
+    }
+}
+
+fn use_modifier(island: &Rc<Island>, binding: Shortcut, cx: &mut AsyncApp) {
+    let keys = island.window_management.keys.borrow();
+    let recording = keys.recorder.as_ref().map(|(action, _)| *action);
+    let action = keys
+        .modifier_bindings
+        .iter()
+        .find_map(|(action, shortcut)| (*shortcut == binding).then_some(*action));
+    drop(keys);
+    if let Some(action) = recording {
+        set_shortcut(island, action, Some(binding), cx);
+    } else if let Some(action) = action {
+        run(island, action, cx);
+    }
+}
+
+fn set_shortcut(
+    island: &Rc<Island>,
+    action: ActionId,
+    binding: Option<Shortcut>,
+    cx: &mut AsyncApp,
+) {
+    let feature = &island.window_management;
+    let Some(store) = &feature.store else { return };
+    let launcher = island
+        .shortcut
+        .get()
+        .map(|chord| (Shortcut::Chord(chord), "Show Launcher"));
+    let conflicts: Vec<_> = launcher.into_iter().collect();
+    let result = store.borrow_mut().set_shortcut(action, binding, &conflicts);
+    match result {
+        Ok(()) => {
+            if feature.keys.borrow().recorder.is_some() {
+                stop_recording(island, cx);
+            } else {
+                register(island, cx);
+                refresh_page(island, cx);
+            }
+        }
+        Err(StoreError::ShortcutConflict { owner }) => {
+            let page = island.settings.window_management.downgrade();
+            page.update(cx, |page, cx| {
+                page.set_conflict(format!("Used by {owner}").into(), cx)
+            })
+            .ok();
+            let task = cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1500))
+                    .await;
+                page.update(cx, |page, cx| page.clear_conflict(cx)).ok();
+            });
+            feature.keys.borrow_mut().conflict = Some(task);
+        }
+        Err(error) => {
+            stop_recording(island, cx);
+            island.settings.window_management.update(cx, |page, cx| {
+                page.set_error(Some(error.to_string().into()), cx);
+            });
+        }
+    }
+}
+
+fn apply_change(island: &Rc<Island>, change: Change, cx: &mut AsyncApp) {
+    let feature = &island.window_management;
+    let Some(store) = &feature.store else {
+        island.settings.window_management.update(cx, |page, cx| {
+            page.set_error(
+                Some("Could not open Window Management settings.".into()),
+                cx,
+            );
+        });
+        return;
+    };
+    let result = match change {
+        Change::Enabled(enabled) => {
+            let store = store.borrow();
+            store.settings().and_then(|mut settings| {
+                settings.enabled = enabled;
+                store.set_settings(settings)
+            })
+        }
+        Change::Gap(gap) => {
+            let store = store.borrow();
+            store
+                .settings()
+                .and_then(|settings| store.set_settings(settings.with_gap(gap)))
+        }
+        Change::Recording(action) => {
+            let page_action = island
+                .settings
+                .window_management
+                .read_with(cx, |page, _| page.recording());
+            if action != page_action {
+                return;
+            }
+            if let Some(action) = action {
+                start_recording(island, action, cx);
+            } else {
+                finish_recording(island, cx);
+            }
+            return;
+        }
+        Change::Shortcut(action, binding) => {
+            set_shortcut(island, action, binding, cx);
+            return;
+        }
+        Change::SaveSize(id, draft) => {
+            let result = match id {
+                Some(id) => store.borrow_mut().edit_size(id, draft),
+                None => store.borrow_mut().create_size(draft).map(|_| ()),
+            };
+            let error = result.as_ref().err().map(|error| error.to_string().into());
+            let _ = island.settings.window.update(cx, |_, window, cx| {
+                island.settings.window_management.update(cx, |page, cx| {
+                    page.size_saved(error, window, cx);
+                });
+            });
+            if result.is_err() {
+                return;
+            }
+            result
+        }
+        Change::DeleteSize(id) => store.borrow_mut().delete_size(id).map(|removed| {
+            if let Some(action) = removed {
+                let key = action.to_string();
+                island.edit_palette(cx, |palette| {
+                    palette.aliases.set_alias("", &key);
+                    palette.visibility.set_item_visible(true, &key);
+                    palette.ranking.reset(&key);
+                    palette.favorites.remove(&HashSet::from([key]));
+                });
+            }
+        }),
+    };
+    let error = result.as_ref().err().map(|error| error.to_string().into());
+    island
+        .settings
+        .window_management
+        .update(cx, |page, cx| page.set_error(error, cx));
+    if result.is_ok() {
+        register(island, cx);
+        island.view.update(cx, |view, cx| {
+            feature.project(&mut view.palette_mut().index);
+            cx.notify();
+        });
+        refresh_page(island, cx);
+    }
+}

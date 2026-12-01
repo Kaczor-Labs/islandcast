@@ -34,6 +34,8 @@ use islandcast_ui::settings::about::{About, OpenLink};
 use islandcast_ui::settings::general::{Change, General, Values};
 use islandcast_ui::settings::{Close, Settings};
 
+mod window_management;
+
 fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -134,6 +136,8 @@ fn start(cx: &mut App) {
 
     let mut palette = Palette::new(scan());
     let shortcut = load(&mut palette);
+    let window_management =
+        window_management::WindowManagement::new(data_folder(), &mut palette.index);
     let view_slot = Rc::new(OnceCell::new());
     let (window, morph) = gpui_kit::open_window(panel_options(PANEL_WIDTH, PANEL_HEIGHT), cx, {
         let view_slot = view_slot.clone();
@@ -180,6 +184,7 @@ fn start(cx: &mut App) {
     let settings = open_settings(
         &view,
         shortcut,
+        &window_management,
         &island,
         later(Island::finish_hide_settings),
         cx,
@@ -199,6 +204,7 @@ fn start(cx: &mut App) {
         shortcut: Cell::new(shortcut),
         shortcut_note: RefCell::new(None),
         capture: RefCell::new(None),
+        window_management,
     });
     let _ = island.set(bound.clone());
 
@@ -281,17 +287,20 @@ fn start(cx: &mut App) {
         eprintln!("Islandcast cannot hear the launcher shortcut: {error}");
     }
     bound.register_shortcut();
+    window_management::wire(&bound, cx);
 }
 
 /// Opens the hidden Settings window: its pages, and the surface that grows it out of the pill.
 fn open_settings(
     launcher: &Entity<Launcher>,
     shortcut: Option<Chord>,
+    window_management: &window_management::WindowManagement,
     island: &Rc<OnceCell<Rc<Island>>>,
     closed: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> SettingsWindow {
     let values = general_values(launcher.read(cx).palette(), shortcut, None);
+    let window_values = window_management.values();
     let views = Rc::new(OnceCell::new());
     let (window, morph) = gpui_kit::open_window(panel_options(WINDOW_WIDTH, WINDOW_HEIGHT), cx, {
         let (views, launcher, island) = (views.clone(), launcher.clone(), island.clone());
@@ -301,6 +310,15 @@ fn open_settings(
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
                 cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
             };
+            let window_management = cx.new(|cx| {
+                islandcast_ui::settings::window_management::WindowManagement::new(
+                    launcher.clone(),
+                    window_values,
+                    images(),
+                    window,
+                    cx,
+                )
+            });
             let panes = vec![
                 (Tab::General, general.clone().into()),
                 (
@@ -312,9 +330,10 @@ fn open_settings(
                     items(Kind::SystemAction, window, cx).into(),
                 ),
                 (Tab::About, about.clone().into()),
+                (Tab::WindowManagement, window_management.clone().into()),
             ];
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
-            let _ = views.set((view.clone(), general, about));
+            let _ = views.set((view.clone(), general, about, window_management));
             cx.new(|_| {
                 Morph::new(
                     view.into(),
@@ -338,7 +357,8 @@ fn open_settings(
         .update(cx, |_, window, _| Panel::adopt_settings(window))
         .expect("the Settings window remains open")
         .expect("the Settings window is an AppKit panel");
-    let (view, general, about) = views.get().expect("the Settings views were built").clone();
+    let (view, general, about, window_management) =
+        views.get().expect("the Settings views were built").clone();
     SettingsWindow {
         panel,
         window,
@@ -346,6 +366,7 @@ fn open_settings(
         view,
         general,
         about,
+        window_management,
     }
 }
 
@@ -437,7 +458,7 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             Some(Command::Settings) => later_settings(island, None, cx),
             Some(Command::About) => later_settings(island, Some(Tab::About), cx),
             Some(Command::Quit) => cx.quit(),
-            None => {}
+            None => window_management::launch(island, &id, cx),
         },
         Effect::QuitIslandcast => cx.quit(),
     }
@@ -496,6 +517,7 @@ struct SettingsWindow {
     view: Entity<Settings>,
     general: Entity<General>,
     about: Entity<About>,
+    window_management: Entity<islandcast_ui::settings::window_management::WindowManagement>,
 }
 
 /// The three panels, the views in them and what the app itself remembers.
@@ -512,6 +534,7 @@ struct Island {
     shortcut_note: RefCell<Option<SharedString>>,
     /// Hears the keys while the recorder is recording.
     capture: RefCell<Option<KeyCapture>>,
+    window_management: window_management::WindowManagement,
 }
 
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
@@ -562,13 +585,15 @@ impl Island {
         let Some(frame) = Self::resting_frame() else {
             return;
         };
+        window_management::remember_focus(self);
         if self.settings.panel.is_visible() {
             // One surface grows out of the pill at a time: Settings makes way at once.
             let settings = &self.settings;
-            let _ = settings.window.update(cx, |_, _, cx| {
+            let _ = settings.window.update(cx, |_, window, cx| {
                 settings
                     .general
                     .update(cx, |general, cx| general.stop_recording(cx));
+                window_management::leave_settings(settings, window, cx);
                 settings.morph.update(cx, |morph, cx| morph.close_now(cx));
             });
             settings.panel.place(None);
@@ -618,8 +643,12 @@ impl Island {
         }
         // The next summon lists what is installed now.
         let view = island.view.clone();
+        let island = Rc::downgrade(island);
         cx.spawn(async move |cx| {
-            let index = cx.background_spawn(async { scan() }).await;
+            let mut index = cx.background_spawn(async { scan() }).await;
+            if let Some(island) = island.upgrade() {
+                island.window_management.project(&mut index);
+            }
             view.update(cx, |view, cx| {
                 view.palette_mut().index = index;
                 cx.notify();
@@ -637,6 +666,7 @@ impl Island {
         let Some(frame) = Self::resting_frame() else {
             return;
         };
+        window_management::remember_focus(self);
         // The launcher makes way at once; its own shrink would end with the pill back.
         let _ = self.window.update(cx, |_, _, cx| {
             self.morph.update(cx, |morph, cx| morph.close_now(cx));
@@ -670,10 +700,11 @@ impl Island {
     /// Starts the shrink; `finish_hide_settings` swaps the panels back when it is done.
     fn hide_settings(&self, cx: &mut AsyncApp) {
         let settings = &self.settings;
-        let _ = settings.window.update(cx, |_, _, cx| {
+        let _ = settings.window.update(cx, |_, window, cx| {
             settings
                 .general
                 .update(cx, |general, cx| general.stop_recording(cx));
+            window_management::leave_settings(settings, window, cx);
             settings.morph.update(cx, |morph, cx| morph.close(cx));
         });
     }
@@ -735,6 +766,7 @@ impl Island {
                 if self.capture.borrow().is_none() {
                     self.register_shortcut();
                 }
+                window_management::launcher_shortcut_changed(self, cx);
                 self.edit_palette(cx, |_| {});
             }
             Change::ShowsSuggestions(shown) => {

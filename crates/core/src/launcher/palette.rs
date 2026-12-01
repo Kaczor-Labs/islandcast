@@ -926,7 +926,7 @@ impl Palette {
                     effects.push(Effect::RunSystemAction(action));
                 }
             }
-            Kind::Command => effects.push(Effect::RunCommand(app.id.clone())),
+            Kind::Command | Kind::WindowCommand => effects.push(Effect::RunCommand(app.id.clone())),
             Kind::Application => {
                 effects.push(Effect::Hide);
                 effects.push(Effect::Launch(app.id.clone()));
