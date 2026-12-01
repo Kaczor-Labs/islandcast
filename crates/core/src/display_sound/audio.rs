@@ -75,6 +75,7 @@ pub enum AudioAction {
     MediaMute,
     SetVolume(Fraction),
     ToggleMute,
+    StepVolume(Direction),
 }
 
 /// The reason an audio action could not return a level.
@@ -182,7 +183,15 @@ impl AudioLevels {
                     reading
                 }
             }
-            AudioAction::SetVolume(target) => {
+            AudioAction::SetVolume(_) | AudioAction::StepVolume(_) => {
+                let target = match action {
+                    AudioAction::SetVolume(target) => target,
+                    AudioAction::StepVolume(direction) => launcher_volume_step(
+                        before.volume.ok_or(AudioError::Unavailable)?,
+                        direction,
+                    ),
+                    _ => unreachable!("only explicit volume actions reach this arm"),
+                };
                 let reading = controls.write(platform, output, Change::Absolute(target), &check)?;
                 if target > Fraction::ZERO {
                     controls.unmute(platform, reading, &check)?
@@ -195,6 +204,17 @@ impl AudioLevels {
         self.observed = Some(reading);
         Ok(reading.level())
     }
+}
+
+/// Moves one 5% step from the nearest line, as the launcher and its picker do.
+pub fn launcher_volume_step(volume: Fraction, direction: Direction) -> Fraction {
+    const STEPS: f32 = 20.0;
+    let line = (volume.get() * STEPS).round();
+    let next = match direction {
+        Direction::Down => line - 1.0,
+        Direction::Up => line + 1.0,
+    };
+    Fraction((next / STEPS).clamp(0.0, 1.0))
 }
 
 fn changed<T: PartialEq>(previous: Option<T>, current: Option<T>) -> bool {

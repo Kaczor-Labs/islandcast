@@ -5,60 +5,9 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::Switch;
-
-/// The independent controls under Display & Sound.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Toggle {
-    DisplayBrightness,
-    ExtraDimming,
-    StopMusicOpening,
-    VolumeInIsland,
-}
-
-impl Toggle {
-    const ALL: [Self; 4] = [
-        Self::DisplayBrightness,
-        Self::ExtraDimming,
-        Self::StopMusicOpening,
-        Self::VolumeInIsland,
-    ];
-
-    /// Returns the Settings label.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::DisplayBrightness => "Display Brightness",
-            Self::ExtraDimming => "Extra dimming",
-            Self::StopMusicOpening => "Stop Apple Music opening on media keys",
-            Self::VolumeInIsland => "Volume in Island",
-        }
-    }
-
-    fn key(self) -> &'static str {
-        match self {
-            Self::DisplayBrightness => "displayBrightness",
-            Self::ExtraDimming => "extraDimming",
-            Self::StopMusicOpening => "musicBlockAppleMusic",
-            Self::VolumeInIsland => "volumeLevels",
-        }
-    }
-
-    /// Searches labels and related terms in Settings order.
-    pub fn search(query: &str) -> impl Iterator<Item = Self> {
-        let query = query.trim().to_lowercase();
-        Self::ALL.into_iter().filter(move |toggle| {
-            let terms = match toggle {
-                Self::DisplayBrightness => "display screen brightness",
-                Self::ExtraDimming => "screen shade dimming",
-                Self::StopMusicOpening => "sound play pause media keys",
-                Self::VolumeInIsland => "sound volume mute level",
-            };
-            query
-                .split_whitespace()
-                .all(|word| terms.contains(word) || toggle.label().to_lowercase().contains(word))
-        })
-    }
-}
+use super::{Switch, Toggle};
+use crate::chord::{Chord, Modifiers};
+use crate::launcher::system_action::SystemAction;
 
 /// Failures opening or updating the settings database.
 #[derive(Debug)]
@@ -118,6 +67,11 @@ impl Preferences {
                 uuid TEXT PRIMARY KEY NOT NULL,
                 volume REAL NOT NULL CHECK (volume BETWEEN 0 AND 1),
                 muted INTEGER NOT NULL CHECK (muted IN (0, 1))
+            );
+            CREATE TABLE IF NOT EXISTS action_shortcuts (
+                action TEXT PRIMARY KEY NOT NULL,
+                key_code INTEGER NOT NULL,
+                modifiers INTEGER NOT NULL
             );",
         )?;
         Ok(Self(connection))
@@ -196,6 +150,54 @@ impl Preferences {
     }
 }
 
+impl Preferences {
+    /// Reads the shortcut for a launcher action by its stable ID.
+    pub fn read_shortcut(&self, action: SystemAction) -> Result<Option<Chord>, PreferencesError> {
+        self.0
+            .query_row(
+                "SELECT key_code, modifiers FROM action_shortcuts WHERE action = ?1",
+                [action.id()],
+                |row| {
+                    let key_code = row.get(0)?;
+                    let flags: u32 = row.get(1)?;
+                    Ok(Chord {
+                        key_code,
+                        modifiers: Modifiers {
+                            command: flags & (1 << 8) != 0,
+                            shift: flags & (1 << 9) != 0,
+                            option: flags & (1 << 11) != 0,
+                            control: flags & (1 << 12) != 0,
+                            function: flags & (1 << 17) != 0,
+                        },
+                    })
+                },
+            )
+            .optional()
+            .map_err(PreferencesError::from)
+    }
+
+    /// Saves or clears the shortcut for one launcher action.
+    pub fn write_shortcut(
+        &self,
+        action: SystemAction,
+        chord: Option<Chord>,
+    ) -> Result<(), PreferencesError> {
+        if let Some(chord) = chord {
+            self.0.execute(
+                "INSERT INTO action_shortcuts (action, key_code, modifiers) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(action) DO UPDATE SET key_code = excluded.key_code, modifiers = excluded.modifiers",
+                params![action.id(), chord.key_code, chord.modifiers.carbon()],
+            )?;
+        } else {
+            self.0.execute(
+                "DELETE FROM action_shortcuts WHERE action = ?1",
+                [action.id()],
+            )?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +220,19 @@ mod tests {
             preferences.speaker_levels().unwrap().get(&change.uuid),
             Some(&change.level)
         );
+    }
+
+    #[test]
+    fn launcher_shortcuts_are_saved_and_cleared_by_action() -> Result<(), PreferencesError> {
+        let prefs = Preferences::initialize(Connection::open_in_memory()?)?;
+        let action = SystemAction::VolumeUp;
+        let chord = crate::launcher::DEFAULT_SHORTCUT;
+        prefs.write_shortcut(action, Some(chord))?;
+        assert_eq!(prefs.read_shortcut(action)?, Some(chord));
+        assert_eq!(prefs.read_shortcut(SystemAction::VolumeDown)?, None);
+        prefs.write_shortcut(action, None)?;
+        assert_eq!(prefs.read_shortcut(action)?, None);
+        Ok(())
     }
 
     #[test]

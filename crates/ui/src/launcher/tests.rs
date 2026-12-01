@@ -193,3 +193,31 @@ fn a_question_owns_the_keyboard_until_it_is_answered(cx: &mut TestAppContext) {
     );
     assert!(scene.effects.borrow().is_empty(), "the answer opened a row");
 }
+
+// Ported from Tinycast, Tests/VolumeTests.swift and DialogController.swift,
+// fa0347111, AGPL-3.0-or-later.
+#[gpui_kit::test]
+fn the_volume_picker_only_applies_the_confirmed_level(cx: &mut TestAppContext) {
+    use islandcast_core::display_sound::Fraction;
+
+    let scene = open(cx);
+    let initial = Fraction::new(0.37).unwrap();
+    scene.update(cx, |view, _, cx| {
+        view.ask_volume(initial, Images::none(), cx)
+    });
+    scene.press(cx, "right");
+    assert!(scene.answers.borrow().is_empty());
+    scene.press(cx, "escape");
+    assert_eq!(scene.answers.borrow().as_slice(), [Answer::CancelVolume]);
+
+    scene.update(cx, |view, _, cx| {
+        view.ask_volume(initial, Images::none(), cx)
+    });
+    scene.press(cx, "right");
+    scene.press(cx, "enter");
+    assert_eq!(
+        scene.answers.borrow().last(),
+        Some(&Answer::SetVolume(Fraction::new(0.4).unwrap()))
+    );
+    assert!(scene.effects.borrow().is_empty());
+}

@@ -1,6 +1,7 @@
 //! Carbon's registered hot keys, delivered by the application's event loop.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::{c_ulong, c_void};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -23,7 +24,11 @@ const LAUNCHER: HotKeyId = HotKeyId {
     id: 1,
 };
 
+type Callback = Rc<dyn Fn()>;
+
 thread_local! {
+    static ACTION_CALLBACKS: RefCell<HashMap<u32, Callback>> = RefCell::new(HashMap::new());
+    static ACTION_ID: Cell<u32> = const { Cell::new(2) };
     static CALLBACK: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
     static HANDLER_INSTALLED: Cell<bool> = const { Cell::new(false) };
     static REGISTERED: Cell<Option<NonNull<c_void>>> = const { Cell::new(None) };
@@ -101,6 +106,10 @@ impl std::error::Error for ShortcutError {}
 pub fn on_launcher_shortcut(callback: impl Fn() + 'static) -> Result<(), ShortcutError> {
     crate::main_thread();
     CALLBACK.with(|slot| slot.replace(Some(Rc::new(callback))));
+    install_handler()
+}
+
+fn install_handler() -> Result<(), ShortcutError> {
     if HANDLER_INSTALLED.get() {
         return Ok(());
     }
@@ -147,26 +156,57 @@ pub fn set_launcher_shortcut(chord: Option<Chord>) -> Result<(), ShortcutError> 
         unsafe { UnregisterEventHotKey(registered) };
     }
     let Some(chord) = chord else { return Ok(()) };
+    REGISTERED.set(Some(register(chord, LAUNCHER)?));
+    Ok(())
+}
+
+fn register(chord: Chord, id: HotKeyId) -> Result<NonNull<c_void>, ShortcutError> {
     let mut hot_key = null_mut();
     // SAFETY: Carbon is called on the main thread and the output slot lives through the call.
     let status = unsafe {
         RegisterEventHotKey(
             u32::from(chord.key_code),
             chord.modifiers.carbon(),
-            LAUNCHER,
+            id,
             GetApplicationEventTarget(),
             0,
             &mut hot_key,
         )
     };
-    if status != 0 {
-        return Err(ShortcutError {
+    NonNull::new(hot_key)
+        .filter(|_| status == 0)
+        .ok_or(ShortcutError {
             operation: "RegisterEventHotKey",
             status,
-        });
+        })
+}
+
+/// A registered system action hot key. Dropping it unregisters the chord.
+#[derive(Debug)]
+pub struct ActionShortcut {
+    id: u32,
+    reference: NonNull<c_void>,
+}
+
+impl ActionShortcut {
+    /// Registers a chord on the main thread, returning the Carbon status on failure.
+    pub fn register(chord: Chord, callback: impl Fn() + 'static) -> Result<Self, ShortcutError> {
+        crate::main_thread();
+        install_handler()?;
+        let id = ACTION_ID.get();
+        ACTION_ID.set(id.checked_add(1).unwrap_or(2));
+        let reference = register(chord, HotKeyId { id, ..LAUNCHER })?;
+        ACTION_CALLBACKS.with(|callbacks| callbacks.borrow_mut().insert(id, Rc::new(callback)));
+        Ok(Self { id, reference })
     }
-    REGISTERED.set(NonNull::new(hot_key));
-    Ok(())
+}
+
+impl Drop for ActionShortcut {
+    fn drop(&mut self) {
+        ACTION_CALLBACKS.with(|callbacks| callbacks.borrow_mut().remove(&self.id));
+        // SAFETY: this reference came from RegisterEventHotKey and has one owner on the main thread.
+        unsafe { UnregisterEventHotKey(self.reference) };
+    }
 }
 
 /// Hears every key pressed in Islandcast's own windows while a shortcut is being recorded.
@@ -239,10 +279,14 @@ unsafe extern "C" fn hot_key_pressed(_: *mut c_void, event: *mut c_void, _: *mut
             from_mut(&mut id).cast(),
         )
     };
-    if status != 0 || id != LAUNCHER {
+    if status != 0 || id.signature != LAUNCHER.signature {
         return NOT_HANDLED;
     }
-    let callback = CALLBACK.with(|slot| slot.borrow().clone());
+    let callback = if id == LAUNCHER {
+        CALLBACK.with(|slot| slot.borrow().clone())
+    } else {
+        ACTION_CALLBACKS.with(|callbacks| callbacks.borrow().get(&id.id).cloned())
+    };
     let Some(callback) = callback else {
         return NOT_HANDLED;
     };

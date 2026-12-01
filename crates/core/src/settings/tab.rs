@@ -16,15 +16,17 @@ pub enum Tab {
     SystemActions,
     About,
     KeyboardMouse,
+    DisplaySound,
 }
 
 impl Tab {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Applications,
         Self::SystemActions,
         Self::About,
         Self::KeyboardMouse,
+        Self::DisplaySound,
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
@@ -39,6 +41,7 @@ impl Tab {
             Self::SystemActions => "system-actions",
             Self::About => "about",
             Self::KeyboardMouse => "keyboard-mouse",
+            Self::DisplaySound => "display-sound",
         }
     }
 
@@ -49,6 +52,7 @@ impl Tab {
             Self::SystemActions => "System Actions",
             Self::About => "About",
             Self::KeyboardMouse => "Keyboard & Mouse",
+            Self::DisplaySound => "Display & Sound",
         }
     }
 
@@ -59,6 +63,7 @@ impl Tab {
             Self::SystemActions => "bolt.fill",
             Self::About => "info.circle.fill",
             Self::KeyboardMouse => "keyboard",
+            Self::DisplaySound => "speaker.wave.2",
         }
     }
 
@@ -68,6 +73,7 @@ impl Tab {
             Self::Applications => IconTint::Cyan,
             Self::SystemActions => IconTint::Orange,
             Self::KeyboardMouse => IconTint::Graphite,
+            Self::DisplaySound => IconTint::Gray,
         }
     }
 }
@@ -103,7 +109,7 @@ impl Section {
             Self::General => &[Tab::General],
             Self::Launcher => &[Tab::Applications, Tab::SystemActions],
             Self::Advanced => &[Tab::About],
-            Self::Features => &[Tab::KeyboardMouse],
+            Self::Features => &[Tab::KeyboardMouse, Tab::DisplaySound],
         }
     }
 }

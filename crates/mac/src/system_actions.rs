@@ -107,6 +107,26 @@ pub fn run_system_action(action: SystemAction) -> Result<Option<Feedback>, Failu
         | SystemAction::Volume50
         | SystemAction::Volume75
         | SystemAction::Volume100 => {}
+        SystemAction::SleepDisplays => {
+            let output = std::process::Command::new("/usr/bin/pmset")
+                .arg("displaysleepnow")
+                .output()
+                .map_err(|error| failure(error.to_string()))?;
+            if !output.status.success() {
+                let message = String::from_utf8_lossy(&output.stderr);
+                return Err(failure(if message.trim().is_empty() {
+                    format!("pmset exited with {}.", output.status)
+                } else {
+                    message.trim().to_owned()
+                }));
+            }
+        }
+        SystemAction::PlayPause | SystemAction::NextTrack | SystemAction::PreviousTrack => {
+            return Err(failure("Run transport commands on the main thread."));
+        }
+        SystemAction::VolumeUp | SystemAction::VolumeDown | SystemAction::SetVolume => {
+            return Err(failure("Use the display and sound audio owner."));
+        }
     }
     Ok(None)
 }

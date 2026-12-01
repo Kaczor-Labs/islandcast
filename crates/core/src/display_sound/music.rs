@@ -95,21 +95,7 @@ impl MusicBlock {
         now: Duration,
         platform: &impl MusicApplications,
     ) -> MusicLaunch {
-        if process.pid <= 0
-            || !self.tap_live
-            || !self.enabled.enabled()
-            || !self.judged.insert(process)
-        {
-            return MusicLaunch::Allow;
-        }
-        let Some(trigger) = self.trigger.take() else {
-            return MusicLaunch::Allow;
-        };
-        if now
-            .checked_sub(trigger)
-            .is_none_or(|age| age > Duration::from_secs(2))
-            || self.last_gesture.is_some_and(|gesture| gesture >= trigger)
-        {
+        if !self.claim_launch(process, now) {
             return MusicLaunch::Allow;
         }
         if platform.force_quit(process) || platform.quit(process) {
@@ -117,6 +103,23 @@ impl MusicBlock {
         } else {
             MusicLaunch::TerminationRejected
         }
+    }
+
+    /// Spends the pending trigger without holding policy state across a platform callback.
+    pub fn claim_launch(&mut self, process: MusicProcess, now: Duration) -> bool {
+        if process.pid <= 0
+            || !self.tap_live
+            || !self.enabled.enabled()
+            || !self.judged.insert(process)
+        {
+            return false;
+        }
+        let Some(trigger) = self.trigger.take() else {
+            return false;
+        };
+        now.checked_sub(trigger)
+            .is_some_and(|age| age <= Duration::from_secs(2))
+            && self.last_gesture.is_none_or(|gesture| gesture < trigger)
     }
 
     /// Forgets the judged process when it exits, allowing later PID reuse.

@@ -14,6 +14,7 @@ mod tests;
 pub struct Pill {
     on_click: Box<dyn Fn(&mut App)>,
     on_secondary_click: Box<dyn Fn(&mut App)>,
+    level_indicator: Option<gpui_kit::Entity<crate::display_sound::Indicator>>,
 }
 
 impl Pill {
@@ -24,7 +25,16 @@ impl Pill {
         Self {
             on_click: Box::new(on_click),
             on_secondary_click: Box::new(on_secondary_click),
+            level_indicator: None,
         }
+    }
+
+    pub fn with_level_indicator(
+        mut self,
+        indicator: gpui_kit::Entity<crate::display_sound::Indicator>,
+    ) -> Self {
+        self.level_indicator = Some(indicator);
+        self
     }
 }
 
@@ -49,6 +59,7 @@ impl Render for Pill {
                 MouseButton::Right,
                 cx.listener(|pill, _, _, cx| (pill.on_secondary_click)(cx)),
             )
+            .children(self.level_indicator.clone())
     }
 }
 

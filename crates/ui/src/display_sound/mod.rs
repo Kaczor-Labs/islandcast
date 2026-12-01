@@ -1,0 +1,265 @@
+// Ported from Tinycast, IslandLevelArt.swift and VolumeSlider.swift,
+// fa0347111, AGPL-3.0-or-later.
+
+use gpui_kit::base::slider::{SliderEvent, SliderState};
+use gpui_kit::component::slider::Slider;
+use gpui_kit::{App, Context, Entity, Subscription, Window, div, prelude::*, px, relative};
+use islandcast_core::display_sound::{
+    Direction, Fraction, Level, LevelIcon, MusicLaunch, launcher_volume_step,
+};
+
+use crate::{
+    form::text,
+    images::{Images, Weight},
+    theme::{self, font, size, spacing},
+};
+
+pub mod shortcuts;
+
+const GLYPH_CELL: f32 = 24.0;
+const TRACK: f32 = 96.0;
+const TRACK_HEIGHT: f32 = 6.0;
+pub(crate) const READOUT: f32 = 38.0;
+pub const WIDTH: f32 = 2.0 * spacing::LG + GLYPH_CELL + TRACK + 2.0 * spacing::SM + READOUT;
+pub const NOTICE_WIDTH: f32 = 256.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Feedback {
+    level: Option<Level>,
+    music_failed: bool,
+}
+
+impl Feedback {
+    pub fn level(&mut self, level: Option<Level>, cx: &mut Context<Self>) {
+        self.level = level;
+        cx.notify();
+    }
+
+    pub fn music_failed(&mut self, failed: bool, cx: &mut Context<Self>) {
+        self.music_failed = failed;
+        cx.notify();
+    }
+
+    pub fn width(&self) -> Option<f32> {
+        if self.level.is_some() {
+            Some(WIDTH)
+        } else {
+            self.music_failed.then_some(NOTICE_WIDTH)
+        }
+    }
+}
+
+pub struct Indicator {
+    feedback: Entity<Feedback>,
+    images: Images,
+}
+
+impl Indicator {
+    pub fn new(feedback: Entity<Feedback>, images: Images) -> Self {
+        Self { feedback, images }
+    }
+}
+
+impl Render for Indicator {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let feedback = *self.feedback.read(cx);
+        let mut row = div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(spacing::SM))
+            .px(px(spacing::LG));
+        if let Some(level) = feedback.level {
+            let below = match level {
+                Level::Brightness { level } => {
+                    let minimum = level.minimum() as f32;
+                    -minimum / (1.0 - minimum)
+                }
+                Level::Volume { .. } => 0.0,
+            };
+            let fill = level.fraction().get();
+            let percent = format!("{}%", level.percent());
+            let track = div()
+                .relative()
+                .w(px(TRACK))
+                .h(px(TRACK_HEIGHT))
+                .flex_none()
+                .when(below > 0.0, |track| {
+                    track.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .size_full()
+                            .w(relative(below))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme::text_secondary()),
+                    )
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .left(relative(below))
+                        .right_0()
+                        .h_full()
+                        .rounded_full()
+                        .bg(theme::border()),
+                )
+                .when(fill > 0.0, |track| {
+                    track.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .w(relative(fill))
+                            .h_full()
+                            .rounded_full()
+                            .bg(theme::text_primary()),
+                    )
+                });
+            return row
+                .id("display-sound-level")
+                .role(gpui_kit::accesskit::Role::ProgressIndicator)
+                .aria_label(level.label())
+                .aria_value(percent.clone())
+                .aria_numeric_value(f64::from(level.percent()))
+                .aria_min_numeric_value(0.0)
+                .aria_max_numeric_value(100.0)
+                .child(self.glyph(level_symbol(level)))
+                .child(track)
+                .child(readout(percent))
+                .into_any_element();
+        } else if feedback.music_failed {
+            row = row
+                .child(self.glyph("exclamationmark.triangle"))
+                .child(text(
+                    MusicLaunch::FAILURE_MESSAGE,
+                    font::ROW_TRAILING,
+                    theme::text_primary(),
+                ));
+        }
+        row.into_any_element()
+    }
+}
+
+impl Indicator {
+    fn glyph(&mut self, symbol: &str) -> gpui_kit::AnyElement {
+        self.images.symbol(
+            symbol,
+            font::MENU_SYMBOL,
+            Weight::Medium,
+            theme::text_primary(),
+            GLYPH_CELL,
+        )
+    }
+}
+
+fn level_symbol(level: Level) -> &'static str {
+    match level.icon() {
+        LevelIcon::Sun => "sun.max.fill",
+        LevelIcon::DimmedSun => "sun.min.fill",
+        LevelIcon::MutedSpeaker => "speaker.slash.fill",
+        LevelIcon::Speaker if level.fraction() == Fraction::ZERO => "speaker.slash.fill",
+        LevelIcon::Speaker if level.fraction() < Fraction::HALF => "speaker.wave.1.fill",
+        LevelIcon::Speaker => "speaker.wave.2.fill",
+    }
+}
+
+pub(crate) fn readout(percent: String) -> gpui_kit::Div {
+    text(percent, font::ROW_TRAILING, theme::text_secondary())
+        .font_family("SF Mono")
+        .w(px(READOUT))
+        .flex_none()
+        .text_right()
+}
+
+pub struct VolumePicker {
+    slider: Entity<SliderState>,
+    images: Images,
+    _changes: Subscription,
+}
+
+impl VolumePicker {
+    pub fn new(initial: Fraction, images: Images, cx: &mut Context<Self>) -> Self {
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .max(1.0)
+                .step(0.001)
+                .default_value(initial.get())
+        });
+        let changes = cx.subscribe(&slider, |_, _, _: &SliderEvent, cx| cx.notify());
+        Self {
+            slider,
+            images,
+            _changes: changes,
+        }
+    }
+
+    pub(crate) fn step(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let volume = self.volume(cx);
+        let next = match key {
+            "up" | "right" => launcher_volume_step(volume, Direction::Up),
+            "down" | "left" => launcher_volume_step(volume, Direction::Down),
+            "home" => Fraction::ZERO,
+            "end" => Fraction::FULL,
+            _ => return false,
+        };
+        self.slider
+            .update(cx, |slider, cx| slider.set_value(next.get(), window, cx));
+        cx.notify();
+        true
+    }
+
+    pub fn volume(&self, cx: &App) -> Fraction {
+        Fraction::new(self.slider.read(cx).value().start()).unwrap_or(Fraction::ZERO)
+    }
+}
+
+impl Render for VolumePicker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let volume = self.volume(cx);
+        let symbol = level_symbol(Level::Volume {
+            volume: Some(volume),
+            muted: false,
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(spacing::LG))
+            .child(self.images.symbol(
+                symbol,
+                font::MENU_SYMBOL,
+                Weight::Regular,
+                theme::text_secondary(),
+                size::MENU_ICON,
+            ))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(Slider::new(&self.slider).accessibility_label("Output volume")),
+            )
+            .child(readout(format!("{}%", volume.percent())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Ported from Tinycast, Tests/VolumeTests.swift, fa0347111, AGPL-3.0-or-later.
+    #[test]
+    fn volume_symbols_distinguish_mute_silence_low_and_high() {
+        let symbol = |volume, muted| {
+            level_symbol(Level::Volume {
+                volume: Fraction::new(volume),
+                muted,
+            })
+        };
+        assert_eq!(symbol(0.8, true), "speaker.slash.fill");
+        assert_eq!(symbol(0.0, false), "speaker.slash.fill");
+        assert_eq!(symbol(0.05, false), "speaker.wave.1.fill");
+        assert_eq!(symbol(0.5, false), "speaker.wave.2.fill");
+        assert_eq!(symbol(1.0, false), "speaker.wave.2.fill");
+    }
+}
