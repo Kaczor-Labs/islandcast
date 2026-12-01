@@ -24,6 +24,20 @@ const POLL: Duration = Duration::from_millis(25);
 
 thread_local! {
     static TRANSFERRING: Cell<bool> = const { Cell::new(false) };
+    static CLIPBOARD_OBSERVER: Cell<Option<fn(ClipboardTransfer)>> = const { Cell::new(None) };
+}
+
+/// Changes made to the pasteboard while reading selection or delivering a snippet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClipboardTransfer {
+    Prepare,
+    Begin,
+    End(Option<i64>),
+}
+
+/// Registers the main-thread clipboard history owner's clipboard transfer callback.
+pub fn on_clipboard_transfer(callback: fn(ClipboardTransfer)) {
+    CLIPBOARD_OBSERVER.set(Some(callback));
 }
 
 struct Exclusive;
@@ -95,8 +109,10 @@ trait Platform: Editor {
     fn change_count(&self) -> isize;
     fn snapshot(&self) -> Option<(isize, Self::Board)>;
     fn copied_text(&self, change_count: isize) -> Option<String>;
-    fn lend(&self, text: &str, count: isize, original: &Self::Board) -> Option<isize>;
-    fn restore(&self, expected: isize, original: &Self::Board);
+    // A failed write can still own the cleared clipboard and need a restore.
+    fn lend(&self, text: &str, count: isize) -> Result<isize, Option<isize>>;
+    fn restore(&self, expected: isize, original: &Self::Board) -> Option<isize>;
+    fn clipboard_transfer(&self, event: ClipboardTransfer);
 }
 
 async fn activate(
@@ -121,22 +137,20 @@ async fn capture_selection(
         return Ok(Some(selected));
     }
     activate(target, wait).await?;
+    target.clipboard_transfer(ClipboardTransfer::Prepare);
     let Some((count, original)) = target.snapshot() else {
         return Ok(None);
     };
     let copy = target.prepare(Key::Copy)?;
     target.check()?;
+    let mut restore = Restore::begin(target, original);
     target.post(&copy);
     for _ in 0..40 {
         nap(wait, POLL).await?;
         target.check()?;
         let changed = target.change_count();
         if changed != count {
-            let _restore = Restore {
-                target,
-                original,
-                owned: changed,
-            };
+            restore.owned = Some(changed);
             return Ok(target.copied_text(changed).filter(|text| !text.is_empty()));
         }
     }
@@ -178,13 +192,19 @@ async fn deliver_to(
         None
     } else {
         allowed(target, current)?;
+        target.clipboard_transfer(ClipboardTransfer::Prepare);
         target.snapshot().and_then(|(count, original)| {
-            let owned = target.lend(text, count, &original)?;
-            Some(Restore {
-                target,
-                original,
-                owned,
-            })
+            let mut restore = Restore::begin(target, original);
+            match target.lend(text, count) {
+                Ok(version) => {
+                    restore.owned = Some(version);
+                    Some(restore)
+                }
+                Err(version) => {
+                    restore.owned = version;
+                    None
+                }
+            }
         })
     };
     if let Some(lease) = lease {
@@ -295,18 +315,32 @@ async fn nap(
 struct Restore<'a, P: Platform> {
     target: &'a P,
     original: P::Board,
-    owned: isize,
+    owned: Option<isize>,
 }
 
-impl<P: Platform> Restore<'_, P> {
+impl<'a, P: Platform> Restore<'a, P> {
+    fn begin(target: &'a P, original: P::Board) -> Self {
+        target.clipboard_transfer(ClipboardTransfer::Begin);
+        Self {
+            target,
+            original,
+            owned: None,
+        }
+    }
+
     fn owned(&self) -> bool {
-        self.target.change_count() == self.owned
+        Some(self.target.change_count()) == self.owned
     }
 }
 
 impl<P: Platform> Drop for Restore<'_, P> {
     fn drop(&mut self) {
-        self.target.restore(self.owned, &self.original);
+        let restored = self
+            .owned
+            .and_then(|version| self.target.restore(version, &self.original));
+        self.target.clipboard_transfer(ClipboardTransfer::End(
+            restored.map(|version| version as i64),
+        ));
     }
 }
 
@@ -418,7 +452,7 @@ impl Platform for TextTarget {
         (board.changeCount() == count).then_some(text)
     }
 
-    fn lend(&self, text: &str, count: isize, original: &Items) -> Option<isize> {
+    fn lend(&self, text: &str, count: isize) -> Result<isize, Option<isize>> {
         let board = NSPasteboard::generalPasteboard();
         let item = NSPasteboardItem::new();
         // SAFETY: this is AppKit's immutable plain-text type identifier.
@@ -430,22 +464,28 @@ impl Platform for TextTarget {
             )
             || board.changeCount() != count
         {
-            return None;
+            return Err(None);
         }
         let cleared = board.clearContents();
         if write_items(&board, &[item]) {
-            Some(board.changeCount())
+            Ok(board.changeCount())
         } else {
-            self.restore(cleared, original);
-            None
+            Err(Some(cleared))
         }
     }
 
-    fn restore(&self, expected: isize, original: &Items) {
+    fn restore(&self, expected: isize, original: &Items) -> Option<isize> {
         let board = NSPasteboard::generalPasteboard();
-        if board.changeCount() == expected {
-            board.clearContents();
-            write_items(&board, original);
+        if board.changeCount() != expected {
+            return None;
+        }
+        board.clearContents();
+        write_items(&board, original).then(|| board.changeCount())
+    }
+
+    fn clipboard_transfer(&self, event: ClipboardTransfer) {
+        if let Some(callback) = CLIPBOARD_OBSERVER.get() {
+            callback(event);
         }
     }
 }
@@ -482,6 +522,7 @@ mod tests {
         text: RefCell<String>,
         selection: Option<String>,
         posts: RefCell<Vec<Key>>,
+        transfers: RefCell<Vec<ClipboardTransfer>>,
     }
 
     impl Default for Fake {
@@ -494,6 +535,7 @@ mod tests {
                 text: RefCell::new("original clipboard".into()),
                 selection: None,
                 posts: RefCell::default(),
+                transfers: RefCell::default(),
             }
         }
     }
@@ -551,14 +593,19 @@ mod tests {
         fn copied_text(&self, count: isize) -> Option<String> {
             (self.count.get() == count).then(|| self.text.borrow().clone())
         }
-        fn lend(&self, text: &str, _: isize, _: &String) -> Option<isize> {
+        fn lend(&self, text: &str, _: isize) -> Result<isize, Option<isize>> {
             self.change(text);
+            Ok(self.count.get())
+        }
+        fn restore(&self, count: isize, original: &String) -> Option<isize> {
+            if self.count.get() != count {
+                return None;
+            }
+            self.change(original);
             Some(self.count.get())
         }
-        fn restore(&self, count: isize, original: &String) {
-            if self.count.get() == count {
-                self.change(original);
-            }
+        fn clipboard_transfer(&self, event: ClipboardTransfer) {
+            self.transfers.borrow_mut().push(event);
         }
     }
 
@@ -614,10 +661,22 @@ mod tests {
         let fake = Fake::default();
         assert_eq!(
             complete(capture_selection(&fake, &mut async |_| {
+                assert_eq!(
+                    *fake.transfers.borrow(),
+                    [ClipboardTransfer::Prepare, ClipboardTransfer::Begin]
+                );
                 fake.change("selected");
                 true
             })),
             Ok(Some("selected".into()))
+        );
+        assert_eq!(
+            *fake.transfers.borrow(),
+            [
+                ClipboardTransfer::Prepare,
+                ClipboardTransfer::Begin,
+                ClipboardTransfer::End(Some(2))
+            ]
         );
         assert_eq!(*fake.text.borrow(), "original clipboard");
     }
@@ -718,6 +777,10 @@ mod tests {
         );
         assert!(fake.posts.borrow().is_empty());
         assert_eq!(*fake.text.borrow(), "new user copy");
+        assert_eq!(
+            fake.transfers.borrow().last(),
+            Some(&ClipboardTransfer::End(None))
+        );
 
         assert_eq!(
             complete(deliver_to(

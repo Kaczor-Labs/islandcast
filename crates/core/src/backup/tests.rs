@@ -119,3 +119,44 @@ fn rejects_missing_unlisted_or_damaged_payloads() {
     fs::write(bundle.path().join("unknown"), "unlisted").unwrap();
     assert!(matches!(validate(bundle.path()), Err(Error::Damaged)));
 }
+
+#[test]
+fn rejects_a_quicklinks_database_the_app_cannot_open() {
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    text_items::quicklinks::Quicklinks::open(source.path()).unwrap();
+    compose(source.path(), bundle.path(), "0.1.0").unwrap();
+    let path = bundle.path().join("quicklinks.sqlite3");
+    let db = Connection::open(path).unwrap();
+    db.pragma_update(None, "user_version", 99).unwrap();
+    assert!(matches!(validate(bundle.path()), Err(Error::Damaged)));
+}
+
+#[cfg(unix)]
+#[test]
+fn restore_keeps_snippet_links_that_were_excluded_from_the_archive() {
+    use std::os::unix::fs::symlink;
+
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    let install = tempdir().unwrap();
+    let external = tempdir().unwrap();
+    let target = external.path().join("personal.md");
+    fs::write(&target, "external snippet").unwrap();
+    let snippets = source.path().join("Snippets");
+    fs::create_dir(&snippets).unwrap();
+    symlink(&target, snippets.join("linked.md")).unwrap();
+    fs::write(snippets.join("local.md"), "local snippet").unwrap();
+    compose(source.path(), bundle.path(), "0.1.0").unwrap();
+    assert_eq!(validate(bundle.path()).unwrap(), 1);
+
+    prepare_install(bundle.path(), source.path(), install.path()).unwrap();
+    assert_eq!(
+        fs::read_link(install.path().join("Snippets/linked.md")).unwrap(),
+        target
+    );
+    assert_eq!(
+        fs::read_to_string(install.path().join("Snippets/local.md")).unwrap(),
+        "local snippet"
+    );
+}
