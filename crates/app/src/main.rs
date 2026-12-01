@@ -227,11 +227,13 @@ fn start(cx: &mut App) {
     let settings = open_settings(
         &view,
         shortcut,
-        &window_management,
+        FeaturePages {
+            window_management: &window_management,
+            display_sound: &display_sound.controls,
+            backup_status,
+        },
         &island,
         later(Island::finish_hide_settings),
-        &display_sound.controls,
-        backup_status,
         cx,
     );
     let (general, about, settings_view) = (
@@ -384,17 +386,27 @@ fn start(cx: &mut App) {
     downloads_extras::setup(&bound, cx);
 }
 
+/// What the feature pages that are started before the Settings window are built from.
+struct FeaturePages<'a> {
+    window_management: &'a window_management::WindowManagement,
+    display_sound: &'a Entity<islandcast_ui::settings::display_sound::Controls>,
+    backup_status: Option<islandcast_ui::settings::backup::Status>,
+}
+
 /// Opens the hidden Settings window: its pages, and the surface that grows it out of the pill.
 fn open_settings(
     launcher: &Entity<Launcher>,
     shortcut: Option<Chord>,
-    window_management: &window_management::WindowManagement,
+    pages: FeaturePages<'_>,
     island: &Rc<OnceCell<Rc<Island>>>,
     closed: impl Fn(&mut App) + 'static,
-    display_sound: &Entity<islandcast_ui::settings::display_sound::Controls>,
-    backup_status: Option<islandcast_ui::settings::backup::Status>,
     cx: &mut App,
 ) -> SettingsWindow {
+    let FeaturePages {
+        window_management,
+        display_sound,
+        backup_status,
+    } = pages;
     let values = general_values(launcher.read(cx).palette(), shortcut, None);
     let window_values = window_management.values();
     let views = Rc::new(OnceCell::new());
