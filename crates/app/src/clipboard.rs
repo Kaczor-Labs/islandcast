@@ -46,7 +46,7 @@ use islandcast_mac::clipboard::{
 use islandcast_mac::text_items::{ClipboardTransfer, on_clipboard_transfer};
 use islandcast_mac::{KeyCapture, Panel, set_launcher_shortcut};
 use islandcast_ui::clipboard::notice::{Notice, SIZE as NOTICE_SIZE, Tone};
-use islandcast_ui::clipboard::{History as Screen, Inspection, Presented, Request};
+use islandcast_ui::clipboard::{History as Screen, Inspection, Presented, Request, decode};
 use islandcast_ui::settings::clipboard::{Change, Excluded, Kind, Page, Values, chord_of};
 
 use super::{Island, data_folder, later_hide, panel_options};
@@ -232,6 +232,16 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         let screen = screen.clone();
         move |launcher, cx| {
             if !launcher.read(cx).has_page() && screen.read(cx).is_shown() {
+                screen.update(cx, |screen, cx| screen.dismiss(cx));
+            }
+        }
+    })
+    .detach();
+    // The launcher put away: the screen lets go of what it held until it is opened again.
+    cx.observe(&island.morph, {
+        let screen = screen.clone();
+        move |morph, cx| {
+            if !morph.read(cx).is_shown() && screen.read(cx).is_shown() {
                 screen.update(cx, |screen, cx| screen.dismiss(cx));
             }
         }
@@ -1059,7 +1069,8 @@ impl Clipboard {
         );
     }
 
-    /// Hands the screen an owned image's picture, from the cache or freshly drawn.
+    /// Hands the screen an owned image's picture, from the cache or freshly drawn, decoded off
+    /// the main thread. A row's picture is decoded at its tile's size, as the source's is.
     fn picture(self: &Rc<Self>, id: EntryId, path: &Path, picture: Picture, cx: &mut App) {
         let side = match picture {
             Picture::Row => ROW_PIXELS,
@@ -1069,21 +1080,35 @@ impl Clipboard {
             return;
         };
         let path = path.to_owned();
+        let renderer = cx.svg_renderer();
         self.offload(
             cx,
-            move || match std::fs::read(&cache) {
-                Ok(png) => Some((png, false)),
-                Err(_) => mac::owned_thumbnail(&path, edge).map(|png| (png, true)),
+            move || {
+                let shown = |png: Vec<u8>| {
+                    match picture {
+                        Picture::Row => mac::png_thumbnail(&png, ROW_PIXELS),
+                        Picture::Preview => Some(png),
+                    }
+                    .and_then(|png| decode(png, renderer.clone()))
+                };
+                // A cached copy that no longer decodes is drawn again from the original.
+                if let Some(image) = std::fs::read(&cache).ok().and_then(&shown) {
+                    return Some((image, None));
+                }
+                let png = mac::owned_thumbnail(&path, edge)?;
+                Some((shown(png.clone())?, Some(png)))
             },
             move |clipboard, drawn, cx| {
-                let Some((png, is_new)) = drawn else { return };
-                if is_new {
+                let Some((image, drawing)) = drawn else {
+                    return;
+                };
+                if let Some(png) = drawing {
                     // The cache only saves the drawing next time.
                     let _ = clipboard.history.borrow().save_thumbnail(id, side, &png);
                 }
                 clipboard.screen.update(cx, |screen, cx| match picture {
-                    Picture::Row => screen.set_thumbnail(id, png, cx),
-                    Picture::Preview => screen.set_preview(id, png, cx),
+                    Picture::Row => screen.set_thumbnail(id, image, cx),
+                    Picture::Preview => screen.set_preview(id, image, cx),
                 });
             },
         );
@@ -1098,14 +1123,18 @@ impl Clipboard {
         if !asked {
             return;
         }
+        let renderer = cx.svg_renderer();
         self.offload(
             cx,
-            move || receiver.recv_timeout(PREVIEW_WAIT).ok().flatten(),
-            move |clipboard, png, cx| {
-                if let Some(png) = png {
+            move || {
+                let png = receiver.recv_timeout(PREVIEW_WAIT).ok().flatten()?;
+                decode(png, renderer)
+            },
+            move |clipboard, image, cx| {
+                if let Some(image) = image {
                     clipboard
                         .screen
-                        .update(cx, |screen, cx| screen.set_preview(id, png, cx));
+                        .update(cx, |screen, cx| screen.set_preview(id, image, cx));
                 }
             },
         );

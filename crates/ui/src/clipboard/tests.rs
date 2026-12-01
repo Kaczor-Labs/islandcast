@@ -442,3 +442,84 @@ fn drawing_the_screen_copies_none_of_the_clips(cx: &mut TestAppContext) {
         "one frame allocated {copied} bytes over {held} bytes of clips"
     );
 }
+
+#[gpui_kit::test]
+fn the_screen_lets_go_of_pictures_it_no_longer_shows(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    let mut entries = samples();
+    entries.insert(
+        1,
+        entry(5, Content::Image("/tmp/clip-a.png".into()), 0, false),
+    );
+    entries.insert(
+        2,
+        entry(6, Content::Image("/tmp/clip-b.png".into()), 0, false),
+    );
+    scene.show(cx, entries);
+    assert_eq!(scene.selected(cx), Some(id(5)));
+    let (row, preview) = (picture(), picture());
+    scene.act(cx, |_, cx| {
+        scene.view.update(cx, |view, cx| {
+            view.set_thumbnail(id(6), row.clone(), cx);
+            view.set_preview(id(5), preview.clone(), cx);
+        });
+    });
+    scene.act(cx, |window, _| {
+        assert!(window.has_image_atlas_entry(&row));
+        assert!(window.has_image_atlas_entry(&preview));
+    });
+
+    // Another entry is highlighted: the old preview leaves the view and the window's atlas.
+    scene.press(cx, "down");
+    scene.act(cx, |window, _| {
+        assert!(!window.has_image_atlas_entry(&preview))
+    });
+    assert_eq!(Arc::strong_count(&preview), 1);
+
+    // Put away, the screen holds no entries and no pictures until it is opened again.
+    scene.act(cx, |_, cx| {
+        scene.view.update(cx, |view, cx| view.dismiss(cx));
+    });
+    scene.act(cx, |window, _| assert!(!window.has_image_atlas_entry(&row)));
+    assert_eq!(Arc::strong_count(&row), 1);
+    cx.update(|cx| assert!(scene.view.read(cx).entries.is_empty()));
+}
+
+#[gpui_kit::test]
+fn row_pictures_out_of_view_go_once_their_budget_is_spent(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    let images: Vec<_> = (10..210)
+        .map(|number| {
+            let path = format!("/tmp/clip-{number}.png");
+            entry(number, Content::Image(path.into()), number, false)
+        })
+        .collect();
+    scene.show(cx, images);
+    // Each picture is 64 KiB of pixels, so 200 of them would be 12.5 MiB.
+    scene.act(cx, |_, cx| {
+        scene.view.update(cx, |view, cx| {
+            for number in 10..210 {
+                let picture = Arc::new(RenderImage::new([Frame::new(RgbaImage::new(128, 128))]));
+                view.set_thumbnail(id(number), picture, cx);
+            }
+        });
+    });
+    cx.update(|cx| {
+        let view = scene.view.read(cx);
+        let held: usize = view
+            .thumbnails
+            .values()
+            .filter_map(|picture| picture.as_bytes(0).map(<[u8]>::len))
+            .sum();
+        assert!(
+            held <= super::ROW_PICTURE_BYTES,
+            "{held} bytes of row pictures"
+        );
+        assert!(!view.drawn.is_empty());
+        assert!(
+            view.drawn
+                .iter()
+                .all(|row| view.thumbnails.contains_key(row))
+        );
+    });
+}
