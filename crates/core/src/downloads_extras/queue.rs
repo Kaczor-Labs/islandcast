@@ -1041,7 +1041,7 @@ mod tests {
         let mut store = Store::memory();
         let mut queue = Queue::open(&mut store, QueueKind::Distill, 1).unwrap();
         let settings = Settings::default();
-        let mut finish = |queue: &mut Queue, store: &mut Store, link: &str, outcome, now| {
+        let finish = |queue: &mut Queue, store: &mut Store, link: &str, outcome, now| {
             queue.enqueue(store, JobKind::Distill, link, now).unwrap();
             queue.release_distill(store).unwrap();
             let runs = queue.start(store, &settings).unwrap();
