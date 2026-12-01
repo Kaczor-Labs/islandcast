@@ -157,15 +157,14 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
         while let Ok(event) = receiver.recv().await {
             cx.update(|cx| match event {
                 Event::Reload => {
-                    // A removed or replaced folder leaves the watch on the old one; the reload
-                    // recreates the folder and the watch is armed on it again
+                    // A removed folder is recreated by the reload and watched again
                     // (Tinycast/Features/Snippets/Model/SnippetsStore.swift:356-365).
-                    let replaced = runtime
+                    let removed = runtime
                         .snippets
                         .borrow()
                         .as_ref()
                         .is_some_and(|library| !library.folder().is_dir());
-                    if replaced {
+                    if removed {
                         runtime.watch.take();
                     }
                     runtime.reload_snippets();
