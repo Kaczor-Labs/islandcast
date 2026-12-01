@@ -32,7 +32,7 @@ use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, N
 use super::accessibility::{TextTarget, accessibility_granted, frontmost_pid, secure_input};
 
 /// Event source tag to use for Islandcast-generated keyboard events.
-pub const SYNTHETIC_EVENT_TAG: i64 = 0x4953_4c44;
+pub const SYNTHETIC_EVENT_TAG: i64 = crate::SYNTHETIC_EVENT_TAG;
 
 /// One eligible text input or an event that clears the pending keyword.
 #[derive(Clone, Debug)]

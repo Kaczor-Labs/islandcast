@@ -21,7 +21,7 @@ use objc2_foundation::{NSDictionary, NSNumber, NSPoint, NSURL, NSUserDefaults, n
 
 use crate::main_thread;
 
-const REPLAY_TAG: i64 = i64::from_be_bytes(*b"IsleKeys");
+const REPLAY_TAG: i64 = crate::SYNTHETIC_EVENT_TAG;
 const SYSTEM_DEFINED: CGEventType = CGEventType(14);
 const MEDIA_SUBTYPE: i16 = 8;
 

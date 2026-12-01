@@ -2,6 +2,10 @@
 
 pub mod capture;
 pub mod clipboard;
+
+/// Marks every key and mouse event Islandcast posts, so its own event taps let them through.
+pub const SYNTHETIC_EVENT_TAG: i64 = 0x4953_4c44;
+
 use std::ptr::NonNull;
 
 use block2::RcBlock;

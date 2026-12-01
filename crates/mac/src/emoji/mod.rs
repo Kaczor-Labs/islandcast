@@ -27,7 +27,7 @@ use crate::main_thread;
 pub const HISTORY_MARKER_TYPE: &str = "com.islandcast.clipboard.internal";
 
 /// Event marker for Islandcast-generated keyboard input.
-pub const SYNTHETIC_EVENT_TAG: i64 = 0x4953_4c44;
+pub const SYNTHETIC_EVENT_TAG: i64 = crate::SYNTHETIC_EVENT_TAG;
 
 const ANSI_V: u16 = 0x09;
 

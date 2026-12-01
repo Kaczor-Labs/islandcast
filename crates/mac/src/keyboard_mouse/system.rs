@@ -35,10 +35,6 @@ unsafe extern "C-unwind" {
     static kTISPropertyUnicodeKeyLayoutData: &'static CFString;
     static kTISNotifySelectedKeyboardInputSourceChanged: &'static CFString;
     fn LMGetKbdType() -> u8;
-    #[expect(
-        clashing_extern_declarations,
-        reason = "the two counts are `UniCharCount`, an unsigned long; the crate's other declaration has them 32-bit"
-    )]
     fn UCKeyTranslate(
         layout: *const u8,
         code: u16,
