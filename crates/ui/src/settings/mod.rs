@@ -28,6 +28,7 @@ pub mod display_sound;
 pub mod emoji;
 pub mod general;
 pub mod keyboard_mouse;
+pub mod window_management;
 
 #[cfg(test)]
 mod tests;

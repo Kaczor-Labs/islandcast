@@ -431,6 +431,7 @@ fn icon(images: &mut Images, entry: &Entry, side: f32) -> AnyElement {
             .map_or(("command", IconTint::Graphite), |command| {
                 (command.sf_symbol(), command.tint())
             }),
+        Kind::WindowCommand => crate::window_management::launcher_icon(&entry.id),
     };
     images.tile(symbol, tint, side)
 }
@@ -539,6 +540,15 @@ impl Launcher {
                     .rounded(px(radius::KEY_CAP))
                     .bg(theme::control_surface())
             }))
+            .when(!entry.shortcut_keycaps.is_empty(), |row| {
+                row.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .gap(px(spacing::XXS))
+                        .children(entry.shortcut_keycaps.iter().map(|glyph| key_cap(glyph))),
+                )
+            })
             .child(div().flex_1().min_w(px(spacing::SM)))
             .child(div().flex_none().child(trailing))
             .on_mouse_move(cx.listener(move |view, _, _, cx| {

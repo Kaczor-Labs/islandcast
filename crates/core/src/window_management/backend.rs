@@ -5,7 +5,7 @@ use std::fmt::Debug;
 
 use crate::Rect;
 
-use super::Screen;
+use super::{Screen, SpaceDirection};
 
 /// The observed window geometry and capabilities from a single invocation.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +47,16 @@ pub trait WindowBackend {
 
     /// Requests native fullscreen exit once.
     fn exit_fullscreen(&mut self, window: &Self::Window) -> ExitFullscreen;
+
+    /// Requests native fullscreen entry when the target supports it.
+    fn enter_fullscreen(&mut self, _window: &Self::Window) -> ExitFullscreen {
+        ExitFullscreen::Unavailable
+    }
+
+    /// Switches the current Space without selecting a target window.
+    fn switch_space(&mut self, _direction: SpaceDirection) -> bool {
+        false
+    }
 
     /// Temporarily suppresses enhanced Accessibility behavior during writes when appropriate.
     fn prepare_resize(&mut self, window: &Self::Window) -> Self::ResizeGuard;

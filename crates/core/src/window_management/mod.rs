@@ -8,6 +8,7 @@ mod model;
 mod runtime;
 mod screen;
 mod shortcut;
+mod space;
 #[cfg(feature = "storage")]
 mod store;
 
@@ -25,3 +26,5 @@ pub use shortcut::{
 };
 #[cfg(feature = "storage")]
 pub use store::{Action, StoreError, WindowStore};
+
+pub use space::{SpaceDirection, SpaceField, SpacePhase, augment_space_event, space_fields};

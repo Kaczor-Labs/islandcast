@@ -9,3 +9,4 @@ pub mod theme;
 
 pub mod display_sound;
 pub mod emoji;
+pub mod window_management;

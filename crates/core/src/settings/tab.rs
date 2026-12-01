@@ -17,13 +17,15 @@ pub enum Tab {
     KeyboardMouse,
     DisplaySound,
     Emoji,
+    WindowManagement,
 }
 
 impl Tab {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Applications,
         Self::SystemActions,
+        Self::WindowManagement,
         Self::About,
         Self::KeyboardMouse,
         Self::DisplaySound,
@@ -44,6 +46,7 @@ impl Tab {
             Self::KeyboardMouse => "keyboard-mouse",
             Self::DisplaySound => "display-sound",
             Self::Emoji => "emoji",
+            Self::WindowManagement => "window-management",
         }
     }
 
@@ -56,6 +59,7 @@ impl Tab {
             Self::KeyboardMouse => "Keyboard & Mouse",
             Self::DisplaySound => "Display & Sound",
             Self::Emoji => "Emoji & Symbols",
+            Self::WindowManagement => "Window Management",
         }
     }
 
@@ -68,6 +72,7 @@ impl Tab {
             Self::KeyboardMouse => "keyboard",
             Self::DisplaySound => "speaker.wave.2",
             Self::Emoji => "face.smiling.inverse",
+            Self::WindowManagement => "macwindow",
         }
     }
 
@@ -79,6 +84,7 @@ impl Tab {
             Self::KeyboardMouse => IconTint::Graphite,
             Self::DisplaySound => IconTint::Gray,
             Self::Emoji => IconTint::Orange,
+            Self::WindowManagement => IconTint::Cyan,
         }
     }
 }
@@ -114,7 +120,12 @@ impl Section {
             Self::General => &[Tab::General],
             Self::Launcher => &[Tab::Applications, Tab::SystemActions],
             Self::Advanced => &[Tab::About],
-            Self::Features => &[Tab::KeyboardMouse, Tab::DisplaySound, Tab::Emoji],
+            Self::Features => &[
+                Tab::KeyboardMouse,
+                Tab::DisplaySound,
+                Tab::Emoji,
+                Tab::WindowManagement,
+            ],
         }
     }
 }

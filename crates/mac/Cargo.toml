@@ -230,3 +230,4 @@ objc2-core-ml = { version = "0.3", default-features = false, features = [
     "std", "MLModel", "MLModelConfiguration", "MLFeatureValue", "MLFeatureProvider",
     "MLDictionaryFeatureProvider", "MLMultiArray", "MLFeatureType", "block2",
 ] }
+mach2 = "0.6"

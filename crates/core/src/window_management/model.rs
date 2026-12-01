@@ -14,8 +14,39 @@ use uuid::Uuid;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandGroup {
     Halves,
+    Quarters,
+    Fourths,
     Thirds,
     Sizing,
+    Moving,
+    Fullscreen,
+    Spaces,
+}
+
+impl CommandGroup {
+    pub const ALL: [Self; 8] = [
+        Self::Halves,
+        Self::Quarters,
+        Self::Fourths,
+        Self::Thirds,
+        Self::Sizing,
+        Self::Moving,
+        Self::Fullscreen,
+        Self::Spaces,
+    ];
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Halves => "Halves",
+            Self::Quarters => "Quarters",
+            Self::Fourths => "Fourths",
+            Self::Thirds => "Thirds",
+            Self::Sizing => "Sizing",
+            Self::Moving => "Moving",
+            Self::Fullscreen => "Fullscreen",
+            Self::Spaces => "Spaces",
+        }
+    }
 }
 
 macro_rules! built_ins {
@@ -26,7 +57,7 @@ macro_rules! built_ins {
 
         impl BuiltIn {
             /// The active catalogue in Settings order.
-            pub const ALL: [Self; 11] = [$(Self::$variant,)*];
+            pub const ALL: [Self; 39] = [$(Self::$variant,)*];
 
             /// The stable command identifier.
             pub const fn id(self) -> &'static str {
@@ -54,15 +85,43 @@ macro_rules! built_ins {
 built_ins! {
     LeftHalf, "left-half", "Left Half", Halves;
     RightHalf, "right-half", "Right Half", Halves;
+    TopHalf, "top-half", "Top Half", Halves;
+    BottomHalf, "bottom-half", "Bottom Half", Halves;
+    TopLeftQuarter, "top-left-quarter", "Top Left Quarter", Quarters;
+    TopRightQuarter, "top-right-quarter", "Top Right Quarter", Quarters;
+    BottomLeftQuarter, "bottom-left-quarter", "Bottom Left Quarter", Quarters;
+    BottomRightQuarter, "bottom-right-quarter", "Bottom Right Quarter", Quarters;
+    FirstThreeFourths, "first-three-fourths", "First Three Fourths", Fourths;
+    LastThreeFourths, "last-three-fourths", "Last Three Fourths", Fourths;
     FirstThird, "first-third", "First Third", Thirds;
     CenterThird, "center-third", "Center Third", Thirds;
     LastThird, "last-third", "Last Third", Thirds;
     FirstTwoThirds, "first-two-thirds", "First Two Thirds", Thirds;
     LastTwoThirds, "last-two-thirds", "Last Two Thirds", Thirds;
     Maximize, "maximize", "Maximize", Sizing;
+    AlmostMaximize, "almost-maximize", "Almost Maximize", Sizing;
+    ReasonableSize, "reasonable-size", "Reasonable Size", Sizing;
+    MaximizeHeight, "maximize-height", "Maximize Height", Sizing;
+    MaximizeWidth, "maximize-width", "Maximize Width", Sizing;
     Center, "center", "Center", Sizing;
     CenterHalf, "center-half", "Center Half", Sizing;
     CenterTwoThirds, "center-two-thirds", "Center Two Thirds", Sizing;
+    MakeLarger, "make-larger", "Make Larger", Sizing;
+    MakeSmaller, "make-smaller", "Make Smaller", Sizing;
+    Restore, "restore", "Restore Window", Sizing;
+    MoveLeft, "move-left", "Move Left", Moving;
+    MoveRight, "move-right", "Move Right", Moving;
+    MoveUp, "move-up", "Move Up", Moving;
+    MoveDown, "move-down", "Move Down", Moving;
+    MoveToLeftEdge, "move-to-left-edge", "Move to Left Edge", Moving;
+    MoveToRightEdge, "move-to-right-edge", "Move to Right Edge", Moving;
+    MoveToTopEdge, "move-to-top-edge", "Move to Top Edge", Moving;
+    MoveToBottomEdge, "move-to-bottom-edge", "Move to Bottom Edge", Moving;
+    NextDisplay, "next-display", "Move to Next Display", Moving;
+    PreviousDisplay, "previous-display", "Move to Previous Display", Moving;
+    ToggleFullscreen, "toggle-fullscreen", "Toggle Fullscreen", Fullscreen;
+    PreviousSpace, "previous-space", "Switch to Previous Space", Spaces;
+    NextSpace, "next-space", "Switch to Next Space", Spaces;
 }
 
 /// The permanent identifier of a saved size.
@@ -400,11 +459,24 @@ impl CustomSize {
 }
 
 /// Window Management preferences independent of the launcher.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Settings {
     pub enabled: bool,
     pub gap: u8,
+    pub wraps_displays: bool,
+    pub keeps_proportions: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            gap: 0,
+            wraps_displays: true,
+            keeps_proportions: true,
+        }
+    }
 }
 
 impl Settings {

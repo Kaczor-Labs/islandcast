@@ -1,6 +1,6 @@
 # Window Management
 
-The backend places the last-used window using an ordinary global shortcut, a modifier tap or a deeplink. The active catalogue contains Left Half, Right Half, the five thirds commands, Maximize, Center, Center Half and Center Two Thirds. The custom size library starts empty.
+Window Management moves the last-used window from the launcher or with a global shortcut. The built-in catalogue contains halves, quarters, thirds, fourths, sizing, movement, fullscreen and Space commands. The custom size library starts empty.
 
 ## Invariants
 
@@ -15,8 +15,16 @@ The backend places the last-used window using an ordinary global shortcut, a mod
 - AppKit writes the local frame directly. Accessibility writes size, position, then size, with a size rollback attempt when position fails. A position correction and an anchor correction are each bounded to one write. AX uses the requested frame when the first resize readback fails, the original frame for a fixed-size move without readback, and the last read frame when a correction cannot be read back. Enhanced Accessibility mode is restored after resizing, and stays intact while VoiceOver is active.
 - External placement requests Accessibility at invocation. Same-process placement uses AppKit and ordinary chords use Carbon. No app is launched to obtain a target. Feature settings and focus capture are free of permission prompts.
 - A valid placement on a fullscreen window requests exit and waits for it to settle before rereading displays and geometry. An ambiguous AX write has a bounded confirmation phase. A newer placement on the same window supersedes its continuation. The caller schedules only the wakeups returned for a running command.
+- Nudges and edge moves only write position. Display moves use left-to-right, then top-to-bottom order. They can wrap, preserve an exact tile across orientations, scale proportional free-form frames, or keep their dimensions in points. A fullscreen display move leaves fullscreen, moves, then re-enters it.
+- Restore uses the window's recorded frame from before its first uninterrupted placement. A manual move starts a new restore point. Closing or changing windows must not apply another window's history. Space commands handle the complete Dock gesture and never resolve a target window.
 - Authored preferences, sizes and bindings live in one bundled SQLite database in the supplied directory. The store and dispatcher build behind the shared `storage` feature, while the platform adapter builds without SQLite. The backup carries those values, cleans imported records and treats an older missing offset as zero. Window geometry and pending actions live only in memory.
 
 ## Boundaries
 
-The backend exposes the active catalogue, Settings data and window actions. Launcher visibility and aliases, cycling, presets, layouts, Rooms, Space switching, display moves and the other inactive built-ins are outside this implementation. The app supplies focus restoration, shortcut registration lifecycle, the Settings recorder, link consent and continuation scheduling.
+The shipped Settings pane keeps cycling, presets, saved multi-window layouts and Rooms hidden. Per-window placements, saved sizes, and the settings and shortcuts for them are available. The runner validates saved and one-off links. Opening such URLs in the app requires a shared URL handler and consent UI.
+
+## App integration
+
+- When enabled, Window Management publishes its built-ins and custom sizes as one launcher category. The category switch and per-row visibility leave shortcuts active. Aliases, visibility, favorites and ranking use the stable action ID. Deleting a custom size removes those references.
+- The Settings page offers the gap, display wrapping and proportions, the custom size editor and a recorder for each action. Editing a binding pauses the active registrations. Escape cancels, Delete clears the binding, and a conflicting binding leaves the previous one in place.
+- The launcher snapshots the previous focus before showing either panel. Running a placement from the launcher closes the panel and restores that focus. A global shortcut with no panel showing resolves the current window.

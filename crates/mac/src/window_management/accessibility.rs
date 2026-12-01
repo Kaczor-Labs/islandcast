@@ -96,9 +96,9 @@ impl ExternalWindow {
         state
     }
 
-    pub(super) fn exit_fullscreen(&self) -> ExitFullscreen {
+    pub(super) fn request_fullscreen(&self, wanted: bool) -> ExitFullscreen {
         if settable(&self.element, FULLSCREEN) {
-            return if write_bool(&self.element, FULLSCREEN, false) {
+            return if write_bool(&self.element, FULLSCREEN, wanted) {
                 ExitFullscreen::Accepted
             } else {
                 ExitFullscreen::Unconfirmed
