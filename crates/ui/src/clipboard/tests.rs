@@ -638,3 +638,19 @@ fn the_keyboard_scrolls_the_menu_to_its_highlight(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui_kit::test]
+fn a_picture_that_arrives_after_the_screen_is_put_away_is_not_kept(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.act(cx, |_, cx| {
+        scene.view.update(cx, |view, cx| view.dismiss(cx));
+    });
+    let late = picture();
+    scene.act(cx, |_, cx| {
+        scene.view.update(cx, |view, cx| {
+            view.set_preview(id(2), late.clone(), cx);
+            view.set_thumbnail(id(2), late.clone(), cx);
+        });
+    });
+    assert_eq!(Arc::strong_count(&late), 1);
+}
