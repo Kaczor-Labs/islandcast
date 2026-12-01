@@ -4,6 +4,8 @@ use std::rc::Rc;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, Window, WindowOptions, prelude::*};
 use islandcast_core::chord::{Chord, Modifiers};
+use islandcast_core::launcher::command::Command;
+use islandcast_core::launcher::compact_bar::{CompactBar, Edit};
 use islandcast_core::settings::tab::Tab;
 
 use super::about::{About, OpenLink};
@@ -46,6 +48,9 @@ fn values() -> Values {
         sensitivity: 1,
         ranking_is_empty: false,
         shows_suggestions: false,
+        compact_mode: true,
+        compact_bar: CompactBar::default(),
+        off_commands: vec![Command::SearchFiles],
         preferences: Default::default(),
         launch_at_login: false,
         login_note: None,
@@ -359,4 +364,45 @@ fn a_link_on_the_about_page_asks_for_its_address(cx: &mut TestAppContext) {
         scene.links.borrow().as_slice(),
         ["https://github.com/Kaczor-Labs/islandcast"]
     );
+}
+
+#[gpui_kit::test]
+fn window_mode_reports_its_choice_and_compact_shortcuts_show_only_in_compact_mode(
+    cx: &mut TestAppContext,
+) {
+    let scene = open(cx);
+    let finds = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(scene.window, |_, window, _| window.try_find(id).is_some())
+            .expect("the window is open")
+    };
+    assert!(finds(cx, "compact-shortcut-add"));
+    scene.click(cx, "window-mode-expanded");
+    assert_eq!(scene.take_changes(), [Change::CompactMode(false)]);
+
+    scene.click(cx, "compact-shortcut-up:command:search-emoji");
+    // The first shortcut has nowhere higher to go.
+    scene.click(cx, "compact-shortcut-up:command:clipboard-history");
+    scene.click(cx, "compact-shortcut-remove:command:search-quicklinks");
+    assert_eq!(
+        scene.take_changes(),
+        [
+            Change::CompactShortcut(Edit::MoveUp(Command::SearchEmoji)),
+            Change::CompactShortcut(Edit::Remove(Command::SearchQuicklinks)),
+        ]
+    );
+
+    scene.act(cx, |window, cx| {
+        scene.general.update(cx, |general, cx| {
+            let mut values = values();
+            values.compact_mode = false;
+            general.set_values(values, window, cx);
+        });
+    });
+    assert!(!finds(cx, "compact-shortcut-add"));
+    assert!(
+        finds(cx, "show-suggestions"),
+        "suggestions stay in both modes"
+    );
+    scene.click(cx, "window-mode-compact");
+    assert_eq!(scene.take_changes(), [Change::CompactMode(true)]);
 }

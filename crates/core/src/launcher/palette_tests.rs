@@ -167,6 +167,48 @@ fn compact_root_expands_selects_shortcuts_and_collapses_in_stock_order() {
 }
 
 #[test]
+fn the_compact_bar_follows_the_users_order_and_the_window_mode() {
+    use crate::launcher::compact_bar::Edit;
+
+    let nothing = HashSet::new();
+    let command = |command: Command| Entry::new(command.id(), command.name(), Kind::Command);
+    let mut palette = Palette::new(Index::new(
+        Vec::new(),
+        vec![
+            command(Command::ClipboardHistory),
+            command(Command::SearchEmoji),
+            command(Command::SearchSnippets),
+        ],
+    ));
+    palette
+        .compact_bar
+        .apply(Edit::Remove(Command::SearchQuicklinks));
+    palette
+        .compact_bar
+        .apply(Edit::Add(Command::SearchSnippets));
+    palette
+        .compact_bar
+        .apply(Edit::MoveUp(Command::SearchEmoji));
+    // Search Files is on the bar but its feature is off, so it has no button.
+    assert_eq!(
+        palette.compact_commands().collect::<Vec<_>>(),
+        [
+            Command::SearchEmoji,
+            Command::ClipboardHistory,
+            Command::SearchSnippets,
+        ]
+    );
+    press(&mut palette, Key::Right, BARE, &nothing);
+    assert_eq!(palette.compact_selection(), Some(Command::SearchEmoji));
+
+    palette.compact_mode = false;
+    assert!(!palette.is_compact());
+    assert_eq!(palette.run_compact_command(Command::SearchEmoji), None);
+    palette.compact_mode = true;
+    assert!(palette.is_compact());
+}
+
+#[test]
 fn a_query_lists_its_matches_as_results() {
     let nothing = HashSet::new();
     let mut palette = palette();

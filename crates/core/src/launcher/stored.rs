@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::DEFAULT_SHORTCUT;
 use super::aliases::Aliases;
 use super::app_hotkeys::AppHotkeys;
+use super::compact_bar::CompactBar;
 use super::favorites::Favorites;
 use super::palette::Palette;
 use super::search_scopes;
@@ -27,6 +28,8 @@ pub struct Stored {
     pub hidden_launcher_kinds: Vec<String>,
     pub launcher_aliases: BTreeMap<String, String>,
     pub compact_mode: Option<bool>,
+    /// The compact bar's command ids. A missing or invalid list means the default one.
+    pub compact_bar_commands: Option<Vec<String>>,
     pub launcher_shows_suggestions: Option<bool>,
     /// Where applications are looked for. A missing key means the default places.
     pub launcher_search_scopes: Option<Vec<String>>,
@@ -87,6 +90,7 @@ impl Stored {
             launcher_aliases: palette.aliases.all().clone(),
             application_hotkeys: palette.app_hotkeys.all().clone(),
             compact_mode: Some(palette.compact_mode),
+            compact_bar_commands: Some(palette.compact_bar.ids()),
             launcher_shows_suggestions: Some(palette.shows_suggestions),
             launcher_search_scopes: Some(palette.search_scopes.clone()),
             root_search_sensitivity: Some(palette.sensitivity.id().to_owned()),
@@ -103,6 +107,11 @@ impl Stored {
         palette.aliases = Aliases::new(self.launcher_aliases);
         palette.app_hotkeys = AppHotkeys::new(self.application_hotkeys);
         palette.compact_mode = self.compact_mode.unwrap_or(true);
+        palette.compact_bar = self
+            .compact_bar_commands
+            .as_deref()
+            .and_then(CompactBar::from_ids)
+            .unwrap_or_default();
         palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or(true);
         palette.search_scopes = self
             .launcher_search_scopes
@@ -176,6 +185,48 @@ mod tests {
             Stored::from_json(json).apply(&mut palette);
             assert_eq!(palette.shows_suggestions, expected, "settings {json}");
         }
+    }
+
+    #[test]
+    fn window_mode_and_compact_shortcuts_survive_a_restart() {
+        use crate::launcher::command::Command;
+        use crate::launcher::compact_bar::Edit;
+
+        let mut palette = Palette::new(Index::default());
+        palette.compact_mode = false;
+        palette
+            .compact_bar
+            .apply(Edit::Remove(Command::SearchFiles));
+        palette
+            .compact_bar
+            .apply(Edit::MoveUp(Command::SearchEmoji));
+        let json = Stored::of(&palette, None).to_json();
+        assert!(json.contains("\"compactMode\": false"));
+        assert!(json.contains("\"compactBarCommands\""));
+
+        let mut restored = Palette::new(Index::default());
+        Stored::from_json(&json).apply(&mut restored);
+        assert!(!restored.compact_mode);
+        assert_eq!(
+            restored.compact_bar.commands(),
+            [
+                Command::SearchEmoji,
+                Command::ClipboardHistory,
+                Command::SearchQuicklinks,
+            ]
+        );
+
+        for json in ["{}", r#"{"compactBarCommands":["unknown"]}"#] {
+            Stored::from_json(json).apply(&mut restored);
+            assert!(restored.compact_mode, "settings {json}");
+            assert_eq!(
+                restored.compact_bar,
+                CompactBar::default(),
+                "settings {json}"
+            );
+        }
+        Stored::from_json(r#"{"compactBarCommands":[]}"#).apply(&mut restored);
+        assert!(restored.compact_bar.commands().is_empty());
     }
 
     #[test]

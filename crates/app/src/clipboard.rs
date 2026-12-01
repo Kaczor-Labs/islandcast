@@ -36,7 +36,6 @@ use islandcast_core::clipboard::{
     RenameFront, Settings, Switch, TypeFilter, notice,
 };
 use islandcast_core::launcher::command::{self, Command as LauncherCommand};
-use islandcast_core::launcher::panel_frame;
 use islandcast_core::settings::tab::Tab;
 use islandcast_mac::clipboard::{
     self as mac, CaptureEvent, ClipboardMutation, ClipboardPermission, CommandHotkeys,
@@ -434,7 +433,7 @@ impl Clipboard {
             return;
         };
         let anchor = if self.island.launcher.is_visible() {
-            panel_frame(pill)
+            self.island.launcher_frame(pill, cx)
         } else {
             pill
         };

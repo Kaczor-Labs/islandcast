@@ -23,6 +23,7 @@ use super::aliases::Aliases;
 use super::app_hotkeys::AppHotkeys;
 
 use super::command::Command;
+use super::compact_bar::CompactBar;
 use super::escape::EscapeAction;
 use super::favorites::{self, Favorites};
 use super::index::{Entry, Index, Kind, Stores};
@@ -373,6 +374,8 @@ pub struct Palette {
     /// its own hot keys and reports them with [`Palette::replace_hotkey_caps`].
     hotkey_caps: HashMap<String, Vec<String>>,
     pub compact_mode: bool,
+    /// The compact bar's shortcuts as the user arranged them.
+    pub compact_bar: CompactBar,
     pub shows_suggestions: bool,
     /// Where applications are looked for, as `search_scopes` stores them.
     pub search_scopes: Vec<String>,
@@ -404,6 +407,7 @@ impl Palette {
             app_hotkeys: AppHotkeys::default(),
             hotkey_caps: HashMap::new(),
             compact_mode: true,
+            compact_bar: CompactBar::default(),
             shows_suggestions: true,
             search_scopes: super::search_scopes::defaults(),
             sensitivity: SearchSensitivity::default(),
@@ -445,16 +449,18 @@ impl Palette {
         self.compact_mode && !self.force_expanded && self.query.trim().is_empty()
     }
 
-    /// The supported stock shortcuts whose commands are currently enabled.
+    /// The compact bar's shortcuts whose commands are currently enabled, in the user's order.
     pub fn compact_commands(&self) -> impl Iterator<Item = Command> + '_ {
-        [
-            Command::ClipboardHistory,
-            Command::SearchEmoji,
-            Command::SearchFiles,
-            Command::SearchQuicklinks,
-        ]
-        .into_iter()
-        .filter(|command| self.index.entry(command.id()).is_some())
+        self.compact_bar
+            .commands()
+            .iter()
+            .copied()
+            .filter(|&command| self.is_command_enabled(command))
+    }
+
+    /// Whether `command` is in the launcher: a command whose feature is off is not.
+    pub fn is_command_enabled(&self, command: Command) -> bool {
+        self.index.entry(command.id()).is_some()
     }
 
     pub fn compact_selection(&self) -> Option<Command> {

@@ -1,32 +1,43 @@
 // Ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
 // ea30b309809b1337a7716c4239a28a119d831fc5,
 // Tinycast/Features/Settings/Panes/GeneralSettingsView.swift and
-// Tinycast/Features/HotKeys/UI/ShortcutRecorder.swift. AGPL-3.0-or-later.
+// Tinycast/Features/HotKeys/UI/ShortcutRecorder.swift, and at commit
+// c2690533874e22df6bef89e8288b2e4e246bc258 (v0.17.0) the Window mode row of
+// GeneralSettingsView.swift and Tinycast/Features/Settings/Panes/CompactShortcutsSection.swift.
+// AGPL-3.0-or-later.
 //
 // Changed in the port: the grouped form uses the shared Islandcast controls. The recorder's
 // highlighted field replaces the source's callout, and macOS registration errors appear inline.
+// Window mode is a GPUI Kit button group, where the source shows two preview pictures, and the
+// shortcut menus list names without glyphs.
 
 //! The app-wide launcher preferences.
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariant};
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariant, ButtonVariants};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{Disableable, IndexPath, Sizable, WindowExt};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, IconName, IndexPath, Selectable, Sizable, WindowExt,
+};
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
-    Subscription, Window, div, prelude::*,
+    Subscription, Window, div, prelude::*, px,
 };
 use islandcast_core::chord::{self, Capture, Chord};
 
 use super::hyper_key;
 use islandcast_core::downloads_extras::inline::NumberFormat;
+use islandcast_core::launcher::command::Command;
+use islandcast_core::launcher::compact_bar::{CompactBar, Edit};
+use islandcast_core::settings::anchor::Anchor;
 use islandcast_core::settings::general::{
     CalcNumberStyle, EscapeKeyBehavior, PopToRootTimeout, Preferences,
 };
 
 use crate::form::{self, Row, metrics, text};
 use crate::images::{Images, Weight};
-use crate::theme::{self, font};
+use crate::theme::{self, font, spacing};
 
 /// What the page shows. The app owns every value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +51,11 @@ pub struct Values {
     pub ranking_is_empty: bool,
     /// Whether the launcher lists the most-used items while nothing is typed.
     pub shows_suggestions: bool,
+    /// Whether the launcher opens as the compact bar rather than the full list.
+    pub compact_mode: bool,
+    pub compact_bar: CompactBar,
+    /// The shortcut options whose feature is off, so the launcher has no such command.
+    pub off_commands: Vec<Command>,
     pub preferences: Preferences,
     pub launch_at_login: bool,
     pub login_note: Option<SharedString>,
@@ -57,6 +73,8 @@ pub enum Change {
     Sensitivity(usize),
     ResetRanking,
     ShowSuggestions(bool),
+    CompactMode(bool),
+    CompactShortcut(Edit),
     LaunchAtLogin(bool),
     PopToRoot(PopToRootTimeout),
     EscapeBehavior(EscapeKeyBehavior),
@@ -368,6 +386,188 @@ impl General {
         }))
     }
 
+    /// Compact or Expanded. While expanded, a search for the Compact Shortcuts section, which
+    /// is not drawn then, lands here.
+    fn window_mode(&self, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.weak_entity();
+        let compact = self.values.compact_mode;
+        let modes = ButtonGroup::new("window-mode")
+            .outline()
+            .small()
+            .child(
+                Button::new("window-mode-compact")
+                    .label("Compact")
+                    .selected(compact),
+            )
+            .child(
+                Button::new("window-mode-expanded")
+                    .label("Expanded")
+                    .selected(!compact),
+            )
+            .on_click(move |selected, _, cx| {
+                if let Some(&index) = selected.first() {
+                    this.update(cx, |_, cx| cx.emit(Change::CompactMode(index == 0)))
+                        .ok();
+                }
+            });
+        Row::new("Window mode")
+            .subtitle("Choose how the launcher opens.")
+            .stands_for((!compact).then_some(Anchor::GENERAL_COMPACT_SHORTCUTS.title()))
+            .trailing(modes)
+            .build()
+    }
+
+    /// One row per shortcut, with a menu to swap it and buttons to move and remove it, then
+    /// the menu that adds one.
+    fn compact_shortcuts(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let bar = self.values.compact_bar.clone();
+        let commands = bar.commands();
+        let mut rows: Vec<AnyElement> = commands
+            .iter()
+            .map(|&command| {
+                let edit = |id: &'static str, label: &'static str, icon, edit, disabled| {
+                    let this = cx.weak_entity();
+                    Button::new(format!("{id}:{}", command.id()))
+                        .ghost()
+                        .small()
+                        .icon(icon)
+                        .tooltip(label)
+                        .accessibility_label(label)
+                        .disabled(disabled)
+                        .on_click(move |_, _, cx| {
+                            this.update(cx, |_, cx| cx.emit(Change::CompactShortcut(edit)))
+                                .ok();
+                        })
+                };
+                let remove = edit(
+                    "compact-shortcut-remove",
+                    "Remove",
+                    Icon::new(IconName::Minus).text_color(cx.theme().danger),
+                    Edit::Remove(command),
+                    false,
+                );
+                let up = edit(
+                    "compact-shortcut-up",
+                    "Move Up",
+                    Icon::new(IconName::ChevronUp),
+                    Edit::MoveUp(command),
+                    commands.first() == Some(&command),
+                );
+                let down = edit(
+                    "compact-shortcut-down",
+                    "Move Down",
+                    Icon::new(IconName::ChevronDown),
+                    Edit::MoveDown(command),
+                    commands.last() == Some(&command),
+                );
+                let label = self.command_label(command);
+                let replace = self.options_menu(
+                    Button::new(format!("compact-shortcut:{}", command.id()))
+                        .ghost()
+                        .small()
+                        .child(label)
+                        .child(Icon::new(IconName::ChevronDown).xsmall()),
+                    bar.replacements(command),
+                    move |replacement| Edit::Replace(command, replacement),
+                    cx,
+                );
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::LG))
+                    .min_h(px(metrics::ROW_MIN_HEIGHT))
+                    .px(px(metrics::ROW_PADDING))
+                    .child(replace)
+                    .when(self.values.off_commands.contains(&command), |row| {
+                        row.child(text("Off", metrics::TITLE_FONT, theme::text_secondary()))
+                    })
+                    .child(div().flex_1())
+                    .child(up)
+                    .child(down)
+                    .child(remove)
+                    .into_any_element()
+            })
+            .collect();
+        let add = self.options_menu(
+            Button::new("compact-shortcut-add")
+                .ghost()
+                .small()
+                .icon(IconName::Plus)
+                .label("Add Shortcut")
+                .disabled(bar.is_full()),
+            bar.available(),
+            Edit::Add,
+            cx,
+        );
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .min_h(px(metrics::ROW_MIN_HEIGHT))
+                .px(px(metrics::ROW_PADDING))
+                .child(add)
+                .into_any_element(),
+        );
+        form::section(Some(Anchor::GENERAL_COMPACT_SHORTCUTS.title()), rows)
+    }
+
+    /// A command's glyph and name, as a shortcut row shows it.
+    fn command_label(&mut self, command: Command) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(spacing::SM))
+            .child(self.images.symbol(
+                command.sf_symbol(),
+                font::KEY_CAP,
+                Weight::Regular,
+                theme::text_secondary(),
+                metrics::RECORDER_KEY_CAP,
+            ))
+            .child(text(
+                command.name(),
+                metrics::TITLE_FONT,
+                theme::text_primary(),
+            ))
+            .into_any_element()
+    }
+
+    /// `trigger` opening a menu of `options`: the enabled ones, then the ones whose feature is
+    /// off under "Off", which stay choosable so the slot is ready once the feature is on.
+    fn options_menu(
+        &self,
+        trigger: Button,
+        options: Vec<Command>,
+        edit: impl Fn(Command) -> Edit + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let this = cx.weak_entity();
+        let (off, on): (Vec<Command>, Vec<Command>) = options
+            .into_iter()
+            .partition(|command| self.values.off_commands.contains(command));
+        let edit = std::rc::Rc::new(edit);
+        trigger
+            .dropdown_menu(move |menu, _, _| {
+                let item = |menu: PopupMenu, command: Command| {
+                    let (this, edit) = (this.clone(), edit.clone());
+                    menu.item(
+                        PopupMenuItem::new(command.name()).on_click(move |_, _, cx| {
+                            let edit = edit(command);
+                            this.update(cx, |_, cx| cx.emit(Change::CompactShortcut(edit)))
+                                .ok();
+                        }),
+                    )
+                };
+                let menu = on.iter().fold(menu, |menu, &command| item(menu, command));
+                if off.is_empty() {
+                    return menu;
+                }
+                let menu = menu.separator().label("Off");
+                off.iter().fold(menu, |menu, &command| item(menu, command))
+            })
+            .into_any_element()
+    }
+
     fn reset_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.weak_entity();
         Button::new("reset-ranking")
@@ -439,6 +639,8 @@ impl Render for General {
         let ranking = Row::new("Learned ranking")
             .subtitle("Learned privately from the results you pick.")
             .trailing(self.reset_button(cx));
+        let window_mode = self.window_mode(cx);
+        let compact_shortcuts = self.values.compact_mode.then(|| self.compact_shortcuts(cx));
         let mut calculator = vec![format.build()];
         calculator.extend(
             self.calculator_rows
@@ -458,9 +660,13 @@ impl Render for General {
                 [
                     form::section(Some("Global Shortcuts"), vec![show_launcher.build()]),
                     self.general_section(cx),
-                    form::section(Some("Appearance"), vec![animations.build()]),
+                    form::section(
+                        Some(Anchor::GENERAL_APPEARANCE.title()),
+                        vec![animations.build(), window_mode],
+                    ),
                 ]
                 .into_iter()
+                .chain(compact_shortcuts)
                 .chain(self.hyper_key.render(cx))
                 .chain([
                     form::section(Some("Calculator"), calculator),

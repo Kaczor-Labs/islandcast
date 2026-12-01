@@ -23,6 +23,7 @@ use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
 use islandcast_core::launcher::command::Command;
+use islandcast_core::launcher::compact_bar;
 use islandcast_core::launcher::index::{Index, Kind};
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::launcher::ranking::{self, RankingStore};
@@ -143,6 +144,12 @@ fn general_values(
             .unwrap_or_default(),
         ranking_is_empty: palette.ranking.is_empty(),
         shows_suggestions: palette.shows_suggestions,
+        compact_mode: palette.compact_mode,
+        compact_bar: palette.compact_bar.clone(),
+        off_commands: compact_bar::OPTIONS
+            .into_iter()
+            .filter(|&command| !palette.is_command_enabled(command))
+            .collect(),
         preferences: palette.preferences.clone(),
         launch_at_login: app_settings::launch_at_login(),
         login_note: None,
@@ -317,6 +324,9 @@ fn start(cx: &mut App) {
                         island.morph.update(cx, |morph, cx| {
                             morph.set_panel_geometry(height, shortcuts, cx);
                         });
+                        // Notices hang from the launcher's lower edge, which just moved.
+                        display_sound::place_feedback(&island, cx);
+                        clipboard::place_notice(cx);
                     }
                 })
                 .detach();
@@ -988,7 +998,8 @@ impl Island {
         pill_frame(&displays())
     }
 
-    fn launcher_frame(&self, pill: Rect, cx: &AsyncApp) -> Rect {
+    /// The launcher's frame at its current height: the compact bar's or the full list's.
+    fn launcher_frame(&self, pill: Rect, cx: &impl AppContext) -> Rect {
         let height = cx.read_entity(&self.view, |view, _| view.panel_height());
         pill.grown_from_top(PANEL_WIDTH, f64::from(height))
     }
@@ -1005,7 +1016,7 @@ impl Island {
                 .place(frame.map(|pill| self.launcher_frame(pill, cx)));
         }
         display_sound::place_feedback(self, cx);
-        clipboard::place_notice();
+        clipboard::place_notice(cx);
     }
 
     fn launcher_is_open(&self, cx: &mut AsyncApp) -> bool {
@@ -1080,7 +1091,7 @@ impl Island {
             .place(Some(frame.grown_from_top(PANEL_WIDTH, f64::from(height))));
         self.pill.place(None);
         display_sound::place_feedback(self, cx);
-        clipboard::place_notice();
+        clipboard::place_notice(cx);
         self.launcher.make_key();
         cx.update(|cx| file_search::root_query(self, cx));
         let island = Rc::downgrade(self);
@@ -1132,7 +1143,7 @@ impl Island {
         }
         island.launcher.place(None);
         display_sound::place_feedback(island, cx);
-        clipboard::place_notice();
+        clipboard::place_notice(cx);
         cx.update(text_items::launcher_closed);
         // The next summon lists what is installed now.
         Self::rescan(island, cx);
@@ -1191,7 +1202,7 @@ impl Island {
         settings.native.raise();
         self.display_sound.recheck_tap();
         display_sound::place_feedback(self, cx);
-        clipboard::place_notice();
+        clipboard::place_notice(cx);
         // Activating the application is asynchronous, so the window is raised again on the
         // next turn, unless it was closed in between.
         let island = self.clone();
@@ -1219,7 +1230,7 @@ impl Island {
         });
         settings.native.close();
         display_sound::place_feedback(self, cx);
-        clipboard::place_notice();
+        clipboard::place_notice(cx);
     }
 
     fn general_values(&self, cx: &mut AsyncApp) -> Values {
@@ -1335,6 +1346,12 @@ impl Island {
             Change::ResetRanking => self.edit_palette(cx, |palette| palette.ranking.reset_all()),
             Change::ShowSuggestions(shows) => {
                 self.edit_palette(cx, |palette| palette.shows_suggestions = shows);
+            }
+            Change::CompactMode(compact) => {
+                self.edit_palette(cx, |palette| palette.compact_mode = compact);
+            }
+            Change::CompactShortcut(edit) => {
+                self.edit_palette(cx, |palette| palette.compact_bar.apply(edit));
             }
             Change::LaunchAtLogin(enabled) => {
                 let note = app_settings::set_launch_at_login(enabled)

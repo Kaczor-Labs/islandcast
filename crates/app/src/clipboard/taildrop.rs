@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui_kit::{App, AppContext, Entity};
 use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
-use islandcast_core::launcher::panel_frame;
 use islandcast_core::taildrop::{self, Device, Failure, Message, Preferences, Progress};
 use islandcast_mac::taildrop::Live;
 use islandcast_mac::{ActionShortcut, Panel};
@@ -71,13 +70,13 @@ impl Taildrop {
         }
     }
 
-    fn place(&self, island: &Island) {
+    fn place(&self, island: &Island, cx: &impl AppContext) {
         let Some(notice) = &self.notice else { return };
         let frame = self.message.as_ref().and_then(|message| {
             let anchor = island.settings.native.visible_frame().or_else(|| {
                 let pill = Island::resting_frame()?;
                 Some(if island.launcher.is_visible() {
-                    panel_frame(pill)
+                    island.launcher_frame(pill, cx)
                 } else {
                     pill
                 })
@@ -330,7 +329,7 @@ impl Clipboard {
                 .view
                 .update(cx, |view, cx| view.set(feature.message.clone(), cx));
         }
-        feature.place(&self.island);
+        feature.place(&self.island, cx);
         feature.notice_turn = feature.notice_turn.wrapping_add(1);
         let turn = feature.notice_turn;
         drop(feature);
@@ -381,8 +380,8 @@ pub(crate) fn launcher_opened(cx: &mut App) {
     }
 }
 
-pub(crate) fn place_notice() {
+pub(crate) fn place_notice(cx: &impl AppContext) {
     if let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) {
-        clipboard.taildrop.borrow().place(&clipboard.island);
+        clipboard.taildrop.borrow().place(&clipboard.island, cx);
     }
 }
