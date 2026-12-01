@@ -193,20 +193,14 @@ impl<W: Debug + PartialEq> WindowRunner<W> {
             return Ok(RunOutcome::Ignored);
         };
         self.pending.retain(|entry| entry.window != window);
-        let screens = system.screens();
-        let Some(state) = system.state(&window) else {
-            return Ok(RunOutcome::Ignored);
-        };
         let observed = self
             .memory
             .iter()
             .find(|(target, _)| *target == window)
             .map(|(_, record)| *record);
-        let mut memory = observed
-            .filter(|record| record.matches(state))
-            .unwrap_or_else(|| WindowMemory::new(state));
-        let fullscreen = state.fullscreen == Some(true);
+        // Like the source, Toggle Fullscreen reads only the fullscreen state, before any geometry.
         if matches!(action, PlacementKind::BuiltIn(BuiltIn::ToggleFullscreen)) {
+            let fullscreen = system.fullscreen_during_transition(&window) == Some(true);
             let result = if fullscreen {
                 system.exit_fullscreen(&window)
             } else {
@@ -226,6 +220,14 @@ impl<W: Debug + PartialEq> WindowRunner<W> {
             }
             return Ok(RunOutcome::Invoked);
         }
+        let screens = system.screens();
+        let Some(state) = system.state(&window) else {
+            return Ok(RunOutcome::Ignored);
+        };
+        let mut memory = observed
+            .filter(|record| record.matches(state))
+            .unwrap_or_else(|| WindowMemory::new(state));
+        let fullscreen = state.fullscreen == Some(true);
         let restore = matches!(action, PlacementKind::BuiltIn(BuiltIn::Restore));
         if restore && observed.is_none() {
             return Ok(RunOutcome::Ignored);
@@ -244,9 +246,7 @@ impl<W: Debug + PartialEq> WindowRunner<W> {
             );
             return Ok(RunOutcome::Invoked);
         }
-        if !state.can_move {
-            return Ok(RunOutcome::Ignored);
-        }
+        // The source checks a writable position in `apply`, after any fullscreen exit settles.
         memory.was_fullscreen |= fullscreen;
         let Some(placement) = place(
             action,
@@ -323,28 +323,30 @@ impl<W: Debug + PartialEq> WindowRunner<W> {
         }
 
         let screens = system.screens();
-        let Some(state) = system.state(&entry.window) else {
-            return RunOutcome::Ignored;
-        };
-        let Some(placement) = place(
-            entry.action,
-            state.frame,
-            &screens,
-            f64::from(entry.settings.gap),
-            entry.settings,
-            entry.memory.history(),
-        ) else {
-            return RunOutcome::Ignored;
-        };
+        let placed = system.state(&entry.window).and_then(|state| {
+            let placement = place(
+                entry.action,
+                state.frame,
+                &screens,
+                f64::from(entry.settings.gap),
+                entry.settings,
+                entry.memory.history(),
+            )?;
+            Some((state, placement))
+        });
         let reenter = matches!(
             entry.action,
             PlacementKind::BuiltIn(BuiltIn::NextDisplay | BuiltIn::PreviousDisplay)
         );
         if reenter {
+            // The source re-enters fullscreen even when the settled read or the move fails.
             // The window handle moves into memory only after the fullscreen request has used it.
-            let actual = apply(system, &entry.window, state, &placement);
+            let applied = placed.and_then(|(state, placement)| {
+                let actual = apply(system, &entry.window, state, &placement)?;
+                Some((state, placement, actual))
+            });
             let reentered = system.enter_fullscreen(&entry.window) != ExitFullscreen::Unavailable;
-            let Some(actual) = actual else {
+            let Some((state, placement, actual)) = applied else {
                 return RunOutcome::Ignored;
             };
             self.remember(
@@ -357,8 +359,10 @@ impl<W: Debug + PartialEq> WindowRunner<W> {
                 },
             );
             outcome(actual, state.frame)
-        } else {
+        } else if let Some((state, placement)) = placed {
             self.apply_and_remember(system, entry.window, state, &placement, entry.memory)
+        } else {
+            RunOutcome::Ignored
         }
     }
 

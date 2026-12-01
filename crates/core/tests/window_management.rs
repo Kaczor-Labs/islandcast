@@ -341,6 +341,8 @@ enum Call {
 
 struct Fake {
     screen: Screen,
+    second: Option<Screen>,
+    unreadable: bool,
     state: WindowState,
     available: bool,
     exit: ExitFullscreen,
@@ -355,6 +357,8 @@ impl Default for Fake {
     fn default() -> Self {
         Self {
             screen: display(rect(0.0, 0.0, 1440.0, 900.0)),
+            second: None,
+            unreadable: false,
             state: WindowState {
                 frame: rect(100.0, 100.0, 600.0, 400.0),
                 can_move: true,
@@ -383,11 +387,14 @@ impl WindowBackend for Fake {
     }
 
     fn screens(&mut self) -> Vec<Screen> {
-        vec![self.screen]
+        [Some(self.screen), self.second]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     fn state(&mut self, _: &u32) -> Option<WindowState> {
-        Some(self.state)
+        (!self.unreadable).then_some(self.state)
     }
 
     fn frame(&mut self, _: &u32) -> Option<Rect> {
@@ -910,4 +917,84 @@ fn a_manual_move_replaces_the_restore_point_for_that_window() {
             .unwrap(),
         RunOutcome::Applied(manual),
     );
+}
+
+#[test]
+fn a_fullscreen_window_is_checked_for_a_writable_position_after_it_leaves_fullscreen() {
+    let store = enabled(0);
+    let mut system = Fake::default();
+    system.state.fullscreen = Some(true);
+    system.state.can_move = false;
+    let mut runner = WindowRunner::default();
+    let RunOutcome::Pending(settle) = runner
+        .run(
+            &store,
+            &mut system,
+            None,
+            built_in(BuiltIn::LeftHalf),
+            || at(0),
+        )
+        .unwrap()
+    else {
+        panic!("the source leaves fullscreen before it checks the position");
+    };
+    system.state.fullscreen = Some(false);
+    system.state.can_move = true;
+    assert_eq!(
+        runner.resume(&mut system, settle, || at(750)),
+        RunOutcome::Applied(rect(0.0, 0.0, 720.0, 900.0))
+    );
+}
+
+#[test]
+fn a_fullscreen_display_move_reenters_fullscreen_when_its_destination_is_gone() {
+    let store = enabled(0);
+    let mut system = Fake {
+        second: Some(display(rect(1440.0, 0.0, 1440.0, 900.0))),
+        ..Fake::default()
+    };
+    system.state.fullscreen = Some(true);
+    let mut runner = WindowRunner::default();
+    let RunOutcome::Pending(settle) = runner
+        .run(
+            &store,
+            &mut system,
+            None,
+            built_in(BuiltIn::NextDisplay),
+            || at(0),
+        )
+        .unwrap()
+    else {
+        panic!("expected fullscreen continuation");
+    };
+    system.state.fullscreen = Some(false);
+    system.second = None;
+    assert_eq!(
+        runner.resume(&mut system, settle, || at(750)),
+        RunOutcome::Ignored
+    );
+    assert_eq!(system.state.fullscreen, Some(true));
+}
+
+#[test]
+fn toggle_fullscreen_does_not_need_the_window_geometry() {
+    let store = enabled(0);
+    let mut system = Fake {
+        unreadable: true,
+        ..Fake::default()
+    };
+    let mut runner = WindowRunner::default();
+    assert_eq!(
+        runner
+            .run(
+                &store,
+                &mut system,
+                None,
+                built_in(BuiltIn::ToggleFullscreen),
+                || at(0)
+            )
+            .unwrap(),
+        RunOutcome::Invoked
+    );
+    assert_eq!(system.state.fullscreen, Some(true));
 }

@@ -42,7 +42,7 @@ pub trait WindowBackend {
     /// Reads the current frame without repeating capability queries.
     fn frame(&mut self, window: &Self::Window) -> Option<Rect>;
 
-    /// Reads a fullscreen transition with a reduced platform messaging timeout.
+    /// Reads only the fullscreen state, with a reduced platform messaging timeout.
     fn fullscreen_during_transition(&mut self, window: &Self::Window) -> Option<bool>;
 
     /// Requests native fullscreen exit once.
