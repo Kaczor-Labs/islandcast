@@ -18,23 +18,23 @@ use islandcast_core::{
     Rect,
     display_sound::{
         AudioAction, AudioError, AudioLevels, BrightnessKeys, DisplayId, DisplaySpeakers,
-        Disposition, Fraction, Key, KeyAction, KeyFeedback, KeyState, Level, LevelPresentation,
-        MediaKeys, MusicApplications, MusicBlock, MusicLaunch, Preferences, Press, Screen, Switch,
-        TapAvailability, Toggle,
+        Disposition, Fraction, Key, KeyAction, KeyFeedback, KeyState, LastPlayer, Level,
+        LevelPresentation, MediaKeys, MusicApplications, MusicBlock, MusicLaunch, Preferences,
+        Press, Screen, Switch, TapAvailability, Toggle,
     },
     island::PILL_HEIGHT,
 };
 use islandcast_mac::{
     Panel,
     display_sound::{
-        AudioChanges, CoreAudio, KeyTap, MacDisplays, MusicEvent, ReplayKey, TapEvent, TapMode,
-        WorkspaceEvent, WorkspaceEvents, WorkspaceMusic, accessibility,
-        function_keys_adjust_brightness, online_external_displays, open_accessibility_settings,
-        replay_key, screens, uptime,
+        AudioChanges, CoreAudio, KeyTap, MacDisplays, MusicEvent, ReplayKey, ResumeError,
+        SpotifyProcess, TapEvent, TapMode, WorkspaceEvent, WorkspaceEvents, WorkspaceMusic,
+        accessibility, function_keys_adjust_brightness, online_external_displays,
+        open_accessibility_settings, open_automation_settings, replay_key, screens, uptime,
     },
 };
 use islandcast_ui::{
-    display_sound::{Feedback, Indicator, NOTICE_WIDTH},
+    display_sound::{Feedback, Indicator, MusicNotice, NOTICE_WIDTH, OpenAutomationSettings},
     settings::display_sound::{Change, Controls, DisplayRow, Options},
     theme,
 };
@@ -49,6 +49,9 @@ enum Request {
     Display(WorkspaceEvent),
     AudioChanged,
     MusicFailed,
+    PlayerPlaying(LastPlayer),
+    MusicStopped(Key),
+    ResumeFailed(MusicNotice),
     Keys,
     TapLost,
     Toggle(Toggle, Switch),
@@ -113,6 +116,8 @@ struct Runtime {
     key_tap: Option<(TapMode, KeyTap)>,
     audio_changes: Option<AudioChanges>,
     music_watch: Option<WorkspaceEvents>,
+    last_player: Option<LastPlayer>,
+    resume: Option<Task<()>>,
     _display_watch: WorkspaceEvents,
     sender: Sender<Request>,
     recovery: Option<(Duration, Task<()>)>,
@@ -125,7 +130,7 @@ pub(crate) struct Feature {
     pub(crate) controls: Entity<Controls>,
     pub(crate) feedback: Entity<Feedback>,
     bindings: shortcuts::Bindings,
-    width: Cell<Option<f32>>,
+    presentation: Cell<(Option<f32>, bool)>,
     band: Option<Panel>,
     sender: Sender<Request>,
 }
@@ -159,8 +164,19 @@ impl Feature {
             })
             .unwrap_or_default();
 
+        let last_player = prefs.as_ref().and_then(|prefs| match prefs.last_player() {
+            Ok(player) => player,
+            Err(error) => {
+                eprintln!("{error}");
+                None
+            }
+        });
         let controls = cx.new(|_| Controls::new(options.clone(), None));
         let feedback = cx.new(|_| Feedback::default());
+        cx.subscribe(&feedback, |_, _: &OpenAutomationSettings, cx| {
+            cx.spawn(async move |_| open_automation_settings()).detach();
+        })
+        .detach();
         let band = {
             let feedback = feedback.clone();
             let window = cx.open_window(
@@ -204,7 +220,7 @@ impl Feature {
                         Toggle::StopMusicOpening if !enabled.enabled() => {
                             input.configure_music(Switch::Off, TapAvailability::Unavailable);
                         }
-                        Toggle::StopMusicOpening => {}
+                        Toggle::StopMusicOpening | Toggle::ResumeLastPlayer => {}
                     }
                     if *toggle == Toggle::DisplayBrightness && !enabled.enabled() {
                         input.sliders.borrow_mut().clear();
@@ -267,6 +283,8 @@ impl Feature {
             key_tap: None,
             audio_changes: None,
             music_watch: None,
+            last_player,
+            resume: None,
             _display_watch: display_watch,
             sender: sender.clone(),
             recovery: None,
@@ -282,7 +300,7 @@ impl Feature {
             controls,
             feedback,
             bindings,
-            width: Cell::new(None),
+            presentation: Cell::default(),
             band,
             sender,
         }
@@ -293,7 +311,11 @@ impl Feature {
     }
 
     pub(crate) fn place(&self, pill: &Panel, resting: Option<Rect>, open_panel: Option<Rect>) {
-        let width = self.width.get().map(f64::from);
+        let (width, interactive) = self.presentation.get();
+        let width = width.map(f64::from);
+        if let Some(band) = &self.band {
+            band.set_level_interactive(interactive);
+        }
         if let Some(panel) = open_panel {
             if let Some(band) = &self.band {
                 band.place(width.map(|width| Rect {
@@ -385,7 +407,14 @@ impl Runtime {
                     self.observe_audio(self.options.get(Toggle::VolumeInIsland), cx)
                         .await
                 }
-                Request::MusicFailed => self.music_failed(cx),
+                Request::MusicFailed => self.show_music_notice(MusicNotice::BlockFailed, cx),
+                Request::PlayerPlaying(player) => self.remember_player(player),
+                Request::MusicStopped(key) => self.resume_player(key, cx),
+                Request::ResumeFailed(notice) => {
+                    if self.options.get(Toggle::StopMusicOpening).enabled() {
+                        self.show_music_notice(notice, cx);
+                    }
+                }
                 Request::Keys => self.next_key(cx).await,
                 Request::TapLost => {
                     self.configure(cx);
@@ -403,7 +432,7 @@ impl Runtime {
                             self.refresh_brightness(cx).await;
                         }
                         Toggle::VolumeInIsland => self.observe_audio(Switch::Off, cx).await,
-                        Toggle::StopMusicOpening => {}
+                        Toggle::StopMusicOpening | Toggle::ResumeLastPlayer => {}
                     }
                 }
                 Request::Slider(id) => {
@@ -524,6 +553,7 @@ impl Runtime {
         self.input.configure_music(music, availability);
         if music.enabled() && self.music_watch.is_none() {
             let (sender, policy) = (self.sender.clone(), self.input.music.clone());
+            let playback = self.sender.clone();
             self.music_watch = Some(WorkspaceEvents::watch_music(
                 move |event, platform| match event {
                     MusicEvent::Launched {
@@ -531,7 +561,7 @@ impl Runtime {
                         at,
                         last_gesture,
                     } => {
-                        let stop = {
+                        let trigger = {
                             let mut policy =
                                 policy.lock().expect("music launch policy lock poisoned");
                             if let Some(gesture) = last_gesture {
@@ -539,8 +569,14 @@ impl Runtime {
                             }
                             policy.claim_launch(process, at)
                         };
-                        if stop && !platform.force_quit(process) && !platform.quit(process) {
-                            let _ = sender.try_send(Request::MusicFailed);
+                        if let Some(key) = trigger {
+                            let request = if platform.force_quit(process) || platform.quit(process)
+                            {
+                                Request::MusicStopped(key)
+                            } else {
+                                Request::MusicFailed
+                            };
+                            let _ = sender.try_send(request);
                         }
                     }
                     MusicEvent::Exited(process) => policy
@@ -548,9 +584,13 @@ impl Runtime {
                         .expect("music launch policy lock poisoned")
                         .exited(process),
                 },
+                move |player| {
+                    let _ = playback.try_send(Request::PlayerPlaying(player));
+                },
             ));
         } else if !music.enabled() {
             self.music_watch = None;
+            self.resume = None;
         }
         if volume.enabled() && self.audio_changes.is_none() {
             let (sender, pending) = (self.sender.clone(), self.input.audio_wake.clone());
@@ -763,13 +803,53 @@ impl Runtime {
         }));
     }
 
-    fn music_failed(&mut self, cx: &mut AsyncApp) {
+    fn remember_player(&mut self, player: LastPlayer) {
+        self.last_player = Some(player);
+        if let Some(prefs) = &self.prefs
+            && let Err(error) = prefs.write_last_player(player)
+        {
+            eprintln!("{error}");
+        }
+    }
+
+    fn resume_player(&mut self, key: Key, cx: &mut AsyncApp) {
+        if !self.options.get(Toggle::StopMusicOpening).enabled()
+            || !LastPlayer::should_resume(
+                self.last_player,
+                key,
+                self.options.get(Toggle::ResumeLastPlayer),
+            )
+        {
+            return;
+        }
+        let Some(spotify) = SpotifyProcess::running() else {
+            return;
+        };
+
+        let sender = self.sender.clone();
+        self.resume = Some(cx.spawn(async move |cx| {
+            let play = cx
+                .background_executor()
+                .spawn(async move { spotify.resume() });
+            let notice = match play.await {
+                Ok(()) => return,
+                Err(ResumeError::AutomationRefused) => MusicNotice::AutomationRefused,
+                Err(error) => {
+                    eprintln!("{error}");
+                    MusicNotice::ResumeFailed
+                }
+            };
+            let _ = sender.try_send(Request::ResumeFailed(notice));
+        }));
+    }
+
+    fn show_music_notice(&mut self, notice: MusicNotice, cx: &mut AsyncApp) {
         let feedback = self.feedback.clone();
-        feedback.update(cx, |view, cx| view.music_failed(true, cx));
+        feedback.update(cx, |view, cx| view.music_notice(Some(notice), cx));
         let wait = cx.background_executor().timer(MusicLaunch::FAILURE_DWELL);
         self.notice_expiry = Some(cx.spawn(async move |cx| {
             wait.await;
-            feedback.update(cx, |view, cx| view.music_failed(false, cx));
+            feedback.update(cx, |view, cx| view.music_notice(None, cx));
         }));
     }
 }
@@ -779,8 +859,9 @@ pub(crate) fn observe_feedback(island: &Rc<crate::Island>, cx: &mut App) {
     let weak = Rc::downgrade(island);
     cx.observe(&island.display_sound.feedback, move |feedback, cx| {
         if let Some(island) = weak.upgrade() {
-            let width = feedback.read(cx).width();
-            if island.display_sound.width.replace(width) != width {
+            let feedback = feedback.read(cx);
+            let presentation = (feedback.width(), feedback.opens_automation_settings());
+            if island.display_sound.presentation.replace(presentation) != presentation {
                 cx.spawn(async move |_| place_feedback(&island)).detach();
             }
         }

@@ -655,3 +655,19 @@ fn launcher_volume_uses_five_percent_steps_from_the_nearest_line() {
         );
     }
 }
+
+#[test]
+fn the_blocked_launch_returns_the_latest_eligible_transport_key_once() {
+    let players = Players::default();
+    let mut music = live_music_block();
+    music.observe(event(Key::PlayPause, KeyPhase::Down), &players);
+    music.observe(event(Key::Next, KeyPhase::Down), &players);
+    music.observe(event(Key::PlayPause, KeyPhase::Repeat), &players);
+    assert_eq!(music.claim_launch(player(1), seconds(100)), Some(Key::Next));
+    assert_eq!(music.claim_launch(player(1), seconds(100)), None);
+    assert_eq!(music.claim_launch(player(2), seconds(100)), None);
+
+    music.observe(event(Key::PlayPause, KeyPhase::Down), &players);
+    music.configure(Switch::Off, TapAvailability::Live);
+    assert_eq!(music.claim_launch(player(3), seconds(100)), None);
+}

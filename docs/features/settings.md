@@ -30,6 +30,7 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - The recorded chord is kept in `settings.json` under Tinycast's key, `hotkey.togglePalette`. A missing key means the default chord; a stored empty one means the user removed it.
 - The sidebar scrolls: the pages no longer fit the window's height. Opening a page brings its sidebar row into view once, so a later scroll by hand is left alone.
 - A setting is searchable only once `ENTRIES` in `crates/core/src/settings/search.rs` lists it, under an `Anchor` whose title is the header its page draws. A row entry's title is the title the page gives `Row::new` (or `form::row_title`); a section entry lights the header. A page names nothing itself: `form` finds the header or title in the one mark the window shows. Add or rename a row and its entry in the same change.
+- In Display & Sound, the dependent play-key resume switch contributes its terms to the Apple Music launch blocker's search result. That result opens the page and highlights the parent control.
 - Search results are ranked as in Tinycast: every word of the query must match the title, a keyword or the breadcrumb; a title match outranks the others; a page outranks its own rows; equal scores keep the catalog's order.
 - A row Tinycast's fork keeps from its user is not listed, and neither is a row Islandcast does not draw.
 - The pulse is the one timer in the window: two seconds lit, then a 0.6 second fade. Any other navigation puts it out at once. The page scrolls to the lit name once and leaves later scrolling alone.

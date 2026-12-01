@@ -2,8 +2,13 @@
 // fa0347111, AGPL-3.0-or-later.
 
 use gpui_kit::base::slider::{SliderEvent, SliderState};
+use gpui_kit::component::Sizable;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::slider::Slider;
-use gpui_kit::{App, Context, Entity, Subscription, Window, div, prelude::*, px, relative};
+use gpui_kit::{
+    App, Context, Entity, EventEmitter, MouseButton, Subscription, Window, div, prelude::*, px,
+    relative,
+};
 use islandcast_core::display_sound::{
     Direction, Fraction, Level, LevelIcon, MusicLaunch, launcher_volume_step,
 };
@@ -26,8 +31,32 @@ pub const NOTICE_WIDTH: f32 = 256.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Feedback {
     level: Option<Level>,
-    music_failed: bool,
+    music_notice: Option<MusicNotice>,
 }
+
+/// A failure to stop or resume a player, shown briefly in the island.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MusicNotice {
+    BlockFailed,
+    AutomationRefused,
+    ResumeFailed,
+}
+
+impl MusicNotice {
+    fn message(self) -> &'static str {
+        match self {
+            Self::BlockFailed => MusicLaunch::FAILURE_MESSAGE,
+            Self::AutomationRefused => "Allow Automation access for Spotify.",
+            Self::ResumeFailed => "Couldn't resume Spotify.",
+        }
+    }
+}
+
+/// The user activated the Automation access notice.
+#[derive(Debug)]
+pub struct OpenAutomationSettings;
+
+impl EventEmitter<OpenAutomationSettings> for Feedback {}
 
 impl Feedback {
     pub fn level(&mut self, level: Option<Level>, cx: &mut Context<Self>) {
@@ -35,16 +64,22 @@ impl Feedback {
         cx.notify();
     }
 
-    pub fn music_failed(&mut self, failed: bool, cx: &mut Context<Self>) {
-        self.music_failed = failed;
+    /// Replaces the notice under the current level readout.
+    pub fn music_notice(&mut self, notice: Option<MusicNotice>, cx: &mut Context<Self>) {
+        self.music_notice = notice;
         cx.notify();
+    }
+
+    /// Reports whether the visible notice can open System Settings.
+    pub fn opens_automation_settings(&self) -> bool {
+        self.level.is_none() && self.music_notice == Some(MusicNotice::AutomationRefused)
     }
 
     pub fn width(&self) -> Option<f32> {
         if self.level.is_some() {
             Some(WIDTH)
         } else {
-            self.music_failed.then_some(NOTICE_WIDTH)
+            self.music_notice.map(|_| NOTICE_WIDTH)
         }
     }
 }
@@ -134,14 +169,36 @@ impl Render for Indicator {
                 .child(track)
                 .child(readout(percent))
                 .into_any_element();
-        } else if feedback.music_failed {
-            row = row
-                .child(self.glyph("exclamationmark.triangle"))
-                .child(text(
-                    MusicLaunch::FAILURE_MESSAGE,
+        } else if let Some(notice) = feedback.music_notice {
+            let glyph = self.glyph("exclamationmark.triangle");
+            if feedback.opens_automation_settings() {
+                let owner = self.feedback.clone();
+                row = row
+                    .p_0()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        Button::new("spotify-automation-settings")
+                            .ghost()
+                            .small()
+                            .size_full()
+                            .accessibility_label(notice.message())
+                            .child(glyph)
+                            .child(text(
+                                notice.message(),
+                                font::ROW_TRAILING,
+                                theme::text_primary(),
+                            ))
+                            .on_click(move |_, _, cx| {
+                                owner.update(cx, |_, cx| cx.emit(OpenAutomationSettings));
+                            }),
+                    );
+            } else {
+                row = row.child(glyph).child(text(
+                    notice.message(),
                     font::ROW_TRAILING,
                     theme::text_primary(),
                 ));
+            }
         }
         row.into_any_element()
     }

@@ -31,6 +31,8 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Islandcast asks Spotify to resume when you press the play key with last-player resume enabled.</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>

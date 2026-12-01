@@ -4,5 +4,7 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>Include microphone audio in screen recordings when you turn it on.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Islandcast asks Spotify to resume when you press the play key with last-player resume enabled.</string>
 </dict>
 </plist>
