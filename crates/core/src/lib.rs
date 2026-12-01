@@ -10,6 +10,7 @@ pub mod chord;
 pub mod clipboard;
 pub mod downloads_extras;
 pub mod emoji;
+pub mod file_search;
 pub mod fuzzy;
 pub mod hyper_key;
 pub mod island;

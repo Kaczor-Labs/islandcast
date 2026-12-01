@@ -63,6 +63,11 @@ fn names(palette: &Palette, running: &HashSet<String>) -> Vec<String> {
         .map(|item| match item {
             ListItem::Header { title, .. } => format!("# {title}"),
             ListItem::Card { .. } => "card".to_owned(),
+            ListItem::File { file, slot, .. } => {
+                let name = &screen.file(file).name;
+                slot.map_or_else(|| name.clone(), |slot| format!("{name} ⌘{slot}"))
+            }
+            ListItem::FileFallback { .. } => "Search Files".into(),
             ListItem::Entry { entry, slot, .. } => {
                 let name = &palette.index.entries()[entry].name;
                 slot.map_or_else(|| name.clone(), |slot| format!("{name} ⌘{slot}"))
@@ -76,6 +81,8 @@ fn selected(palette: &Palette, running: &HashSet<String>) -> String {
     match screen.rows()[palette.selection(&screen)] {
         Row::Entry(entry) => palette.index.entries()[entry].name.clone(),
         Row::Calc => "card".to_owned(),
+        Row::File(file) => screen.file(file).name.clone(),
+        Row::FileFallback => "Search Files".into(),
     }
 }
 

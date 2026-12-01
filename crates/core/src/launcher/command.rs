@@ -16,6 +16,7 @@ pub enum Command {
     About,
     Quit,
     SearchEmoji,
+    SearchFiles,
     CreateQuicklink,
     SearchQuicklinks,
     ImportQuicklinks,
@@ -29,11 +30,12 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Settings,
         Self::About,
         Self::Quit,
         Self::SearchEmoji,
+        Self::SearchFiles,
         Self::CreateQuicklink,
         Self::SearchQuicklinks,
         Self::ImportQuicklinks,
@@ -53,6 +55,7 @@ impl Command {
             Self::About => "command:about",
             Self::Quit => "command:quit",
             Self::SearchEmoji => "command:search-emoji",
+            Self::SearchFiles => "command:search-files",
             Self::CreateQuicklink => "command:create-quicklink",
             Self::SearchQuicklinks => "command:search-quicklinks",
             Self::ImportQuicklinks => "command:import-quicklinks",
@@ -78,6 +81,7 @@ impl Command {
             Self::About => "About Islandcast",
             Self::Quit => "Quit Islandcast",
             Self::SearchEmoji => "Search Emoji & Symbols",
+            Self::SearchFiles => "Search Files",
             Self::CreateQuicklink => "Create Quicklink",
             Self::SearchQuicklinks => "Search Quicklinks",
             Self::ImportQuicklinks => "Import Quicklinks",
@@ -97,6 +101,7 @@ impl Command {
             Self::About => "info.circle.fill",
             Self::Quit => "power",
             Self::SearchEmoji => "face.smiling.inverse",
+            Self::SearchFiles => "doc.text.magnifyingglass",
             Self::CreateQuicklink => "link.badge.plus",
             Self::SearchQuicklinks => "link",
             Self::ImportQuicklinks => "square.and.arrow.down.fill",
@@ -115,6 +120,7 @@ impl Command {
             Self::Settings | Self::About => IconTint::Gray,
             Self::Quit => IconTint::Red,
             Self::SearchEmoji => IconTint::Orange,
+            Self::SearchFiles => IconTint::Blue,
             Self::CreateQuicklink => IconTint::Blue,
             Self::SearchQuicklinks => IconTint::Blue,
             Self::ImportQuicklinks => IconTint::Blue,
@@ -143,6 +149,7 @@ impl Command {
 pub fn entries() -> Vec<Entry> {
     let mut entries: Vec<Entry> = Command::ALL
         .iter()
+        .filter(|&&command| command != Command::SearchFiles)
         .map(|command| {
             let mut entry = Entry::new(command.id(), command.name(), Kind::Command);
             entry.alternate_titles = vec![command.name().to_owned()];

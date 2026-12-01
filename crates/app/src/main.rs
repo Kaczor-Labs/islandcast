@@ -45,6 +45,7 @@ mod capture;
 mod clipboard;
 mod downloads_extras;
 mod emoji;
+mod file_search;
 mod keyboard_mouse;
 mod window_management;
 use std::time::Instant;
@@ -53,6 +54,13 @@ use islandcast_mac::app_settings;
 use islandcast_ui::settings::island::{Island as IslandSettings, ShowInCaptures};
 
 fn main() {
+    if let Some(result) = islandcast_mac::file_search::helper(std::env::args_os()) {
+        if let Err(error) = result {
+            eprintln!("Could not build the file index: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let _backup_lock = match backup::lock() {
         Ok(lock) => lock,
         Err(error) => {
@@ -174,6 +182,8 @@ fn start(cx: &mut App) {
 
     let mut palette = Palette::new(scan());
     let shortcut = load(&mut palette);
+    let file_home = islandcast_mac::file_search::home();
+    palette.set_file_search(palette.file_preferences.enabled.then_some(&file_home));
     let window_management =
         window_management::WindowManagement::new(data_folder(), &mut palette.index);
     // Language & Region's number format; the downloads feature adds exchange rates later.
@@ -256,6 +266,7 @@ fn start(cx: &mut App) {
         capture: RefCell::new(None),
         display_sound,
         emoji: emoji::Emoji::default(),
+        file_search: file_search::Feature::new(file_home),
         app_hotkeys: app_hotkeys::AppHotkeys::default(),
         window_management,
         capture_feature: OnceCell::new(),
@@ -266,6 +277,7 @@ fn start(cx: &mut App) {
     });
     let _ = island.set(bound.clone());
     clipboard::setup(&bound, cx);
+    file_search::start(&bound, cx);
     bound.pill_view.update(cx, |pill, _| {
         pill.on_reveal_download(islandcast_mac::downloads_extras::desktop::reveal);
     });
@@ -437,6 +449,20 @@ fn open_settings(
                     cx,
                 )
             });
+            let file_search = cx.new(|cx| {
+                let file_values = islandcast_ui::file_search::SettingsValues {
+                    preferences: launcher.read(cx).palette().file_preferences.clone(),
+                    shortcut: launcher.read(cx).palette().file_shortcut,
+                    ..Default::default()
+                };
+                islandcast_ui::file_search::Settings::new(
+                    launcher.clone(),
+                    file_values,
+                    images(),
+                    window,
+                    cx,
+                )
+            });
             let window_management = cx.new(|cx| {
                 islandcast_ui::settings::window_management::WindowManagement::new(
                     launcher.clone(),
@@ -480,6 +506,7 @@ fn open_settings(
                     .into(),
                 ),
                 (Tab::Emoji, emoji.clone().into()),
+                (Tab::FileSearch, file_search.clone().into()),
                 (Tab::WindowManagement, window_management.clone().into()),
                 (Tab::Capture, capture_page.clone().into()),
                 (Tab::Island, island_settings.clone().into()),
@@ -494,6 +521,7 @@ fn open_settings(
                 applications,
                 about,
                 emoji,
+                file_search,
                 window_management,
                 capture_page,
                 island_settings,
@@ -521,8 +549,17 @@ fn open_settings(
         .update(cx, |_, window, _| Panel::adopt_settings(window))
         .expect("the Settings window remains open")
         .expect("the Settings window is an AppKit panel");
-    let (view, general, applications, about, emoji, window_management, capture_page, island) =
-        views.get().expect("the Settings views were built").clone();
+    let (
+        view,
+        general,
+        applications,
+        about,
+        emoji,
+        file_search,
+        window_management,
+        capture_page,
+        island,
+    ) = views.get().expect("the Settings views were built").clone();
     SettingsWindow {
         panel,
         window,
@@ -532,6 +569,7 @@ fn open_settings(
         applications,
         about,
         emoji,
+        file_search,
         window_management,
         capture_page,
         island,
@@ -562,6 +600,21 @@ fn later_settings(island: &Rc<Island>, tab: Option<Tab>, cx: &mut App) {
 fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mut App) {
     match effect {
         Effect::Hide => later_hide(island, cx),
+        Effect::File(hit, action) => {
+            let island = island.clone();
+            cx.spawn(async move |cx| file_search::perform(&island, hit, action, cx))
+                .detach();
+        }
+        Effect::DragFile(hit) => {
+            let island = island.clone();
+            cx.spawn(async move |cx| file_search::drag(&island, hit, cx))
+                .detach();
+        }
+        Effect::SearchFiles(query) => {
+            let island = island.clone();
+            cx.spawn(async move |cx| file_search::show(&island, query, cx))
+                .detach();
+        }
         Effect::Launch(path) => islandcast_mac::open_application(&path),
         Effect::ShowInFinder(path) => islandcast_mac::show_in_finder(&path),
         Effect::Quit {
@@ -607,6 +660,11 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             Some(Command::Settings) => later_settings(island, None, cx),
             Some(Command::About) => later_settings(island, Some(Tab::About), cx),
             Some(Command::Quit) => cx.quit(),
+            Some(Command::SearchFiles) => {
+                let island = island.clone();
+                cx.spawn(async move |cx| file_search::show(&island, String::new(), cx))
+                    .detach();
+            }
             Some(Command::SearchEmoji) => {
                 let island = island.clone();
                 cx.spawn(async move |cx| emoji::show(&island, cx)).detach();
@@ -753,6 +811,7 @@ struct SettingsWindow {
     applications: Entity<Items>,
     about: Entity<About>,
     emoji: Entity<islandcast_ui::settings::emoji::EmojiSettings>,
+    file_search: Entity<islandcast_ui::file_search::Settings>,
     window_management: Entity<islandcast_ui::settings::window_management::WindowManagement>,
     capture_page: Entity<islandcast_ui::settings::capture::CapturePage>,
     island: Entity<IslandSettings>,
@@ -774,6 +833,7 @@ struct Island {
     capture: RefCell<Option<KeyCapture>>,
     display_sound: display_sound::Feature,
     emoji: emoji::Emoji,
+    file_search: file_search::Feature,
     app_hotkeys: app_hotkeys::AppHotkeys,
     window_management: window_management::WindowManagement,
     capture_feature: OnceCell<Rc<capture::Runtime>>,
@@ -833,6 +893,7 @@ impl Island {
         };
         if !self.launcher.is_visible() && !self.settings.panel.is_visible() {
             self.emoji.capture_target();
+            self.file_search.capture_target();
         }
         window_management::remember_focus(self);
         if self.settings.panel.is_visible() {
@@ -857,10 +918,12 @@ impl Island {
             .launcher_search_expires
             .take()
             .is_some_and(|expires| cx.background_executor().now() < expires);
+        let paste_target = self.file_search.paste_target();
         let presented = self.window.update(cx, |_, window, cx| {
             downloads_extras::update_calculator(cx);
             self.view.update(cx, |view, cx| {
                 view.set_running(running, cx);
+                view.palette_mut().set_file_paste_target(paste_target);
                 if preserve_search {
                     view.present_preserving_search(window, cx);
                 } else {
@@ -878,6 +941,7 @@ impl Island {
         self.pill.place(None);
         display_sound::place_feedback(self);
         self.launcher.make_key();
+        cx.update(|cx| file_search::root_query(self, cx));
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
         let app = cx.clone();
@@ -903,6 +967,8 @@ impl Island {
             })
         });
         if matches!(closed, Ok(true)) {
+            self.file_search.close();
+            self.view.update(cx, |view, _| view.clear_file_images());
             self.remember_launcher_search(cx);
         }
     }
@@ -946,10 +1012,13 @@ impl Island {
         };
         if !self.launcher.is_visible() && !self.settings.panel.is_visible() {
             self.emoji.capture_target();
+            self.file_search.capture_target();
             cx.update(text_items::launcher_opening);
         }
         window_management::remember_focus(self);
         // The launcher makes way at once; its own shrink would end with the pill back.
+        self.file_search.close();
+        self.view.update(cx, |view, _| view.clear_file_images());
         let closed = self.window.update(cx, |_, _, cx| {
             self.morph.update(cx, |morph, cx| {
                 let was_open = morph.is_opening_or_open();

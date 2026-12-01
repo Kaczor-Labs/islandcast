@@ -19,6 +19,7 @@ pub enum Tab {
     Quicklinks,
     Clipboard,
     Snippets,
+    FileSearch,
     WindowManagement,
     Emoji,
     Island,
@@ -33,7 +34,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::General,
         Self::Backup,
         Self::About,
@@ -42,6 +43,7 @@ impl Tab {
         Self::Quicklinks,
         Self::Clipboard,
         Self::Snippets,
+        Self::FileSearch,
         Self::WindowManagement,
         Self::Emoji,
         Self::Island,
@@ -74,6 +76,7 @@ impl Tab {
             Self::Capture => "capture",
             Self::Quicklinks => "quicklinks",
             Self::Snippets => "snippets",
+            Self::FileSearch => "file-search",
             Self::Clipboard => "clipboard",
             Self::ClipboardFiles => "clipboard-files",
             Self::Downloads => "downloads",
@@ -98,6 +101,7 @@ impl Tab {
             Self::Capture => "Capture",
             Self::Quicklinks => "Quicklinks",
             Self::Snippets => "Snippets",
+            Self::FileSearch => "File Search",
             Self::Clipboard => "Clipboard",
             Self::ClipboardFiles => "Clipboard & Files",
             Self::Downloads => "Downloads",
@@ -122,6 +126,7 @@ impl Tab {
             Self::Capture => "camera.viewfinder",
             Self::Quicklinks => "link",
             Self::Snippets => "curlybraces",
+            Self::FileSearch => "doc.text.magnifyingglass",
             Self::Clipboard => "list.clipboard.fill",
             Self::ClipboardFiles => "doc.on.clipboard.fill",
             Self::Downloads => "arrow.down.circle.fill",
@@ -142,7 +147,7 @@ impl Tab {
             Self::Emoji => IconTint::Orange,
             Self::WindowManagement => IconTint::Cyan,
             Self::Capture => IconTint::Blue,
-            Self::Quicklinks => IconTint::Blue,
+            Self::Quicklinks | Self::FileSearch => IconTint::Blue,
             Self::Snippets => IconTint::Orange,
             Self::Clipboard | Self::ClipboardFiles => IconTint::Indigo,
             Self::Downloads => IconTint::Cyan,
@@ -190,6 +195,7 @@ impl Section {
             Self::Features => &[
                 Tab::Clipboard,
                 Tab::Snippets,
+                Tab::FileSearch,
                 Tab::WindowManagement,
                 Tab::Emoji,
             ],
