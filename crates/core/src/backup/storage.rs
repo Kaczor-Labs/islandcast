@@ -9,6 +9,7 @@ use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
 
 use super::{Error, MANIFEST};
+use crate::hyper_key;
 use crate::launcher::{ranking, stored};
 
 const DATABASES: &[(&str, &str)] = &[
@@ -22,7 +23,11 @@ const DATABASES: &[(&str, &str)] = &[
     ("quicklinks.sqlite3", "quicklinks"),
     ("window-management.sqlite3", "shortcuts"),
 ];
-const JSON: &[&str] = &[stored::FILE_NAME, ranking::FILE_NAME];
+const JSON: &[&str] = &[
+    stored::FILE_NAME,
+    ranking::FILE_NAME,
+    hyper_key::PREFERENCES_FILE_NAME,
+];
 const DIRECTORIES: &[&str] = &["images", "Clipboard/images", "Snippets"];
 
 pub(super) fn allows(path: &Path, directory: bool) -> bool {
@@ -200,10 +205,12 @@ fn validate_database(path: &Path, table: &str) -> Result<(), Error> {
 
 fn validate_json(path: &Path, name: &str) -> Result<(), Error> {
     let bytes = fs::read(path).map_err(|error| Error::Read(name.into(), error))?;
-    let result = if name == stored::FILE_NAME {
-        serde_json::from_slice::<stored::Stored>(&bytes).map(|_| ())
-    } else {
-        serde_json::from_slice::<BTreeMap<String, ranking::LauncherVisit>>(&bytes).map(|_| ())
+    let result = match name {
+        stored::FILE_NAME => serde_json::from_slice::<stored::Stored>(&bytes).map(|_| ()),
+        hyper_key::PREFERENCES_FILE_NAME => {
+            serde_json::from_slice::<hyper_key::Preferences>(&bytes).map(|_| ())
+        }
+        _ => serde_json::from_slice::<BTreeMap<String, ranking::LauncherVisit>>(&bytes).map(|_| ()),
     };
     result.map_err(|_| Error::Damaged)
 }

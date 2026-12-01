@@ -104,7 +104,7 @@ pub(super) fn start(island: &Rc<Island>, cx: &mut App) {
 /// nothing is registered: a chord left with macOS would be swallowed in every other app.
 fn sync(island: &Island, cx: &App) {
     let hotkeys = &island.app_hotkeys;
-    if hotkeys.capture.borrow().is_some() {
+    if hotkeys.capture.borrow().is_some() || island.capture.borrow().is_some() {
         return;
     }
     let palette = island.view.read(cx).palette();
@@ -240,19 +240,21 @@ fn application_name(palette: &Palette, bundle_id: &str) -> String {
         .map_or_else(|| bundle_id.to_owned(), |entry| entry.name.clone())
 }
 
+/// The name of the application that already holds a chord.
+pub(super) fn shortcut_owner(island: &Island, chord: Chord, cx: &App) -> Option<String> {
+    let palette = island.view.read(cx).palette();
+    let bundle_id = palette.app_hotkeys.owner(chord, None)?;
+    Some(application_name(palette, bundle_id))
+}
+
 /// Whether the launcher may take `chord`. An application that holds it keeps it, and the
 /// General page is told why.
 pub(super) fn allows_launcher_shortcut(island: &Island, chord: Option<Chord>, cx: &App) -> bool {
     let Some(chord) = chord else { return true };
-    let palette = island.view.read(cx).palette();
-    let Some(bundle_id) = palette.app_hotkeys.owner(chord, None) else {
+    let Some(owner) = shortcut_owner(island, chord, cx) else {
         return true;
     };
-    let note: SharedString = format!(
-        "This shortcut belongs to {}.",
-        application_name(palette, bundle_id)
-    )
-    .into();
+    let note: SharedString = format!("This shortcut belongs to {owner}.").into();
     island.shortcut_note.replace(Some(note.clone()));
     island.app_hotkeys.launcher_conflict.replace(Some(note));
     false
@@ -281,6 +283,7 @@ pub(super) fn hyper_key_changed(island: &Island, retarget: bool, cx: &mut AsyncA
                 |chord| {
                     launcher == Some(chord)
                         || window_management::shortcut_owner(island, chord).is_some()
+                        || ActionShortcut::register(chord, || {}).is_err()
                 },
             );
             if hotkeys.revision() != before {
