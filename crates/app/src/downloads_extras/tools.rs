@@ -494,7 +494,12 @@ impl Runtime {
                         let mut system = LaunchServices;
                         let result = if let Some(bundle) = bundle {
                             Store::open(&folder).map_err(torrent::HandlerError::from).and_then(|mut store| {
-                                if enabled { torrent::claim(&mut store, &mut system, &bundle) }
+                                if enabled {
+                                    let has_aria2 = islandcast_mac::downloads_extras::find_tool(
+                                        islandcast_core::downloads_extras::media::Tool::Aria2,
+                                    ).is_some();
+                                    torrent::claim(&mut store, &mut system, &bundle, has_aria2)
+                                }
                                 else { torrent::restore(&mut store, &mut system, &bundle) }
                             }).map_err(|error| error.to_string())
                         } else if enabled {
