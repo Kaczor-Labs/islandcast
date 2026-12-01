@@ -341,6 +341,17 @@ impl History {
         )?)
     }
 
+    /// Freezes the retained IDs in chronological order for sequential paste.
+    pub fn newest_ids(&self) -> Result<Vec<EntryId>, HistoryError> {
+        let store = self.store_ref()?;
+        let mut statement = store
+            .db
+            .prepare("SELECT id FROM recency ORDER BY rank DESC")?;
+        Ok(statement
+            .query_map([], |row| row.get(0).map(EntryId))?
+            .collect::<Result<_, _>>()?)
+    }
+
     /// Looks up a retained row by stable ID, including one outside the resident window.
     pub fn entry(&self, id: EntryId) -> Result<Option<Entry>, HistoryError> {
         Ok(self.store_ref()?.entry(id)?)
@@ -418,6 +429,22 @@ impl History {
         store
             .db
             .execute("DELETE FROM items WHERE pinned_at IS NULL", [])?;
+        store.clean_deleted()?;
+        Ok(())
+    }
+
+    /// Settings clears everything explicitly, including pins and history saved while capture was on.
+    pub fn clear_all(&mut self) -> Result<(), HistoryError> {
+        self.capture.invalidate_images();
+        let closed_store;
+        let store = match &self.store {
+            Some(store) => store,
+            None => {
+                closed_store = Store::open(&self.base)?;
+                &closed_store
+            }
+        };
+        store.db.execute("DELETE FROM items", [])?;
         store.clean_deleted()?;
         Ok(())
     }

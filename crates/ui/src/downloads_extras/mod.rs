@@ -67,7 +67,6 @@ pub enum Intent {
     DownloadModel,
     CancelModel,
     RemoveModel,
-    OpenSpeech,
     RefreshRates,
     RequestBackup,
     ConfirmBackup,

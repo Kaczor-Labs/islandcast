@@ -23,13 +23,14 @@ pub enum Command {
     SearchSnippets,
     CreateSnippet,
     ClipboardHistory,
+    PasteSequentially,
     PastePlainText,
     CopyPath,
     RenameInFinder,
 }
 
 impl Command {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Settings,
         Self::About,
         Self::Quit,
@@ -41,6 +42,7 @@ impl Command {
         Self::SearchSnippets,
         Self::CreateSnippet,
         Self::ClipboardHistory,
+        Self::PasteSequentially,
         Self::PastePlainText,
         Self::CopyPath,
         Self::RenameInFinder,
@@ -60,6 +62,7 @@ impl Command {
             Self::SearchSnippets => "command:search-snippets",
             Self::CreateSnippet => "command:create-snippet",
             Self::ClipboardHistory => "command:clipboard-history",
+            Self::PasteSequentially => "command:paste-sequentially",
             Self::PastePlainText => "command:paste-plain-text",
             Self::CopyPath => "command:copy-path",
             Self::RenameInFinder => "command:finder-rename",
@@ -85,6 +88,7 @@ impl Command {
             Self::SearchSnippets => "Search Snippets",
             Self::CreateSnippet => "Create Snippet",
             Self::ClipboardHistory => "Clipboard History",
+            Self::PasteSequentially => "Paste Sequentially",
             Self::PastePlainText => "Paste Plain Text",
             Self::CopyPath => "Copy Path",
             Self::RenameInFinder => "Rename in Finder",
@@ -104,6 +108,7 @@ impl Command {
             Self::SearchSnippets => "curlybraces",
             Self::CreateSnippet => "plus.rectangle.on.rectangle.fill",
             Self::ClipboardHistory => "list.clipboard.fill",
+            Self::PasteSequentially => "arrow.right.doc.on.clipboard",
             Self::PastePlainText => "doc.plaintext",
             Self::CopyPath => "doc.on.clipboard",
             Self::RenameInFinder => "pencil",
@@ -122,6 +127,7 @@ impl Command {
             Self::SearchSnippets => IconTint::Orange,
             Self::CreateSnippet => IconTint::Orange,
             Self::ClipboardHistory
+            | Self::PasteSequentially
             | Self::PastePlainText
             | Self::CopyPath
             | Self::RenameInFinder => IconTint::Indigo,
@@ -131,6 +137,7 @@ impl Command {
     /// Words the command is found by and never ranked by.
     pub fn keywords(self) -> &'static [&'static str] {
         match self {
+            Self::PasteSequentially => &["clipboard", "paste next", "history"],
             Self::PastePlainText => &["unformatted", "clipboard", "rich text"],
             Self::CopyPath => &["finder", "file", "folder", "url", "link", "document"],
             Self::RenameInFinder => &["rename", "file"],

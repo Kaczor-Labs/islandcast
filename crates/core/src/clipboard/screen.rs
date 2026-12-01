@@ -196,8 +196,9 @@ impl FileKind {
 }
 
 impl Command {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::History,
+        Self::PasteSequentially,
         Self::PastePlainText,
         Self::CopyPath,
         Self::RenameInFinder,
@@ -207,6 +208,7 @@ impl Command {
     pub fn id(self) -> &'static str {
         match self {
             Self::History => "command:clipboard-history",
+            Self::PasteSequentially => "command:paste-sequentially",
             Self::PastePlainText => "command:paste-plain-text",
             Self::CopyPath => "command:copy-path",
             Self::RenameInFinder => "command:finder-rename",
@@ -220,6 +222,7 @@ impl Command {
     pub fn name(self) -> &'static str {
         match self {
             Self::History => "Clipboard History",
+            Self::PasteSequentially => "Paste Sequentially",
             Self::PastePlainText => "Paste Plain Text",
             Self::CopyPath => "Copy Path",
             Self::RenameInFinder => "Rename in Finder",
@@ -229,6 +232,7 @@ impl Command {
     pub fn symbol(self) -> &'static str {
         match self {
             Self::History => "list.clipboard.fill",
+            Self::PasteSequentially => "arrow.right.doc.on.clipboard",
             Self::PastePlainText => "doc.plaintext",
             Self::CopyPath => "doc.on.clipboard",
             Self::RenameInFinder => "pencil",
@@ -239,6 +243,7 @@ impl Command {
     pub fn keywords(self) -> &'static [&'static str] {
         match self {
             Self::History => &[],
+            Self::PasteSequentially => &["clipboard", "paste next", "history"],
             Self::PastePlainText => &["unformatted", "clipboard", "rich text"],
             Self::CopyPath => &["finder", "file", "folder", "url", "link", "document"],
             Self::RenameInFinder => &["rename", "file"],

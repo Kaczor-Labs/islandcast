@@ -2,9 +2,8 @@
 // ea30b309809b1337a7716c4239a28a119d831fc5, Tinycast/Windows/About/AboutView.swift.
 // AGPL-3.0-or-later.
 //
-// Changed in the port: Islandcast's own name, description and link. It has no updater, no
-// support page and no application icon yet, so those sections and the icon are left out, and
-// the footer credits the project the launcher is ported from.
+// Changed in the port: Islandcast's own name, icon, description and links. It has no updater
+// or support page, and the footer credits the project the launcher is ported from.
 
 //! The About page: what Islandcast is, its version and where its source lives.
 
@@ -49,6 +48,7 @@ const LINKS: [Link; 2] = [
 
 pub struct About {
     version: SharedString,
+    bundle: Option<String>,
     scroll: ScrollHandle,
     images: Images,
 }
@@ -59,18 +59,29 @@ impl About {
     pub fn new(version: &str, images: Images) -> Self {
         Self {
             version: format!("Version {version}").into(),
+            bundle: None,
             scroll: ScrollHandle::new(),
             images,
         }
     }
 
-    fn hero(&self) -> AnyElement {
+    pub fn with_bundle_icon(mut self, bundle: Option<String>) -> Self {
+        self.bundle = bundle;
+        self
+    }
+
+    fn hero(&mut self) -> AnyElement {
+        let icon = self
+            .bundle
+            .as_deref()
+            .map(|bundle| self.images.file_icon(bundle, 88.0));
         div()
             .flex()
             .flex_col()
             .items_center()
             .gap(px(spacing::XL))
             .py(px(spacing::LG + metrics::ROW_PADDING))
+            .children(icon)
             .child(
                 div()
                     .flex()
@@ -141,6 +152,7 @@ impl About {
 impl Render for About {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let links = LINKS.iter().map(|link| self.link_row(link, cx)).collect();
+        let hero = self.hero();
         div()
             .size_full()
             .flex()
@@ -149,7 +161,7 @@ impl Render for About {
                 "settings-about",
                 &self.scroll,
                 vec![
-                    form::section(None, vec![self.hero()]),
+                    form::section(None, vec![hero]),
                     form::section(Some("Links"), links),
                 ],
             )))

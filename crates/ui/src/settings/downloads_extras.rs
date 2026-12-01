@@ -290,12 +290,7 @@ impl Page {
                     row = row.subtitle(format!("{count} · {reason}"));
                 }
                 if state.distill.offer_dictation_settings {
-                    row = row.trailing(self.button(
-                        "distill-dictation",
-                        "Open Dictation Settings",
-                        Intent::OpenSpeech,
-                        cx,
-                    ));
+                    row = row.trailing(self.transcription_button("distill-transcription"));
                 }
                 distill.push(
                     row.trailing(self.button(
@@ -388,6 +383,7 @@ impl Page {
             sections.push(form::section(None, vec![row.build()]));
         }
         sections.extend(self.builtins(state, cx, &Builtin::ALL[..9]));
+        sections.push(self.speech(state, cx));
         sections
     }
 
@@ -410,12 +406,7 @@ impl Page {
         };
         let mut row = Row::new(job.display_link().to_owned()).subtitle(note);
         if matches!(job.state, State::Held(Some(_))) {
-            row = row.trailing(self.button(
-                format!("{key}-speech"),
-                "Open Dictation Settings",
-                Intent::OpenSpeech,
-                cx,
-            ));
+            row = row.trailing(self.transcription_button(format!("{key}-speech")));
         }
         if job.state.failed() || matches!(job.state, State::Held(Some(_))) {
             row = row.trailing(self.button(
@@ -613,7 +604,18 @@ impl Page {
         vec![form::section(None, rows)]
     }
 
-    fn speech(&self, state: &Snapshot, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn transcription_button(&self, id: impl Into<ElementId>) -> Button {
+        let scroll = self.scroll.clone();
+        Button::new(id)
+            .label("Transcription Model…")
+            .small()
+            .on_click(move |_, window, _| {
+                scroll.set_offset(gpui_kit::point(px(0.0), -scroll.max_offset().y));
+                window.refresh();
+            })
+    }
+
+    fn speech(&self, state: &Snapshot, cx: &Context<Self>) -> AnyElement {
         let mut row = Row::new("Parakeet Ultra").subtitle(if state.model_installed {
             "Downloaded"
         } else {
@@ -643,7 +645,7 @@ impl Page {
             row =
                 row.trailing(self.button("download-speech", "Download", Intent::DownloadModel, cx));
         }
-        vec![form::section(Some("Model"), vec![row.build()])]
+        form::section(Some("Transcription Model"), vec![row.build()])
     }
 }
 
@@ -687,7 +689,6 @@ impl Render for Page {
             )])
             .collect(),
             Tab::ScriptCommands => self.scripts(state, cx),
-            Tab::Dictation => self.speech(state, cx),
             _ => Vec::new(),
         };
         div()

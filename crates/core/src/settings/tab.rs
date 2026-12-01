@@ -21,7 +21,6 @@ pub enum Tab {
     Emoji,
     Island,
     KeyboardMouse,
-    Dictation,
     DisplaySound,
     Capture,
     ClipboardFiles,
@@ -33,7 +32,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 18] = [
         Self::General,
         Self::Applications,
         Self::SystemActions,
@@ -44,7 +43,6 @@ impl Tab {
         Self::Emoji,
         Self::Island,
         Self::KeyboardMouse,
-        Self::Dictation,
         Self::DisplaySound,
         Self::Capture,
         Self::ClipboardFiles,
@@ -56,6 +54,9 @@ impl Tab {
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
+        if slug == "dictation" {
+            return Some(Self::Downloads);
+        }
         Self::ALL.into_iter().find(|tab| tab.slug() == slug)
     }
 
@@ -79,7 +80,6 @@ impl Tab {
             Self::Downloads => "downloads",
             Self::SmallTools => "small-tools",
             Self::ScriptCommands => "script-commands",
-            Self::Dictation => "dictation",
             Self::Island => "island",
         }
     }
@@ -103,7 +103,6 @@ impl Tab {
             Self::Downloads => "Downloads",
             Self::SmallTools => "Small Tools",
             Self::ScriptCommands => "Script Commands",
-            Self::Dictation => "Dictation",
             Self::Island => "Island",
         }
     }
@@ -127,7 +126,6 @@ impl Tab {
             Self::Downloads => "arrow.down.circle.fill",
             Self::SmallTools => "wrench.and.screwdriver.fill",
             Self::ScriptCommands => "terminal.fill",
-            Self::Dictation => "waveform",
             Self::Island => "capsule.fill",
         }
     }
@@ -148,7 +146,6 @@ impl Tab {
             Self::Downloads => IconTint::Cyan,
             Self::SmallTools => IconTint::Gray,
             Self::ScriptCommands => IconTint::Gray,
-            Self::Dictation => IconTint::Cyan,
             Self::Island => IconTint::Gray,
         }
     }
@@ -196,7 +193,6 @@ impl Section {
             Self::Islandcast => &[
                 Tab::Island,
                 Tab::KeyboardMouse,
-                Tab::Dictation,
                 Tab::DisplaySound,
                 Tab::Capture,
                 Tab::ClipboardFiles,

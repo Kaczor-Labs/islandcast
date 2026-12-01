@@ -43,6 +43,14 @@ fn button(
         .on_click(move |_, _, cx| dispatch(request(), cx))
 }
 
+type FeatureSwitch = (
+    &'static str,
+    &'static str,
+    &'static str,
+    bool,
+    fn(bool) -> Request,
+);
+
 pub struct TextItemsSettings {
     kind: LibraryKind,
     library: Entity<Library>,
@@ -145,13 +153,7 @@ impl TextItemsSettings {
     fn feature_switches(
         &mut self,
         tab: Tab,
-        enable: (
-            &'static str,
-            &'static str,
-            &'static str,
-            bool,
-            fn(bool) -> Request,
-        ),
+        enable: FeatureSwitch,
         in_launcher: (&'static str, bool, fn(bool) -> Request),
     ) -> AnyElement {
         let (id, title, description, enabled, request) = enable;

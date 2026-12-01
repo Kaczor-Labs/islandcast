@@ -499,15 +499,20 @@ impl CapturePage {
                 }
                 let view = cx.weak_entity();
                 row.trailing(record)
-                    .trailing(form::checkbox(
-                        ("show-capture", command as usize),
-                        "Show in launcher",
-                        settings.shown,
-                        move |shown, _, cx| {
-                            view.update(cx, |_, cx| cx.emit(Change::Visibility(command, shown)))
+                    .trailing(
+                        form::visibility_checkbox(
+                            ("show-capture", command as usize),
+                            "Show in launcher",
+                            settings.shown,
+                            move |shown, _, cx| {
+                                view.update(cx, |_, cx| {
+                                    cx.emit(Change::Visibility(command, shown))
+                                })
                                 .ok();
-                        },
-                    ))
+                            },
+                        )
+                        .label("Show in launcher"),
+                    )
                     .build()
             })
             .collect::<Vec<_>>();

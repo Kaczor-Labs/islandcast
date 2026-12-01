@@ -111,16 +111,13 @@ fn a_shortcut_survives_the_trip_to_a_chord_and_back() {
 }
 
 #[gpui_kit::test]
-fn an_off_history_shows_its_switch_alone(cx: &mut TestAppContext) {
+fn an_off_history_still_offers_to_clear_its_saved_copies(cx: &mut TestAppContext) {
     let mut values = Values::default();
     values.settings.history_enabled = false;
     let scene = open(cx, Kind::History, values);
     assert!(scene.shows(cx, "enable-clipboard-history"));
-    for hidden in [
-        "clipboard-retention",
-        "exclude-application",
-        "clear-history",
-    ] {
+    assert!(scene.shows(cx, "clear-history"));
+    for hidden in ["clipboard-retention", "exclude-application"] {
         assert!(
             !scene.shows(cx, hidden),
             "{hidden} shows while history is off"
@@ -137,6 +134,7 @@ fn an_off_history_shows_its_switch_alone(cx: &mut TestAppContext) {
             page.set_values(Values::default(), window, cx);
         });
     });
+    assert!(scene.shows(cx, recorder(Command::PasteSequentially)));
     for shown in [
         "clipboard-retention",
         "exclude-application",

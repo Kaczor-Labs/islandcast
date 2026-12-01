@@ -476,6 +476,8 @@ pub fn switch(
     .into_any_element()
 }
 
+type ToggleHandler = dyn Fn(bool, &mut Window, &mut App);
+
 /// A switch in the system's shape: a short track with a capsule for a thumb. GPUI Kit's own
 /// switch has a round thumb in a narrower track, so this draws one on the Kit's switch behaviour
 /// and in the Kit's colours.
@@ -484,7 +486,7 @@ struct Toggle {
     id: ElementId,
     label: SharedString,
     checked: bool,
-    on_change: Rc<dyn Fn(bool, &mut Window, &mut App)>,
+    on_change: Rc<ToggleHandler>,
 }
 
 impl RenderOnce for Toggle {
@@ -734,13 +736,21 @@ pub fn checkbox(
     checked: bool,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    visibility_checkbox(id, label, checked, on_change).into_any_element()
+}
+
+pub fn visibility_checkbox(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Checkbox {
     Checkbox::new(id)
         .checked(checked)
         .accessibility_label(label)
         // `launcherVisibilityHelp`: hiding a row from the launcher never unbinds its shortcut.
         .tooltip("Show in launcher. Its shortcut works either way.")
         .on_click(move |checked, window, cx| on_change(*checked, window, cx))
-        .into_any_element()
 }
 
 /// The well a shortcut recorder and an alias field sit in: a fixed width, so a column of them

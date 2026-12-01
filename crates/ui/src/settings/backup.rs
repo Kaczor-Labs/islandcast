@@ -41,7 +41,7 @@ struct Exclusion {
     detail: &'static str,
 }
 
-const EXCLUSIONS: [Exclusion; 2] = [
+const EXCLUSIONS: [Exclusion; 3] = [
     Exclusion {
         id: "backup-excluded-files",
         title: "Files Outside Islandcast",
@@ -51,10 +51,17 @@ const EXCLUSIONS: [Exclusion; 2] = [
     },
     Exclusion {
         id: "backup-excluded-caches",
-        title: "Caches and macOS Permissions",
+        title: "Caches",
+        symbol: "archivebox.fill",
+        tint: IconTint::Gray,
+        detail: "Islandcast rebuilds its thumbnails and download caches on demand.",
+    },
+    Exclusion {
+        id: "backup-excluded-permissions",
+        title: "macOS Permissions",
         symbol: "lock.fill",
         tint: IconTint::Gray,
-        detail: "Islandcast can rebuild its caches. Permissions are managed by macOS.",
+        detail: "macOS manages permissions on each Mac.",
     },
 ];
 
@@ -87,7 +94,7 @@ impl Backup {
                 self.images
                     .tile(exclusion.symbol, exclusion.tint, metrics::ROW_ICON),
             )
-            .height(metrics::TABLE_ROW_HEIGHT)
+            .height(metrics::TABLE_ROW_HEIGHT - 1.0)
             .trailing(
                 Button::new(exclusion.id)
                     .icon(IconName::Info)

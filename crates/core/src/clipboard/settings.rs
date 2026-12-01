@@ -44,6 +44,7 @@ pub enum Command {
     PastePlainText,
     CopyPath,
     RenameInFinder,
+    PasteSequentially,
 }
 
 /// Physical key and modifier bits supplied by the shortcut recorder.
@@ -131,7 +132,7 @@ impl Settings {
     /// Returns whether a command's parent feature is enabled.
     pub fn command_enabled(&self, command: Command) -> bool {
         match command {
-            Command::History => self.history_enabled,
+            Command::History | Command::PasteSequentially => self.history_enabled,
             Command::PastePlainText => self.switches.contains(&Switch::PastePlainText),
             Command::CopyPath => self.switches.contains(&Switch::CopyPath),
             Command::RenameInFinder => self.switches.contains(&Switch::FinderRename),

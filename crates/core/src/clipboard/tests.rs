@@ -305,6 +305,54 @@ fn retention_respects_pins_and_clear_preserves_them() -> Result<(), HistoryError
     Ok(())
 }
 
+// Ported from Tinycast Tests/PasteSequenceTests.swift at ea30b309809b1337a7716c4239a28a119d831fc5.
+#[test]
+fn sequential_paste_freezes_recency_and_restarts_after_a_copy_or_timeout()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    let oldest = add(&mut store, "oldest", 1);
+    let middle = add(&mut store, "middle", 2);
+    let newest = add(&mut store, "newest", 3);
+    assert!(PasteSequence::new(Vec::new(), 1, 0).next_id().is_none());
+    let mut sequence = PasteSequence::new(store.newest_ids()?, 1, 0);
+    assert_eq!(sequence.next_id(), Some(newest));
+    sequence.record_paste(2, 250);
+    assert!(sequence.is_settling(499));
+    assert!(!sequence.is_settling(500));
+    assert!(sequence.continues(2, 60_249));
+    assert!(!sequence.continues(2, 60_250));
+    assert!(!sequence.continues(3, 500));
+
+    add(&mut store, "a new copy", 4);
+    store.promote(oldest, 5)?;
+    store.delete(middle)?;
+    let remaining: Vec<_> = std::iter::from_fn(|| sequence.next_id())
+        .filter(|&id| store.entry(id).unwrap().is_some())
+        .collect();
+    assert_eq!(remaining, [oldest]);
+    assert_eq!(sequence.next_id(), None);
+    Ok(())
+}
+
+#[test]
+fn clearing_in_settings_removes_pins_even_while_history_is_off() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    let pin = add(&mut store, "pinned", 1);
+    store.toggle_pin(pin, 2)?;
+    let disabled = Settings {
+        history_enabled: false,
+        ..Settings::default()
+    };
+    store.set_settings(disabled, 3)?;
+    store.clear_all()?;
+    assert_eq!(store.storage(), Storage::Disabled);
+    store.set_settings(Settings::default(), 4)?;
+    assert!(store.retained()?.is_empty());
+    Ok(())
+}
+
 #[test]
 fn disk_trigram_search_reaches_older_rows_and_filters_after_its_limit() -> Result<(), HistoryError>
 {

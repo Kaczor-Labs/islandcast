@@ -367,24 +367,14 @@ impl Page {
                 // The page takes a click outside a field as leaving it; this one is inside.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
-                    Input::new(&self.alias)
+                    form::alias_editor(&self.alias)
                         .id("alias-editor")
-                        .aria_label(format!("Alias for {}", command.name()))
-                        .appearance(false)
-                        .flex_1()
-                        .h(px(metrics::FIELD_HEIGHT - 2.0))
-                        .px(px(0.0))
-                        .text_size(px(font::KEY_CAP)),
+                        .aria_label(format!("Alias for {}", command.name())),
                 )
                 .test_support()
                 .into_any_element();
         }
         let alias = self.stored_alias(command);
-        let label = if alias.is_empty() {
-            text("Add Alias", font::KEY_CAP, theme::text_secondary())
-        } else {
-            text(alias, font::KEY_CAP, theme::text_primary())
-        };
         well.cursor_text()
             .on_mouse_down(
                 MouseButton::Left,
@@ -393,64 +383,49 @@ impl Page {
                     view.edit_alias(command, window, cx);
                 }),
             )
-            .child(label.flex_1().min_w_0().overflow_hidden().text_ellipsis())
+            .child(form::alias_label(&alias))
             .test_support()
             .into_any_element()
     }
 
     fn recorder(&mut self, command: Command, cx: &mut Context<Self>) -> AnyElement {
         let is_recording = self.recording == Some(command);
-        let content: AnyElement = match self.values.settings.shortcut(command) {
-            Some(shortcut) => {
-                let clear = self.images.symbol(
-                    "xmark.circle.fill",
-                    11.0,
-                    Weight::Regular,
-                    theme::text_tertiary(),
-                    metrics::RECORDER_KEY_CAP,
-                );
-                div()
-                    .relative()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .child(form::recorder_key_caps(&chord_of(shortcut).keycaps()))
-                    .child(
-                        div()
-                            .id(("clear-shortcut", command as usize))
-                            .absolute()
-                            .right_0()
-                            .rounded_full()
-                            .bg(theme::menu_surface())
-                            .invisible()
-                            .group_hover("recorder", |style| style.visible())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.emit(Change::Shortcut(command, None));
-                                }),
-                            )
-                            .child(clear)
-                            .test_support(),
-                    )
-                    .into_any_element()
-            }
-            None => text(
-                if is_recording {
-                    "Waiting for a shortcut…"
-                } else {
-                    "Record Hotkey"
-                },
-                font::KEY_CAP,
-                theme::text_secondary(),
-            )
-            .into_any_element(),
-        };
+        let caps = self
+            .values
+            .settings
+            .shortcut(command)
+            .map(|shortcut| chord_of(shortcut).keycaps());
+        let content = form::recorder_label(caps.as_deref(), is_recording);
+        let clear = (caps.is_some() && !is_recording).then(|| {
+            let clear = self.images.symbol(
+                "xmark.circle.fill",
+                11.0,
+                Weight::Regular,
+                theme::text_tertiary(),
+                metrics::RECORDER_KEY_CAP,
+            );
+            div()
+                .id(("clear-shortcut", command as usize))
+                .absolute()
+                .right(px(spacing::SM))
+                .rounded_full()
+                .bg(theme::menu_surface())
+                .invisible()
+                .group_hover("recorder", |style| style.visible())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(Change::Shortcut(command, None));
+                    }),
+                )
+                .child(clear)
+                .test_support()
+        });
         form::field_well(true)
             .id(("record-shortcut", command as usize))
             .group("recorder")
+            .relative()
             .cursor_pointer()
             // As on the General page: the field's own edge says it is waiting.
             .when(is_recording, |this| this.border_color(theme::white(0.45)))
@@ -464,6 +439,7 @@ impl Page {
                 }),
             )
             .child(content)
+            .children(clear)
             .test_support()
             .into_any_element()
     }
@@ -663,7 +639,10 @@ impl Page {
             .into_any_element();
         let commands = form::section(
             Some("Commands"),
-            vec![self.command_row(Command::History, true, cx)],
+            vec![
+                self.command_row(Command::History, true, cx),
+                self.command_row(Command::PasteSequentially, true, cx),
+            ],
         );
         let history = form::section(
             Some("History"),
@@ -674,11 +653,10 @@ impl Page {
             ],
         );
         let mut sections = vec![form::section(None, vec![enable.build()])];
-        // An off feature shows its switch alone.
         if settings.history_enabled {
             sections.extend([commands, history, excluded]);
-            sections.push(form::section(None, vec![clear.build()]));
         }
+        sections.push(form::section(None, vec![clear.build()]));
         sections
     }
 

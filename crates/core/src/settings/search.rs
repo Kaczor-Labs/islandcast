@@ -322,6 +322,11 @@ pub static ENTRIES: &[Entry] = &[
         &["shortcut", "hotkey", "launcher", "paste", "browser"],
     ),
     Entry::row(
+        Anchor::CLIPBOARD_COMMANDS,
+        "Paste Sequentially",
+        &["shortcut", "hotkey", "paste next", "history"],
+    ),
+    Entry::row(
         Anchor::CLIPBOARD_HISTORY,
         "Keep history for",
         &["retention", "delete", "privacy", "expire"],
@@ -540,21 +545,6 @@ pub static ENTRIES: &[Entry] = &[
             "Needs Accessibility access",
         ],
     ),
-    Entry::pane(
-        Tab::Dictation,
-        &[
-            "islandcast",
-            "speech",
-            "voice",
-            "transcription",
-            "microphone",
-        ],
-    ),
-    Entry::row(
-        Anchor::DICTATION_MODEL,
-        "Parakeet Ultra",
-        &["model", "download", "remove", "transcribe"],
-    ),
     Entry::pane(Tab::DisplaySound, &["islandcast", "addons"]),
     Entry::row(
         Anchor::DISPLAY_SOUND_DISPLAY,
@@ -703,6 +693,20 @@ pub static ENTRIES: &[Entry] = &[
         Anchor::DOWNLOADS,
         "Disable Automatic iPhone Backups",
         &["finder", "sync"],
+    ),
+    Entry::row(
+        Anchor::DOWNLOADS_TRANSCRIPTION,
+        "Parakeet Ultra",
+        &[
+            "model",
+            "dictation",
+            "download",
+            "remove",
+            "speech",
+            "voice",
+            "transcribe",
+            "transcription",
+        ],
     ),
     Entry::pane(Tab::SmallTools, &["islandcast", "addons"]),
     Entry::row(
@@ -968,12 +972,12 @@ mod tests {
             "a switch shown only under another finds that one"
         );
         assert_eq!(found("Paste Plain Text")[0].tab(), Tab::ClipboardFiles);
-        for query in ["dictation", "microphone", "transcription", "parakeet"] {
+        for query in ["dictation", "transcription", "parakeet"] {
             assert!(
                 found(query)
                     .iter()
-                    .any(|entry| entry.tab() == Tab::Dictation),
-                "{query} opens Dictation"
+                    .any(|entry| entry.anchor() == Some(Anchor::DOWNLOADS_TRANSCRIPTION)),
+                "{query} finds the Downloads transcription model"
             );
         }
         assert!(found("islandcast").iter().all(|entry| {

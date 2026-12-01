@@ -16,12 +16,7 @@ use islandcast_ui::island::{Outline, Pill};
 use islandcast_ui::launcher::Launcher;
 use islandcast_ui::settings::downloads_extras::Page;
 
-pub const PAGES: [Tab; 4] = [
-    Tab::Downloads,
-    Tab::SmallTools,
-    Tab::ScriptCommands,
-    Tab::Dictation,
-];
+pub const PAGES: [Tab; 3] = [Tab::Downloads, Tab::SmallTools, Tab::ScriptCommands];
 
 pub fn panes(window: &mut gpui_kit::Window, cx: &mut App) -> Vec<(Tab, AnyView)> {
     PAGES

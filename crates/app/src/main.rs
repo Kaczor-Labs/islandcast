@@ -467,7 +467,13 @@ fn open_settings(
             general.update(cx, |general, _| {
                 general.attach_calculator_rows(calculator_rows)
             });
-            let about = cx.new(|_| About::new(env!("CARGO_PKG_VERSION"), images()));
+            let bundle = std::env::current_exe().ok().and_then(|path| {
+                path.ancestors()
+                    .find(|parent| parent.extension().is_some_and(|ext| ext == "app"))
+                    .map(|bundle| bundle.to_string_lossy().into_owned())
+            });
+            let about = cx
+                .new(|_| About::new(env!("CARGO_PKG_VERSION"), images()).with_bundle_icon(bundle));
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
                 cx.new(|cx| Items::new(launcher.clone(), kind, images(), window, cx))
             };
@@ -648,6 +654,7 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             }
             Some(
                 command @ (Command::ClipboardHistory
+                | Command::PasteSequentially
                 | Command::PastePlainText
                 | Command::CopyPath
                 | Command::RenameInFinder),
