@@ -633,3 +633,25 @@ fn level_feedback_replaces_previous_kind_refreshes_dwell_and_masks_mute() {
     assert_eq!(island.current(Duration::from_millis(2500)), Some(volume));
     assert_eq!(island.current(Duration::from_millis(3500)), None);
 }
+
+// Ported from Tinycast, Tests/VolumeTests.swift, fa0347111, AGPL-3.0-or-later.
+#[test]
+fn launcher_volume_uses_five_percent_steps_from_the_nearest_line() {
+    let step = |at, direction| launcher_volume_step(Fraction::new(at).unwrap(), direction);
+    assert_eq!(step(0.37, Direction::Up).percent(), 40);
+    assert_eq!(step(0.37, Direction::Down).percent(), 30);
+    assert_eq!(step(0.021, Direction::Up).percent(), 5);
+    assert_eq!(step(0.0, Direction::Down), Fraction::ZERO);
+    assert_eq!(step(1.0, Direction::Up), Fraction::FULL);
+    for percent in (0..=100).step_by(5) {
+        let volume = f32::from(percent) / 100.0;
+        assert_eq!(
+            step(volume, Direction::Up).percent(),
+            (percent + 5).min(100)
+        );
+        assert_eq!(
+            step(volume, Direction::Down).percent(),
+            percent.saturating_sub(5)
+        );
+    }
+}

@@ -4,8 +4,7 @@
 // Tinycast/Features/SystemActions/UI/SystemActionCoordinator.swift, with the tests from
 // Tests/SystemActionTests.swift. AGPL-3.0-or-later.
 //
-// Changed in the port: the catalog holds the fourteen actions Islandcast lists, not the
-// source's thirty-two.
+// The catalog holds the system actions currently wired in Islandcast.
 
 //! The system actions the launcher lists, and what each asks before it runs.
 
@@ -28,9 +27,16 @@ pub enum SystemAction {
     EjectAllDisks,
     QuitAllApps,
     DismissNotifications,
+    SleepDisplays,
+    PlayPause,
+    NextTrack,
+    PreviousTrack,
+    VolumeUp,
+    VolumeDown,
+    SetVolume,
 }
 
-pub const ALL: [SystemAction; 14] = [
+pub const ALL: [SystemAction; 21] = [
     SystemAction::LockScreen,
     SystemAction::Restart,
     SystemAction::ShutDown,
@@ -45,6 +51,13 @@ pub const ALL: [SystemAction; 14] = [
     SystemAction::EjectAllDisks,
     SystemAction::QuitAllApps,
     SystemAction::DismissNotifications,
+    SystemAction::SleepDisplays,
+    SystemAction::PlayPause,
+    SystemAction::NextTrack,
+    SystemAction::PreviousTrack,
+    SystemAction::VolumeUp,
+    SystemAction::VolumeDown,
+    SystemAction::SetVolume,
 ];
 
 /// Whether an action confirms first, and the copy; every such action is destructive.
@@ -101,6 +114,13 @@ impl SystemAction {
             Self::EjectAllDisks => "eject-all-disks",
             Self::QuitAllApps => "quit-all-apps",
             Self::DismissNotifications => "dismiss-notifications",
+            Self::SleepDisplays => "sleep-displays",
+            Self::PlayPause => "play-pause",
+            Self::NextTrack => "next-track",
+            Self::PreviousTrack => "previous-track",
+            Self::VolumeUp => "volume-up",
+            Self::VolumeDown => "volume-down",
+            Self::SetVolume => "set-volume",
         }
     }
 
@@ -129,6 +149,13 @@ impl SystemAction {
             Self::EjectAllDisks => "Eject All Disks",
             Self::QuitAllApps => "Quit All Applications",
             Self::DismissNotifications => "Dismiss Notifications",
+            Self::SleepDisplays => "Sleep Displays",
+            Self::PlayPause => "Play / Pause",
+            Self::NextTrack => "Next Track",
+            Self::PreviousTrack => "Previous Track",
+            Self::VolumeUp => "Turn Volume Up",
+            Self::VolumeDown => "Turn Volume Down",
+            Self::SetVolume => "Set Volume…",
         }
     }
 
@@ -147,6 +174,13 @@ impl SystemAction {
             Self::EjectAllDisks => "eject.fill",
             Self::QuitAllApps => "xmark.circle.fill",
             Self::DismissNotifications => "bell.slash.fill",
+            Self::SleepDisplays => "display",
+            Self::PlayPause => "playpause.fill",
+            Self::NextTrack => "forward.end.fill",
+            Self::PreviousTrack => "backward.end.fill",
+            Self::VolumeUp => "speaker.plus.fill",
+            Self::VolumeDown => "speaker.minus.fill",
+            Self::SetVolume => "speaker.wave.2.fill",
         }
     }
 
@@ -165,6 +199,13 @@ impl SystemAction {
             | Self::EmptyTrash
             | Self::QuitAllApps
             | Self::DismissNotifications => IconTint::Red,
+            Self::SleepDisplays => IconTint::Indigo,
+            Self::PlayPause => IconTint::Pink,
+            Self::NextTrack => IconTint::Pink,
+            Self::PreviousTrack => IconTint::Pink,
+            Self::VolumeUp => IconTint::Red,
+            Self::VolumeDown => IconTint::Red,
+            Self::SetVolume => IconTint::Red,
         }
     }
 
@@ -187,6 +228,15 @@ impl SystemAction {
         }
     }
 
+    /// Actions whose keyboard bindings are owned by Display & Sound.
+    pub fn is_display_sound(self) -> bool {
+        self.shows_volume_feedback()
+            || matches!(
+                self,
+                Self::SleepDisplays | Self::PlayPause | Self::NextTrack | Self::PreviousTrack
+            )
+    }
+
     /// The level a volume preset sets, from 0 to 1.
     pub fn volume(self) -> Option<f32> {
         match self {
@@ -201,7 +251,10 @@ impl SystemAction {
 
     /// Level and mute actions; macOS draws its own display only for real media keys.
     pub fn shows_volume_feedback(self) -> bool {
-        self == Self::ToggleMute || self.volume().is_some()
+        matches!(
+            self,
+            Self::ToggleMute | Self::VolumeUp | Self::VolumeDown | Self::SetVolume
+        ) || self.volume().is_some()
     }
 
     /// What to ask before running, or `None` to run at once. Quit All asks through
@@ -242,7 +295,7 @@ mod tests {
 
     #[test]
     fn the_catalog_names_every_action_once() {
-        assert_eq!(ALL.len(), 14);
+        assert_eq!(ALL.len(), 21);
         let names: HashSet<String> = ALL
             .iter()
             .map(|action| action.name().to_lowercase())

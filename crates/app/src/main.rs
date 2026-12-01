@@ -1,3 +1,5 @@
+mod display_sound;
+
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -105,6 +107,7 @@ fn start(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| theme.cursor_blink = CursorBlink::steady());
     islandcast_mac::install_romanization();
+    let display_sound = display_sound::Feature::start(cx);
 
     // Bound once every window exists; the views' callbacks reach the island through it.
     let island: Rc<OnceCell<Rc<Island>>> = Rc::new(OnceCell::new());
@@ -126,7 +129,13 @@ fn start(cx: &mut App) {
     // The Kit root paints an opaque theme background. The resting window needs its system blur.
     let pill = cx
         .open_window(panel_options(PILL_WIDTH, PILL_HEIGHT), |_, cx| {
-            cx.new(|_| Pill::new(later(Island::toggle), show_menu))
+            let indicator = cx.new(|_| {
+                islandcast_ui::display_sound::Indicator::new(
+                    display_sound.feedback.clone(),
+                    images(),
+                )
+            });
+            cx.new(|_| Pill::new(later(Island::toggle), show_menu).with_level_indicator(indicator))
         })
         .and_then(|window| window.update(cx, |_, window, _| Panel::adopt_pill(window)))
         .expect("the island window opens")
@@ -182,6 +191,7 @@ fn start(cx: &mut App) {
         shortcut,
         &island,
         later(Island::finish_hide_settings),
+        &display_sound.controls,
         cx,
     );
     let (general, about, settings_view) = (
@@ -199,9 +209,11 @@ fn start(cx: &mut App) {
         shortcut: Cell::new(shortcut),
         shortcut_note: RefCell::new(None),
         capture: RefCell::new(None),
+        display_sound,
     });
     let _ = island.set(bound.clone());
 
+    display_sound::observe_feedback(&bound, cx);
     let place = later(Island::place);
     place(cx);
     {
@@ -241,6 +253,8 @@ fn start(cx: &mut App) {
                 later_hide(&island, cx);
             }
             Answer::Nothing => {}
+            Answer::SetVolume(level) => display_sound::apply_volume(&island, level, cx),
+            Answer::CancelVolume => later_hide(&island, cx),
         }
     })
     .detach();
@@ -289,12 +303,14 @@ fn open_settings(
     shortcut: Option<Chord>,
     island: &Rc<OnceCell<Rc<Island>>>,
     closed: impl Fn(&mut App) + 'static,
+    display_sound: &Entity<islandcast_ui::settings::display_sound::Controls>,
     cx: &mut App,
 ) -> SettingsWindow {
     let values = general_values(launcher.read(cx).palette(), shortcut, None);
     let views = Rc::new(OnceCell::new());
     let (window, morph) = gpui_kit::open_window(panel_options(WINDOW_WIDTH, WINDOW_HEIGHT), cx, {
         let (views, launcher, island) = (views.clone(), launcher.clone(), island.clone());
+        let display_sound = display_sound.clone();
         move |window, cx| {
             let general = cx.new(|cx| General::new(values, images(), window, cx));
             let about = cx.new(|_| About::new(env!("CARGO_PKG_VERSION"), images()));
@@ -312,6 +328,18 @@ fn open_settings(
                     items(Kind::SystemAction, window, cx).into(),
                 ),
                 (Tab::About, about.clone().into()),
+                (
+                    Tab::DisplaySound,
+                    cx.new(|cx| {
+                        islandcast_ui::settings::display_sound::DisplaySound::new(
+                            display_sound,
+                            images(),
+                            window,
+                            cx,
+                        )
+                    })
+                    .into(),
+                ),
             ];
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
             let _ = views.set((view.clone(), general, about));
@@ -446,6 +474,9 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
 /// Puts the launcher away, runs the action off the main thread, and brings the launcher back
 /// only to say why an action failed.
 fn run_system_action(island: &Rc<Island>, action: SystemAction, cx: &mut App) {
+    if display_sound::dispatch(island, action, cx) {
+        return;
+    }
     let island = island.clone();
     cx.spawn(async move |cx| {
         island.hide(cx);
@@ -512,6 +543,7 @@ struct Island {
     shortcut_note: RefCell<Option<SharedString>>,
     /// Hears the keys while the recorder is recording.
     capture: RefCell<Option<KeyCapture>>,
+    display_sound: display_sound::Feature,
 }
 
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
@@ -540,9 +572,8 @@ impl Island {
             self.settings.panel.place(frame.map(window_frame));
         } else if self.launcher.is_visible() {
             self.launcher.place(frame.map(panel_frame));
-        } else {
-            self.pill.place(frame);
         }
+        display_sound::place_feedback(self);
     }
 
     fn toggle(island: &Rc<Self>, cx: &mut AsyncApp) {
@@ -563,6 +594,7 @@ impl Island {
             return;
         };
         if self.settings.panel.is_visible() {
+            display_sound::stop_recording(self, cx);
             // One surface grows out of the pill at a time: Settings makes way at once.
             let settings = &self.settings;
             let _ = settings.window.update(cx, |_, _, cx| {
@@ -588,6 +620,7 @@ impl Island {
             .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
         self.launcher.place(Some(panel_frame(frame)));
         self.pill.place(None);
+        display_sound::place_feedback(self);
         self.launcher.make_key();
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
@@ -613,9 +646,7 @@ impl Island {
 
     fn finish_hide(island: &Rc<Self>, cx: &mut AsyncApp) {
         island.launcher.place(None);
-        if !island.settings.panel.is_visible() {
-            island.pill.place(Self::resting_frame());
-        }
+        display_sound::place_feedback(island);
         // The next summon lists what is installed now.
         let view = island.view.clone();
         cx.spawn(async move |cx| {
@@ -665,10 +696,13 @@ impl Island {
             self.pill.place(None);
         }
         settings.panel.make_key();
+        self.display_sound.recheck_tap();
+        display_sound::place_feedback(self);
     }
 
     /// Starts the shrink; `finish_hide_settings` swaps the panels back when it is done.
-    fn hide_settings(&self, cx: &mut AsyncApp) {
+    fn hide_settings(self: &Rc<Self>, cx: &mut AsyncApp) {
+        display_sound::stop_recording(self, cx);
         let settings = &self.settings;
         let _ = settings.window.update(cx, |_, _, cx| {
             settings
@@ -680,9 +714,7 @@ impl Island {
 
     fn finish_hide_settings(island: &Rc<Self>, _: &mut AsyncApp) {
         island.settings.panel.place(None);
-        if !island.launcher.is_visible() {
-            island.pill.place(Self::resting_frame());
-        }
+        display_sound::place_feedback(island);
     }
 
     fn general_values(&self, cx: &mut AsyncApp) -> Values {

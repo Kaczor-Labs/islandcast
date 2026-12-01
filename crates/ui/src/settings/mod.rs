@@ -10,6 +10,7 @@
 
 //! The Settings window: a sidebar of pages and the page chosen in it.
 
+use gpui_kit::TestSupportExt;
 use gpui_kit::{
     AnyElement, AnyView, AnyWindowHandle, Context, EventEmitter, FontWeight, KeystrokeEvent,
     SharedString, Subscription, Window, div, prelude::*, px, rgb,
@@ -23,6 +24,7 @@ use crate::images::{Images, Weight};
 use crate::theme::{self, spacing};
 
 pub mod about;
+pub mod display_sound;
 pub mod general;
 
 #[cfg(test)]
@@ -54,7 +56,7 @@ pub struct Settings {
     panes: Vec<(Tab, AnyView)>,
     images: Images,
     window: AnyWindowHandle,
-    _keys: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<Close> for Settings {}
@@ -72,12 +74,17 @@ impl Settings {
             this.update(cx, |view, cx| view.keystroke(event, window, cx))
                 .ok();
         });
+        let activation = cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() {
+                crate::display_sound::shortcuts::cancel(cx);
+            }
+        });
         Self {
             navigation: Navigation::new(Tab::General),
             panes,
             images,
             window: window.window_handle(),
-            _keys: keys,
+            _subscriptions: [keys, activation],
         }
     }
 
@@ -100,6 +107,7 @@ impl Settings {
 
     fn select(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.navigation.select(tab);
+        crate::display_sound::shortcuts::cancel(cx);
         cx.notify();
     }
 
@@ -149,6 +157,7 @@ impl Settings {
             .tile(tab.system_image(), tab.tint(), metrics::ROW_ICON);
         div()
             .id(SharedString::from(format!("settings-tab-{}", tab.slug())))
+            .test_support()
             .flex()
             .items_center()
             .gap(px(spacing::MD))

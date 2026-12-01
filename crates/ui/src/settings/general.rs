@@ -11,6 +11,7 @@
 
 //! The General page: the launcher's shortcut and how the launcher searches.
 
+use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{Disableable, IndexPath, Sizable, WindowExt};
@@ -210,6 +211,7 @@ impl General {
         };
         form::field_well(true)
             .id("record-show-launcher")
+            .test_support()
             .group("recorder")
             .cursor_pointer()
             .on_mouse_down(

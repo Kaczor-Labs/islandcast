@@ -3866,6 +3866,7 @@ dependencies = [
 name = "islandcast"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "gpui-kit",
  "image",
  "islandcast-core",

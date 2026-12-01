@@ -8,6 +8,7 @@ mod music;
 #[cfg(feature = "storage")]
 mod preferences;
 mod speakers;
+mod toggle;
 mod worker;
 
 pub use audio::*;
@@ -18,6 +19,7 @@ pub use music::*;
 #[cfg(feature = "storage")]
 pub use preferences::*;
 pub use speakers::*;
+pub use toggle::Toggle;
 pub use worker::DisplayWorker;
 
 use std::time::Duration;

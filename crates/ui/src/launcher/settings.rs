@@ -342,15 +342,21 @@ impl Items {
                     .ok();
             },
         );
-        Row::new(entry.name.clone())
+        let row = Row::new(entry.name.clone())
             .label_opacity(if is_visible {
                 1.0
             } else {
                 metrics::DISABLED_OPACITY
             })
             .icon(icon(&mut self.images, entry, metrics::LIST_ICON))
-            .trailing(self.alias_field(entry, cx))
-            .trailing(checkbox)
+            .trailing(self.alias_field(entry, cx));
+        let row = if let Some(field) = crate::display_sound::shortcuts::field(entry, is_visible, cx)
+        {
+            row.trailing(field)
+        } else {
+            row
+        };
+        row.trailing(checkbox)
     }
 
     /// The rows in view, each at its place in a block as tall as the whole table.

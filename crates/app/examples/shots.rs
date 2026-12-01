@@ -18,10 +18,10 @@ use gpui_kit::{
     WindowBounds, WindowOptions, assets::Assets, div, linear_color_stop, linear_gradient,
     prelude::*, px, rgb, rgba, size,
 };
-use islandcast::{images, now, scan};
+use islandcast::{images, now};
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH};
 use islandcast_core::launcher::command;
-use islandcast_core::launcher::index::{Index, Kind};
+use islandcast_core::launcher::index::{Entry, Index, Kind};
 use islandcast_core::launcher::palette::Palette;
 use islandcast_core::launcher::search_text::SearchSensitivity;
 use islandcast_core::launcher::{DEFAULT_SHORTCUT, PANEL_HEIGHT, PANEL_WIDTH};
@@ -134,13 +134,29 @@ fn capture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, folder: &Path, 
 
 /// A launcher over system applications only, with a few favorites and some history.
 fn palette() -> (Palette, HashSet<String>) {
-    let scanned = scan();
-    let applications = scanned
-        .entries()
-        .iter()
-        .filter(|entry| entry.id.starts_with("/System/") && entry.bundle_id.is_some())
-        .cloned()
-        .collect();
+    let applications = [
+        ("Calendar", "com.apple.iCal"),
+        ("Maps", "com.apple.Maps"),
+        ("Mail", "com.apple.mail"),
+        ("Messages", "com.apple.MobileSMS"),
+        ("Music", "com.apple.Music"),
+        ("Notes", "com.apple.Notes"),
+        ("Safari", "com.apple.Safari"),
+        ("Terminal", "com.apple.Terminal"),
+    ]
+    .into_iter()
+    .map(|(name, bundle)| {
+        let path = match name {
+            "Terminal" => "/System/Applications/Utilities/Terminal.app".to_owned(),
+            "Safari" => "/System/Cryptexes/App/System/Applications/Safari.app".to_owned(),
+            _ => format!("/System/Applications/{name}.app"),
+        };
+        let mut entry = Entry::new(path, name, Kind::Application);
+        entry.bundle_id = Some(bundle.to_owned());
+        entry.build_search_profile();
+        entry
+    })
+    .collect();
     let mut palette = Palette::new(Index::new(applications, command::entries()));
     for key in [
         "com.apple.Safari",
@@ -286,6 +302,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     (Tab::Applications, applications.into()),
                     (Tab::SystemActions, system_actions.into()),
                     (Tab::About, about.into()),
+                    (Tab::DisplaySound, display_sound_settings(window, cx)),
                 ];
                 let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
                 let report = outline.clone();
@@ -345,6 +362,9 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
     act(cx, "16-settings-about.png", &|window, cx| {
         window.click("settings-tab-about", cx);
     });
+    act(cx, "17-settings-display-sound.png", &|window, cx| {
+        window.click("settings-tab-display-sound", cx);
+    });
 }
 
 fn main() {
@@ -353,6 +373,15 @@ fn main() {
         .map_or_else(|| PathBuf::from("target/shots"), PathBuf::from);
     std::fs::create_dir_all(folder.join("motion")).expect("the folder can be made");
     let mut cx = context();
+    cx.update(|cx| {
+        use islandcast_core::launcher::system_action::SystemAction;
+        use islandcast_ui::display_sound::shortcuts::Shortcuts;
+
+        let shortcuts = Shortcuts::install(cx);
+        shortcuts.update(cx, |view, cx| {
+            view.set_chords([(SystemAction::VolumeUp, DEFAULT_SHORTCUT)].into(), cx);
+        });
+    });
     pill(&mut cx, &folder);
 
     let scene = launcher(&mut cx);
@@ -408,4 +437,105 @@ fn main() {
     record(&mut cx, 12);
 
     settings(&mut cx, &folder, &view);
+    level_shots(&mut cx, &folder);
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.present(window, cx));
+        morph.update(cx, |morph, cx| morph.open(cx));
+    })
+    .expect("the stage opens");
+    cx.advance_clock(Duration::from_millis(300));
+    type_query(&mut cx, "volume", "20-volume-commands.png");
+    cx.update_window(window, |_, _, cx| {
+        view.update(cx, |view, cx| {
+            view.ask_volume(islandcast_core::display_sound::Fraction::HALF, images(), cx);
+        });
+    })
+    .expect("the stage opens");
+    capture(&mut cx, window, &folder, "21-volume-picker.png");
+}
+
+fn display_sound_settings(window: &mut Window, cx: &mut App) -> AnyView {
+    use islandcast_core::display_sound::{BrightnessControl, DisplayId, Screen, TapAvailability};
+    use islandcast_ui::settings::display_sound::{Controls, DisplayRow, DisplaySound, Options};
+
+    let row = |number, name: &str, built_in, value, control| {
+        DisplayRow::preview(
+            Screen {
+                id: DisplayId {
+                    number,
+                    uuid: format!("SAMPLE-{number}"),
+                },
+                name: name.to_owned(),
+                bounds: islandcast_core::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1920.0,
+                    height: 1080.0,
+                },
+                built_in,
+            },
+            value,
+            control,
+        )
+    };
+    let rows = vec![
+        row(1, "Built-in Display", true, 0.6, BrightnessControl::System),
+        row(2, "Studio Monitor", false, -0.1, BrightnessControl::Ddc),
+        row(3, "Projector", false, 0.9, BrightnessControl::Software),
+    ];
+    let mut options = Options::default();
+    options.tap = TapAvailability::Live;
+    let controls = cx.new(|_| Controls::new(options, Some(rows)));
+    cx.new(|cx| DisplaySound::new(controls, images(), window, cx))
+        .into()
+}
+
+fn level_shots(cx: &mut HeadlessAppContext, folder: &Path) {
+    use islandcast_core::display_sound::{
+        BrightnessControl, BrightnessLevel, Fraction, Level, Switch,
+    };
+    use islandcast_ui::display_sound::{Feedback, Indicator, WIDTH};
+
+    let width = WIDTH;
+    let outline = Outline {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height: PILL.1,
+        radius: PILL.1 / 2.0,
+    };
+    let feedback = cx.update(|cx| cx.new(|_| Feedback::default()));
+    let (window, _) = cx
+        .update(|cx| {
+            gpui_kit::open_window(options(STAGE), cx, |_, cx| {
+                let indicator = cx.new(|_| Indicator::new(feedback.clone(), images()));
+                let pill = cx.new(|_| Pill::new(|_| {}, |_| {}).with_level_indicator(indicator));
+                cx.new(|_| Stage {
+                    size: STAGE,
+                    outline: Rc::new(Cell::new(outline)),
+                    surface: pill.into(),
+                    surface_size: (width, PILL.1),
+                })
+            })
+        })
+        .expect("the stage opens");
+    cx.simulate_window_scale_factor_change(window, 2.0);
+    for (name, level) in [
+        (
+            "18-brightness-indicator.png",
+            Level::Brightness {
+                level: BrightnessLevel::new(-0.15, BrightnessControl::Ddc, Switch::On),
+            },
+        ),
+        (
+            "19-volume-indicator.png",
+            Level::Volume {
+                volume: Some(Fraction::HALF),
+                muted: false,
+            },
+        ),
+    ] {
+        cx.update(|cx| feedback.update(cx, |view, cx| view.level(Some(level), cx)));
+        capture(cx, window, folder, name);
+    }
 }

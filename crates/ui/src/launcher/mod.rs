@@ -62,13 +62,14 @@ pub struct Launcher {
     dialog: Option<Dialog>,
     window: AnyWindowHandle,
     _subscriptions: [Subscription; 4],
+    volume_picker: Option<Entity<crate::display_sound::VolumePicker>>,
 }
 
 /// What the app must do; the view itself never launches, quits or copies.
 impl EventEmitter<Effect> for Launcher {}
 
 /// A question or a failure shown over the list until it is answered.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Dialog {
     pub symbol: &'static str,
     pub title: String,
@@ -79,12 +80,14 @@ pub struct Dialog {
 }
 
 /// What agreeing to a dialog asks the app to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Answer {
     Run(SystemAction),
     /// Open this System Settings page.
     OpenSettings(&'static str),
     Nothing,
+    SetVolume(islandcast_core::display_sound::Fraction),
+    CancelVolume,
 }
 
 /// The user agreed to a dialog.
@@ -158,6 +161,7 @@ impl Launcher {
             command_held: false,
             hovered_row: None,
             dialog: None,
+            volume_picker: None,
             window: window.window_handle(),
             _subscriptions: [typed, menu_typed, keys, resigned],
         }
@@ -186,6 +190,7 @@ impl Launcher {
     pub fn present(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette.opened();
         self.dialog = None;
+        self.volume_picker = None;
         self.command_held = false;
         self.hovered_row = None;
         self.sync(window, cx);
@@ -194,10 +199,42 @@ impl Launcher {
     /// Shows a question or a failure over the list.
     pub fn ask(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
         self.dialog = Some(dialog);
+        self.volume_picker = None;
         cx.notify();
     }
 
+    pub fn ask_volume(
+        &mut self,
+        volume: islandcast_core::display_sound::Fraction,
+        images: crate::images::Images,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask(
+            Dialog {
+                symbol: "speaker.wave.2",
+                title: "Set Volume".to_owned(),
+                message: "Choose the output volume.".to_owned(),
+                confirm_title: Some("Set Volume".to_owned()),
+                answer: Answer::Nothing,
+            },
+            cx,
+        );
+        self.volume_picker =
+            Some(cx.new(|cx| crate::display_sound::VolumePicker::new(volume, images, cx)));
+    }
+
     fn answer(&mut self, agreed: bool, cx: &mut Context<Self>) {
+        if let Some(picker) = self.volume_picker.take() {
+            self.dialog = None;
+            let answer = if agreed {
+                Answer::SetVolume(picker.read(cx).volume(cx))
+            } else {
+                Answer::CancelVolume
+            };
+            cx.emit(answer);
+            cx.notify();
+            return;
+        }
         if let Some(dialog) = self.dialog.take()
             && agreed
         {
@@ -243,6 +280,12 @@ impl Launcher {
         }
         let stroke = &event.keystroke;
         if self.dialog.is_some() {
+            if let Some(picker) = &self.volume_picker
+                && picker.update(cx, |picker, cx| picker.step(&stroke.key, window, cx))
+            {
+                cx.stop_propagation();
+                return;
+            }
             // The dialog owns the keyboard: Return agrees, Escape declines, nothing is typed.
             cx.stop_propagation();
             match stroke.key.as_str() {
@@ -1132,6 +1175,11 @@ impl Launcher {
                         )
                         .whitespace_normal()
                         .text_center(),
+                    )
+                    .children(
+                        self.volume_picker
+                            .clone()
+                            .map(|picker| div().w_full().child(picker)),
                     )
                     .child(
                         div()
