@@ -17,8 +17,8 @@ pub use index::{Change, Index};
 pub use preview::{Inspection, Kind as PreviewKind, Preview, built_label, inspect, stamp};
 pub use watcher::Watcher;
 pub use workspace::{
-    Details, SharePicker, choose_folders, copy_file, details, has_full_disk_access, home, open,
-    open_privacy_settings, reveal, trash,
+    Details, SharePicker, choose_folders, copy_file, details, has_full_disk_access, home, icon,
+    open, open_privacy_settings, reveal, startup_volume_name, trash,
 };
 
 use std::ffi::OsString;

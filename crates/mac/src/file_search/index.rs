@@ -373,3 +373,59 @@ pub(super) fn direct(query: &Query, home: &Path, types: &mut TypeFilter) -> Opti
     let hit = Hit::new(path, directory, home);
     types.accepts(&hit.name, directory).then_some(hit)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_search::crawler;
+    use crate::file_search::snapshot;
+    use islandcast_core::file_search::Preferences;
+    use std::fs;
+
+    #[test]
+    fn a_live_directory_diff_replaces_a_subtree_and_replays_idempotently() {
+        let fixture = tempfile::tempdir().expect("create an isolated file search fixture");
+        let home = fixture.path().canonicalize().unwrap();
+        let scope = home.join("Documents");
+        let before = scope.join("Before");
+        fs::create_dir_all(&before).unwrap();
+        fs::write(before.join("Draft.md"), b"draft").unwrap();
+
+        let policy = Policy::new(
+            &Preferences {
+                scopes: vec!["~/Documents".into()],
+                ..Preferences::default()
+            },
+            home.clone(),
+        );
+        let path = home.join("index.bin");
+        let roots = vec![scope.clone()];
+        let listings = crawler::crawl(&policy, roots.clone());
+        snapshot::write(&path, &policy, &roots, listings, 17).unwrap();
+        let index = Index::load(&path, policy).expect("map the fixture snapshot");
+        let cancel = AtomicBool::new(false);
+        let get = |query| index.search(query, Filter::All, &cancel);
+
+        assert_eq!(index.items(), 2);
+        assert_eq!(get("before draft")[0].path, before.join("Draft.md"));
+        let after = scope.join("After");
+        fs::rename(&before, &after).unwrap();
+        let event = || Events::Folders(BTreeMap::from([(scope.clone(), false)]));
+        assert!(matches!(
+            index.apply(event()),
+            Some(Change::Updated {
+                items: 2,
+                recent_changed: true
+            })
+        ));
+        assert!(
+            index.apply(event()).is_none(),
+            "replaying the same event is a no-op"
+        );
+        assert!(get("before draft").is_empty());
+        assert_eq!(get("after draft")[0].path, after.join("Draft.md"));
+        assert_eq!(get("")[0].path, after.join("Draft.md"));
+        cancel.store(true, Ordering::Relaxed);
+        assert!(get("draft").is_empty());
+    }
+}

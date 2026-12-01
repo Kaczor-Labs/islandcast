@@ -1,6 +1,7 @@
 // Ported from Tinycast v0.17.0 (c2690533874e22df6bef89e8288b2e4e246bc258), AGPL-3.0-or-later.
 // Tinycast/Features/FileSearch/{Model/FileSearchFilter,UI/FileSearchCoordinator,UI/FileSearchPreview,Settings/FileSearchSettingsView}.swift.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -10,14 +11,15 @@ use block2::RcBlock;
 use islandcast_core::file_search::{Filter, Hit};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{AnyThread, MainThreadMarker};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSApplication, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardItem,
-    NSRunningApplication, NSSharingServicePicker, NSWorkspace, NSWorkspaceOpenConfiguration,
+    NSRunningApplication, NSSharingService, NSSharingServicePicker, NSSharingServicePickerDelegate,
+    NSWorkspace, NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{
-    NSArray, NSError, NSFileManager, NSItemProvider, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
-    NSURL,
+    NSArray, NSError, NSFileManager, NSItemProvider, NSObject, NSObjectProtocol, NSPoint, NSRect,
+    NSRectEdge, NSSize, NSString, NSURL, NSURLVolumeLocalizedNameKey,
 };
 use objc2_uniform_type_identifiers::UTType;
 
@@ -30,7 +32,24 @@ pub fn home() -> PathBuf {
         .unwrap_or_default()
 }
 
+pub fn startup_volume_name() -> Option<String> {
+    let root = NSURL::from_directory_path("/")?;
+    // SAFETY: The constant is a Foundation resource key. The array holds that same type.
+    let key = unsafe { NSURLVolumeLocalizedNameKey };
+    root.resourceValuesForKeys_error(&NSArray::<NSString>::from_slice(&[key]))
+        .ok()?
+        .objectForKey(key)?
+        .downcast::<NSString>()
+        .ok()
+        .map(|name| name.to_string())
+}
+
 /// Probe the guarded databases without opening or reading the user's settings.
+pub fn icon(path: &Path, pixels: u32) -> Option<Vec<u8>> {
+    let _no_downloads = NoMaterialization::enter();
+    objc2::rc::autoreleasepool(|_| crate::file_icon_png(path.to_str()?, f64::from(pixels)))
+}
+
 pub fn has_full_disk_access(home: &Path) -> bool {
     let guarded = "Library/Application Support/com.apple.TCC/TCC.db";
     [home.join(guarded), Path::new("/").join(guarded)]
@@ -119,26 +138,61 @@ pub fn copy_file(hit: &Hit) -> Option<isize> {
     board.writeObjects(&objects).then_some(generation)
 }
 
-/// Retains the operating system's share popover until the next share or palette close.
+type ShareCompletion = RefCell<Option<Box<dyn FnOnce(bool)>>>;
+
+define_class!(
+    // SAFETY: The picker calls this delegate on the main thread while it is retained.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ShareCompletion]
+    #[name = "IslandcastFileShareDelegate"]
+    struct ShareDelegate;
+
+    unsafe impl NSObjectProtocol for ShareDelegate {}
+
+    unsafe impl NSSharingServicePickerDelegate for ShareDelegate {
+        #[unsafe(method(sharingServicePicker:didChooseSharingService:))]
+        fn finished(&self, _: &NSSharingServicePicker, service: Option<&NSSharingService>) {
+            if let Some(done) = self.ivars().take() {
+                done(service.is_none());
+            }
+        }
+    }
+);
+
+/// Retains the operating system's share popover and its delegate while it is visible.
 pub struct SharePicker {
-    _picker: Retained<NSSharingServicePicker>,
+    picker: Retained<NSSharingServicePicker>,
+    _delegate: Retained<ShareDelegate>,
 }
 
 impl SharePicker {
-    pub fn show(hit: &Hit, panel: &crate::Panel) -> Option<Self> {
-        MainThreadMarker::new()?;
+    pub fn show(
+        hit: &Hit,
+        panel: &crate::Panel,
+        done: impl FnOnce(bool) + 'static,
+    ) -> Option<Self> {
+        let mtm = MainThreadMarker::new()?;
         let view = panel.window.contentView()?;
         let url = NSURL::from_path(&hit.path, hit.directory, None)?;
         // SAFETY: The NSURL is retained for the duration of the initializer.
         let provider =
             unsafe { NSItemProvider::initWithContentsOfURL(NSItemProvider::alloc(), Some(&url)) }?;
-        // SAFETY: the picker accepts an array of retained NSItemProviders on the main thread.
-        let picker = unsafe {
-            NSSharingServicePicker::initWithItems(
-                NSSharingServicePicker::alloc(),
-                &NSArray::from_slice(&[provider.as_ref()]),
+        // SAFETY: The picker accepts NSItemProviders. NSObject initializes the delegate after
+        // objc2 has initialized its Rust ivar.
+        let (picker, delegate): (_, Retained<ShareDelegate>) = unsafe {
+            (
+                NSSharingServicePicker::initWithItems(
+                    NSSharingServicePicker::alloc(),
+                    &NSArray::from_slice(&[provider.as_ref()]),
+                ),
+                msg_send![
+                    super(ShareDelegate::alloc(mtm).set_ivars(RefCell::new(Some(Box::new(done))))),
+                    init
+                ],
             )
         };
+        picker.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         let bounds = view.bounds();
         picker.showRelativeToRect_ofView_preferredEdge(
             NSRect::new(
@@ -148,7 +202,17 @@ impl SharePicker {
             &view,
             NSRectEdge::MaxX,
         );
-        Some(Self { _picker: picker })
+        Some(Self {
+            picker,
+            _delegate: delegate,
+        })
+    }
+}
+
+impl Drop for SharePicker {
+    fn drop(&mut self) {
+        self.picker.setDelegate(None);
+        self.picker.close();
     }
 }
 

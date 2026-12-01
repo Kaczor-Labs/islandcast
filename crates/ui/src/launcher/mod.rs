@@ -60,7 +60,8 @@ pub struct Launcher {
     scroll: ScrollHandle,
     applied_scroll: Option<u64>,
     images: Images,
-    file_images: Images,
+    file_icons: Option<Entity<crate::file_search::FileIcons>>,
+    _file_icons_changed: Option<Subscription>,
     file_drag: crate::file_search::DragGesture,
     running: HashSet<String>,
     /// How the Hyper Key is set, which decides how a hot key held with it is spelled.
@@ -69,6 +70,7 @@ pub struct Launcher {
     clock: Box<dyn Fn() -> f64>,
     /// ⌘ is down, so favorites show their digit.
     command_held: bool,
+    sharing_file: bool,
     hovered_row: Option<usize>,
     dialog: Option<Dialog>,
     window: AnyWindowHandle,
@@ -166,9 +168,9 @@ impl Launcher {
             this.update(cx, |view, cx| view.keystroke(event, window, cx))
                 .ok();
         });
-        let resigned = cx.observe_window_activation(window, |_, window, cx| {
+        let resigned = cx.observe_window_activation(window, |view, window, cx| {
             // A click or a shortcut that takes the keyboard elsewhere puts the launcher away.
-            if !window.is_window_active() {
+            if !window.is_window_active() && !view.sharing_file {
                 cx.emit(Effect::Hide);
             }
         });
@@ -178,7 +180,8 @@ impl Launcher {
             menu_input,
             scroll: ScrollHandle::new(),
             applied_scroll: None,
-            file_images: images.isolated(),
+            file_icons: None,
+            _file_icons_changed: None,
             file_drag: crate::file_search::DragGesture::default(),
             images,
             running: HashSet::new(),
@@ -186,6 +189,7 @@ impl Launcher {
             version: version.into(),
             clock: Box::new(clock),
             command_held: false,
+            sharing_file: false,
             hovered_row: None,
             dialog: None,
             volume_picker: None,
@@ -224,8 +228,27 @@ impl Launcher {
         self.page.is_some()
     }
 
-    pub fn clear_file_images(&mut self) {
-        self.file_images.clear();
+    pub fn set_file_icons(
+        &mut self,
+        icons: Entity<crate::file_search::FileIcons>,
+        cx: &mut Context<Self>,
+    ) {
+        self._file_icons_changed = Some(cx.observe(&icons, |_, _, cx| cx.notify()));
+        self.file_icons = Some(icons);
+    }
+
+    pub fn set_sharing_file(&mut self, sharing: bool) {
+        self.sharing_file = sharing;
+    }
+
+    pub fn clear_file_images(&self, cx: &mut Context<Self>) {
+        if let Some(icons) = &self.file_icons {
+            icons.update(cx, |icons, cx| icons.clear(cx));
+        }
+    }
+
+    pub fn file_icons(&self) -> Option<Entity<crate::file_search::FileIcons>> {
+        self.file_icons.clone()
     }
 
     pub fn palette(&self) -> &Palette {
@@ -986,7 +1009,7 @@ impl Launcher {
                     let drag_hit = hit.clone();
                     let row = *row;
                     crate::file_search::file_row(
-                        &mut self.file_images,
+                        crate::file_search::file_icon(self.file_icons.as_ref(), &hit.path, cx),
                         hit,
                         crate::file_search::RowStyle::Launcher(slot.filter(|_| self.command_held)),
                         row == selection,

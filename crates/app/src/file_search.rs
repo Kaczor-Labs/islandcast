@@ -24,7 +24,7 @@ use islandcast_mac::file_search::{
 };
 use islandcast_mac::{KeyCapture, on_command_shortcut, set_command_shortcut};
 use islandcast_ui::file_search::{
-    FolderPurpose, Inspection, Request, Screen, SettingsRequest, SettingsValues,
+    FileIcons, FolderPurpose, Inspection, Request, Screen, SettingsRequest, SettingsValues,
 };
 use islandcast_ui::launcher::{Answer, Dialog};
 
@@ -125,6 +125,7 @@ pub(super) struct Feature {
     inspect_task: RefCell<Option<Task<()>>>,
     frame: Cell<Option<Rect>>,
     share: RefCell<Option<platform::SharePicker>>,
+    volume_name: RefCell<Option<String>>,
     drag: RefCell<Option<platform::Drag>>,
     recorder: RefCell<Option<KeyCapture>>,
     shortcut_note: RefCell<Option<SharedString>>,
@@ -145,6 +146,7 @@ impl Feature {
             inspect_task: RefCell::default(),
             frame: Cell::new(None),
             share: RefCell::default(),
+            volume_name: RefCell::default(),
             drag: RefCell::default(),
             recorder: RefCell::default(),
             shortcut_note: RefCell::default(),
@@ -164,6 +166,10 @@ impl Feature {
             .map(str::to_owned)
     }
 
+    pub fn is_sharing(&self) -> bool {
+        self.share.borrow().is_some()
+    }
+
     pub fn close(&self) {
         self.search.borrow_mut().cancel();
         self.search.borrow_mut().last = None;
@@ -177,6 +183,10 @@ impl Feature {
 }
 
 pub(super) fn start(island: &Rc<Island>, cx: &mut App) {
+    let icons = cx.new(|_| FileIcons::new(platform::icon));
+    island
+        .view
+        .update(cx, |view, cx| view.set_file_icons(icons, cx));
     cx.observe(&island.view, {
         let weak = Rc::downgrade(island);
         move |launcher, cx| {
@@ -277,7 +287,7 @@ fn publish(island: &Island, cx: &mut AsyncApp) {
                 shortcut,
                 shortcut_note: island.file_search.shortcut_note.borrow().clone(),
                 missing: island.file_search.missing.borrow().clone(),
-                volume_name: None,
+                volume_name: island.file_search.volume_name.borrow().clone(),
             },
             cx,
         )
@@ -293,16 +303,23 @@ fn update_missing(island: &Rc<Island>, cx: &mut App) {
     let weak = Rc::downgrade(island);
     let work_scopes = scopes.clone();
     let work = cx.background_spawn(async move {
-        work_scopes
+        let volume = work_scopes
+            .iter()
+            .any(|scope| scope == "/")
+            .then(platform::startup_volume_name)
+            .flatten();
+        let missing = work_scopes
             .into_iter()
             .filter(|scope| !file_search::expand(scope, &home).is_dir())
-            .collect()
+            .collect();
+        (missing, volume)
     });
     cx.spawn(async move |cx| {
-        let missing = work.await;
+        let (missing, volume) = work.await;
         let Some(island) = weak.upgrade() else { return };
         if cx.update(|cx| preferences(&island, cx).scopes) == scopes {
             island.file_search.missing.replace(missing);
+            island.file_search.volume_name.replace(volume);
             publish(&island, cx);
         }
     })
@@ -630,8 +647,9 @@ pub(super) fn show(island: &Rc<Island>, query: String, cx: &mut AsyncApp) {
                 });
             })
         };
+        let icons = island.view.read(cx).file_icons();
         let screen =
-            cx.new(|cx| Screen::new(query.clone(), target, images(), on_frame, window, cx));
+            cx.new(|cx| Screen::new(query.clone(), target, images(), on_frame, icons, window, cx));
         island.file_search.screen.replace(Some(screen.clone()));
         cx.subscribe(&screen, {
             let weak = Rc::downgrade(island);
@@ -799,9 +817,32 @@ pub(super) fn perform(island: &Rc<Island>, hit: Hit, action: Action, cx: &mut As
         }
         Action::Share => {
             island
-                .file_search
-                .share
-                .replace(platform::SharePicker::show(&hit, &island.launcher));
+                .view
+                .update(cx, |view, _| view.set_sharing_file(true));
+            let weak = Rc::downgrade(island);
+            let executor = cx.foreground_executor().clone();
+            let mut app = cx.clone();
+            let share = platform::SharePicker::show(&hit, &island.launcher, move |cancelled| {
+                executor
+                    .spawn(async move {
+                        if let Some(island) = weak.upgrade() {
+                            island.file_search.share.replace(None);
+                            island
+                                .view
+                                .update(&mut app, |view, _| view.set_sharing_file(false));
+                            if cancelled && island.launcher.is_visible() {
+                                island.launcher.make_key();
+                            }
+                        }
+                    })
+                    .detach();
+            });
+            if share.is_none() {
+                island
+                    .view
+                    .update(cx, |view, _| view.set_sharing_file(false));
+            }
+            island.file_search.share.replace(share);
         }
         Action::Favorite => {
             if let Some(key) = hit.favorite_key() {

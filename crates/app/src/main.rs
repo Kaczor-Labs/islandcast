@@ -993,7 +993,9 @@ impl Island {
             let (island, mut app) = (island.clone(), app.clone());
             executor
                 .spawn(async move {
-                    if let Some(island) = island.upgrade() {
+                    if let Some(island) = island.upgrade()
+                        && !island.file_search.is_sharing()
+                    {
                         island.hide(&mut app);
                     }
                 })
@@ -1012,7 +1014,7 @@ impl Island {
         });
         if matches!(closed, Ok(true)) {
             self.file_search.close();
-            self.view.update(cx, |view, _| view.clear_file_images());
+            self.view.update(cx, |view, cx| view.clear_file_images(cx));
             self.remember_launcher_search(cx);
         }
     }
@@ -1067,7 +1069,7 @@ impl Island {
         window_management::remember_focus(self);
         // The launcher makes way at once; its own shrink would end with the pill back.
         self.file_search.close();
-        self.view.update(cx, |view, _| view.clear_file_images());
+        self.view.update(cx, |view, cx| view.clear_file_images(cx));
         let closed = self.window.update(cx, |_, _, cx| {
             self.morph.update(cx, |morph, cx| {
                 let was_open = morph.is_opening_or_open();

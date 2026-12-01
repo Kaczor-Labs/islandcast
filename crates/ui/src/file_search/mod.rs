@@ -1,8 +1,11 @@
 // Ported from Tinycast v0.17.0 (c2690533874e22df6bef89e8288b2e4e246bc258), AGPL-3.0-or-later.
 // Tinycast/Features/FileSearch/UI/FileSearch{Screen,List,Preview}.swift.
 
+mod icons;
 mod settings;
 
+pub use icons::FileIcons;
+pub(crate) use icons::icon as file_icon;
 pub use settings::{FolderPurpose, Settings, SettingsRequest, SettingsValues};
 
 use std::rc::Rc;
@@ -42,14 +45,13 @@ pub(crate) enum RowStyle {
 }
 
 pub(crate) fn file_row(
-    images: &mut Images,
+    icon: AnyElement,
     hit: &Hit,
     style: RowStyle,
     selected: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let path = hit.path.to_string_lossy().into_owned();
     let parent = hit.path.parent().and_then(std::path::Path::file_name);
-    let icon = images.file_icon(&path, size::RESULT_ROW_ICON);
     div()
         .id(SharedString::from(path))
         .h(px(ROW_HEIGHT))
@@ -160,6 +162,7 @@ pub struct Screen {
     menu_input: Entity<InputState>,
     window: AnyWindowHandle,
     images: Images,
+    icons: Option<Entity<FileIcons>>,
     scroll: ScrollHandle,
     filter: Filter,
     query: String,
@@ -177,6 +180,7 @@ pub struct Screen {
     menu_scroll: ScrollHandle,
     on_frame: FrameListener,
     _subscriptions: [Subscription; 3],
+    _icons_changed: Option<Subscription>,
 }
 
 impl EventEmitter<Request> for Screen {}
@@ -187,6 +191,7 @@ impl Screen {
         target: Option<String>,
         images: Images,
         on_frame: FrameListener,
+        icons: Option<Entity<FileIcons>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -225,11 +230,15 @@ impl Screen {
                 cx.stop_propagation();
             }
         });
+        let icons_changed = icons
+            .as_ref()
+            .map(|icons| cx.observe(icons, |_, _, cx| cx.notify()));
         Self {
             input,
             menu_input,
             window: window.window_handle(),
             images,
+            icons,
             scroll: ScrollHandle::new(),
             filter: Filter::All,
             query,
@@ -247,6 +256,7 @@ impl Screen {
             menu_scroll: ScrollHandle::new(),
             on_frame,
             _subscriptions: [typed, menu_typed, keys],
+            _icons_changed: icons_changed,
         }
     }
 
@@ -490,7 +500,7 @@ impl Screen {
                     return div().flex_none().h(px(ROW_HEIGHT)).into_any_element();
                 }
                 file_row(
-                    &mut self.images,
+                    file_icon(self.icons.as_ref(), &hit.path, cx),
                     hit,
                     RowStyle::Search,
                     index == self.selection,
@@ -914,3 +924,6 @@ impl Render for Screen {
             .children(self.menu_view(cx))
     }
 }
+
+#[cfg(test)]
+mod tests;

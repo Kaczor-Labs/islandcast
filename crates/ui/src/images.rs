@@ -46,7 +46,7 @@ pub struct Picture {
     pub height: f32,
 }
 
-type Loader = std::rc::Rc<dyn Fn(&Request) -> Option<Picture>>;
+type Loader = Box<dyn Fn(&Request) -> Option<Picture>>;
 
 /// Draws each picture once and keeps it for the life of the view.
 pub struct Images {
@@ -57,21 +57,9 @@ pub struct Images {
 impl Images {
     pub fn new(loader: impl Fn(&Request) -> Option<Picture> + 'static) -> Self {
         Self {
-            loader: std::rc::Rc::new(loader),
+            loader: Box::new(loader),
             loaded: HashMap::new(),
         }
-    }
-
-    /// Uses the same renderer with a view-local transient cache.
-    pub fn isolated(&self) -> Self {
-        Self {
-            loader: self.loader.clone(),
-            loaded: HashMap::new(),
-        }
-    }
-
-    pub fn clear(&mut self) {
-        self.loaded.clear();
     }
 
     /// No pictures at all, for a test that only checks behaviour.
