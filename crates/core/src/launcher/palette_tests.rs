@@ -116,7 +116,7 @@ fn compact_root_expands_selects_shortcuts_and_collapses_in_stock_order() {
         )],
     ));
     assert!(palette.is_compact());
-    assert!(!palette.shows_suggestions);
+    assert!(palette.shows_suggestions);
     assert!(
         press(&mut palette, Key::Return, BARE, &nothing)
             .effects
@@ -131,7 +131,7 @@ fn compact_root_expands_selects_shortcuts_and_collapses_in_stock_order() {
     press(&mut palette, Key::Left, BARE, &nothing);
     press(&mut palette, Key::Down, BARE, &nothing);
     assert!(!palette.is_compact());
-    assert_eq!(selected(&palette, &nothing), "Calendar");
+    assert_eq!(selected(&palette, &nothing), Command::SearchEmoji.name());
     palette.set_query("nothing matches");
     assert!(!palette.is_compact());
     press(&mut palette, Key::Escape, BARE, &nothing);

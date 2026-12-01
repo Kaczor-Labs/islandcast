@@ -346,7 +346,7 @@ impl Palette {
             app_hotkeys: AppHotkeys::default(),
             hotkey_caps: HashMap::new(),
             compact_mode: true,
-            shows_suggestions: false,
+            shows_suggestions: true,
             sensitivity: SearchSensitivity::default(),
             query: String::new(),
             selection: 0,

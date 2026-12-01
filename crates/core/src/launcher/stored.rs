@@ -95,7 +95,7 @@ impl Stored {
         palette.aliases = Aliases::new(self.launcher_aliases);
         palette.app_hotkeys = AppHotkeys::new(self.application_hotkeys);
         palette.compact_mode = self.compact_mode.unwrap_or(true);
-        palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or_default();
+        palette.shows_suggestions = self.launcher_shows_suggestions.unwrap_or(true);
         palette.sensitivity = self
             .root_search_sensitivity
             .as_deref()
@@ -145,7 +145,7 @@ mod tests {
         let mut fresh = Palette::new(Index::new(Vec::new(), Vec::new()));
         Stored::from_json("not json").apply(&mut fresh);
         assert!(fresh.compact_mode);
-        assert!(!fresh.shows_suggestions);
+        assert!(fresh.shows_suggestions);
         assert_eq!(fresh.sensitivity, SearchSensitivity::Medium);
     }
 
