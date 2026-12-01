@@ -20,7 +20,20 @@ pub fn scan() -> Index {
         islandcast_mac::scan_applications(),
         islandcast_mac::abbreviate_path,
     );
-    Index::new(applications, command::entries())
+    let mut commands = command::entries();
+    // Feature owners publish their commands once their saved enablement has been loaded.
+    commands.retain(|entry| {
+        matches!(
+            command::Command::for_entry_id(&entry.id),
+            Some(
+                command::Command::Settings
+                    | command::Command::About
+                    | command::Command::Quit
+                    | command::Command::SearchEmoji
+            )
+        )
+    });
+    Index::new(applications, commands)
 }
 
 /// Draws the pictures the views ask for, at two pixels per point.

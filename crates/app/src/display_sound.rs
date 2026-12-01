@@ -794,7 +794,7 @@ pub(crate) fn place_feedback(island: &crate::Island, cx: &AsyncApp) {
     let open = if island.settings.panel.is_visible() {
         resting.map(crate::window_frame)
     } else if island.launcher.is_visible() {
-        resting.map(crate::panel_frame)
+        resting.map(|pill| island.launcher_frame(pill, cx))
     } else {
         None
     };

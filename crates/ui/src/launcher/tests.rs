@@ -33,7 +33,8 @@ fn open(cx: &mut TestAppContext) -> Scene {
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| {
                     let applications = ["Calendar", "Mail", "Notes", "Safari"].map(application);
-                    let palette = Palette::new(Index::new(applications.to_vec(), Vec::new()));
+                    let mut palette = Palette::new(Index::new(applications.to_vec(), Vec::new()));
+                    palette.compact_mode = false;
                     Launcher::new(
                         palette,
                         Images::none(),

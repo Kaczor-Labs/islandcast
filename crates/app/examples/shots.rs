@@ -258,6 +258,7 @@ struct Scene {
 fn launcher(cx: &mut HeadlessAppContext, (palette, running): (Palette, HashSet<String>)) -> Scene {
     let slot = Rc::new(Cell::new(None));
     let mut palette = palette;
+    palette.compact_mode = false;
     downloads_extras::calculator(&mut palette);
     let (window, _) = cx
         .update(|cx| {

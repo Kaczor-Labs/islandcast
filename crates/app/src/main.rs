@@ -28,7 +28,7 @@ use islandcast_core::launcher::ranking::{self, RankingStore};
 use islandcast_core::launcher::search_text::SearchSensitivity;
 use islandcast_core::launcher::stored::{self, Stored};
 use islandcast_core::launcher::system_action::{self, Confirmation, SystemAction};
-use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH, panel_frame};
+use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
 use islandcast_core::settings::tab::Tab;
 use islandcast_core::settings::{WINDOW_HEIGHT, WINDOW_WIDTH, window_frame};
 use islandcast_mac::hyper_key::KeyCapture;
@@ -212,11 +212,14 @@ fn start(cx: &mut App) {
                     view.into(),
                     (PILL_WIDTH as f32, PILL_HEIGHT as f32),
                     (PANEL_WIDTH as f32, PANEL_HEIGHT as f32),
-                    move |outline, _| {
+                    move |outline, cx| {
                         if let Some(island) = outline_island.get() {
-                            island
-                                .launcher
-                                .set_outline(outline_rect(outline), f64::from(outline.radius));
+                            let shortcuts = island.view.read(cx).compact_shortcut_count();
+                            let regions: Vec<_> = outline
+                                .compact_parts(shortcuts)
+                                .map(|part| (outline_rect(part), f64::from(part.radius)))
+                                .collect();
+                            island.launcher.set_outlines(&regions);
                         }
                     },
                     closed,
@@ -274,6 +277,35 @@ fn start(cx: &mut App) {
         login_note: RefCell::new(None),
     });
     let _ = island.set(bound.clone());
+    cx.observe(&view, {
+        let island = Rc::downgrade(&bound);
+        move |view, cx| {
+            let Some(island) = island.upgrade() else {
+                return;
+            };
+            if !island.morph.read(cx).is_opening_or_open() {
+                return;
+            }
+            let launcher = view.read(cx);
+            let geometry = (launcher.panel_height(), launcher.compact_shortcut_count());
+            if island.morph.read(cx).panel_geometry() != geometry {
+                // AppKit calls GPUI's bounds callback synchronously during a native resize.
+                cx.spawn(async move |cx| {
+                    if island.launcher.is_visible() && island.launcher_is_open(cx) {
+                        let (height, shortcuts) = cx.read_entity(&island.view, |view, _| {
+                            (view.panel_height(), view.compact_shortcut_count())
+                        });
+                        island.launcher.resize_from_top(f64::from(height));
+                        island.morph.update(cx, |morph, cx| {
+                            morph.set_panel_geometry(height, shortcuts, cx);
+                        });
+                    }
+                })
+                .detach();
+            }
+        }
+    })
+    .detach();
     clipboard::setup(&bound, cx);
     bound.pill_view.update(cx, |pill, _| {
         pill.on_reveal_download(islandcast_mac::downloads_extras::desktop::reveal);
@@ -813,6 +845,11 @@ impl Island {
         pill_frame(&displays())
     }
 
+    fn launcher_frame(&self, pill: Rect, cx: &AsyncApp) -> Rect {
+        let height = cx.read_entity(&self.view, |view, _| view.panel_height());
+        pill.grown_from_top(PANEL_WIDTH, f64::from(height))
+    }
+
     fn place(island: &Rc<Self>, cx: &mut AsyncApp) {
         island.place_now(cx);
     }
@@ -823,7 +860,8 @@ impl Island {
         if self.settings.panel.is_visible() {
             self.settings.panel.place(frame.map(window_frame));
         } else if self.launcher.is_visible() {
-            self.launcher.place(frame.map(panel_frame));
+            self.launcher
+                .place(frame.map(|pill| self.launcher_frame(pill, cx)));
         }
         display_sound::place_feedback(self, cx);
     }
@@ -883,18 +921,24 @@ impl Island {
                     view.present(window, cx);
                 }
             });
-            self.morph.update(cx, |morph, cx| morph.open(cx));
+            let launcher = self.view.read(cx);
+            let (height, shortcuts) = (launcher.panel_height(), launcher.compact_shortcut_count());
+            self.morph.update(cx, |morph, cx| {
+                morph.set_panel_geometry(height, shortcuts, cx);
+                morph.open(cx);
+            });
+            height
         });
-        if presented.is_err() {
-            return;
-        }
+        let Ok(height) = presented else { return };
         if self.launcher.is_visible() {
+            self.launcher.resize_from_top(f64::from(height));
             self.launcher.make_key();
             return;
         }
         self.launcher
             .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
-        self.launcher.place(Some(panel_frame(frame)));
+        self.launcher
+            .place(Some(frame.grown_from_top(PANEL_WIDTH, f64::from(height))));
         self.pill.place(None);
         display_sound::place_feedback(self, cx);
         self.launcher.make_key();

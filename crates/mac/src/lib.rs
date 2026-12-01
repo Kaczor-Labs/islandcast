@@ -112,8 +112,22 @@ pub fn on_displays_changed(callback: impl Fn() + 'static) {
 /// The island's window: a borderless panel over the menu bar with the system's blur behind it.
 pub struct Panel {
     window: Retained<NSPanel>,
-    blur: Option<Retained<NSVisualEffectView>>,
+    blur: Option<Box<Blur>>,
     outside_click: RefCell<Option<OutsideClick>>,
+}
+
+struct Blur {
+    main: Retained<NSVisualEffectView>,
+    accessories: RefCell<Vec<Retained<NSVisualEffectView>>>,
+}
+
+impl Blur {
+    fn new(main: Retained<NSVisualEffectView>) -> Box<Self> {
+        Box::new(Self {
+            main,
+            accessories: RefCell::new(Vec::new()),
+        })
+    }
 }
 
 impl Panel {
@@ -130,7 +144,7 @@ impl Panel {
         if let Some(layer) = blur.layer() {
             layer.setCornerRadius(height / 2.0);
         }
-        panel.blur = Some(blur);
+        panel.blur = Some(Blur::new(blur));
         Some(panel)
     }
 
@@ -138,7 +152,7 @@ impl Panel {
     /// puts it, so it can grow out of the pill.
     pub fn adopt_launcher(window: &impl HasWindowHandle) -> Option<Self> {
         let mut panel = Self::adopt(window)?;
-        panel.blur = Some(add_blur(&*panel.window.contentView()?));
+        panel.blur = Some(Blur::new(add_blur(&*panel.window.contentView()?)));
         Some(panel)
     }
 
@@ -154,16 +168,36 @@ impl Panel {
     /// Moves the blur to `outline`, given in the window's points from its top left corner, and
     /// rounds it by `radius`. The window's shadow follows.
     pub fn set_outline(&self, outline: Rect, radius: f64) {
+        self.set_outlines(&[(outline, radius)]);
+    }
+
+    /// Shapes the panel's blur as a main region followed by any compact shortcut circles.
+    pub fn set_outlines(&self, outlines: &[(Rect, f64)]) {
         let (Some(blur), Some(content)) = (&self.blur, self.window.contentView()) else {
             return;
         };
         let height = content.bounds().size.height;
-        blur.setFrame(NSRect::new(
-            NSPoint::new(outline.x, height - outline.y - outline.height),
-            NSSize::new(outline.width, outline.height),
-        ));
-        if let Some(layer) = blur.layer() {
-            layer.setCornerRadius(radius);
+        let mut accessories = blur.accessories.borrow_mut();
+        let count = outlines.len().saturating_sub(1);
+        while accessories.len() < count {
+            accessories.push(add_blur(&content));
+        }
+        for (index, view) in std::iter::once(&blur.main)
+            .chain(accessories.iter())
+            .enumerate()
+        {
+            let Some(&(outline, radius)) = outlines.get(index) else {
+                view.setHidden(true);
+                continue;
+            };
+            view.setFrame(NSRect::new(
+                NSPoint::new(outline.x, height - outline.y - outline.height),
+                NSSize::new(outline.width, outline.height),
+            ));
+            if let Some(layer) = view.layer() {
+                layer.setCornerRadius(radius);
+            }
+            view.setHidden(false);
         }
         self.window.invalidateShadow();
     }
@@ -207,6 +241,16 @@ impl Panel {
     /// Gives the visible launcher keyboard focus without making the app active.
     pub fn make_key(&self) {
         self.window.makeKeyWindow();
+    }
+
+    /// Changes the panel height without moving its top edge or changing keyboard focus.
+    pub fn resize_from_top(&self, height: f64) {
+        let mut frame = self.window.frame();
+        if frame.size.height != height {
+            frame.origin.y += frame.size.height - height;
+            frame.size.height = height;
+            self.window.setFrame_display(frame, true);
+        }
     }
 
     /// Detects mouse clicks in other apps until the launcher panel is hidden.

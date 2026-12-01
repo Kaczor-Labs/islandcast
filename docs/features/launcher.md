@@ -1,8 +1,8 @@
 # Launcher
 
-Click the pill or press Control–Option–Command–Shift–Space and the pill grows into the launcher. Type to search installed applications, system actions and Islandcast's own commands, or to calculate. Up and Down select, Return opens, Command–K lists the actions for the selected row, Command–1 to Command–0 open the favourites. Escape closes the menu, then clears the field, then shrinks the launcher back into the pill, as does a click outside or the shortcut. The General page sets how long an ordinary close preserves the search. Escape can also close and reset immediately.
+Click the pill or press Control–Option–Command–Shift–Space and the pill grows into the launcher. Type to expand the bar and search applications, commands and enabled items, or to calculate. Down on the empty bar opens the full list, and Left and Right select the compact shortcuts. Up and Down select from the full list. Return runs the selection, Command–K lists its actions and Command–1 to Command–0 open favourites. Escape first clears or closes an action menu, then clears the search, then collapses the list in compact mode, then closes the launcher. The General page sets how long an ordinary close preserves the search.
 
-The launcher is a port of [Tinycast](https://github.com/abue-ammar/tinycast)'s. Its look and its rules are Tinycast's, with one difference: Tinycast's panel fades in at the centre of the screen, and this one grows out of the island pill and shrinks back into it.
+The launcher is based on Tinycast, with a window that grows out of the island pill and shrinks back into it. [Tinycast source](https://github.com/abue-ammar/tinycast)
 
 Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the matcher every search shares), `crates/ui/src/launcher` (the view), `crates/ui/src/island` (the grow and shrink), `crates/ui/src/theme.rs` (Tinycast's sizes and colours), `crates/mac/src/applications.rs`, `symbols.rs`, `system_actions.rs` and `shortcut.rs` (macOS), `crates/app` (wiring and stored settings).
 
@@ -13,9 +13,10 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 - No test runs a system action, opens an application or quits one. Tests read the `Effect` instead. `islandcast_mac::run_system_action` is called only by the app.
 - Restart, Shut Down, Empty Trash and Quit All Applications ask first, by the source's rules. A failure is shown in the launcher with the reason, and with a button to the System Settings page when a permission is missing.
 - The launcher asks for no permission itself. Restart, Shut Down and Empty Trash send an Apple event, so macOS asks for Automation once. Dismiss Notifications needs Accessibility and reports that it is missing instead of prompting.
-- The panel is 750 by 475 points, centred on the pill with its top edge on the pill's top edge. It is a non-activating panel: it takes the keyboard while open and gives it back when it hides. Its view, not the window, is the first responder, so typed text reaches the search field and not only the shortcuts. Islandcast stays out of the Dock and never becomes the active application.
+- Compact mode defaults on and Suggestions default off. Persist both choices independently. The blank compact root is 750 by 56 points. The expanded launcher and its subviews are 750 by 475 points. Both stay centred on the pill and keep their top edge fixed while resizing.
+- Confine the scrolling results to the space between the header and footer. Action menus keep the search field fixed under their scrollable rows. The panel takes the keyboard without activating Islandcast and hands it back when it closes.
 - The shortcut is registered with `RegisterEventHotKey`, which needs no permission. It is recorded on the General page of [Settings](settings.md) and stored with the other settings.
-- The launcher's own commands are `Command` in `crates/core/src/launcher/command.rs`: Islandcast Settings, About Islandcast and Quit Islandcast. Choosing one emits `Effect::RunCommand` and the app carries it out. The menu at the bottom left lists About, Settings and Quit, and Command–comma opens Settings.
+- The launcher's own commands include Islandcast Settings, About Islandcast and Quit Islandcast. Choosing one emits `Effect::RunCommand` and the app carries it out. Command–comma opens Settings. The launcher omits the footer's app menu.
 - Nothing runs on a timer. Frames are drawn for the 0.18 s grow and the 0.12 s shrink and then stop. The search field's caret is steady. Applications are scanned again after each hide, off the main thread. A newer close supersedes a scan already in flight. Running applications come from the workspace's launch and quit notifications.
 - Rows are told apart by bundle path. Two installed bundles with the same name are both listed, each with its version and folder.
 - Application icons come from `NSWorkspace`, so they follow the system's icon style, tinted and clear styles included.
@@ -29,5 +30,5 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 - A menu and a confirmation are drawn inside the launcher's window. Tinycast gives each a window of its own.
 - The panel's blur is `NSVisualEffectView`. The bar's buttons, key caps and menus are tinted fills where Tinycast uses glass.
 - The caret in the search field does not blink, so an open launcher does no periodic work.
-- Fourteen system actions are listed: lock, restart, shut down, mute, five volume levels, open and empty the Trash, eject all disks, quit all applications and dismiss notifications.
-- Not ported: the calculator's units, currency, dates and worded phrases, and its history; file search and file favourites; uninstalling; the volume overlay and the message shown after an action; the search folders setting.
+- The compact shortcuts include only commands Islandcast supplies and the user has enabled. File Search and its fallback are unavailable.
+- Calculator History shows recorded expressions and answers. It uses the existing history records, which have no timestamps.
