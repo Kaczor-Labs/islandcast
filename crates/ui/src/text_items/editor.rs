@@ -595,6 +595,21 @@ pub(super) fn argument_fields(
         .collect::<Vec<_>>()
 }
 
+/// The input of the first field asking for one of `arguments`.
+pub(super) fn first_field_of(
+    fields: &[ArgumentField],
+    arguments: &[Argument],
+) -> Option<Entity<InputState>> {
+    fields
+        .iter()
+        .find(|field| {
+            arguments
+                .iter()
+                .any(|argument| argument.name == field.argument.name)
+        })
+        .map(|field| field.input.clone())
+}
+
 pub(super) fn argument_focused(fields: &[ArgumentField], window: &Window, cx: &App) -> bool {
     fields
         .iter()

@@ -361,7 +361,7 @@ impl TextItems {
         if stroke.key == "escape" {
             cx.stop_propagation();
             if let Page::Browse(browser) = &mut self.page
-                && browser.clear_query(window, cx)
+                && (browser.leave_argument(window, cx) || browser.clear_query(window, cx))
             {
                 return;
             }
@@ -376,7 +376,16 @@ impl TextItems {
                     cx.notify();
                     return;
                 }
-                browser.request_for_key(stroke, self.library.read(cx), cx)
+                let library = self.library.read(cx);
+                let request = browser.request_for_key(stroke, library, cx);
+                if matches!(request, Some(Request::OpenBrowserLink(..)))
+                    && let Some(field) = browser.blank_required_field(library, cx)
+                {
+                    cx.stop_propagation();
+                    field.update(cx, |input, cx| input.focus(window, cx));
+                    return;
+                }
+                request
             }
             Page::Edit(editor) if stroke.key == "enter" && stroke.modifiers.platform => {
                 cx.stop_propagation();

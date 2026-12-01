@@ -13,7 +13,10 @@ use gpui_kit::{
 };
 use islandcast_core::fuzzy;
 use islandcast_core::launcher::shortcut::{Modifiers, PaletteShortcut};
-use islandcast_core::text_items::{placeholders::Argument, quicklinks};
+use islandcast_core::text_items::{
+    placeholders::{Argument, BlankArgument},
+    quicklinks,
+};
 
 use super::{
     Dispatch, Item, ItemAction, Library, LibraryKind, Page, Request, TextItems, editor,
@@ -113,6 +116,32 @@ impl Browser {
         } else {
             self.arguments = None;
         }
+    }
+
+    /// The selected Quicklink's first required field that is still blank, which Return fills in
+    /// place rather than opening a separate prompt (Tinycast/Palette/RootPaletteView.swift:1591).
+    pub fn blank_required_field(&self, library: &Library, cx: &App) -> Option<Entity<InputState>> {
+        let Item::Link(link) = self.rows(library, cx).nth(self.selected)? else {
+            return None;
+        };
+        let (_, fields) = self.arguments.as_ref()?;
+        let missing = link
+            .template()
+            .missing_arguments(&editor::values(fields, cx), BlankArgument::UseDefault);
+        editor::first_field_of(fields, &missing)
+    }
+
+    /// Escape in an argument field goes back to the search field
+    /// (Tinycast/Palette/RootPaletteView.swift:636).
+    pub fn leave_argument(&self, window: &mut Window, cx: &mut Context<TextItems>) -> bool {
+        let Some((_, fields)) = &self.arguments else {
+            return false;
+        };
+        if !editor::argument_focused(fields, window, cx) {
+            return false;
+        }
+        self.query.update(cx, |input, cx| input.focus(window, cx));
+        true
     }
 
     /// Escape clears the text before leaving the library.
