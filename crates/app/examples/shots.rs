@@ -366,6 +366,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                         .collect(),
                     sensitivity: 1,
                     ranking_is_empty: false,
+                    shows_suggestions: false,
                     preferences: Default::default(),
                     launch_at_login: false,
                     login_note: None,
@@ -377,7 +378,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     general
                 });
                 downloads_extras::general(&general, cx);
-                let backup_view = cx.new(|_| Backup::default());
+                let backup_view = cx.new(|_| Backup::new(None, images()));
                 let _ = backup.set(backup_view.clone());
                 let about = cx.new(|_| About::new("0.1.0", images()));
                 let applications = cx.new(|cx| {

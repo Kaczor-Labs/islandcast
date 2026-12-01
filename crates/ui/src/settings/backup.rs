@@ -1,12 +1,23 @@
-// Ported from Tinycast ea30b309809b1337a7716c4239a28a119d831fc5 (AGPL-3.0-or-later).
-// Tinycast/Features/Backup/Settings/BackupSettingsView.swift.
+// Ported from Tinycast (https://github.com/abue-ammar/tinycast), commit
+// ea30b309809b1337a7716c4239a28a119d831fc5,
+// Tinycast/Features/Backup/Settings/BackupSettingsView.swift and `SettingsInfoRow` of
+// Tinycast/DesignSystem/SettingsComponents.swift. AGPL-3.0-or-later.
+//
+// Changed in the port: a backup is everything Islandcast keeps, so there is no list of categories
+// to tick and no import from another launcher, and "Not Included" names what Islandcast leaves
+// out, which is not what the source leaves out.
+
+//! The Backup page: export everything, see what is left out, restore a backup.
 
 use gpui_kit::component::alert::Alert;
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::button::{Button, ButtonVariant};
-use gpui_kit::component::{Disableable, Sizable, WindowExt};
-use gpui_kit::{Context, EventEmitter, ScrollHandle, SharedString, Window, prelude::*};
+use gpui_kit::component::{Disableable, IconName, Sizable, WindowExt};
+use gpui_kit::{AnyElement, Context, EventEmitter, ScrollHandle, SharedString, Window, prelude::*};
+use islandcast_core::IconTint;
 
-use crate::form::{self, Row};
+use crate::form::{self, Row, metrics};
+use crate::images::Images;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -21,8 +32,34 @@ pub enum Status {
     Failure(SharedString),
 }
 
-#[derive(Default)]
+/// Something a backup leaves out, and why.
+struct Exclusion {
+    id: &'static str,
+    title: &'static str,
+    symbol: &'static str,
+    tint: IconTint,
+    detail: &'static str,
+}
+
+const EXCLUSIONS: [Exclusion; 2] = [
+    Exclusion {
+        id: "backup-excluded-files",
+        title: "Files Outside Islandcast",
+        symbol: "folder.fill",
+        tint: IconTint::Blue,
+        detail: "Downloads and files linked from clipboard history stay where they are.",
+    },
+    Exclusion {
+        id: "backup-excluded-caches",
+        title: "Caches and macOS Permissions",
+        symbol: "lock.fill",
+        tint: IconTint::Gray,
+        detail: "Islandcast can rebuild its caches. Permissions are managed by macOS.",
+    },
+];
+
 pub struct Backup {
+    images: Images,
     scroll: ScrollHandle,
     busy: Option<Action>,
     preview: Option<(SharedString, usize)>,
@@ -33,11 +70,32 @@ impl EventEmitter<Action> for Backup {}
 
 impl Backup {
     #[must_use]
-    pub fn new(status: Option<Status>) -> Self {
+    pub fn new(status: Option<Status>, images: Images) -> Self {
         Self {
+            images,
+            scroll: ScrollHandle::new(),
+            busy: None,
+            preview: None,
             status,
-            ..Self::default()
         }
+    }
+
+    /// A row of "Not Included": the reason is behind its info button, as in the source.
+    fn exclusion_row(&mut self, exclusion: &Exclusion) -> AnyElement {
+        Row::new(exclusion.title)
+            .icon(
+                self.images
+                    .tile(exclusion.symbol, exclusion.tint, metrics::ROW_ICON),
+            )
+            .trailing(
+                Button::new(exclusion.id)
+                    .icon(IconName::Info)
+                    .ghost()
+                    .xsmall()
+                    .tooltip(exclusion.detail)
+                    .accessibility_label(exclusion.detail),
+            )
+            .build()
     }
 
     pub fn prepared(&mut self, filename: SharedString, files: usize) {
@@ -144,19 +202,13 @@ impl Render for Backup {
                     .build(),
             );
         }
+        let excluded = EXCLUSIONS
+            .iter()
+            .map(|exclusion| self.exclusion_row(exclusion))
+            .collect();
         let mut sections = vec![
             form::section(Some("Export"), vec![export.build()]),
-            form::section(
-                Some("Not Included"),
-                vec![
-                    Row::new("Files Outside Islandcast")
-                        .subtitle("Downloads and files linked from clipboard history stay where they are.")
-                        .build(),
-                    Row::new("Caches and macOS Permissions")
-                        .subtitle("Islandcast can rebuild its caches. Permissions are managed by macOS.")
-                        .build(),
-                ],
-            ),
+            form::section(Some("Not Included"), excluded),
             form::section(Some("Restore"), restore),
         ];
         if let Some(status) = &self.status {

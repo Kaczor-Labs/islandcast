@@ -4,12 +4,10 @@
 
 //! The Keyboard & Mouse page and its requests to the app.
 
-use gpui_kit::component::button::Button;
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::select::{SelectEvent, SelectState};
-use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable};
 use gpui_kit::{
-    AnyElement, Context, Entity, EventEmitter, ScrollHandle, SharedString, Subscription, Window,
-    prelude::*,
+    Context, Entity, EventEmitter, ScrollHandle, SharedString, Subscription, Window, prelude::*,
 };
 use islandcast_core::keyboard_mouse::{Feature, QuitMode, Settings, Switch};
 
@@ -42,7 +40,7 @@ impl Values {
         }
     }
 
-    /// Shows a grant button under each enabled feature.
+    /// Shows the page's notice with its grant button while a feature is on.
     pub fn with_missing_accessibility(mut self) -> Self {
         self.missing_accessibility = true;
         self
@@ -122,27 +120,13 @@ impl KeyboardMouse {
             cx.notify();
         }
     }
-
-    fn permission_row(id: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        let icon = Icon::new(IconName::TriangleAlert)
-            .small()
-            .text_color(cx.theme().warning);
-        Row::new("Needs Accessibility access")
-            .icon(icon.into_any_element())
-            .trailing(
-                Button::new(SharedString::from(format!("grant-access-{id}")))
-                    .label("Grant Access…")
-                    .small()
-                    .outline()
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Change::OpenAccessibility))),
-            )
-            .build()
-    }
 }
 
 impl Render for KeyboardMouse {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rows = Vec::new();
+        // Whether a switch that is on has no Accessibility access to work with.
+        let mut waits = false;
         for feature in Feature::ALL {
             let (id, title, subtitle) = labels(feature);
             let enabled = self.values.settings.switch(feature) == Switch::On;
@@ -157,11 +141,21 @@ impl Render for KeyboardMouse {
                     }))
                     .build(),
             );
-            if enabled && self.values.missing_accessibility {
-                rows.push(Self::permission_row(id, cx));
-            }
+            waits |= enabled && self.values.missing_accessibility;
         }
-        let mut sections = vec![form::section(None, rows)];
+        let mut sections = Vec::new();
+        if waits {
+            let page = cx.weak_entity();
+            sections.push(form::access_notice(
+                "grant-access",
+                move |_, cx| {
+                    page.update(cx, |_, cx| cx.emit(Change::OpenAccessibility))
+                        .ok();
+                },
+                cx,
+            ));
+        }
+        sections.push(form::section(None, rows));
         if self.values.settings.switch(Feature::QuitProtection) == Switch::On {
             let mode = Row::new("Confirm by")
                 .trailing(form::popup(
@@ -271,7 +265,7 @@ mod tests {
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            assert!(window.try_find("grant-access-quit-protection").is_some());
+            assert!(window.try_find("grant-access").is_some());
             assert!(window.try_find("quit-confirmation-mode").is_some());
 
             window.click("quit-protection", cx);
@@ -279,8 +273,8 @@ mod tests {
         .expect("the test page is open");
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            assert!(window.try_find("grant-access-quit-protection").is_none());
-            assert!(window.try_find("grant-access-hide-command-m").is_some());
+            // One notice for the page, which stays while any other switch is on.
+            assert!(window.try_find("grant-access").is_some());
             assert!(window.try_find("quit-confirmation-mode").is_none());
 
             window.click("quit-protection", cx);

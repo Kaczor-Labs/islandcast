@@ -340,7 +340,7 @@ impl Palette {
             aliases: Aliases::default(),
             app_hotkeys: AppHotkeys::default(),
             hotkey_caps: HashMap::new(),
-            shows_suggestions: true,
+            shows_suggestions: false,
             sensitivity: SearchSensitivity::default(),
             query: String::new(),
             selection: 0,

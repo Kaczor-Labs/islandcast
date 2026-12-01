@@ -21,10 +21,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::{Switch, SwitchThumb, SwitchTrack, spring};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::searchable_list::{SearchableListDelegate, SearchableListItem};
 use gpui_kit::component::select::{Select, SelectState};
-use gpui_kit::component::{ActiveTheme, IconName, Sizable};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, ElementId, Entity,
     FontWeight, Global, Hsla, Pixels, ScrollHandle, SharedString, Window, canvas, div, point,
@@ -84,6 +85,9 @@ pub fn text(value: impl Into<SharedString>, size: f32, color: Hsla) -> gpui_kit:
         .whitespace_nowrap()
         .child(value.into())
 }
+
+/// The title of the notice `access_notice` draws.
+pub const ACCESS_NOTICE: &str = "Needs Accessibility access";
 
 /// How long a search result's pill stays lit, and how long it then takes to fade.
 pub const MARK_DWELL: Duration = Duration::from_millis(2000);
@@ -562,6 +566,29 @@ where
         .small()
         .px_0()
         .text_size(px(metrics::TITLE_FONT))
+}
+
+/// The one notice a page shows while a switch that is on waits for Accessibility access: a
+/// section of its own at the top of the page, however many switches wait.
+pub fn access_notice(
+    id: impl Into<ElementId>,
+    on_grant: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let warning = Icon::new(IconName::TriangleAlert)
+        .small()
+        .text_color(cx.theme().warning);
+    let row = Row::new(ACCESS_NOTICE)
+        .subtitle("The switches that are on start working once you grant it.")
+        .icon(warning.into_any_element())
+        .trailing(
+            Button::new(id)
+                .label("Grant Access…")
+                .small()
+                .outline()
+                .on_click(move |_, window, cx| on_grant(window, cx)),
+        );
+    section(None, vec![row.build()])
 }
 
 /// The checkbox a list row is shown in the launcher with.

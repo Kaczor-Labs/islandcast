@@ -55,7 +55,7 @@ pub fn restore_on_start() -> Option<Status> {
 }
 
 pub fn page(initial: Option<Status>, cx: &mut App) -> Entity<Backup> {
-    let view = cx.new(|_| Backup::new(initial));
+    let view = cx.new(|_| Backup::new(initial, islandcast::images()));
     let prepared = Rc::new(RefCell::new(None));
     cx.subscribe(&view, move |view, action: &Action, cx| {
         let prepared = prepared.clone();

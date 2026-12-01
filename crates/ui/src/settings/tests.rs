@@ -45,6 +45,7 @@ fn values() -> Values {
         sensitivities: vec!["Low".into(), "Medium".into(), "High".into()],
         sensitivity: 1,
         ranking_is_empty: false,
+        shows_suggestions: false,
         preferences: Default::default(),
         launch_at_login: false,
         login_note: None,

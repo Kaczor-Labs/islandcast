@@ -38,6 +38,8 @@ pub struct Values {
     pub sensitivities: Vec<SharedString>,
     pub sensitivity: usize,
     pub ranking_is_empty: bool,
+    /// Whether the launcher lists the most-used items while nothing is typed.
+    pub shows_suggestions: bool,
     pub preferences: Preferences,
     pub launch_at_login: bool,
     pub login_note: Option<SharedString>,
@@ -54,6 +56,7 @@ pub enum Change {
     /// An index into `Values::sensitivities`.
     Sensitivity(usize),
     ResetRanking,
+    ShowSuggestions(bool),
     LaunchAtLogin(bool),
     PopToRoot(PopToRootTimeout),
     EscapeBehavior(EscapeKeyBehavior),
@@ -409,6 +412,15 @@ impl Render for General {
                 "Search sensitivity",
                 metrics::FIELD_WIDTH,
             ));
+        let suggestions = self
+            .toggle(
+                "show-suggestions",
+                "Show suggestions",
+                self.values.shows_suggestions,
+                Change::ShowSuggestions,
+                cx,
+            )
+            .subtitle("Shows your most-used items when the search field is empty.");
         let animations = self.toggle(
             "show-animations",
             "Show animations",
@@ -452,7 +464,10 @@ impl Render for General {
                 .chain(self.hyper_key.render(cx))
                 .chain([
                     form::section(Some("Calculator"), calculator),
-                    form::section(Some("Search"), vec![sensitivity.build(), ranking.build()]),
+                    form::section(
+                        Some("Search"),
+                        vec![suggestions.build(), sensitivity.build(), ranking.build()],
+                    ),
                 ])
                 .collect(),
             ))

@@ -733,27 +733,6 @@ impl Page {
                     ))
                     .build(),
             );
-            if on.contains(&switch) && switch.needs_accessibility() && !self.values.is_trusted {
-                let warning = self.images.symbol(
-                    "exclamationmark.triangle.fill",
-                    13.0,
-                    Weight::Regular,
-                    gpui_kit::rgb(0x00FF_9F0A).into(),
-                    metrics::ROW_ICON,
-                );
-                rows.push(
-                    Row::new("Needs Accessibility access")
-                        .icon(warning)
-                        .trailing(
-                            Button::new(("grant-access", index))
-                                .label("Grant Access…")
-                                .small()
-                                .outline()
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(Change::GrantAccess))),
-                        )
-                        .build(),
-                );
-            }
         }
         let mut sections = vec![form::section(Some(header), rows)];
         for switch in switches
@@ -797,7 +776,21 @@ impl Render for Page {
         let (id, sections) = match self.kind {
             Kind::History => ("settings-clipboard", self.history_sections(cx)),
             Kind::Files => {
-                let mut sections = self.switch_sections("Clipboard", &Switch::CLIPBOARD, cx);
+                let mut sections = Vec::new();
+                let on = &self.values.settings.switches;
+                let waits =
+                    !self.values.is_trusted && on.iter().any(|switch| switch.needs_accessibility());
+                if waits {
+                    let page = cx.weak_entity();
+                    sections.push(form::access_notice(
+                        "grant-access",
+                        move |_, cx| {
+                            page.update(cx, |_, cx| cx.emit(Change::GrantAccess)).ok();
+                        },
+                        cx,
+                    ));
+                }
+                sections.extend(self.switch_sections("Clipboard", &Switch::CLIPBOARD, cx));
                 sections.extend(self.switch_sections("Finder", &Switch::FINDER, cx));
                 ("settings-clipboard-files", sections)
             }

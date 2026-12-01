@@ -122,6 +122,7 @@ fn general_values(
             .position(|sensitivity| *sensitivity == palette.sensitivity)
             .unwrap_or_default(),
         ranking_is_empty: palette.ranking.is_empty(),
+        shows_suggestions: palette.shows_suggestions,
         preferences: palette.preferences.clone(),
         launch_at_login: app_settings::launch_at_login(),
         login_note: None,
@@ -1065,6 +1066,9 @@ impl Island {
                 }
             }
             Change::ResetRanking => self.edit_palette(cx, |palette| palette.ranking.reset_all()),
+            Change::ShowSuggestions(shows) => {
+                self.edit_palette(cx, |palette| palette.shows_suggestions = shows);
+            }
             Change::LaunchAtLogin(enabled) => {
                 let note = app_settings::set_launch_at_login(enabled)
                     .err()

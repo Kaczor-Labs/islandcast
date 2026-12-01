@@ -220,6 +220,11 @@ pub static ENTRIES: &[Entry] = &[
     ),
     Entry::row(
         Anchor::GENERAL_SEARCH,
+        "Show suggestions",
+        &["frequent", "recent", "recommended", "empty", "root search"],
+    ),
+    Entry::row(
+        Anchor::GENERAL_SEARCH,
         "Search sensitivity",
         &[
             "fuzzy",
@@ -849,7 +854,6 @@ mod tests {
             "Auto-switch input source",
             "Window mode",
             "Compact Shortcuts",
-            "Show suggestions",
             "Follow the cursor across displays",
             "Drag to move the launcher",
             "Cycling",
