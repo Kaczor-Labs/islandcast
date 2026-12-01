@@ -253,6 +253,7 @@ fn separates_settings_root_and_browser_visibility() {
             enabled: true,
             show_in_launcher: false,
             confirm_browser_delete: false,
+            ..Preferences::default()
         })
         .unwrap();
     assert!(store.root_entries().unwrap().is_empty());
@@ -643,4 +644,52 @@ fn internal_links_dispatch_without_allowing_quicklink_chaining() {
         request_open(&mut library, &chained.id, &attempt, &Fixed),
         Err(OpenError::ChainedQuicklink)
     ));
+}
+
+#[test]
+fn shortcut_uses_selection_for_first_text_argument_and_can_resume_after_empty_copy() {
+    use islandcast_core::text_items::quicklinks::request_open_after_selection;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Quicklinks::open(dir.path()).unwrap();
+    store
+        .set_preferences(Preferences {
+            enabled: true,
+            pass_selected_text: true,
+            ..Preferences::default()
+        })
+        .unwrap();
+    let row = store
+        .create(&draft("Search", "https://example.com/?q={argument}"), 0)
+        .unwrap();
+    let arguments = Arguments::new();
+    let mut context = TextContext::default();
+    let attempt = Attempt {
+        source: Source::Shortcut,
+        handler: Handler::Configured,
+        arguments: &arguments,
+        context: &context,
+        home: Path::new("/"),
+    };
+    assert!(matches!(
+        request_open(&mut store, &row.id, &attempt, &Fixed),
+        Ok(Launch::SelectionRequired)
+    ));
+    assert!(matches!(
+        request_open_after_selection(&mut store, &row.id, &attempt, &Fixed),
+        Ok(Launch::Arguments { .. })
+    ));
+
+    context.selection = "selected value".into();
+    let attempt = Attempt {
+        source: Source::Shortcut,
+        handler: Handler::Configured,
+        arguments: &arguments,
+        context: &context,
+        home: Path::new("/"),
+    };
+    let launch = request_open_after_selection(&mut store, &row.id, &attempt, &Fixed).unwrap();
+    assert!(
+        matches!(launch, Launch::Open(request) if request.destination == Destination::Web("https://example.com/?q=selected%20value".into()))
+    );
 }

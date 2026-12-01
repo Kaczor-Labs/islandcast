@@ -141,3 +141,4 @@ objc2-vision = { version = "0.3", default-features = false, features = [
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
 notify-debouncer-mini = "0.8"
 uuid = { version = "1", features = ["v4"] }
+unicode-segmentation = "1"

@@ -56,7 +56,7 @@ pub(super) fn frontmost_pid() -> Option<i32> {
 #[derive(Clone, Debug)]
 pub struct TextTarget {
     application: Retained<NSRunningApplication>,
-    element: CFRetained<AXUIElement>,
+    element: Option<CFRetained<AXUIElement>>,
     _main_thread: MainThreadMarker,
 }
 
@@ -78,8 +78,8 @@ impl TextTarget {
         let application = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
             .filter(|app| !app.isTerminated())
             .ok_or(DeliveryError::MissingTarget)?;
-        let element = focused(pid).ok_or(DeliveryError::MissingTarget)?;
-        if secure_field(&element) {
+        let element = focused(pid);
+        if element.as_deref().is_some_and(secure_field) {
             return Err(DeliveryError::MissingTarget);
         }
         Ok(Self {
@@ -108,16 +108,19 @@ impl TextTarget {
     /// Read selection only from the same surviving element, even while the launcher is frontmost.
     pub fn selection(&self) -> Result<Option<String>, DeliveryError> {
         self.check_target()?;
-        let text = text_attribute(&self.element, SELECTION).filter(|text| !text.is_empty());
+        let Some(element) = self.element.as_deref() else {
+            return Ok(None);
+        };
+        let text = text_attribute(element, SELECTION).filter(|text| !text.is_empty());
         if text.is_some() {
             return Ok(text);
         }
         // Some editors expose a readable range and value but omit the selected-text attribute.
-        let selection = read_range(&self.element).filter(|range| !range.is_empty());
+        let selection = read_range(element).filter(|range| !range.is_empty());
         let Some(selection) = selection else {
             return Ok(None);
         };
-        let Some(text) = text_attribute(&self.element, VALUE) else {
+        let Some(text) = text_attribute(element, VALUE) else {
             return Ok(None);
         };
         let text: Vec<_> = text.encode_utf16().collect();
@@ -127,23 +130,28 @@ impl TextTarget {
             .and_then(|units| String::from_utf16(units).ok()))
     }
 
-    fn check_target(&self) -> Result<(), DeliveryError> {
+    pub(super) fn check_target(&self) -> Result<(), DeliveryError> {
         if !accessibility_granted() {
             return Err(DeliveryError::Accessibility);
         }
         if self.application.isTerminated() || secure_input() {
             return Err(DeliveryError::MissingTarget);
         }
-        if focused(self.application.processIdentifier()).as_deref() != Some(&*self.element) {
+        let current = focused(self.pid());
+        if self.element.is_some() && self.element != current {
             return Err(DeliveryError::Changed);
         }
-        if secure_field(&self.element) {
+        if current.as_deref().is_some_and(secure_field) {
             return Err(DeliveryError::MissingTarget);
         }
         Ok(())
     }
 
-    fn check_frontmost(&self) -> Result<(), DeliveryError> {
+    pub(super) fn pid(&self) -> i32 {
+        self.application.processIdentifier()
+    }
+
+    pub(super) fn check_frontmost(&self) -> Result<(), DeliveryError> {
         if frontmost_pid() != Some(self.application.processIdentifier()) {
             return Err(DeliveryError::Changed);
         }
@@ -154,18 +162,19 @@ impl TextTarget {
 impl Editor for TextTarget {
     fn read(&self) -> Result<Field, DeliveryError> {
         self.check_frontmost()?;
-        let text = text_attribute(&self.element, VALUE).ok_or(DeliveryError::Refused)?;
-        let selected = read_range(&self.element).ok_or(DeliveryError::Refused)?;
+        let element = self.element.as_deref().ok_or(DeliveryError::Refused)?;
+        if uses_text_markers(element) {
+            return Err(DeliveryError::Refused);
+        }
+        let text = text_attribute(element, VALUE).ok_or(DeliveryError::Refused)?;
+        let selected = read_range(element).ok_or(DeliveryError::Refused)?;
         Ok(Field { text, selected })
     }
 
     fn replace(&self, replacement: &Replacement) -> Result<(), DeliveryError> {
-        let element = &self.element;
         self.check_frontmost()?;
-        if attribute(element, "AXSelectedTextMarkerRange")
-            .is_some_and(|value| value.downcast::<AXTextMarkerRange>().is_ok())
-            || !writable(element, SELECTION)
-            || !writable(element, RANGE)
+        let element = self.element.as_deref().ok_or(DeliveryError::Refused)?;
+        if uses_text_markers(element) || !writable(element, SELECTION) || !writable(element, RANGE)
         {
             return Err(DeliveryError::Refused);
         }
@@ -192,11 +201,15 @@ impl Editor for TextTarget {
             if shifting && observed == selected {
                 set_range(element, &replacement.before.selected);
             }
-            return Err(if wrote {
-                DeliveryError::Unverified
-            } else {
-                DeliveryError::Refused
-            });
+            return Err(
+                if observed.text == replacement.before.text
+                    && self.read().ok().as_ref() == Some(&replacement.before)
+                {
+                    DeliveryError::Refused
+                } else {
+                    DeliveryError::Unverified
+                },
+            );
         }
         if observed.selected != replacement.after.selected
             && !set_range(element, &replacement.after.selected)
@@ -205,6 +218,11 @@ impl Editor for TextTarget {
         }
         Ok(())
     }
+}
+
+fn uses_text_markers(element: &AXUIElement) -> bool {
+    attribute(element, "AXSelectedTextMarkerRange")
+        .is_some_and(|value| value.downcast::<AXTextMarkerRange>().is_ok())
 }
 
 fn focused(pid: i32) -> Option<CFRetained<AXUIElement>> {

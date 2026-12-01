@@ -5,6 +5,7 @@ mod clock;
 mod keyword;
 mod links;
 mod shortcuts;
+mod transfer;
 mod watch;
 
 pub use accessibility::{TextTarget, accessibility_granted, request_accessibility};

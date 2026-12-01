@@ -119,6 +119,9 @@ pub enum OpenError {
     /// The feature or row is currently unavailable for this source.
     #[error("this quicklink is unavailable")]
     Unavailable,
+    /// The target did not supply text for a required selection placeholder.
+    #[error("could not get the selected text")]
+    MissingSelection,
     /// The expansion could not produce a recognized destination.
     #[error("the expanded link is not a URL, file path, or deeplink")]
     Unresolved,
@@ -190,6 +193,28 @@ pub fn request_open(
     attempt: &Attempt<'_>,
     dynamic: &impl DynamicValues,
 ) -> Result<Launch, OpenError> {
+    open_with_selection(library, id, attempt, dynamic, false)
+}
+
+/// Resume an open after one selection copy attempt, even if it returned no text.
+#[cfg(feature = "storage")]
+pub fn request_open_after_selection(
+    library: &mut Quicklinks,
+    id: &Id,
+    attempt: &Attempt<'_>,
+    dynamic: &impl DynamicValues,
+) -> Result<Launch, OpenError> {
+    open_with_selection(library, id, attempt, dynamic, true)
+}
+
+#[cfg(feature = "storage")]
+fn open_with_selection(
+    library: &mut Quicklinks,
+    id: &Id,
+    attempt: &Attempt<'_>,
+    dynamic: &impl DynamicValues,
+    selection_tried: bool,
+) -> Result<Launch, OpenError> {
     let settings = library.preferences()?;
     let row = library.find(id)?;
     if !settings.enabled
@@ -201,7 +226,25 @@ pub fn request_open(
     }
 
     let template = row.template();
-    let missing = template.missing_arguments(attempt.arguments, BlankArgument::UseDefault);
+    let mut seeded = None;
+    if settings.pass_selected_text
+        && attempt.source == Source::Shortcut
+        && let Some(field) = template.arguments().into_iter().next()
+        && field.options.is_empty()
+        && !attempt.arguments.contains_key(&field.name)
+    {
+        if attempt.context.selection.is_empty() {
+            if !selection_tried {
+                return Ok(Launch::SelectionRequired);
+            }
+        } else {
+            let mut values = attempt.arguments.clone();
+            values.insert(field.name, attempt.context.selection.clone());
+            seeded = Some(values);
+        }
+    }
+    let arguments = seeded.as_ref().unwrap_or(attempt.arguments);
+    let missing = template.missing_arguments(arguments, BlankArgument::UseDefault);
     if !missing.is_empty() {
         return Ok(Launch::Arguments {
             missing,
@@ -209,7 +252,11 @@ pub fn request_open(
         });
     }
     if template.reads_selection() && attempt.context.selection.is_empty() {
-        return Ok(Launch::SelectionRequired);
+        return if selection_tried {
+            Err(OpenError::MissingSelection)
+        } else {
+            Ok(Launch::SelectionRequired)
+        };
     }
 
     if let Source::Root { query, now } = attempt.source {
@@ -218,7 +265,7 @@ pub fn request_open(
     let expansion = template
         .expand(
             attempt.context,
-            attempt.arguments,
+            arguments,
             BlankArgument::UseDefault,
             dynamic,
         )

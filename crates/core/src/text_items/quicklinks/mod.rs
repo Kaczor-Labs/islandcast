@@ -21,9 +21,9 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use super::fold;
 use super::placeholders::Template;
 
-#[cfg(feature = "storage")]
-pub use activation::request_open;
 pub use activation::{Attempt, Handler, Launch, LinkPlatform, OpenError, OpenRequest, Source};
+#[cfg(feature = "storage")]
+pub use activation::{request_open, request_open_after_selection};
 #[cfg(feature = "storage")]
 pub use archive::{ImportReport, ImportRowError};
 pub use destination::Destination;
@@ -282,6 +282,9 @@ pub struct Preferences {
     pub enabled: bool,
     /// Include eligible rows in the root launcher.
     pub show_in_launcher: bool,
+    /// Seed the first text argument with selection when opening from a shortcut.
+    #[serde(default)]
+    pub pass_selected_text: bool,
     /// Require confirmation for browser deletion. Settings always confirms.
     pub confirm_browser_delete: bool,
 }
@@ -292,6 +295,7 @@ impl Default for Preferences {
             enabled: false,
             show_in_launcher: true,
             confirm_browser_delete: true,
+            pass_selected_text: false,
         }
     }
 }

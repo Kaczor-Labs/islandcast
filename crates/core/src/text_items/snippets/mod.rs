@@ -22,6 +22,7 @@ use super::placeholders::{
 
 pub use delivery::{
     DeliveryError, DeliveryStep, Editor, Field, Insertion, KeywordDelivery, Replacement, deliver,
+    try_native_delivery,
 };
 pub use keyword::{
     Input, KeywordBuffer, KeywordMatch, ListenerAction, ListenerState, TapState, listener_action,

@@ -84,6 +84,22 @@ pub fn deliver(
     verify(editor, &replacement)
 }
 
+/// Try native replacement once, allowing a caller to wait for a pending trigger.
+///
+/// # Errors
+/// Returns editor errors and rejects a mismatched selection or trigger.
+pub fn try_native_delivery(
+    editor: &impl Editor,
+    expansion: &Expansion,
+    insertion: Insertion<'_>,
+) -> Result<DeliveryStep, DeliveryError> {
+    let Some(replacement) = plan(editor.read()?, expansion, insertion)? else {
+        return Ok(DeliveryStep::Wait(Duration::from_millis(5)));
+    };
+    verify(editor, &replacement)?;
+    Ok(DeliveryStep::Inserted)
+}
+
 /// Result of a scheduled check for the triggering keystroke.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeliveryStep {
@@ -122,20 +138,19 @@ impl KeywordDelivery {
             return Err(DeliveryError::Changed);
         }
         let checks_left = std::mem::take(&mut self.checks_left) - 1;
-        let replacement = plan(
-            editor.read()?,
+        match try_native_delivery(
+            editor,
             &self.expansion,
             Insertion::Keyword(&self.matched.typed),
-        )?;
-        let Some(replacement) = replacement else {
-            if checks_left == 0 {
-                return Err(DeliveryError::Changed);
+        )? {
+            DeliveryStep::Wait(_) if checks_left == 0 => Err(DeliveryError::Changed),
+            result => {
+                if matches!(result, DeliveryStep::Wait(_)) {
+                    self.checks_left = checks_left;
+                }
+                Ok(result)
             }
-            self.checks_left = checks_left;
-            return Ok(DeliveryStep::Wait(Duration::from_millis(5)));
-        };
-        verify(editor, &replacement)?;
-        Ok(DeliveryStep::Inserted)
+        }
     }
 }
 
