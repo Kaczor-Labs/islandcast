@@ -287,9 +287,13 @@ fn start(cx: &mut App) {
     {
         let executor = cx.foreground_executor().clone();
         let island = bound.clone();
+        let app = cx.to_async();
         on_displays_changed(move || {
             let island = island.clone();
-            executor.spawn(async move { island.place_now() }).detach();
+            let app = app.clone();
+            executor
+                .spawn(async move { island.place_now(&app) })
+                .detach();
         });
     }
     {
@@ -799,19 +803,19 @@ impl Island {
         pill_frame(&displays())
     }
 
-    fn place(island: &Rc<Self>, _: &mut AsyncApp) {
-        island.place_now();
+    fn place(island: &Rc<Self>, cx: &mut AsyncApp) {
+        island.place_now(cx);
     }
 
     /// Puts whichever panel is showing where the displays now say it belongs.
-    fn place_now(&self) {
+    fn place_now(&self, cx: &AsyncApp) {
         let frame = Self::resting_frame();
         if self.settings.panel.is_visible() {
             self.settings.panel.place(frame.map(window_frame));
         } else if self.launcher.is_visible() {
             self.launcher.place(frame.map(panel_frame));
         }
-        display_sound::place_feedback(self);
+        display_sound::place_feedback(self, cx);
     }
 
     fn toggle(island: &Rc<Self>, cx: &mut AsyncApp) {
@@ -876,7 +880,7 @@ impl Island {
             .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
         self.launcher.place(Some(panel_frame(frame)));
         self.pill.place(None);
-        display_sound::place_feedback(self);
+        display_sound::place_feedback(self, cx);
         self.launcher.make_key();
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
@@ -919,7 +923,7 @@ impl Island {
 
     fn finish_hide(island: &Rc<Self>, cx: &mut AsyncApp) {
         island.launcher.place(None);
-        display_sound::place_feedback(island);
+        display_sound::place_feedback(island, cx);
         cx.update(text_items::launcher_closed);
         // The next summon lists what is installed now.
         let island = island.clone();
@@ -987,7 +991,7 @@ impl Island {
         }
         settings.panel.make_key();
         self.display_sound.recheck_tap();
-        display_sound::place_feedback(self);
+        display_sound::place_feedback(self, cx);
     }
 
     /// Starts the shrink; `finish_hide_settings` swaps the panels back when it is done.
@@ -1007,9 +1011,9 @@ impl Island {
         });
     }
 
-    fn finish_hide_settings(island: &Rc<Self>, _: &mut AsyncApp) {
+    fn finish_hide_settings(island: &Rc<Self>, cx: &mut AsyncApp) {
         island.settings.panel.place(None);
-        display_sound::place_feedback(island);
+        display_sound::place_feedback(island, cx);
     }
 
     fn general_values(&self, cx: &mut AsyncApp) -> Values {

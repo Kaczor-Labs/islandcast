@@ -234,6 +234,7 @@ objc2-quick-look-thumbnailing = { version = "0.3", default-features = false, fea
     "objc2-core-foundation",
     "objc2-core-graphics",
 ] }
+sha1 = "0.10"
 sha2 = "0.10"
 objc2-core-ml = { version = "0.3", default-features = false, features = [
     "std", "MLModel", "MLModelConfiguration", "MLFeatureValue", "MLFeatureProvider",
