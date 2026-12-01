@@ -252,18 +252,22 @@ fn text_transform(query: &str) -> Option<(Value, &'static str)> {
         "lowercase" | "lower case" | "lower" => value.to_lowercase(),
         "reverse" | "reversed" => value.graphemes(true).rev().collect(),
         "trim" | "trimmed" => value.trim().into(),
-        "capitalize" | "capitalized" | "title case" => value
-            .split_whitespace()
-            .map(|word| {
-                let lower = word.to_lowercase();
-                let mut letters = lower.chars();
-                letters
-                    .next()
-                    .map(|first| format!("{}{}", first.to_uppercase(), letters.as_str()))
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
+        // Each word's first letter up and the rest down, keeping the text's own spacing, as
+        // Foundation's `capitalized` does (Tinycast/Features/Calculator/Model/CalcText.swift:54).
+        "capitalize" | "capitalized" | "title case" => {
+            let mut starts_word = true;
+            value
+                .chars()
+                .flat_map(|ch| {
+                    let first = std::mem::replace(&mut starts_word, ch.is_whitespace());
+                    if first {
+                        ch.to_uppercase().collect::<Vec<_>>()
+                    } else {
+                        ch.to_lowercase().collect()
+                    }
+                })
+                .collect()
+        }
         _ => {
             let words: Vec<_> = words.split_whitespace().collect();
             let [side @ ("first" | "last"), count, kind] = words.as_slice() else {

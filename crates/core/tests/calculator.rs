@@ -393,6 +393,12 @@ fn follows_source_rules_the_port_once_missed() {
         // CalcEngine.swift:124 sends the asked remainder back through the quoted-text branch at :85.
         (FRIDAY, "what is length of \"abcd\"", Some("4")),
         (FRIDAY, "calculate uppercase of \"ab\"?", Some("AB")),
+        // CalcText.swift:54 capitalizes in place, so the spacing stays.
+        (
+            FRIDAY,
+            "title case of \"hELLO   wORLD\"",
+            Some("Hello   World"),
+        ),
     ] {
         let env = Environment {
             unix_seconds: now,
