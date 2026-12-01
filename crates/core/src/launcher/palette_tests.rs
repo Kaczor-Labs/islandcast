@@ -506,6 +506,30 @@ fn the_app_menu_and_command_comma_open_settings() {
 }
 
 #[test]
+fn settings_lists_one_row_for_two_copies_of_an_app() {
+    let mail = application("Mail");
+    let mut copy = Entry::new(
+        "/Users/example/Applications/Mail.app",
+        "Mail",
+        Kind::Application,
+    );
+    copy.bundle_id = mail.bundle_id.clone();
+    copy.primary_installation_id = Some(mail.id.clone());
+    copy.build_search_profile();
+    let mut first = mail.clone();
+    first.primary_installation_id = Some(mail.id.clone());
+    let palette = Palette::new(Index::new(vec![first, copy], Vec::new()));
+    for query in ["", "mail"] {
+        let listed: Vec<_> = palette
+            .settings_items(Kind::Application, query, NOW)
+            .into_iter()
+            .map(|index| palette.index.entries()[index].id.clone())
+            .collect();
+        assert_eq!(listed, [mail.id.clone()], "query {query:?}");
+    }
+}
+
+#[test]
 fn settings_lists_a_kind_whole_and_a_query_only_narrows_it() {
     let mut palette = palette();
     let name = |palette: &Palette, index: usize| palette.index.entries()[index].name.clone();
