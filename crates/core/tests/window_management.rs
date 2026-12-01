@@ -404,6 +404,11 @@ impl WindowBackend for Fake {
         self.exit
     }
 
+    fn enter_fullscreen(&mut self, _: &u32) -> ExitFullscreen {
+        self.state.fullscreen = Some(true);
+        ExitFullscreen::Accepted
+    }
+
     fn prepare_resize(&mut self, _: &u32) {}
 
     fn set_position(&mut self, _: &u32, x: f64, y: f64) -> bool {
@@ -839,6 +844,33 @@ fn a_nudge_never_writes_size_and_restore_uses_the_pre_action_frame() {
         RunOutcome::Applied(original),
     );
     assert_eq!(system.state.frame, original);
+}
+
+#[test]
+fn restore_keeps_its_original_frame_after_a_native_fullscreen_exit() {
+    let store = enabled(0);
+    let mut system = Fake::default();
+    let mut runner = WindowRunner::default();
+    let original = system.state.frame;
+    let mut run = |system: &mut Fake, command| {
+        runner
+            .run(&store, system, None, built_in(command), || at(0))
+            .unwrap()
+    };
+
+    assert!(matches!(
+        run(&mut system, BuiltIn::LeftHalf),
+        RunOutcome::Applied(_)
+    ));
+    assert_eq!(
+        run(&mut system, BuiltIn::ToggleFullscreen),
+        RunOutcome::Invoked
+    );
+    system.state.fullscreen = Some(false);
+    assert_eq!(
+        run(&mut system, BuiltIn::Restore),
+        RunOutcome::Applied(original)
+    );
 }
 
 #[test]
