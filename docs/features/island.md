@@ -29,5 +29,5 @@ scripts/idle-measure.py --app tinycast --config history-on --config history-off 
 
 - Islandcast runs with `HOME` and `TMPDIR` in a fresh folder that is removed afterwards, so it never touches the real data, and with no launcher shortcut. Its pill still shows on an external display, and with History on it reads the clipboard into that folder.
 - Stock Tinycast cannot be isolated: it runs on its real data, and its History switch is set with `defaults` and put back afterwards.
-- Leave the Mac alone for the whole run (about four minutes per config). A result is `"valid": false` when input arrived after launch, another copy of the app was running, or the Mac's CPU was under 85% idle before or after a run.
+- Leave the Mac alone for the whole run (about four minutes per config). A result is `"valid": false` when input arrived after launch, another copy of the app was running, or the Mac's CPU was under 70% idle before or after a run (`top`'s whole-Mac figure; an untouched Mac reads about 80%, a build under 30%).
 - Results from every Mac go into the comment that starts with `<!-- idle-measurements -->` on issue #87.

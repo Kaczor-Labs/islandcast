@@ -30,8 +30,9 @@ import sys
 import tempfile
 import time
 
-QUIET_IDLE_PCT = 85.0
-"""Whole-Mac CPU idle share, from `top`, below which a run is marked invalid."""
+QUIET_IDLE_PCT = 70.0
+"""Whole-Mac CPU idle share, from `top`, below which a run is marked invalid. An untouched Mac
+with a few agents waiting reads 77-85%; a build reads under 30%."""
 
 CONFIGS = {
     # name: (Islandcast clipboard preferences, Tinycast clipboardEnabled)
@@ -97,7 +98,9 @@ def hardware():
     }
 
 
-def build_of(app, binary):
+def build_of(app, binary, build):
+    if build:
+        return build
     if app == "tinycast":
         plist = os.path.join(binary, "Contents/Info.plist")
         return "Tinycast " + output("defaults", "read", plist, "CFBundleShortVersionString")
@@ -194,7 +197,7 @@ def measure_run(pid, duration):
 
 def measure(args, config, machine):
     name = "Tinycast" if args.app == "tinycast" else os.path.basename(args.binary)
-    problems = []
+    problems, idle_seen = [], []
     others = running(name)
     if others:
         problems.append(f"another {name} was running")
@@ -207,6 +210,7 @@ def measure(args, config, machine):
         time.sleep(args.settle)
         for n in range(args.runs):
             idle = cpu_idle_pct()
+            idle_seen.append(idle)
             if idle is not None and idle < QUIET_IDLE_PCT:
                 problems.append(f"CPU {idle:.0f}% idle before run {n + 1}")
             run = measure_run(pid, args.duration)
@@ -214,6 +218,7 @@ def measure(args, config, machine):
                 problems.append("the app exited")
                 break
             idle = cpu_idle_pct()
+            idle_seen.append(idle)
             if idle is not None and idle < QUIET_IDLE_PCT:
                 problems.append(f"CPU {idle:.0f}% idle after run {n + 1}")
             runs.append(run)
@@ -229,7 +234,7 @@ def measure(args, config, machine):
     return {
         "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "app": args.app,
-        "build": build_of(args.app, args.binary),
+        "build": build_of(args.app, args.binary, args.build),
         "config": config,
         "duration_s": args.duration,
         "runs": len(runs),
@@ -241,6 +246,7 @@ def measure(args, config, machine):
         "memory_mb": rounded(max((r["memory_mb"] for r in runs), default=None), 1),
         "memory_figure": "phys_footprint, max over runs",
         **machine,
+        "mac_cpu_idle_min_pct": min((i for i in idle_seen if i is not None), default=None),
         "isolated": args.app == "islandcast",
         "valid": not problems and len(runs) == args.runs,
         "problems": problems,
@@ -252,6 +258,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app", choices=["islandcast", "tinycast"], default="islandcast")
     parser.add_argument("--binary", help="Islandcast executable, or the Tinycast .app (default /Applications/Tinycast.app)")
+    parser.add_argument("--build", help="label for the build, such as its commit (default: HEAD of the binary's checkout, or the app's version)")
     parser.add_argument("--config", action="append", choices=sorted(CONFIGS), help="repeat for several; default history-off and history-on")
     parser.add_argument("--duration", type=int, default=60, help="seconds per run (default 60)")
     parser.add_argument("--runs", type=int, default=3, help="runs per config (default 3)")
