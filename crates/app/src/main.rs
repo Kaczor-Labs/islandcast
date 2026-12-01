@@ -632,6 +632,9 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 | Command::RenameInFinder),
             ) => clipboard::run(command),
             Some(_) => text_items::command(&id, cx),
+            None if islandcast_core::taildrop::owns_command(&id) => {
+                clipboard::run_taildrop(&id, cx)
+            }
             None => {
                 window_management::launch(island, &id, cx);
                 capture::run(island, &id, cx);
@@ -846,6 +849,7 @@ impl Island {
             self.launcher.place(frame.map(panel_frame));
         }
         display_sound::place_feedback(self, cx);
+        clipboard::place_notice();
     }
 
     fn launcher_is_open(&self, cx: &mut AsyncApp) -> bool {
@@ -891,6 +895,7 @@ impl Island {
         }
         if !self.launcher.is_visible() {
             cx.update(text_items::launcher_opening);
+            cx.update(clipboard::launcher_opened);
         }
         let running = islandcast_mac::running_applications();
         let preserve_search = self
@@ -921,6 +926,7 @@ impl Island {
         self.launcher.place(Some(panel_frame(frame)));
         self.pill.place(None);
         display_sound::place_feedback(self, cx);
+        clipboard::place_notice();
         self.launcher.make_key();
         let island = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
@@ -967,6 +973,7 @@ impl Island {
         }
         island.launcher.place(None);
         display_sound::place_feedback(island, cx);
+        clipboard::place_notice();
         cx.update(text_items::launcher_closed);
         // The next summon lists what is installed now.
         let weak = Rc::downgrade(island);
@@ -1037,6 +1044,7 @@ impl Island {
         settings.panel.make_key();
         self.display_sound.recheck_tap();
         display_sound::place_feedback(self, cx);
+        clipboard::place_notice();
     }
 
     /// Starts the shrink; `finish_hide_settings` swaps the panels back when it is done.
@@ -1067,6 +1075,7 @@ impl Island {
         }
         settings.panel.place(None);
         display_sound::place_feedback(island, cx);
+        clipboard::place_notice();
     }
 
     fn general_values(&self, cx: &mut AsyncApp) -> Values {

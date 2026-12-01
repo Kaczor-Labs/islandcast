@@ -676,6 +676,11 @@ pub static ENTRIES: &[Entry] = &[
         "Paste images as files in Finder",
         &["copied image", "png", "save"],
     ),
+    Entry::row(
+        Anchor::CLIPBOARD_FILES_FINDER,
+        crate::taildrop::TITLE,
+        &["Tailscale", "send files", "devices", "files & downloads"],
+    ),
     Entry::pane(Tab::Downloads, &["islandcast", "addons"]),
     Entry::row(
         Anchor::DOWNLOADS,
@@ -956,6 +961,7 @@ mod tests {
                 "Cut and paste in Finder",
                 "Quick rename in Finder",
                 "Paste images as files in Finder",
+                crate::taildrop::TITLE,
                 "Downloads",
                 "Downloads",
                 "Distill",
