@@ -694,3 +694,15 @@ fn placeholder_syntax_matches_the_source_engine() {
         );
     }
 }
+
+// Tinycast/Features/Snippets/Model/SnippetMarkdownSerializer.swift:220-223 title-cases each word.
+#[test]
+fn plain_markdown_names_capitalize_every_word() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Snippets::open(dir.path()).unwrap();
+    fs::write(library.folder().join("meeting NOTES-v2.md"), "notes").unwrap();
+    assert_eq!(
+        library.list().unwrap().records[0].draft.name,
+        "Meeting Notes V2"
+    );
+}
