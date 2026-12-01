@@ -349,7 +349,12 @@ fn screen(capture: &mut Capture, system: &Fake) -> Result<Output, Error> {
     let Start::Screen(job, sharing, cancellation) = capture.run(Command::Screen, system)? else {
         panic!("expected direct capture")
     };
-    capture.finish_screen(job, system.screen(sharing, &cancellation), system)
+    let Output::Encode(active, image) =
+        capture.finish_screen(job, system.screen(sharing, &cancellation))?
+    else {
+        panic!("expected PNG encoding")
+    };
+    capture.finish_still(active, image.png().map(|png| (image, png)), system)
 }
 
 fn edit(capture: &mut Capture, fake: &Fake) -> (Job, Image) {
@@ -441,7 +446,7 @@ fn text_capture(capture: &mut Capture, system: &Fake) -> Job {
         .accept_frozen(job, system.freeze(sharing, &cancellation), system)
         .unwrap();
     let Output::Recognize(active, _, _) = capture
-        .select(job, &frozen, Selection::Display(point(0.0, 0.0)), system)
+        .select(job, &frozen, Selection::Display(point(0.0, 0.0)))
         .unwrap()
     else {
         panic!("expected OCR task")
@@ -510,7 +515,7 @@ fn ocr_failure_cancel_and_success_preserve_last_original() {
         .accept_frozen(job, fake.freeze(sharing, &cancellation), &fake)
         .unwrap();
     assert!(matches!(
-        capture.select(job, &frozen, Selection::Cancel, &fake),
+        capture.select(job, &frozen, Selection::Cancel),
         Ok(Output::Silent)
     ));
     for (result, message) in [
@@ -663,10 +668,46 @@ fn disabling_screenshots_cancels_the_worker_and_rejects_late_results() {
     capture.update_preferences(settings).unwrap();
     assert!(cancellation.is_cancelled());
     assert!(matches!(
-        capture.finish_screen(job, Ok(solid(40, 40, 1.0, [0; 4])), &fake),
+        capture.finish_screen(job, Ok(solid(40, 40, 1.0, [0; 4]))),
         Err(Error::Inactive)
     ));
     assert!(fake.events.borrow().is_empty());
+}
+
+#[test]
+fn a_late_png_cannot_publish_after_screenshots_are_disabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut capture = Capture::new(Store::open(dir.path()).unwrap()).unwrap();
+    let fake = Fake::default();
+    let Start::Screen(job, sharing, cancellation) = capture.run(Command::Screen, &fake).unwrap()
+    else {
+        panic!("expected direct capture");
+    };
+    let Output::Encode(active, image) = capture
+        .finish_screen(job, fake.screen(sharing, &cancellation))
+        .unwrap()
+    else {
+        panic!("expected PNG encoding");
+    };
+    assert!(fake.events.borrow().is_empty());
+    assert!(matches!(
+        capture.run(Command::Screen, &fake),
+        Ok(Start::Busy)
+    ));
+    let mut settings = capture.preferences().clone();
+    settings.screenshots = false;
+    capture.update_preferences(settings.clone()).unwrap();
+    settings.screenshots = true;
+    capture.update_preferences(settings).unwrap();
+    assert!(matches!(
+        capture.finish_still(active, image.png().map(|png| (image, png)), &fake),
+        Err(Error::Inactive)
+    ));
+    assert!(fake.events.borrow().is_empty());
+    assert!(matches!(
+        capture.run(Command::Edit, &fake),
+        Err(Error::NoOriginal)
+    ));
 }
 
 #[test]

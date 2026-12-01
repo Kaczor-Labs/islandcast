@@ -126,7 +126,7 @@ pub(crate) struct Feature {
     pub(crate) feedback: Entity<Feedback>,
     bindings: shortcuts::Bindings,
     width: Cell<Option<f32>>,
-    band: Panel,
+    band: Option<Panel>,
     sender: Sender<Request>,
 }
 
@@ -163,16 +163,29 @@ impl Feature {
         let feedback = cx.new(|_| Feedback::default());
         let band = {
             let feedback = feedback.clone();
-            cx.open_window(
+            let window = cx.open_window(
                 panel_options(f64::from(NOTICE_WIDTH), PILL_HEIGHT),
                 move |_, cx| {
                     let indicator = cx.new(|_| Indicator::new(feedback, images()));
                     cx.new(|_| Report(indicator))
                 },
-            )
-            .and_then(|window| window.update(cx, |_, window, _| Panel::adopt_level(window)))
-            .expect("the level window opens")
-            .expect("the level window is an AppKit panel")
+            );
+            match window {
+                Ok(window) => match window.update(cx, |_, window, _| Panel::adopt_level(window)) {
+                    Ok(Some(panel)) => Some(panel),
+                    _ => {
+                        let _ = window.update(cx, |_, window, _| window.remove_window());
+                        eprintln!("Islandcast could not adopt its display and sound report window");
+                        None
+                    }
+                },
+                Err(error) => {
+                    eprintln!(
+                        "Islandcast could not open its display and sound report window: {error}"
+                    );
+                    None
+                }
+            }
         };
 
         let (sender, receiver) = unbounded();
@@ -282,18 +295,22 @@ impl Feature {
     pub(crate) fn place(&self, pill: &Panel, resting: Option<Rect>, open_panel: Option<Rect>) {
         let width = self.width.get().map(f64::from);
         if let Some(panel) = open_panel {
-            self.band.place(width.map(|width| Rect {
-                x: panel.x + ((panel.width - width) / 2.0).floor(),
-                y: panel.y - PILL_HEIGHT - f64::from(theme::spacing::XS),
-                width,
-                height: PILL_HEIGHT,
-            }));
+            if let Some(band) = &self.band {
+                band.place(width.map(|width| Rect {
+                    x: panel.x + ((panel.width - width) / 2.0).floor(),
+                    y: panel.y - PILL_HEIGHT - f64::from(theme::spacing::XS),
+                    width,
+                    height: PILL_HEIGHT,
+                }));
+            }
         } else {
-            self.band.place(if resting.is_none() {
-                width.and_then(built_in_feedback_frame)
-            } else {
-                None
-            });
+            if let Some(band) = &self.band {
+                band.place(if resting.is_none() {
+                    width.and_then(built_in_feedback_frame)
+                } else {
+                    None
+                });
+            }
             pill.place(resting.map(|mut frame| {
                 if let Some(width) = width {
                     frame.x += ((frame.width - width) / 2.0).floor();
@@ -817,7 +834,7 @@ pub(crate) fn dispatch(
         let island = island.clone();
         cx.spawn(async move |cx| {
             if let Some(level) = island.display_sound.volume().await {
-                if !island.launcher.is_visible() {
+                if !island.launcher_is_open(cx) {
                     island.show(cx);
                 }
                 island
