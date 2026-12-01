@@ -81,6 +81,7 @@ impl Default for Draft {
 }
 
 impl Draft {
+    #[cfg(feature = "storage")]
     fn sanitize(&mut self) {
         self.timeout_minutes = self.timeout_minutes.clamp(1, 1440);
         self.arguments.retain_mut(|argument| {
@@ -301,6 +302,7 @@ impl Scripts {
         Self::create_with_draft(store, Draft::default())
     }
 
+    #[cfg(feature = "storage")]
     /// Adds the completed editor draft in one durable transaction.
     pub fn create_with_draft(store: &mut Store, mut draft: Draft) -> Result<Row, StoreError> {
         draft.sanitize();
