@@ -797,6 +797,7 @@ pub mod notice {
     pub const NO_TEXT: &str = "No text found";
     pub const CLIPBOARD_CHANGED: &str = "Clipboard changed, text not copied";
     pub const COPIED_TEXT: &str = "Copied text";
+    pub const SECRET_KEPT: &str = "Couldn't remove it from History";
     pub const TEXT_FAILED: &str = "Couldn’t read the text";
     pub const SAVE_FAILED: &str = "Couldn’t save the clipboard entry";
     pub const UNAVAILABLE: &str = "Unavailable";

@@ -710,6 +710,25 @@ fn secret_prompt_discards_prompt_copies_and_retires_pending_images() -> Result<(
 }
 
 #[test]
+fn a_secret_that_cannot_be_deleted_is_reported_not_left_for_the_checkpoint()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    add(&mut store, "test-passphrase", 1);
+    let mut writer = rusqlite::Connection::open(temp.path().join("clipboard.sqlite3"))?;
+    let lock = writer.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    assert!(matches!(
+        store.purge_secret("test-passphrase"),
+        Err(HistoryError::SecretKept)
+    ));
+    drop(lock);
+    assert_eq!(store.retained()?.len(), 1);
+    assert!(store.purge_secret("test-passphrase")?);
+    assert!(store.retained()?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn exact_secret_purge_reaches_disk_and_retries_a_blocked_wal() -> Result<(), HistoryError> {
     let temp = tempfile::tempdir()?;
     let mut store = History::open(temp.path(), 0)?;

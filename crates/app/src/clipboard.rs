@@ -873,6 +873,9 @@ pub(crate) fn end_secret_prompt(secret: Option<&str>, cx: &mut App) {
             .end_secret_prompt(&board, secret)
         {
             Ok(truncated) => clipboard.secret_checkpoint.set(!truncated),
+            Err(HistoryError::SecretKept) => {
+                clipboard.notify(notice::SECRET_KEPT, Tone::Danger, cx);
+            }
             Err(_) => clipboard.secret_checkpoint.set(true),
         }
         if clipboard.screen_is_open(cx) {

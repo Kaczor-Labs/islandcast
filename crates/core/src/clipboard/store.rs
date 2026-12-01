@@ -17,6 +17,7 @@ mod ocr;
 pub use ocr::OcrQueue;
 
 const DATABASE: &str = "clipboard.sqlite3";
+const SECRET_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 const RESIDENT: i64 = 1_000;
 const SEARCH_LIMIT: u16 = 200;
 
@@ -103,6 +104,8 @@ pub enum HistoryError {
     Recognition,
     #[error("could not read or write clipboard settings")]
     Settings(#[from] serde_json::Error),
+    #[error("could not remove a submitted secret from clipboard history")]
+    SecretKept,
 }
 
 /// Where the active history is being stored.
@@ -503,23 +506,29 @@ impl History {
             .strip_suffix("\r\n")
             .or_else(|| secret.strip_suffix(['\n', '\r']))
             .unwrap_or(secret);
-        let transaction = store.db.transaction()?;
-        let deleted = transaction.execute(
-            "DELETE FROM items WHERE kind != 2 AND value COLLATE BINARY IN (?1, ?2, ?3, ?4)",
-            params![
-                base,
-                format!("{base}\n"),
-                format!("{base}\r"),
-                format!("{base}\r\n")
-            ],
-        )?;
-        if deleted != 0 {
-            transaction.execute(
-                "INSERT OR IGNORE INTO pending_secret_checkpoint VALUES(1)",
-                [],
+        // A busy store gets a short wait while the secret is still in hand; it is not kept.
+        store.db.busy_timeout(SECRET_WAIT)?;
+        let purged = (|| {
+            let transaction = store.db.transaction()?;
+            let deleted = transaction.execute(
+                "DELETE FROM items WHERE kind != 2 AND value COLLATE BINARY IN (?1, ?2, ?3, ?4)",
+                params![
+                    base,
+                    format!("{base}\n"),
+                    format!("{base}\r"),
+                    format!("{base}\r\n")
+                ],
             )?;
-        }
-        transaction.commit()?;
+            if deleted != 0 {
+                transaction.execute(
+                    "INSERT OR IGNORE INTO pending_secret_checkpoint VALUES(1)",
+                    [],
+                )?;
+            }
+            transaction.commit()
+        })();
+        store.db.busy_timeout(std::time::Duration::ZERO)?;
+        purged.map_err(|_| HistoryError::SecretKept)?;
         store.clean_deleted()?;
         store.checkpoint_secret()
     }
