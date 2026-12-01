@@ -2,7 +2,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, WindowOptions, prelude::*};
+use gpui_kit::{
+    AnyWindowHandle, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    VisualTestContext, WindowOptions, point, prelude::*, px,
+};
 use islandcast_core::launcher::index::{Entry, Index, Kind};
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::launcher::system_action::SystemAction;
@@ -99,6 +102,17 @@ impl Scene {
         .expect("the window is open");
     }
 
+    fn click_at(&self, cx: &mut TestAppContext, position: Point<Pixels>, button: MouseButton) {
+        let mut cx = VisualTestContext::from_window(self.window, cx);
+        cx.simulate_mouse_down(position, button, Modifiers::default());
+        cx.simulate_mouse_up(position, button, Modifiers::default());
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+
+    fn menu_is_open(&self, cx: &mut TestAppContext) -> bool {
+        cx.update(|cx| self.view.read(cx).palette().is_menu_open())
+    }
+
     fn query(&self, cx: &mut TestAppContext) -> String {
         cx.update(|cx| self.view.read(cx).palette().query().to_owned())
     }
@@ -114,9 +128,9 @@ fn typing_a_name_and_return_opens_the_application(cx: &mut TestAppContext) {
     assert_eq!(
         scene.effects.borrow().as_slice(),
         [
-            Effect::Save,
             Effect::Hide,
-            Effect::Launch("/Applications/Safari.app".to_owned())
+            Effect::Launch("/Applications/Safari.app".to_owned()),
+            Effect::Save,
         ]
     );
 }
@@ -160,15 +174,99 @@ fn tab_edits_the_selected_quicklinks_argument_in_root_search(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn the_footer_button_fills_an_empty_argument_before_opening(cx: &mut TestAppContext) {
+    use islandcast_core::text_items::placeholders::Argument;
+
+    let scene = open(cx);
+    let id = "quicklink:example";
+    scene.update(cx, |view, _, _| {
+        let mut link = Entry::new(id, "Example Search", Kind::Quicklink);
+        link.arguments.push(Argument {
+            name: "Query".to_owned(),
+            options: Vec::new(),
+            default: None,
+            required: true,
+        });
+        view.palette_mut()
+            .index
+            .replace_kind(Kind::Quicklink, vec![link]);
+    });
+    scene.input(cx, "example");
+    // What the footer's primary button runs on a click.
+    scene.update(cx, |view, window, cx| {
+        view.activate_or_focus_missing(window, cx)
+    });
+    assert!(
+        scene.effects.borrow().is_empty(),
+        "it opened with the field empty"
+    );
+    scene.input(cx, "coast");
+    assert_eq!(scene.query(cx), "example", "the caret stayed in the search");
+}
+
+#[gpui_kit::test]
+fn an_ime_composition_keeps_the_arrows(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler;
+    use islandcast_core::launcher::palette::Environment;
+
+    let scene = open(cx);
+    let selection = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let palette = scene.view.read(cx).palette();
+            let running = Default::default();
+            let screen = palette.screen(Environment {
+                now: 1_800_000_000.0,
+                running: &running,
+                version: "1.0",
+            });
+            palette.selection(&screen)
+        })
+    };
+    let before = selection(cx);
+    scene.update(cx, |view, window, cx| {
+        view.input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "ka", None, window, cx)
+        })
+    });
+    for key in ["down", "ctrl-n"] {
+        scene.press(cx, key);
+        assert_eq!(
+            selection(cx),
+            before,
+            "{key} meant for the IME moved the list"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn command_w_hides_from_any_screen(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.press(cx, "cmd-w");
+    assert_eq!(scene.effects.take(), [Effect::Hide]);
+    scene.update(cx, |view, _, cx| {
+        let page = cx.new(|_| gpui_kit::Empty);
+        view.show_page(page.into(), cx);
+    });
+    scene.press(cx, "cmd-w");
+    assert_eq!(
+        scene.effects.take(),
+        [Effect::Hide],
+        "a feature's screen kept ⌘W"
+    );
+}
+
+#[gpui_kit::test]
 fn the_arrows_move_the_selection_the_return_key_opens(cx: &mut TestAppContext) {
     let scene = open(cx);
     scene.press(cx, "down");
     scene.press(cx, "down");
     scene.press(cx, "up");
     scene.press(cx, "enter");
-    assert_eq!(
-        scene.effects.borrow().last(),
-        Some(&Effect::Launch("/Applications/Mail.app".to_owned()))
+    assert!(
+        scene
+            .effects
+            .borrow()
+            .contains(&Effect::Launch("/Applications/Mail.app".to_owned()))
     );
 }
 
@@ -189,6 +287,109 @@ fn escape_closes_the_menu_then_clears_the_field_then_hides(cx: &mut TestAppConte
 
     scene.press(cx, "escape");
     assert_eq!(scene.effects.borrow().as_slice(), [Effect::Hide]);
+}
+
+#[gpui_kit::test]
+fn a_click_outside_the_actions_menu_only_closes_it(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    // A row near the top of the list, far to the left of the menu.
+    let row = point(px(60.0), px(super::HEADER_ZONE + 2.0 * super::ROW_HEIGHT));
+    for button in [MouseButton::Left, MouseButton::Right] {
+        scene.press(cx, "cmd-k");
+        assert!(scene.menu_is_open(cx));
+        scene.click_at(cx, row, button);
+        assert!(!scene.menu_is_open(cx), "{button:?} left the menu open");
+        assert!(
+            scene.effects.borrow().is_empty(),
+            "{button:?} reached the row under the menu"
+        );
+    }
+    // The same click with no menu open does reach a row.
+    scene.click_at(cx, row, MouseButton::Left);
+    assert!(
+        scene
+            .effects
+            .borrow()
+            .iter()
+            .any(|effect| matches!(effect, Effect::Launch(_)))
+    );
+}
+
+#[gpui_kit::test]
+fn a_row_loses_its_hover_shade_when_the_pointer_or_keyboard_leaves_it(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    let hovered = |cx: &mut TestAppContext| cx.update(|cx| scene.view.read(cx).hovered_row);
+    let row = point(px(60.0), px(super::HEADER_ZONE + 2.0 * super::ROW_HEIGHT));
+    let move_to = |cx: &mut TestAppContext, position| {
+        let mut cx = VisualTestContext::from_window(scene.window, cx);
+        cx.simulate_mouse_move(position, None, Modifiers::default());
+        cx.update(|window, cx| window.render_frame(cx));
+    };
+
+    move_to(cx, row);
+    assert!(hovered(cx).is_some(), "moving onto a row did not shade it");
+    // The search field, above every row.
+    move_to(cx, point(px(60.0), px(4.0)));
+    assert_eq!(hovered(cx), None, "the shade stayed after the pointer left");
+
+    move_to(cx, row);
+    assert!(hovered(cx).is_some());
+    scene.press(cx, "down");
+    assert_eq!(hovered(cx), None, "the shade stayed after a key");
+}
+
+#[gpui_kit::test]
+fn pasted_lines_join_with_spaces(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+        "Visual\r\nStudio\n\nCode".to_owned(),
+    ));
+    // Paste is what ⌘V is bound to; dispatched here so the test reads the same on any host.
+    cx.update_window(scene.window, |_, window, cx| {
+        window.dispatch_action(Box::new(gpui_kit::component::input::Paste), cx);
+        window.render_frame(cx);
+    })
+    .expect("the window is open");
+    assert_eq!(scene.query(cx), "Visual Studio Code");
+}
+
+#[gpui_kit::test]
+fn typing_after_a_quick_reopen_replaces_the_kept_search(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.input(cx, "saf");
+    scene.update(cx, |view, window, cx| {
+        view.present_preserving_search(window, cx)
+    });
+    assert_eq!(scene.query(cx), "saf");
+    scene.input(cx, "no");
+    assert_eq!(scene.query(cx), "no");
+}
+
+#[gpui_kit::test]
+fn a_command_chord_never_flashes_the_favorite_digits(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    let revealed = |cx: &mut TestAppContext| cx.update(|cx| scene.view.read(cx).command_held);
+    let hold = |cx: &mut TestAppContext, command: bool| {
+        let mut cx = VisualTestContext::from_window(scene.window, cx);
+        let modifiers = if command {
+            Modifiers::command()
+        } else {
+            Modifiers::default()
+        };
+        cx.simulate_modifiers_change(modifiers);
+    };
+
+    hold(cx, true);
+    assert!(!revealed(cx), "the digits showed as soon as ⌘ went down");
+    cx.executor().advance_clock(super::COMMAND_HOLD_DELAY);
+    assert!(revealed(cx), "a held ⌘ never showed the digits");
+    hold(cx, false);
+    assert!(!revealed(cx));
+
+    hold(cx, true);
+    scene.press(cx, "cmd-k");
+    cx.executor().advance_clock(super::COMMAND_HOLD_DELAY * 2);
+    assert!(!revealed(cx), "⌘K showed the digits");
 }
 
 #[gpui_kit::test]
