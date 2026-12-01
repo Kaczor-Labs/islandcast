@@ -1,6 +1,9 @@
 // Ported to Rust on 2026-12-01 from Tinycast (AGPL-3.0-or-later).
 // Tinycast/Features/WindowManagement/Settings/CustomWindowSizeEditorPanel.swift @ 63f29fd06813e8ddf4d32b14ad200accec1f543d
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable, Selectable, Sizable, WindowExt};
@@ -11,29 +14,31 @@ use gpui_kit::{
 use islandcast_core::window_management::{Anchor, CustomSize, DimensionUnit, Offset, SizeDraft};
 
 use crate::form::{metrics, text};
+use crate::images::{Images, Weight};
 use crate::theme::{self, spacing};
 
 const POSITIONS: [[(Anchor, &str); 3]; 3] = [
     [
-        (Anchor::TopLeft, "↖"),
-        (Anchor::Top, "↑"),
-        (Anchor::TopRight, "↗"),
+        (Anchor::TopLeft, "rectangle.inset.topleading.filled"),
+        (Anchor::Top, "rectangle.tophalf.filled"),
+        (Anchor::TopRight, "rectangle.inset.toptrailing.filled"),
     ],
     [
-        (Anchor::Left, "←"),
-        (Anchor::Center, "•"),
-        (Anchor::Right, "→"),
+        (Anchor::Left, "rectangle.lefthalf.filled"),
+        (Anchor::Center, "rectangle.center.inset.filled"),
+        (Anchor::Right, "rectangle.righthalf.filled"),
     ],
     [
-        (Anchor::BottomLeft, "↙"),
-        (Anchor::Bottom, "↓"),
-        (Anchor::BottomRight, "↘"),
+        (Anchor::BottomLeft, "rectangle.inset.bottomleading.filled"),
+        (Anchor::Bottom, "rectangle.bottomhalf.filled"),
+        (Anchor::BottomRight, "rectangle.inset.bottomtrailing.filled"),
     ],
 ];
 
 /// Edits a draft while the app owns the persistent library.
-pub struct SizeEditor {
+pub(crate) struct SizeEditor {
     draft: SizeDraft,
+    images: Rc<RefCell<Images>>,
     name: Entity<InputState>,
     dimensions: [Entity<InputState>; 2],
     offsets: [Entity<InputState>; 2],
@@ -45,9 +50,10 @@ pub struct SizeEditor {
 impl EventEmitter<SizeDraft> for SizeEditor {}
 
 impl SizeEditor {
-    pub fn new(
+    pub(crate) fn new(
         size: Option<CustomSize>,
         reference: Option<(f64, f64)>,
+        images: Rc<RefCell<Images>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -77,6 +83,7 @@ impl SizeEditor {
         }
         Self {
             draft,
+            images,
             name,
             dimensions,
             offsets,
@@ -86,7 +93,7 @@ impl SizeEditor {
         }
     }
 
-    pub fn set_error(&mut self, error: SharedString, cx: &mut Context<Self>) {
+    pub(crate) fn set_error(&mut self, error: SharedString, cx: &mut Context<Self>) {
         self.error = Some(error);
         cx.notify();
     }
@@ -176,7 +183,7 @@ impl SizeEditor {
             .into_any_element()
     }
 
-    fn positions(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn positions(&mut self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
             .flex_col()
@@ -187,13 +194,27 @@ impl SizeEditor {
                     .gap(px(spacing::XS))
                     .children(row.map(|(anchor, glyph)| {
                         let editor = cx.weak_entity();
+                        let selected = self.draft.spec.anchor == anchor;
+                        let color = if selected {
+                            theme::text_primary()
+                        } else {
+                            theme::text_tertiary()
+                        };
+                        let picture = self.images.borrow_mut().symbol(
+                            glyph,
+                            19.0,
+                            Weight::Regular,
+                            color,
+                            26.0,
+                        );
                         Button::new(anchor.title())
-                            .label(glyph)
+                            .child(picture)
                             .accessibility_label(anchor.title())
                             .small()
-                            .outline()
-                            .w(px(32.))
-                            .selected(self.draft.spec.anchor == anchor)
+                            .ghost()
+                            .flex_1()
+                            .h(px(34.0))
+                            .selected(selected)
                             .on_click(move |_, _, cx| {
                                 editor
                                     .update(cx, |editor, cx| {
@@ -219,6 +240,7 @@ fn field(title: &'static str, content: impl IntoElement) -> impl IntoElement {
 
 impl Render for SizeEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let position = self.positions(cx);
         let editor = cx.weak_entity();
         let can_save = !self.name.read(cx).value().trim().is_empty();
         let offsets = [("X", "Horizontal offset"), ("Y", "Vertical offset")]
@@ -261,7 +283,7 @@ impl Render for SizeEditor {
                 "Offset",
                 div().flex().gap(px(spacing::LG)).children(offsets),
             ))
-            .child(field("Position", self.positions(cx)))
+            .child(field("Position", position))
             .children(
                 self.error
                     .clone()

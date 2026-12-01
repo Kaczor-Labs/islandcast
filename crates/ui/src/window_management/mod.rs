@@ -16,46 +16,45 @@ pub fn launcher_icon(id: &str) -> (&'static str, IconTint) {
 }
 
 fn command_symbol(command: BuiltIn) -> &'static str {
+    use BuiltIn::*;
     match command {
-        BuiltIn::LeftHalf => "rectangle.lefthalf.filled",
-        BuiltIn::RightHalf => "rectangle.righthalf.filled",
-        BuiltIn::FirstThird | BuiltIn::FirstTwoThirds => "rectangle.leadingthird.inset.filled",
-        BuiltIn::LastThird | BuiltIn::LastTwoThirds => "rectangle.trailingthird.inset.filled",
-        BuiltIn::CenterThird | BuiltIn::Center => "rectangle.center.inset.filled",
-        BuiltIn::Maximize => "arrow.up.left.and.arrow.down.right",
-        BuiltIn::CenterHalf => "rectangle.split.3x1",
-        BuiltIn::CenterTwoThirds => "rectangle.split.3x1.fill",
+        LeftHalf => "rectangle.lefthalf.filled",
+        RightHalf => "rectangle.righthalf.filled",
+        TopHalf => "rectangle.tophalf.filled",
+        BottomHalf => "rectangle.bottomhalf.filled",
+        TopLeftQuarter => "rectangle.inset.topleading.filled",
+        TopRightQuarter => "rectangle.inset.toptrailing.filled",
+        BottomLeftQuarter => "rectangle.inset.bottomleading.filled",
+        BottomRightQuarter => "rectangle.inset.bottomtrailing.filled",
+        FirstThreeFourths => "rectangle.lefthalf.inset.filled",
+        LastThreeFourths => "rectangle.righthalf.inset.filled",
+        FirstThird | FirstTwoThirds => "rectangle.leadingthird.inset.filled",
+        LastThird | LastTwoThirds => "rectangle.trailingthird.inset.filled",
+        CenterThird | Center => "rectangle.center.inset.filled",
+        Maximize => "arrow.up.left.and.arrow.down.right",
+        AlmostMaximize => "rectangle.inset.filled",
+        ReasonableSize => "macwindow",
+        MaximizeHeight => "arrow.up.and.down",
+        MaximizeWidth => "arrow.left.and.right",
+        CenterHalf => "rectangle.split.3x1",
+        CenterTwoThirds => "rectangle.split.3x1.fill",
+        MakeLarger => "plus.magnifyingglass",
+        MakeSmaller => "minus.magnifyingglass",
+        Restore => "arrow.uturn.backward",
+        MoveLeft => "arrow.left",
+        MoveRight => "arrow.right",
+        MoveUp => "arrow.up",
+        MoveDown => "arrow.down",
+        MoveToLeftEdge => "arrow.left.to.line",
+        MoveToRightEdge => "arrow.right.to.line",
+        MoveToTopEdge => "arrow.up.to.line",
+        MoveToBottomEdge => "arrow.down.to.line",
+        NextDisplay | PreviousDisplay => "rectangle.on.rectangle.angled",
+        ToggleFullscreen => "arrow.up.left.and.arrow.down.right.square",
+        PreviousSpace => "chevron.backward.2",
+        NextSpace => "chevron.forward.2",
     }
 }
 
 mod size_editor;
-pub use size_editor::SizeEditor;
-
-pub(crate) fn shortcut_keycaps(
-    shortcut: islandcast_core::window_management::Shortcut,
-) -> Vec<String> {
-    use islandcast_core::chord::GLOBE_GLYPH;
-    use islandcast_core::window_management::{ModifierKey, Shortcut, TapCount};
-
-    match shortcut {
-        Shortcut::Chord(chord) => chord.keycaps(),
-        Shortcut::Modifier { key, taps } => {
-            let (side, glyph) = match key {
-                ModifierKey::LeftCommand => (Some("L"), "⌘"),
-                ModifierKey::RightCommand => (Some("R"), "⌘"),
-                ModifierKey::LeftOption => (Some("L"), "⌥"),
-                ModifierKey::RightOption => (Some("R"), "⌥"),
-                ModifierKey::LeftControl => (Some("L"), "⌃"),
-                ModifierKey::RightControl => (Some("R"), "⌃"),
-                ModifierKey::LeftShift => (Some("L"), "⇧"),
-                ModifierKey::RightShift => (Some("R"), "⇧"),
-                ModifierKey::Function => (None, GLOBE_GLYPH),
-            };
-            side.into_iter()
-                .chain([glyph])
-                .chain((taps == TapCount::Double).then_some("×2"))
-                .map(str::to_owned)
-                .collect()
-        }
-    }
-}
+pub(crate) use size_editor::SizeEditor;

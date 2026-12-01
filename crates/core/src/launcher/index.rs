@@ -159,6 +159,7 @@ pub struct Entry {
     /// suggested before its first open.
     pub installed_at: Option<f64>,
     pub search: SearchProfile,
+    pub shortcut_keycaps: Vec<String>,
 }
 
 impl Entry {
@@ -382,7 +383,12 @@ impl Index {
     pub fn set_window_commands(&mut self, entries: Vec<Entry>) {
         self.search_entries
             .retain(|entry| entry.kind != Kind::WindowCommand);
-        self.search_entries.extend(named(entries));
+        let insert = self
+            .search_entries
+            .iter()
+            .position(|entry| entry.kind == Kind::Command)
+            .unwrap_or(self.search_entries.len());
+        self.search_entries.splice(insert..insert, named(entries));
     }
 
     pub fn entries(&self) -> &[Entry] {

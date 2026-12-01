@@ -61,12 +61,15 @@ fn draft(name: &str) -> SizeDraft {
 fn settings_list_and_search_use_stable_ids_without_preloaded_data() {
     let store = WindowStore::in_memory().unwrap();
     let rows = store.actions().unwrap();
-    assert_eq!(rows.len(), 11);
+    assert_eq!(rows.len(), BuiltIn::ALL.len());
     assert_eq!(rows[0].id.to_string(), "window-command:left-half");
-    assert_eq!(rows[10].id, ActionId::BuiltIn(BuiltIn::CenterTwoThirds));
+    assert_eq!(
+        rows.last().unwrap().id,
+        ActionId::BuiltIn(BuiltIn::NextSpace)
+    );
     assert!(rows.iter().all(|row| row.shortcut.is_none()));
     assert_eq!(store.search("  CENTER ").unwrap()[0].title, "Center");
-    assert!(store.search("restore").unwrap().is_empty());
+    assert_eq!(store.search("restore").unwrap()[0].title, "Restore Window");
     assert_eq!(store.settings().unwrap(), Settings::default());
     store.set_settings(Settings::default().with_gap(7)).unwrap();
     assert_eq!(store.settings().unwrap().gap, 7);
@@ -106,6 +109,7 @@ fn sizes_trim_sort_edit_delete_and_reopen_from_disk() {
         .set_settings(Settings {
             enabled: true,
             gap: 8,
+            ..Default::default()
         })
         .unwrap();
     drop(store);
@@ -165,7 +169,10 @@ fn backups_clean_invalid_and_duplicate_rows_and_read_missing_offsets() {
     assert_eq!(saved[0].draft.spec.offset, Offset::default());
     assert_eq!(
         store.active_shortcuts().unwrap(),
-        [(ActionId::Custom(saved[0].id), chord(18))]
+        [
+            (ActionId::BuiltIn(BuiltIn::Restore), chord(19)),
+            (ActionId::Custom(saved[0].id), chord(18)),
+        ]
     );
 
     let export = store.export_backup().unwrap();
@@ -197,6 +204,7 @@ fn conflict_keeps_old_binding_and_disable_only_unregisters() {
         .set_settings(Settings {
             enabled: true,
             gap: 0,
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(
@@ -419,7 +427,13 @@ impl WindowBackend for Fake {
 
 fn enabled(gap: u8) -> WindowStore {
     let store = WindowStore::in_memory().unwrap();
-    store.set_settings(Settings { enabled: true, gap }).unwrap();
+    store
+        .set_settings(Settings {
+            enabled: true,
+            gap,
+            ..Default::default()
+        })
+        .unwrap();
     store
 }
 
@@ -786,5 +800,82 @@ fn custom_size_offsets_are_applied_before_clamping() {
     assert_eq!(
         run("5000", "5000", None, (None, None)),
         RunOutcome::Applied(rect(0.0, 0.0, 1440.0, 900.0))
+    );
+}
+
+#[test]
+fn a_nudge_never_writes_size_and_restore_uses_the_pre_action_frame() {
+    let store = enabled(0);
+    let mut system = Fake::default();
+    let mut runner = WindowRunner::default();
+    let original = system.state.frame;
+    let moved = rect(28.0, 100.0, 600.0, 400.0);
+    assert_eq!(
+        runner
+            .run(
+                &store,
+                &mut system,
+                None,
+                built_in(BuiltIn::MoveLeft),
+                || at(0)
+            )
+            .unwrap(),
+        RunOutcome::Applied(moved),
+    );
+    assert_eq!(
+        system.calls,
+        [Call::Resolve(None), Call::Position(moved.x, moved.y)]
+    );
+    assert_eq!(
+        runner
+            .run(
+                &store,
+                &mut system,
+                None,
+                built_in(BuiltIn::Restore),
+                || at(1)
+            )
+            .unwrap(),
+        RunOutcome::Applied(original),
+    );
+    assert_eq!(system.state.frame, original);
+}
+
+#[test]
+fn a_manual_move_replaces_the_restore_point_for_that_window() {
+    let store = enabled(0);
+    let mut system = Fake::default();
+    let mut runner = WindowRunner::default();
+    runner
+        .run(
+            &store,
+            &mut system,
+            None,
+            built_in(BuiltIn::LeftHalf),
+            || at(0),
+        )
+        .unwrap();
+    let manual = rect(80.0, 75.0, 400.0, 300.0);
+    system.state.frame = manual;
+    runner
+        .run(
+            &store,
+            &mut system,
+            None,
+            built_in(BuiltIn::BottomRightQuarter),
+            || at(1),
+        )
+        .unwrap();
+    assert_eq!(
+        runner
+            .run(
+                &store,
+                &mut system,
+                None,
+                built_in(BuiltIn::Restore),
+                || at(2)
+            )
+            .unwrap(),
+        RunOutcome::Applied(manual),
     );
 }

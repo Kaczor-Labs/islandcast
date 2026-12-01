@@ -10,11 +10,12 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::{App, AsyncApp, SharedString, Task, Window};
+use islandcast_core::chord::Chord;
 use islandcast_core::launcher::index::{Entry, Index, Kind, caseless_compare};
 use islandcast_core::settings::tab::Tab;
 use islandcast_core::window_management::{
-    ActionId, BuiltIn, CaptureKey, Invocation, ModifierTaps, RunOutcome, Shortcut, StoreError,
-    TapCount, TapEvent, TapMode, WindowRunner, WindowStore, capture_key,
+    ActionId, CaptureKey, Invocation, ModifierTaps, RunOutcome, Shortcut, SpaceDirection,
+    StoreError, TapCount, TapEvent, TapMode, WindowRunner, WindowStore, capture_key,
 };
 use islandcast_mac::window_management::{
     FocusSnapshot, MacWindowBackend, Recorder, RecorderEvent, SelectedWindow,
@@ -30,6 +31,7 @@ pub(super) struct WindowManagement {
     runner: RefCell<WindowRunner<SelectedWindow>>,
     clock: Instant,
     keys: RefCell<Keys>,
+    launcher_conflict: RefCell<Option<SharedString>>,
 }
 
 impl WindowManagement {
@@ -47,6 +49,7 @@ impl WindowManagement {
             runner: RefCell::default(),
             clock: Instant::now(),
             keys: RefCell::default(),
+            launcher_conflict: RefCell::default(),
         };
         feature.project(index);
         feature
@@ -102,25 +105,25 @@ fn entries(
     if !store.settings()?.enabled {
         return Ok(Vec::new());
     }
-    let mut entries: Vec<_> = BuiltIn::ALL
+    let mut entries = store
+        .actions()?
         .into_iter()
-        .map(|command| {
-            Entry::new(
-                ActionId::BuiltIn(command).to_string(),
-                command.title(),
-                Kind::WindowCommand,
-            )
+        .map(|action| {
+            let mut entry = Entry::new(action.id.to_string(), action.title, Kind::WindowCommand);
+            if matches!(action.id, ActionId::BuiltIn(_)) {
+                entry.alternate_titles.push(entry.name.clone());
+            }
+            if let Some(shortcut) = action.shortcut {
+                entry.shortcut_keycaps = shortcut.keycaps();
+            }
+            (action.id, entry)
         })
-        .collect();
-    entries.sort_by(|first, second| caseless_compare(&first.name, &second.name));
-    entries.extend(store.custom_sizes()?.into_iter().map(|size| {
-        Entry::new(
-            ActionId::Custom(size.id).to_string(),
-            size.draft.name,
-            Kind::WindowCommand,
-        )
-    }));
-    Ok(entries)
+        .collect::<Vec<_>>();
+    // The source sorts the built-in slice independently of the custom library.
+    let built_ins = entries.partition_point(|(id, _)| matches!(id, ActionId::BuiltIn(_)));
+    entries[..built_ins]
+        .sort_by(|(_, first), (_, second)| caseless_compare(&first.name, &second.name));
+    Ok(entries.into_iter().map(|(_, entry)| entry).collect())
 }
 
 /// Take this snapshot before either overlay makes its own window key.
@@ -144,6 +147,14 @@ fn run(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
     let (Some(store), Some(mut backend)) = (&feature.store, MacWindowBackend::new()) else {
         return;
     };
+    if !store
+        .borrow()
+        .settings()
+        .is_ok_and(|settings| settings.enabled)
+    {
+        return;
+    }
+    let switches_space = matches!(action, ActionId::BuiltIn(command) if SpaceDirection::for_command(command).is_some());
     let overlays_visible = island.launcher.is_visible() || island.settings.panel.is_visible();
     let focus = if overlays_visible {
         feature.focus.get()
@@ -155,7 +166,7 @@ fn run(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
             island.morph.update(cx, |morph, cx| morph.close_now(cx));
         });
         Island::finish_hide(island, cx);
-        if let Some(focus) = focus {
+        if let Some(focus) = focus.filter(|_| !switches_space) {
             backend.restore_focus(focus);
         }
     }
@@ -278,11 +289,57 @@ pub(super) fn leave_settings(settings: &SettingsWindow, window: &mut Window, cx:
     window.close_dialog(cx);
 }
 
+pub(super) fn pause_for_launcher_recording(island: &Island) {
+    island.window_management.keys.borrow_mut().reset();
+}
+
+pub(super) fn allows_launcher_shortcut(island: &Island, chord: Option<Chord>) -> bool {
+    let feature = &island.window_management;
+    let (Some(chord), Some(store)) = (chord, &feature.store) else {
+        return true;
+    };
+    let actions = match store.borrow().actions() {
+        Ok(actions) => actions,
+        Err(error) => {
+            eprintln!("Islandcast could not check for a window shortcut conflict: {error}");
+            return false;
+        }
+    };
+    let owner = actions
+        .into_iter()
+        .find(|action| action.shortcut == Some(Shortcut::Chord(chord)));
+    if let Some(owner) = owner {
+        let note = format!("This shortcut belongs to {}.", owner.title);
+        island.shortcut_note.replace(Some(note.clone().into()));
+        feature.launcher_conflict.replace(Some(note.into()));
+        return false;
+    }
+    true
+}
+
+pub(super) fn take_launcher_conflict(island: &Island) -> Option<SharedString> {
+    island.window_management.launcher_conflict.take()
+}
+
 pub(super) fn launcher_shortcut_changed(island: &Rc<Island>, cx: &mut AsyncApp) {
-    if island.window_management.keys.borrow().recorder.is_none() {
+    if island.window_management.keys.borrow().recorder.is_none()
+        && !island
+            .settings
+            .general
+            .read_with(cx, |general, _| general.is_recording())
+    {
         register(island, cx);
         refresh_page(island, cx);
     }
+}
+
+fn refresh_launcher(island: &Island, cx: &mut AsyncApp) {
+    island.view.update(cx, |view, cx| {
+        island
+            .window_management
+            .project(&mut view.palette_mut().index);
+        cx.notify();
+    });
 }
 
 fn refresh_page(island: &Island, cx: &mut AsyncApp) {
@@ -412,7 +469,13 @@ fn start_recording(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
         let mut app = app.clone();
         executor
             .spawn(async move {
-                if !current(&island, generation) {
+                if !current(&island, generation)
+                    || island
+                        .settings
+                        .window_management
+                        .read_with(&app, |page, _| page.recording())
+                        != Some(action)
+                {
                     return;
                 }
                 match event {
@@ -507,7 +570,14 @@ fn use_modifier(island: &Rc<Island>, binding: Shortcut, cx: &mut AsyncApp) {
         .find_map(|(action, shortcut)| (*shortcut == binding).then_some(*action));
     drop(keys);
     if let Some(action) = recording {
-        set_shortcut(island, action, Some(binding), cx);
+        if island
+            .settings
+            .window_management
+            .read_with(cx, |page, _| page.recording())
+            == Some(action)
+        {
+            set_shortcut(island, action, Some(binding), cx);
+        }
     } else if let Some(action) = action {
         run(island, action, cx);
     }
@@ -529,6 +599,7 @@ fn set_shortcut(
     let result = store.borrow_mut().set_shortcut(action, binding, &conflicts);
     match result {
         Ok(()) => {
+            refresh_launcher(island, cx);
             if feature.keys.borrow().recorder.is_some() {
                 stop_recording(island, cx);
             } else {
@@ -584,6 +655,20 @@ fn apply_change(island: &Rc<Island>, change: Change, cx: &mut AsyncApp) {
                 .settings()
                 .and_then(|settings| store.set_settings(settings.with_gap(gap)))
         }
+        Change::WrapsDisplays(wraps_displays) => {
+            let store = store.borrow();
+            store.settings().and_then(|mut settings| {
+                settings.wraps_displays = wraps_displays;
+                store.set_settings(settings)
+            })
+        }
+        Change::KeepsProportions(keeps_proportions) => {
+            let store = store.borrow();
+            store.settings().and_then(|mut settings| {
+                settings.keeps_proportions = keeps_proportions;
+                store.set_settings(settings)
+            })
+        }
         Change::Recording(action) => {
             let page_action = island
                 .settings
@@ -637,11 +722,48 @@ fn apply_change(island: &Rc<Island>, change: Change, cx: &mut AsyncApp) {
         .window_management
         .update(cx, |page, cx| page.set_error(error, cx));
     if result.is_ok() {
+        if store
+            .borrow()
+            .settings()
+            .is_ok_and(|settings| !settings.enabled)
+        {
+            feature.runner.borrow_mut().cancel_pending();
+        }
         register(island, cx);
-        island.view.update(cx, |view, cx| {
-            feature.project(&mut view.palette_mut().index);
-            cx.notify();
-        });
+        refresh_launcher(island, cx);
         refresh_page(island, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use islandcast_core::window_management::{BuiltIn, Settings, SizeDraft};
+
+    #[test]
+    fn launcher_projection_tracks_enabled_sizes_and_their_saved_keycaps() {
+        let mut store = WindowStore::in_memory().unwrap();
+        let size = store
+            .create_size(SizeDraft {
+                name: "Wide Center".into(),
+                ..SizeDraft::default()
+            })
+            .unwrap();
+        let action = ActionId::Custom(size);
+        let shortcut = Shortcut::Chord(islandcast_core::launcher::DEFAULT_SHORTCUT);
+        store.set_shortcut(action, Some(shortcut), &[]).unwrap();
+        assert!(entries(&store).unwrap().is_empty());
+        store
+            .set_settings(Settings {
+                enabled: true,
+                ..Settings::default()
+            })
+            .unwrap();
+        let entries = entries(&store).unwrap();
+        assert_eq!(entries.len(), BuiltIn::ALL.len() + 1);
+        let custom = entries.last().unwrap();
+        assert_eq!(custom.id, action.to_string());
+        assert_eq!(custom.shortcut_keycaps, shortcut.keycaps());
+        assert_eq!(custom.kind_label(), "Window Command");
     }
 }

@@ -12,13 +12,15 @@ mod accessibility;
 pub mod shortcuts;
 
 mod recorder;
+mod space;
 pub use recorder::{Recorder, RecorderEvent};
 
 use std::ptr;
 
 use islandcast_core::Rect;
 use islandcast_core::window_management::{
-    ExitFullscreen, Screen, WindowBackend, WindowState, appkit_to_global, display_top,
+    ExitFullscreen, Screen, SpaceDirection, WindowBackend, WindowState, appkit_to_global,
+    display_top,
 };
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
@@ -241,23 +243,15 @@ impl WindowBackend for MacWindowBackend {
     }
 
     fn exit_fullscreen(&mut self, window: &SelectedWindow) -> ExitFullscreen {
-        match &window.0 {
-            Surface::Own(window) => {
-                let style = window.styleMask();
-                let blocked = NSWindowCollectionBehavior::FullScreenAuxiliary
-                    | NSWindowCollectionBehavior::FullScreenNone;
-                if !style.contains(NSWindowStyleMask::Resizable)
-                    || window.collectionBehavior().intersects(blocked)
-                {
-                    return ExitFullscreen::Unavailable;
-                }
-                if style.contains(NSWindowStyleMask::FullScreen) {
-                    window.toggleFullScreen(None);
-                }
-                ExitFullscreen::Accepted
-            }
-            Surface::External(window) => window.exit_fullscreen(),
-        }
+        request_fullscreen(window, false)
+    }
+
+    fn enter_fullscreen(&mut self, window: &SelectedWindow) -> ExitFullscreen {
+        request_fullscreen(window, true)
+    }
+
+    fn switch_space(&mut self, direction: SpaceDirection) -> bool {
+        space::switch_space(direction)
     }
 
     fn prepare_resize(&mut self, window: &SelectedWindow) -> ResizeGuard {
@@ -313,5 +307,25 @@ fn from_native(rect: NSRect) -> Rect {
         y: rect.origin.y,
         width: rect.size.width,
         height: rect.size.height,
+    }
+}
+
+fn request_fullscreen(window: &SelectedWindow, wanted: bool) -> ExitFullscreen {
+    match &window.0 {
+        Surface::Own(window) => {
+            let style = window.styleMask();
+            let blocked = NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::FullScreenNone;
+            if !style.contains(NSWindowStyleMask::Resizable)
+                || window.collectionBehavior().intersects(blocked)
+            {
+                return ExitFullscreen::Unavailable;
+            }
+            if style.contains(NSWindowStyleMask::FullScreen) != wanted {
+                window.toggleFullScreen(None);
+            }
+            ExitFullscreen::Accepted
+        }
+        Surface::External(window) => window.request_fullscreen(wanted),
     }
 }

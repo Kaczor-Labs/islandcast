@@ -77,6 +77,33 @@ pub enum Shortcut {
 }
 
 impl Shortcut {
+    /// Returns the keycaps for a result row or a shortcut field.
+    pub fn keycaps(self) -> Vec<String> {
+        use crate::chord::GLOBE_GLYPH;
+
+        match self {
+            Shortcut::Chord(chord) => chord.keycaps(),
+            Shortcut::Modifier { key, taps } => {
+                let (side, glyph) = match key {
+                    ModifierKey::LeftCommand => (Some("L"), "⌘"),
+                    ModifierKey::RightCommand => (Some("R"), "⌘"),
+                    ModifierKey::LeftOption => (Some("L"), "⌥"),
+                    ModifierKey::RightOption => (Some("R"), "⌥"),
+                    ModifierKey::LeftControl => (Some("L"), "⌃"),
+                    ModifierKey::RightControl => (Some("R"), "⌃"),
+                    ModifierKey::LeftShift => (Some("L"), "⇧"),
+                    ModifierKey::RightShift => (Some("R"), "⇧"),
+                    ModifierKey::Function => (None, GLOBE_GLYPH),
+                };
+                side.into_iter()
+                    .chain([glyph])
+                    .chain((taps == TapCount::Double).then_some("×2"))
+                    .map(str::to_owned)
+                    .collect()
+            }
+        }
+    }
+
     /// Validates a binding read from storage or received from the recorder.
     pub fn is_valid(self) -> bool {
         match self {

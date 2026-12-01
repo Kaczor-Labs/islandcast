@@ -731,7 +731,8 @@ impl Island {
                 eprintln!("Islandcast could not register the launcher shortcut: {error}");
                 "macOS did not take this shortcut. Record another one.".into()
             });
-        self.shortcut_note.replace(note);
+        self.shortcut_note
+            .replace(note.or_else(|| window_management::take_launcher_conflict(self)));
     }
 
     /// Carries out a change asked for on the General page, stores it and shows the result.
@@ -740,6 +741,7 @@ impl Island {
             Change::Recording(true) => {
                 // The chord in force must reach the recorder instead of summoning the launcher.
                 let _ = set_launcher_shortcut(None);
+                window_management::pause_for_launcher_recording(self);
                 let general = self.settings.general.clone();
                 let executor = cx.foreground_executor().clone();
                 let app = cx.clone();
@@ -759,16 +761,17 @@ impl Island {
             Change::Recording(false) => {
                 self.capture.take();
                 self.register_shortcut();
+                window_management::launcher_shortcut_changed(self, cx);
             }
-            Change::Shortcut(chord) => {
+            Change::Shortcut(chord) if window_management::allows_launcher_shortcut(self, chord) => {
                 self.shortcut.set(chord);
                 // A recording still under way registers the chord when it stops.
                 if self.capture.borrow().is_none() {
                     self.register_shortcut();
                 }
-                window_management::launcher_shortcut_changed(self, cx);
                 self.edit_palette(cx, |_| {});
             }
+            Change::Shortcut(_) => {}
             Change::ShowsSuggestions(shown) => {
                 self.edit_palette(cx, |palette| palette.shows_suggestions = shown);
             }

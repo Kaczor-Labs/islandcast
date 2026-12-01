@@ -2,6 +2,9 @@
 // Tinycast/Features/WindowManagement/Settings/WindowManagementSettingsView.swift @ 970bf4e4f14d59c050b678f71b70496bb18601b2
 // Tinycast/Features/WindowManagement/Settings/CustomWindowSizesSection.swift @ 970bf4e4f14d59c050b678f71b70496bb18601b2
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable, Sizable, WindowExt};
@@ -20,13 +23,15 @@ use crate::form::{self, Row, metrics, text};
 use crate::images::{Images, Weight};
 use crate::launcher::Launcher;
 use crate::theme::{self, font, spacing};
-use crate::window_management::{SizeEditor, launcher_icon, shortcut_keycaps};
+use crate::window_management::{SizeEditor, launcher_icon};
 
 /// A change requested by the Window Management pane.
 #[derive(Clone, Debug)]
 pub enum Change {
     Enabled(bool),
     Gap(i32),
+    WrapsDisplays(bool),
+    KeepsProportions(bool),
     Recording(Option<ActionId>),
     Shortcut(ActionId, Option<Shortcut>),
     SaveSize(Option<SizeId>, SizeDraft),
@@ -72,7 +77,7 @@ impl Values {
 pub struct WindowManagement {
     launcher: Entity<Launcher>,
     values: Values,
-    images: Images,
+    images: Rc<RefCell<Images>>,
     scroll: ScrollHandle,
     alias: Entity<InputState>,
     editing_alias: Option<ActionId>,
@@ -111,7 +116,7 @@ impl WindowManagement {
         Self {
             launcher,
             values,
-            images,
+            images: Rc::new(RefCell::new(images)),
             scroll: ScrollHandle::new(),
             alias,
             editing_alias: None,
@@ -282,14 +287,14 @@ impl WindowManagement {
             .text_ellipsis()
             .into_any_element(),
             Some(shortcut) => {
-                let clear = self.images.symbol(
+                let clear = self.images.borrow_mut().symbol(
                     "xmark.circle.fill",
                     11.0,
                     Weight::Regular,
                     theme::text_tertiary(),
                     14.0,
                 );
-                let caps = shortcut_keycaps(shortcut);
+                let caps = shortcut.keycaps();
                 div()
                     .relative()
                     .flex()
@@ -299,7 +304,7 @@ impl WindowManagement {
                     .gap(px(spacing::XXS))
                     .children(caps.iter().map(|glyph| {
                         form::recorder_key_cap(glyph)
-                            .min_w(px(14.0))
+                            .min_w(px(12.0))
                             .px(px(spacing::XXS))
                     }))
                     .child(
@@ -344,7 +349,8 @@ impl WindowManagement {
         let reference = self.values.reference;
         let action = size.as_ref().map(|size| size.id);
         let page = cx.weak_entity();
-        let editor = cx.new(|cx| SizeEditor::new(size, reference, window, cx));
+        let images = self.images.clone();
+        let editor = cx.new(|cx| SizeEditor::new(size, reference, images, window, cx));
         cx.subscribe(&editor, move |_, _, draft: &SizeDraft, cx| {
             cx.emit(Change::SaveSize(action, draft.clone()));
         })
@@ -370,16 +376,20 @@ impl WindowManagement {
     }
 
     fn size_buttons(&mut self, size: CustomSize, cx: &mut Context<Self>) -> (Button, Button) {
-        let edit_icon = self.images.symbol(
+        let edit_icon = self.images.borrow_mut().symbol(
             "pencil",
             13.0,
             Weight::Regular,
             theme::text_secondary(),
             16.0,
         );
-        let delete_icon =
-            self.images
-                .symbol("trash", 13.0, Weight::Regular, theme::destructive(), 16.0);
+        let delete_icon = self.images.borrow_mut().symbol(
+            "trash",
+            13.0,
+            Weight::Regular,
+            theme::destructive(),
+            16.0,
+        );
         let id = size.id;
         let name = size.draft.name.clone();
         let page = cx.weak_entity();
@@ -433,8 +443,12 @@ impl WindowManagement {
         let shown = visibility.is_item_visible(&key);
         let alias_enabled = shown && visibility.is_kind_enabled(Kind::WindowCommand);
         let (symbol, tint) = launcher_icon(&key);
+        let icon = self
+            .images
+            .borrow_mut()
+            .tile(symbol, tint, metrics::LIST_ICON);
         let mut row = Row::new(name.to_owned())
-            .icon(self.images.tile(symbol, tint, metrics::LIST_ICON))
+            .icon(icon)
             .trailing(self.alias_field(action, alias_enabled, cx))
             .trailing(self.recorder(action, cx));
         if let Some(note) = self
@@ -505,6 +519,36 @@ impl WindowManagement {
                     .subtitle("Between tiled windows and screen edges.")
                     .trailing(stepper)
                     .build(),
+                Row::new("Wrap around displays")
+                    .subtitle("Moving past the last display returns to the first.")
+                    .trailing(form::switch(
+                        "wrap-window-displays",
+                        "Wrap around displays",
+                        self.values.settings.wraps_displays,
+                        {
+                            let page = cx.weak_entity();
+                            move |enabled, _, cx| {
+                                page.update(cx, |_, cx| cx.emit(Change::WrapsDisplays(enabled)))
+                                    .ok();
+                            }
+                        },
+                    ))
+                    .build(),
+                Row::new("Keep aspect ratio")
+                    .subtitle("Off keeps a window's size when it moves to another display.")
+                    .trailing(form::switch(
+                        "keep-window-proportions",
+                        "Keep aspect ratio",
+                        self.values.settings.keeps_proportions,
+                        {
+                            let page = cx.weak_entity();
+                            move |enabled, _, cx| {
+                                page.update(cx, |_, cx| cx.emit(Change::KeepsProportions(enabled)))
+                                    .ok();
+                            }
+                        },
+                    ))
+                    .build(),
             ],
         )
     }
@@ -523,7 +567,7 @@ impl Render for WindowManagement {
         let enable = Row::new("Enable window management")
             .feature()
             .subtitle("Moves the last window you used. Needs Accessibility.")
-            .icon(self.images.tile(
+            .icon(self.images.borrow_mut().tile(
                 Tab::WindowManagement.system_image(),
                 Tab::WindowManagement.tint(),
                 metrics::FEATURE_ICON,
@@ -586,11 +630,7 @@ impl Render for WindowManagement {
                     .into_any_element(),
             );
             sections.push(form::section(Some("Custom Sizes"), rows));
-            for (group, title) in [
-                (CommandGroup::Halves, "Halves"),
-                (CommandGroup::Thirds, "Thirds"),
-                (CommandGroup::Sizing, "Sizing"),
-            ] {
+            for group in CommandGroup::ALL {
                 let rows = BuiltIn::ALL
                     .into_iter()
                     .filter(|command| command.group() == group)
@@ -598,7 +638,7 @@ impl Render for WindowManagement {
                         self.command_row(ActionId::BuiltIn(command), command.title(), None, cx)
                     })
                     .collect();
-                sections.push(form::section(Some(title), rows));
+                sections.push(form::section(Some(group.title()), rows));
             }
         }
         div()

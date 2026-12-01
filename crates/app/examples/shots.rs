@@ -474,6 +474,7 @@ fn window_management_shots(cx: &mut HeadlessAppContext, folder: &Path) {
                     PlacementSettings {
                         enabled: true,
                         gap: 8,
+                        ..Default::default()
                     },
                     vec![custom],
                     vec![(
