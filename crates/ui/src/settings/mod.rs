@@ -89,6 +89,10 @@ const TOOLBAR_SPACING: f32 = 12.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Close;
 
+/// Every shortcut recorder should stop: the page changed or the window lost focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndRecording;
+
 /// The Settings window's retained state.
 pub struct Settings {
     navigation: Navigation,
@@ -108,6 +112,7 @@ pub struct Settings {
 }
 
 impl EventEmitter<Close> for Settings {}
+impl EventEmitter<EndRecording> for Settings {}
 
 impl Settings {
     /// `panes` holds the view each page shows; a page without one shows nothing.
@@ -122,9 +127,9 @@ impl Settings {
             this.update(cx, |view, cx| view.keystroke(event, window, cx))
                 .ok();
         });
-        let activation = cx.observe_window_activation(window, |_, window, cx| {
+        let activation = cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
-                crate::display_sound::shortcuts::cancel(cx);
+                view.end_recordings(cx);
             }
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
@@ -170,20 +175,27 @@ impl Settings {
             self.clear_search(window, cx);
         }
         self.end_pulse(cx);
+        self.end_recordings(cx);
         cx.notify();
+    }
+
+    /// A recorder whose row is no longer on screen must not go on taking keys.
+    fn end_recordings(&mut self, cx: &mut Context<Self>) {
+        crate::display_sound::shortcuts::cancel(cx);
+        cx.emit(EndRecording);
     }
 
     fn select(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.navigation.select(tab);
         self.end_pulse(cx);
-        crate::display_sound::shortcuts::cancel(cx);
+        self.end_recordings(cx);
         cx.notify();
     }
 
     /// A search result navigates and, unless it is a page, asks the page to reveal one place.
     fn choose(&mut self, entry: Entry, cx: &mut Context<Self>) {
         self.highlighted = Some(entry.id());
-        crate::display_sound::shortcuts::cancel(cx);
+        self.end_recordings(cx);
         match entry.target() {
             Some(target) => {
                 let request = self.navigation.reveal(target);
@@ -227,6 +239,11 @@ impl Settings {
             })
             .ok();
         }));
+    }
+
+    /// The window is being put away: a result's light and its timer go with it.
+    pub fn put_away(&mut self, cx: &mut Context<Self>) {
+        self.end_pulse(cx);
     }
 
     /// Any other navigation puts the pulse out, so a stale light can't outlive its page.
@@ -584,6 +601,7 @@ impl Settings {
                     .on_click(cx.listener(move |view, _, _, cx| {
                         act(&mut view.navigation);
                         view.end_pulse(cx);
+                        view.end_recordings(cx);
                         cx.notify();
                     }))
             })

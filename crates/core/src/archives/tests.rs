@@ -653,3 +653,13 @@ fn round_trip_real_tools_with_large_files_and_symbolic_links() {
         );
     }
 }
+
+#[test]
+fn a_bad_archive_setting_costs_only_its_own_setting() {
+    let settings = Settings::decode(
+        r#"{"enabled":true,"in_place":"yes","commands":{"Zip":{"visible":false,"alias":"z","hotkey":null}}}"#,
+    );
+    assert!(settings.enabled);
+    assert!(!settings.in_place);
+    assert_eq!(settings.binding(Command::Zip).alias, "z");
+}

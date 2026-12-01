@@ -12,7 +12,7 @@ use islandcast_core::settings::tab::Tab;
 
 use super::about::{About, OpenLink};
 use super::general::{Change, General, Values};
-use super::{Close, Settings};
+use super::{Close, EndRecording, Settings};
 use crate::images::Images;
 
 struct Scene {
@@ -88,6 +88,12 @@ fn open(cx: &mut TestAppContext) -> Scene {
         let seen = closes.clone();
         cx.subscribe(&settings, move |_, _: &Close, _| seen.set(seen.get() + 1))
             .detach();
+        // As the app does: every recorder ends when Settings asks.
+        let page = general.clone();
+        cx.subscribe(&settings, move |_, _: &EndRecording, cx| {
+            page.update(cx, |general, cx| general.stop_recording(cx));
+        })
+        .detach();
         let seen = links.clone();
         cx.subscribe(&about, move |_, link: &OpenLink, _| {
             seen.borrow_mut().push(link.0);
@@ -334,6 +340,86 @@ fn a_second_click_or_a_click_elsewhere_ends_a_recording(cx: &mut TestAppContext)
         changes.contains(&Change::ShowAnimations(false)),
         "{changes:?}"
     );
+}
+
+#[gpui_kit::test]
+fn leaving_the_page_ends_its_recording(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.click(cx, "record-show-launcher");
+    scene.click(cx, "settings-tab-about");
+    assert_eq!(
+        scene.take_changes(),
+        [Change::Recording(true), Change::Recording(false)]
+    );
+
+    scene.click(cx, "settings-tab-general");
+    scene.click(cx, "record-show-launcher");
+    scene.act(cx, |window, cx| {
+        scene.settings.update(cx, |settings, cx| {
+            settings.present(Some(Tab::About), true, window, cx);
+        });
+    });
+    assert_eq!(
+        scene.take_changes(),
+        [Change::Recording(true), Change::Recording(false)]
+    );
+}
+
+#[gpui_kit::test]
+fn a_search_result_scrolls_to_the_secure_input_switch(cx: &mut TestAppContext) {
+    use islandcast_core::hyper_key::{PhysicalKey, Preferences};
+
+    use super::hyper_key::Snapshot;
+
+    let scene = open(cx);
+    scene.act(cx, |window, cx| {
+        scene.general.update(cx, |general, cx| {
+            let snapshot = Snapshot {
+                preferences: Preferences {
+                    key: PhysicalKey::CapsLock,
+                    ..Preferences::default()
+                },
+                status: Default::default(),
+                takeover: None,
+                diagnostics: None,
+            };
+            general.set_hyper_key(snapshot, window, cx);
+        });
+    });
+    scene.act(cx, |window, cx| window.press("cmd-f", cx));
+    scene.act(cx, |window, cx| window.input("secure input", cx));
+    scene.click(
+        cx,
+        "settings-result-General/Hyper Key/Secure Input Compatibility",
+    );
+    for _ in 0..3 {
+        scene.act(cx, |_, _| {});
+    }
+    let offset = cx.update(|cx| scene.general.read(cx).scroll_handle().offset().y);
+    assert!(offset < gpui_kit::px(0.0), "the page stayed at {offset:?}");
+}
+
+#[gpui_kit::test]
+fn putting_the_window_away_puts_a_result_light_out(cx: &mut TestAppContext) {
+    use crate::form::Mark;
+
+    let scene = open(cx);
+    scene.act(cx, |window, cx| window.press("cmd-f", cx));
+    scene.act(cx, |window, cx| window.input("learned", cx));
+    scene.click(cx, "settings-result-General/Search/Learned ranking");
+    let lit = |cx: &mut TestAppContext| {
+        cx.update_window(scene.window, |_, window, cx| Mark::lit(window, cx))
+            .expect("the window is open")
+    };
+    assert!(lit(cx).is_some());
+
+    scene.act(cx, |_, cx| {
+        scene
+            .settings
+            .update(cx, |settings, cx| settings.put_away(cx));
+    });
+    assert_eq!(lit(cx), None);
+    assert!(cx.update(|cx| scene.settings.read(cx).pulse.is_none()));
 }
 
 #[gpui_kit::test]
