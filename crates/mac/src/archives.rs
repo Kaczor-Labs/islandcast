@@ -11,7 +11,10 @@ use std::time::Duration;
 use block2::RcBlock;
 use islandcast_core::archives::{DEFAULT_EXTENSIONS, Error, Tools};
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSModalResponseOK, NSOpenPanel, NSWorkspace};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationOptions, NSModalPanelWindowLevel, NSModalResponseOK,
+    NSOpenPanel, NSRunningApplication, NSWorkspace,
+};
 use objc2_foundation::{NSBundle, NSError, NSFileManager, NSString, NSURL, ns_string};
 use objc2_uniform_type_identifiers::UTType;
 
@@ -28,20 +31,38 @@ pub fn finder_selection() -> Result<Vec<PathBuf>, Error> {
     })
 }
 
-pub fn pick_archives(done: impl FnOnce(Vec<PathBuf>) + 'static) {
+pub struct Picker(objc2::rc::Retained<NSOpenPanel>);
+
+impl Picker {
+    pub fn cancel(self) {
+        // SAFETY: nil is a valid sender, and the panel can only be created on the main thread.
+        unsafe { self.0.cancel(None) };
+    }
+}
+
+pub fn pick_archives(done: impl FnOnce(Vec<PathBuf>) + 'static) -> Option<Picker> {
     let Some(mtm) = MainThreadMarker::new() else {
         done(Vec::new());
-        return;
+        return None;
     };
     let app = NSApplication::sharedApplication(mtm);
+    if app.modalWindow().is_some() {
+        done(Vec::new());
+        return None;
+    }
+    let previous = (!app.isActive())
+        .then(|| NSWorkspace::sharedWorkspace().menuBarOwningApplication())
+        .flatten();
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(false);
     panel.setAllowsMultipleSelection(true);
     panel.setTreatsFilePackagesAsDirectories(false);
     panel.setPrompt(Some(ns_string!("Extract")));
+    panel.setLevel(NSModalPanelWindowLevel);
     let pending = RefCell::new(Some(done));
     let selected = panel.clone();
+    let restore = app.clone();
     let callback = RcBlock::new(move |response| {
         if let Some(done) = pending.take() {
             let paths = if response == NSModalResponseOK {
@@ -53,11 +74,22 @@ pub fn pick_archives(done: impl FnOnce(Vec<PathBuf>) + 'static) {
             } else {
                 Vec::new()
             };
+            if let Some(previous) = &previous
+                && restore.isActive()
+                && restore.modalWindow().is_none()
+            {
+                restore.yieldActivationToApplication(previous);
+                let _ = previous.activateFromApplication_options(
+                    &NSRunningApplication::currentApplication(),
+                    NSApplicationActivationOptions::empty(),
+                );
+            }
             done(paths);
         }
     });
     app.activate();
     panel.beginWithCompletionHandler(&callback);
+    Some(Picker(panel))
 }
 
 pub fn file_path(url: &str) -> Option<PathBuf> {

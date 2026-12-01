@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -94,7 +94,8 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         question: None,
         next_prompt: 0,
         password_priority,
-        picker: false,
+        picking: false,
+        picker: None,
         association: None,
         quitting: false,
         shortcuts: Vec::new(),
@@ -222,7 +223,8 @@ struct Runtime {
     question: Option<OpenQuestion>,
     next_prompt: u64,
     password_priority: bool,
-    picker: bool,
+    picking: bool,
+    picker: Option<mac::Picker>,
     association: Option<bool>,
     quitting: bool,
     shortcuts: Vec<ActionShortcut>,
@@ -251,20 +253,31 @@ impl Runtime {
     }
 
     fn pick(&mut self, cx: &mut Context<Self>) {
-        if self.picker {
+        if self.picking {
             return;
         }
-        self.picker = true;
+        self.picking = true;
         let island = self.island.clone();
         cx.spawn(async move |this, cx| {
             island.hide(cx);
             let (send, receive) = async_channel::bounded(1);
-            mac::pick_archives(move |paths| {
+            if !this
+                .update(cx, |runtime, _| {
+                    runtime.settings.enabled && !runtime.quitting
+                })
+                .unwrap_or(false)
+            {
+                let _ = this.update(cx, |runtime, _| runtime.picking = false);
+                return;
+            }
+            let picker = mac::pick_archives(move |paths| {
                 let _ = send.try_send(paths);
             });
+            let _ = this.update(cx, |runtime, _| runtime.picker = picker);
             let paths = receive.recv().await.unwrap_or_default();
             let _ = this.update(cx, |runtime, cx| {
-                runtime.picker = false;
+                runtime.picking = false;
+                runtime.picker = None;
                 runtime.enqueue(paths, cx);
             });
         })
@@ -637,6 +650,9 @@ impl Runtime {
     }
 
     fn stop_all_workers(&mut self, cx: &mut Context<Self>) {
+        if let Some(picker) = self.picker.take() {
+            cx.spawn(async move |_, _| picker.cancel()).detach();
+        }
         self.stop(Work::Extraction, cx);
         self.stop(Work::Compression, cx);
     }
@@ -873,7 +889,7 @@ impl Runtime {
             pill.set_archive_notice(notice, click_pill, images(), cx)
         });
         if island.archive_pill_width.replace(width) != width {
-            cx.spawn(async move |_, _| island.place_now()).detach();
+            cx.spawn(async move |_, cx| island.place_now(cx)).detach();
         }
     }
 }

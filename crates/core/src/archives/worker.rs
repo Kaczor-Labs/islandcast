@@ -123,13 +123,16 @@ impl Tools {
         ask: impl FnMut(Question) -> Option<String>,
     ) -> ExtractionEnd {
         let staging = resume.unwrap_or(job).staging();
+        let owns_staging = staging
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.is_dir());
         let mut extraction = Extraction {
             cancel,
             ask,
             staging,
             in_place: job.in_place && resume.is_none(),
             resuming: resume.is_some(),
-            owns_staging: false,
+            owns_staging,
             engine: None,
         };
         let result = self.extract_inner(job, &mut extraction);
@@ -199,13 +202,18 @@ impl Tools {
     ) -> Result<Option<PathBuf>, Error> {
         let archive = &job.archive;
         let mut route = Route::for_path(archive).ok_or_else(|| Error::NotArchive(job.name()))?;
+        work.engine = Some(route.engine);
+        let archive_info = fs::metadata(archive)?;
+        if !archive_info.is_file() {
+            return Err(Error::NotArchive(job.name()));
+        }
         let zipped = job.name().to_ascii_lowercase().ends_with(".zip");
         if zipped && (self.locate)("unar").is_some() && zip_names::has_legacy_names(archive) {
             route.engine = Engine::Unar;
         }
         work.engine = Some(route.engine);
         work.in_place &= route.engine == Engine::HatchZip;
-        let size = fs::metadata(archive)?.len();
+        let size = archive_info.len();
         let (extractor, lister) = self.engine_tools(route.engine)?;
         let mut password = None;
         let mut attempts = 0;
