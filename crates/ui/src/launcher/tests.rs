@@ -36,10 +36,8 @@ fn open(cx: &mut TestAppContext) -> Scene {
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| {
                     let applications = ["Calendar", "Mail", "Notes", "Safari"].map(application);
-                    let mut palette = Palette::new(Index::new(applications.to_vec(), Vec::new()));
-                    palette.set_compact_mode(false);
                     Launcher::new(
-                        palette,
+                        Palette::new(Index::new(applications.to_vec(), Vec::new())),
                         Images::none(),
                         "1.0",
                         || 1_800_000_000.0,
@@ -69,6 +67,8 @@ fn open(cx: &mut TestAppContext) -> Scene {
         answers,
     };
     scene.update(cx, |view, window, cx| view.present(window, cx));
+    // Down unfolds the compact bar into the list the tests work on.
+    scene.press(cx, "down");
     scene
 }
 
@@ -271,7 +271,7 @@ fn the_arrows_move_the_selection_the_return_key_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn escape_closes_the_menu_then_clears_the_field_then_hides(cx: &mut TestAppContext) {
+fn escape_closes_the_menu_then_clears_the_field_then_folds_then_hides(cx: &mut TestAppContext) {
     let scene = open(cx);
     scene.input(cx, "no");
     scene.press(cx, "cmd-k");
@@ -283,6 +283,10 @@ fn escape_closes_the_menu_then_clears_the_field_then_hides(cx: &mut TestAppConte
 
     scene.press(cx, "escape");
     assert_eq!(scene.query(cx), "");
+    assert!(scene.effects.borrow().is_empty());
+
+    scene.press(cx, "escape");
+    assert!(cx.update(|cx| scene.view.read(cx).palette().is_compact()));
     assert!(scene.effects.borrow().is_empty());
 
     scene.press(cx, "escape");

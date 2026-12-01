@@ -8,3 +8,4 @@ Decided, so do not propose or build these.
 - A look of our own. The launcher and Settings follow Tinycast's look. A GPUI Kit component is used where its theme or options can match it, and the smallest custom view is written where none can.
 - Languages other than English. The interface is English only.
 - A light mode or an appearance setting. Islandcast is dark only.
+- A Window mode setting or Compact Shortcuts, though Tinycast 0.17.0 has both. The launcher always opens as the compact bar, and the bar holds only the search field.

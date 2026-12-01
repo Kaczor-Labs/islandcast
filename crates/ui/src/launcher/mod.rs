@@ -17,7 +17,6 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use gpui_kit::component::Selectable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Paste};
 use gpui_kit::{
@@ -44,7 +43,7 @@ use islandcast_core::launcher::system_action::SystemAction;
 use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
 
 use crate::images::{Images, Weight};
-use crate::island::{COMPACT_BUTTON, COMPACT_HEIGHT};
+use crate::island::COMPACT_HEIGHT;
 use crate::theme::{self, font, radius, size, spacing};
 
 mod arguments;
@@ -291,15 +290,6 @@ impl Launcher {
             COMPACT_HEIGHT
         } else {
             PANEL.1
-        }
-    }
-
-    /// The compact surface separates each available shortcut from the search capsule.
-    pub fn compact_shortcut_count(&self) -> usize {
-        if self.shows_compact_bar() {
-            self.palette.compact_commands().count()
-        } else {
-            0
         }
     }
 
@@ -1406,39 +1396,7 @@ impl Launcher {
             theme::text_secondary(),
             size::HEADER_ICON_SLOT,
         );
-        let shortcuts: Vec<_> = if compact {
-            self.palette.compact_commands().collect()
-        } else {
-            Vec::new()
-        };
-        let selected = self.palette.compact_selection();
         let arguments = (!compact).then(|| self.argument_strip()).flatten();
-        let shortcuts = shortcuts
-            .into_iter()
-            .map(|command| {
-                let glyph = self.images.symbol(
-                    command.sf_symbol(),
-                    font::HEADER_ICON,
-                    Weight::Medium,
-                    theme::text_secondary(),
-                    size::HEADER_ICON_SLOT,
-                );
-                Button::new(command.id())
-                    .ghost()
-                    .flex_none()
-                    .size(px(COMPACT_BUTTON))
-                    .rounded_full()
-                    .selected(selected == Some(command))
-                    .tooltip(command.name())
-                    .accessibility_label(command.name())
-                    .child(glyph)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if let Some(effect) = view.palette.run_compact_command(command) {
-                            cx.emit(effect);
-                        }
-                    }))
-            })
-            .collect::<Vec<_>>();
         div()
             .absolute()
             .top_0()
@@ -1448,12 +1406,7 @@ impl Launcher {
             .when(!compact, |bar| bar.pt(px(size::HEADER_PADDING)))
             .flex()
             .items_center()
-            .pl(px(size::HEADER_GUTTER))
-            .pr(px(if compact && !shortcuts.is_empty() {
-                0.0
-            } else {
-                size::HEADER_GUTTER
-            }))
+            .px(px(size::HEADER_GUTTER))
             .child(
                 div()
                     .flex()
@@ -1475,25 +1428,8 @@ impl Launcher {
                                 .w(accessory_query_width(self.palette.query(), window))
                         }),
                     )
-                    .children(arguments)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|view, _, _, cx| {
-                            view.palette.clear_compact_selection();
-                            cx.notify();
-                        }),
-                    ),
+                    .children(arguments),
             )
-            .when(!shortcuts.is_empty(), |bar| {
-                bar.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(spacing::LG))
-                        .children(shortcuts),
-                )
-            })
             .into_any_element()
     }
 
