@@ -1,10 +1,13 @@
-//! The Settings window's rules: its pages, how they are grouped and how it moves between them.
+//! The Settings window's rules: its pages, how they are grouped, how it moves between them and
+//! what its search finds.
 //!
 //! Ported from Tinycast file by file; each file's header names its source. `window_frame` is
 //! Islandcast's own: Settings grows out of the island pill.
 
+pub mod anchor;
 pub mod general;
 pub mod navigation;
+pub mod search;
 pub mod tab;
 
 use crate::Rect;

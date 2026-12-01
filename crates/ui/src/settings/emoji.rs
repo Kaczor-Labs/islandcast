@@ -300,11 +300,7 @@ impl EmojiSettings {
             .flex_col()
             .gap(px(spacing::XL))
             .p(px(metrics::ROW_PADDING))
-            .child(text(
-                "Column Count",
-                metrics::TITLE_FONT,
-                theme::text_primary(),
-            ))
+            .child(form::row_title("Column Count"))
             .child(
                 div()
                     .flex()

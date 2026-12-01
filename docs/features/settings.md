@@ -2,7 +2,9 @@
 
 Choose "Islandcast Settings" or "About Islandcast" in the launcher, pick Settings or About in the launcher's menu at the bottom left, or press Command–comma while the launcher is open. The launcher makes way and the pill grows into the Settings window. The red button at the top left or Command–W shrinks it back into the pill.
 
-The window is a port of [Tinycast](https://github.com/abue-ammar/tinycast)'s Settings: 900 by 700 points, a sidebar of grouped pages with their icons, a toolbar with back, forward and the page's title, and pages built as grouped forms. One thing differs: Tinycast's is an ordinary window, and this one grows out of the island pill and shrinks back into it.
+The window is a port of [Tinycast](https://github.com/abue-ammar/tinycast)'s Settings: 900 by 700 points, a sidebar with a search field over grouped pages with their icons, a toolbar with back, forward and the page's title, and pages built as grouped forms. One thing differs: Tinycast's is an ordinary window, and this one grows out of the island pill and shrinks back into it.
+
+Search: type in the field at the top of the sidebar, or press Command–F to put the caret there. The pages give way to a list of results, each a page, a section or a single setting, with the page and section under its name. Click a result, or walk the list with the Down and Up arrows from the field: the result's page opens, the setting scrolls to the middle and its name is lit for two seconds. Escape in the field clears the query and brings the pages back.
 
 Pages:
 
@@ -12,7 +14,7 @@ Pages:
 - **Island**: choose whether Islandcast makes its windows available to capture tools. The island has a fixed appearance and position.
 - **About**: the name, the version, and links to the source and to Tinycast.
 
-Code: `crates/core/src/settings` (pages, groups, back and forward, the window's frame), `crates/core/src/chord.rs` (what a recorder takes), `crates/ui/src/settings` (the window, General and About), `crates/ui/src/launcher/settings.rs` (the two item pages, which belong to the launcher), `crates/ui/src/form.rs` (the grouped form every page is built from), `crates/mac/src/shortcut.rs` (the hot key and the recorder's key monitor), `crates/app` (the panel, the wiring and what is stored).
+Code: `crates/core/src/settings` (pages, groups, back and forward, the window's frame, and what the search finds: `search.rs` and `anchor.rs`), `crates/core/src/chord.rs` (what a recorder takes), `crates/ui/src/settings` (the window, General and About), `crates/ui/src/launcher/settings.rs` (the two item pages, which belong to the launcher), `crates/ui/src/form.rs` (the grouped form every page is built from), `crates/mac/src/shortcut.rs` (the hot key and the recorder's key monitor), `crates/app` (the panel, the wiring and what is stored).
 
 ## Invariants
 
@@ -27,9 +29,13 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - Launch at login uses the signed application bundle's macOS login item. The row reads macOS's registration state and reports when registration failed. A bare Cargo executable has no login item. To package a debug build without launching it, run `sh crates/app/bundle-debug.sh target/debug/islandcast target/debug/Islandcast.app`.
 - The recorded chord is kept in `settings.json` under Tinycast's key, `hotkey.togglePalette`. A missing key means the default chord; a stored empty one means the user removed it.
 - The sidebar scrolls: the pages no longer fit the window's height. Opening a page brings its sidebar row into view once, so a later scroll by hand is left alone.
+- A setting is searchable only once `ENTRIES` in `crates/core/src/settings/search.rs` lists it, under an `Anchor` whose title is the header its page draws. A row entry's title is the title the page gives `Row::new` (or `form::row_title`); a section entry lights the header. A page names nothing itself: `form` finds the header or title in the one mark the window shows. Add or rename a row and its entry in the same change.
+- Search results are ranked as in Tinycast: every word of the query must match the title, a keyword or the breadcrumb; a title match outranks the others; a page outranks its own rows; equal scores keep the catalog's order.
+- A row Tinycast's fork keeps from its user is not listed, and neither is a row Islandcast does not draw.
+- The pulse is the one timer in the window: two seconds lit, then a 0.6 second fade. Any other navigation puts it out at once. The page scrolls to the lit name once and leaves later scrolling alone.
 - The application list builds only the rows in view. Keep it that way: every row draws an icon.
 - An alias is stored on Return, on Tab (which goes on to the item below) and on a click anywhere else. Escape puts the stored one back. A blank alias removes it.
-- Nothing runs on a timer. Frames are drawn for the grow and the shrink and then stop. A hidden Settings window draws nothing.
+- Nothing else runs on a timer. Frames are drawn for the grow, the shrink and a search result's fade and then stop. A hidden Settings window draws nothing.
 - The capture setting applies the same AppKit sharing type to the pill, launcher and Settings panels. macOS and capture tools may ignore the legacy exclusion flag.
 - After a visible change, render the pages offscreen and look at them: `cargo run -p islandcast --example shots -- <folder>`.
 
@@ -41,4 +47,5 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - A category switched off shows no list.
 - Switches, checkboxes, the picker and buttons are GPUI Kit's, in its dark theme, where Tinycast's are the system's.
 - The General page leaves out the source's hidden rows, update delivery, welcome guide and allowed deep links. Permissions and System Settings are hidden in the source.
-- The sidebar's search, iCloud, search scopes and individual shortcuts are outside this port.
+- The search field is GPUI Kit's and always shown, where Tinycast's is the system's. The jump to a result is made in one frame, not animated. A breadcrumb too long for its row is cut at its end, not in its middle. The pill is the theme's primary colour, where Tinycast's is the system accent.
+- iCloud, search scopes and individual shortcuts are outside this port.

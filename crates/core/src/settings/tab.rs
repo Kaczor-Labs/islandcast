@@ -2,7 +2,8 @@
 // ea30b309809b1337a7716c4239a28a119d831fc5,
 // Tinycast/Features/Settings/SettingsTab.swift. AGPL-3.0-or-later.
 //
-// Changed in the port: only the pages Islandcast has are kept.
+// Changed in the port: only the pages Islandcast has are kept, and its own pages are added in
+// a section of their own.
 
 //! The Settings pages and the sidebar sections that group them.
 
@@ -83,7 +84,7 @@ impl Tab {
         }
     }
 
-    pub fn title(self) -> &'static str {
+    pub const fn title(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Backup => "Backup",

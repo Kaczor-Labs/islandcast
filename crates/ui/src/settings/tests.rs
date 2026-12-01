@@ -153,6 +153,79 @@ fn the_sidebar_moves_between_pages_and_the_toolbar_goes_back_and_forward(cx: &mu
 }
 
 #[gpui_kit::test]
+fn the_search_lists_results_and_a_result_opens_its_page_and_lights_its_row(
+    cx: &mut TestAppContext,
+) {
+    use std::time::Duration;
+
+    use crate::form::{MARK_DWELL, MARK_FADE, Mark, Marked};
+
+    let scene = open(cx);
+    let lit = |cx: &mut TestAppContext| {
+        cx.update_window(scene.window, |_, window, cx| Mark::lit(window, cx))
+            .expect("the window is open")
+    };
+    let finds = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(scene.window, |_, window, _| window.try_find(id).is_some())
+            .expect("the window is open")
+    };
+
+    // Command-F puts the caret in the field, and a query replaces the pages with results.
+    scene.act(cx, |window, cx| window.press("cmd-f", cx));
+    scene.act(cx, |window, cx| window.input("learned", cx));
+    assert!(!finds(cx, "settings-tab-about"));
+    assert!(finds(cx, "settings-result-General/Search/Learned ranking"));
+
+    // A row's result opens its page and lights the row; the light fades and goes out.
+    scene.click(cx, "settings-result-General/Search/Learned ranking");
+    assert_eq!(scene.tab(cx), Tab::General);
+    assert_eq!(lit(cx), Some((Marked::Row("Learned ranking"), false)));
+    cx.executor().advance_clock(MARK_DWELL);
+    scene.act(cx, |_, _| {});
+    assert_eq!(lit(cx), Some((Marked::Row("Learned ranking"), true)));
+    cx.executor()
+        .advance_clock(MARK_FADE + Duration::from_millis(1));
+    scene.act(cx, |_, _| {});
+    assert_eq!(lit(cx), None);
+
+    // A page's result just opens the page, and it is a move the toolbar goes back from.
+    scene.act(cx, |window, cx| window.press("escape", cx));
+    assert!(finds(cx, "settings-tab-about"), "Escape kept the query");
+    scene.act(cx, |window, cx| window.input("credits", cx));
+    scene.click(cx, "settings-result-About//About");
+    assert_eq!(scene.tab(cx), Tab::About);
+    assert_eq!(lit(cx), None);
+    scene.click(cx, "settings-back");
+    assert_eq!(scene.tab(cx), Tab::General);
+
+    // Any other navigation puts a pulse out.
+    scene.act(cx, |window, cx| window.press("escape", cx));
+    scene.act(cx, |window, cx| window.input("links", cx));
+    scene.click(cx, "settings-result-About/Links/Links");
+    assert_eq!(lit(cx), Some((Marked::Section("Links"), false)));
+    scene.act(cx, |window, cx| window.press("escape", cx));
+    scene.click(cx, "settings-tab-general");
+    assert_eq!(lit(cx), None);
+    assert_eq!(scene.closes.get(), 0, "Escape put the window away");
+
+    // The arrow keys walk the results from the field, opening each one they land on.
+    scene.act(cx, |window, cx| window.input("default action", cx));
+    scene.act(cx, |window, cx| window.press("down", cx));
+    assert_eq!(scene.tab(cx), Tab::Clipboard);
+    scene.act(cx, |window, cx| window.press("down", cx));
+    assert_eq!(scene.tab(cx), Tab::Snippets);
+    scene.act(cx, |window, cx| window.press("up", cx));
+    scene.act(cx, |window, cx| window.press("up", cx));
+    assert_eq!(scene.tab(cx), Tab::Clipboard, "the first result is the top");
+    assert_eq!(lit(cx), Some((Marked::Row("Default action"), false)));
+    scene.act(cx, |window, cx| window.press("escape", cx));
+
+    // Nothing found says so.
+    scene.act(cx, |window, cx| window.input("zzqqxxj", cx));
+    assert!(finds(cx, "settings-search-empty"));
+}
+
+#[gpui_kit::test]
 fn a_window_being_opened_starts_over_and_an_open_one_moves_to_the_page(cx: &mut TestAppContext) {
     let scene = open(cx);
     scene.click(cx, "settings-tab-about");

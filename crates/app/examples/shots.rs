@@ -471,6 +471,26 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
     act(cx, "17-settings-island.png", &|window, cx| {
         choose_tab(window, cx, "island");
     });
+    // The sidebar's search: what a query finds, a row and a section lit on their pages, and a
+    // query that finds nothing.
+    act(cx, "32-settings-search.png", &|window, cx| {
+        window.press("cmd-f", cx);
+        window.input("history", cx);
+    });
+    act(cx, "33-settings-search-row.png", &|window, cx| {
+        window.click("settings-result-General/Search/Learned ranking", cx);
+    });
+    act(cx, "34-settings-search-section.png", &|window, cx| {
+        window.press("escape", cx);
+        window.input("links", cx);
+        window.click("settings-result-About/Links/Links", cx);
+    });
+    act(cx, "35-settings-search-empty.png", &|window, cx| {
+        window.press("escape", cx);
+        window.input("zzqq", cx);
+    });
+    cx.update_window(window, |_, window, cx| window.press("escape", cx))
+        .expect("the window is open");
     // Last: the restore confirmation stays open over the window.
     act(cx, "17-settings-backup.png", &|window, cx| {
         choose_tab(window, cx, "backup");

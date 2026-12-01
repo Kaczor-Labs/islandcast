@@ -7,15 +7,25 @@
 // Changed in the port: the source's pages are SwiftUI grouped forms, which macOS draws. gpui has
 // no such form, so `page` and `section` draw one: a titled group of rows on a faint card with
 // hairlines between the rows. Their sizes are the system's, written out in `metrics`.
+//
+// `Mark` is ported from Tinycast/Features/Settings/SettingsScrollTarget.swift at the same commit
+// (`SearchPill`, `SettingsSectionHeader`, `SettingsRowTitle`, `settingsScrollTarget`). Changed in
+// the port: a page does not name each row's target. `section` and `Row` find themselves in the
+// one mark the window shows, by the header or the title they draw, and the jump to the marked
+// name is made in one frame, where the source animates it.
 
 //! The grouped form every Settings page is built from.
 
-use gpui_kit::component::Sizable;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, Hsla, ScrollHandle, SharedString, Window, div,
-    prelude::*, px,
+    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, ElementId, FontWeight,
+    Global, Hsla, Pixels, ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px,
 };
 
 use crate::theme::{self, spacing};
@@ -63,26 +73,206 @@ pub fn text(value: impl Into<SharedString>, size: f32, color: Hsla) -> gpui_kit:
         .child(value.into())
 }
 
+/// How long a search result's pill stays lit, and how long it then takes to fade.
+pub const MARK_DWELL: Duration = Duration::from_millis(2000);
+pub const MARK_FADE: Duration = Duration::from_millis(600);
+/// The pill's fill is the theme's primary colour at this opacity.
+const MARK_OPACITY: f32 = 0.35;
+
+/// The name a search result lands on: a section's header or a row's title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marked {
+    Section(&'static str),
+    Row(&'static str),
+}
+
+/// The pulse a search result leaves on arrival: a pill behind the name it matched, which the
+/// page scrolls to the middle of its view once.
+#[derive(Clone, Debug)]
+pub struct Mark {
+    window: AnyWindowHandle,
+    marked: Marked,
+    is_fading: bool,
+    seek: Rc<Cell<Seek>>,
+}
+
+/// Where the page's jump to the marked name stands.
+#[derive(Clone, Copy, Debug)]
+enum Seek {
+    Wanted,
+    Found(Bounds<Pixels>),
+    Done,
+}
+
+struct Shown(Option<Mark>);
+
+impl Global for Shown {}
+
+impl Mark {
+    /// A mark for the page drawn in `window`, not yet scrolled to.
+    pub fn new(window: AnyWindowHandle, marked: Marked) -> Self {
+        Self {
+            window,
+            marked,
+            is_fading: false,
+            seek: Rc::new(Cell::new(Seek::Wanted)),
+        }
+    }
+
+    /// The same mark on its way out.
+    #[must_use]
+    pub fn fading(mut self) -> Self {
+        self.is_fading = true;
+        self
+    }
+
+    /// Shows `mark` in place of the one shown before; `None` puts the pulse out.
+    pub fn show(mark: Option<Self>, cx: &mut App) {
+        cx.set_global(Shown(mark));
+    }
+
+    fn shown<'a>(window: &Window, cx: &'a App) -> Option<&'a Self> {
+        let mark = cx.try_global::<Shown>()?.0.as_ref()?;
+        (mark.window == window.window_handle()).then_some(mark)
+    }
+
+    /// The name lit in `window`, and whether its pill is fading.
+    #[cfg(test)]
+    pub(crate) fn lit(window: &Window, cx: &App) -> Option<(Marked, bool)> {
+        Self::shown(window, cx).map(|mark| (mark.marked, mark.is_fading))
+    }
+}
+
+/// A section's header or a row's title, with the pill behind it while a search result marks it.
+#[derive(IntoElement)]
+struct Name {
+    kind: NameKind,
+    title: SharedString,
+    label: gpui_kit::Div,
+}
+
+#[derive(Clone, Copy)]
+enum NameKind {
+    Header,
+    RowTitle,
+}
+
+impl RenderOnce for Name {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let is_named = |mark: &&Mark| match (mark.marked, self.kind) {
+            (Marked::Section(marked), NameKind::Header)
+            | (Marked::Row(marked), NameKind::RowTitle) => marked == self.title.as_ref(),
+            _ => false,
+        };
+        let Some(mark) = Mark::shown(window, cx).filter(is_named) else {
+            return self.label.into_any_element();
+        };
+        // Outside the label's own box on every side, so the pill can't shift the name.
+        let pill = div()
+            .absolute()
+            .top(px(-spacing::XXS))
+            .bottom(px(-spacing::XXS))
+            .left(px(-spacing::SM))
+            .right(px(-spacing::SM))
+            .rounded_full()
+            .bg(cx.theme().primary.opacity(MARK_OPACITY));
+        let pill = if mark.is_fading {
+            pill.with_animation(
+                "settings-mark-fade",
+                Animation::new(MARK_FADE).with_easing(gpui_kit::quadratic),
+                |pill, delta| pill.opacity(1.0 - delta),
+            )
+            .into_any_element()
+        } else {
+            pill.into_any_element()
+        };
+        let seek = mark.seek.clone();
+        let measure = matches!(seek.get(), Seek::Wanted).then(|| {
+            canvas(
+                move |bounds, _, _| seek.set(Seek::Found(bounds)),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_full()
+        });
+        // A row of its own, so the pill hugs the name and not the column the name sits in.
+        div()
+            .flex()
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .child(pill)
+                    .children(measure)
+                    .child(self.label),
+            )
+            .into_any_element()
+    }
+}
+
+/// A row's title where a page draws it by hand, so a search result can still land on it.
+pub fn row_title(title: &'static str) -> AnyElement {
+    Name {
+        kind: NameKind::RowTitle,
+        title: title.into(),
+        label: text(title, metrics::TITLE_FONT, theme::text_primary()),
+    }
+    .into_any_element()
+}
+
 /// A page: its sections in a column that scrolls.
 pub fn page(
     id: impl Into<ElementId>,
     scroll: &ScrollHandle,
     sections: Vec<AnyElement>,
 ) -> AnyElement {
-    div()
-        .id(id)
-        .size_full()
-        .overflow_y_scroll()
-        .track_scroll(scroll)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(metrics::SECTION_SPACING))
-                .p(px(metrics::PAGE_PADDING))
-                .children(sections),
-        )
-        .into_any_element()
+    Page {
+        id: id.into(),
+        scroll: scroll.clone(),
+        sections,
+    }
+    .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct Page {
+    id: ElementId,
+    scroll: ScrollHandle,
+    sections: Vec<AnyElement>,
+}
+
+impl RenderOnce for Page {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let seek = Mark::shown(window, cx).map(|mark| mark.seek.clone());
+        let scroll = self.scroll.clone();
+        div()
+            .when_some(seek, |page, seek| {
+                // The marked name has been laid out by now, so its place on the page is known.
+                page.on_children_prepainted(move |_, window, _| {
+                    let Seek::Found(name) = seek.get() else {
+                        return;
+                    };
+                    seek.set(Seek::Done);
+                    let offset = scroll.offset();
+                    let centred = offset.y + scroll.bounds().center().y - name.center().y;
+                    let lowest = -scroll.max_offset().y;
+                    scroll.set_offset(point(offset.x, centred.clamp(lowest, px(0.0))));
+                    window.request_animation_frame();
+                })
+            })
+            .id(self.id)
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(metrics::SECTION_SPACING))
+                    .p(px(metrics::PAGE_PADDING))
+                    .children(self.sections),
+            )
+    }
 }
 
 /// A titled group of rows on one card, with a hairline between each two rows.
@@ -106,14 +296,16 @@ pub fn section(header: Option<&str>, rows: Vec<AnyElement>) -> AnyElement {
         .flex()
         .flex_col()
         .children(header.map(|title| {
-            text(
-                title.to_owned(),
-                metrics::HEADER_FONT,
-                theme::text_primary(),
-            )
-            .font_weight(FontWeight::SEMIBOLD)
-            .pl(px(metrics::ROW_PADDING))
-            .pb(px(metrics::HEADER_BOTTOM))
+            let title = SharedString::from(title.to_owned());
+            div()
+                .pl(px(metrics::ROW_PADDING))
+                .pb(px(metrics::HEADER_BOTTOM))
+                .child(Name {
+                    kind: NameKind::Header,
+                    label: text(title.clone(), metrics::HEADER_FONT, theme::text_primary())
+                        .font_weight(FontWeight::SEMIBOLD),
+                    title,
+                })
         }))
         .child(
             div()
@@ -194,12 +386,18 @@ impl Row {
             .min_w_0()
             .gap(px(spacing::XXS))
             .opacity(self.label_opacity)
-            .child(
-                text(self.title, metrics::TITLE_FONT, theme::text_primary())
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .when_some(self.title_weight, |this, weight| this.font_weight(weight)),
-            )
+            .child(Name {
+                kind: NameKind::RowTitle,
+                label: text(
+                    self.title.clone(),
+                    metrics::TITLE_FONT,
+                    theme::text_primary(),
+                )
+                .overflow_hidden()
+                .text_ellipsis()
+                .when_some(self.title_weight, |this, weight| this.font_weight(weight)),
+                title: self.title,
+            })
             .children(self.subtitle.map(|subtitle| {
                 text(subtitle, self.subtitle_size, theme::text_secondary())
                     .overflow_hidden()
@@ -317,4 +515,85 @@ pub fn recorder_key_caps(caps: &[String]) -> gpui_kit::Div {
                 .text_color(theme::text_secondary())
                 .child(SharedString::from(cap.clone()))
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{Context, TestAppContext, WindowOptions};
+
+    use super::*;
+
+    struct Host {
+        scroll: ScrollHandle,
+    }
+
+    const ROWS: [&str; 6] = ["One", "Two", "Three", "Four", "Five", "Six"];
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            // Six sections of twenty rows: far taller than any window.
+            let sections = ROWS
+                .into_iter()
+                .map(|header| {
+                    let rows = (0..20)
+                        .map(|index| Row::new(format!("{header} {index}")).build())
+                        .chain([Row::new(header).build()])
+                        .collect();
+                    section(Some(header), rows)
+                })
+                .collect();
+            page("host-page", &self.scroll, sections)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_page_scrolls_the_marked_name_to_the_middle_of_its_view_once(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let scroll = ScrollHandle::new();
+        let (handle, _host) = cx
+            .update(|cx| {
+                let scroll = scroll.clone();
+                gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
+                    cx.new(|_| Host { scroll })
+                })
+            })
+            .expect("the window opens");
+        let frame = |cx: &mut TestAppContext| {
+            cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+                .expect("the window is open");
+        };
+        frame(cx);
+        assert_eq!(scroll.offset().y, px(0.0));
+
+        // The row named "Five" is the last of the fifth section, far below the fold.
+        cx.update(|cx| Mark::show(Some(Mark::new(handle, Marked::Row("Five"))), cx));
+        frame(cx);
+        frame(cx);
+        let jumped = scroll.offset().y;
+        assert!(jumped < px(0.0), "the page stayed at its top");
+        assert!(
+            jumped > -scroll.max_offset().y,
+            "a name in the middle hit the end"
+        );
+
+        // The jump is made once: the user's own scrolling is left alone afterwards.
+        scroll.set_offset(point(px(0.0), px(0.0)));
+        frame(cx);
+        frame(cx);
+        assert_eq!(scroll.offset().y, px(0.0));
+
+        // A header of the same name is another place, higher up the page.
+        cx.update(|cx| Mark::show(Some(Mark::new(handle, Marked::Section("Five"))), cx));
+        frame(cx);
+        frame(cx);
+        let header = scroll.offset().y;
+        assert!(header < px(0.0) && header > jumped);
+
+        // A name that is not on the page moves nothing.
+        cx.update(|cx| Mark::show(Some(Mark::new(handle, Marked::Row("Absent"))), cx));
+        frame(cx);
+        frame(cx);
+        assert_eq!(scroll.offset().y, header);
+    }
 }

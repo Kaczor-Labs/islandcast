@@ -119,7 +119,7 @@ struct Clipboard {
     copy_path: RefCell<CopyPath>,
     copy_text: RefCell<CopyText>,
     ocr: RefCell<OcrQueue>,
-    /// What the Disabled Applications list shows for each bundle identifier.
+    /// What the Excluded Applications list shows for each bundle identifier.
     applications: RefCell<HashMap<String, Excluded>>,
     /// The application a paste from the History screen goes into.
     target: Cell<HistoryTarget>,
@@ -427,7 +427,7 @@ impl Clipboard {
 
 /// Settings: what is stored, and everything that follows from it.
 impl Clipboard {
-    /// What the Disabled Applications list shows: the launcher's own name and place for an
+    /// What the Excluded Applications list shows: the launcher's own name and place for an
     /// application it lists, else what the system says about the bundle.
     fn excluded(&self, settings: &Settings, cx: &App) -> Vec<Excluded> {
         let mut known = self.applications.borrow_mut();

@@ -651,7 +651,7 @@ impl Page {
             .flex_col()
             .gap(px(spacing::SM))
             .child(form::section(
-                Some("Disabled Applications"),
+                Some("Excluded Applications"),
                 self.excluded_rows(cx),
             ))
             .child(
