@@ -200,7 +200,7 @@ impl<W: Debug + PartialEq> WindowRunner<W> {
             .map(|(_, record)| *record);
         // Like the source, Toggle Fullscreen reads only the fullscreen state, before any geometry.
         if matches!(action, PlacementKind::BuiltIn(BuiltIn::ToggleFullscreen)) {
-            let fullscreen = system.fullscreen_during_transition(&window) == Some(true);
+            let fullscreen = system.fullscreen(&window) == Some(true);
             let result = if fullscreen {
                 system.exit_fullscreen(&window)
             } else {

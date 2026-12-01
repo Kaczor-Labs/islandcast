@@ -438,6 +438,9 @@ impl WindowManagement {
                     view.record(next, cx);
                 }),
             )
+            // A right click inside the field keeps it recording, as in the source
+            // (Tinycast/Features/WindowManagement/UI/ShortcutCaptureSession.swift:109).
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .test_support()
             .into_any_element()
     }

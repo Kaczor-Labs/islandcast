@@ -45,6 +45,12 @@ pub trait WindowBackend {
     /// Reads only the fullscreen state, with a reduced platform messaging timeout.
     fn fullscreen_during_transition(&mut self, window: &Self::Window) -> Option<bool>;
 
+    /// Reads only the fullscreen state at the normal timeout, for a command that starts from it
+    /// (Tinycast/Features/WindowManagement/Service/WindowMover.swift:34-38, 195).
+    fn fullscreen(&mut self, window: &Self::Window) -> Option<bool> {
+        self.fullscreen_during_transition(window)
+    }
+
     /// Requests native fullscreen exit once.
     fn exit_fullscreen(&mut self, window: &Self::Window) -> ExitFullscreen;
 

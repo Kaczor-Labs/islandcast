@@ -665,8 +665,8 @@ fn set_shortcut(
         .shortcut
         .get()
         .map(|chord| (Shortcut::Chord(chord), "Show Launcher"));
-    // Everything the recorder pauses is named. A chord macOS still refuses belongs to another
-    // feature's command or another app, as in the Applications recorder.
+    // Everything the recorder pauses is named. A chord macOS still refuses is held by another
+    // of Islandcast's own commands; a chord another app holds is not detected.
     let other = match binding {
         Some(Shortcut::Chord(chord)) => cx
             .update(|cx| app_hotkeys::shortcut_owner(island, chord, cx))
