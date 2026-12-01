@@ -1,0 +1,431 @@
+//! Quit Protection: Command-Q quits only after a hold or a second press.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::QuitMode;
+
+/// How long Command-Q must be held in hold mode, in seconds.
+pub const HOLD_INTERVAL: f64 = 0.8;
+/// How long after the first press a second one still confirms, in seconds.
+pub const DOUBLE_PRESS_INTERVAL: f64 = 1.0;
+/// The Tab key, which with Command opens the app switcher.
+pub const TAB_KEY_CODE: u16 = 48;
+/// The Escape key, which cancels a pending confirmation.
+pub const ESCAPE_KEY_CODE: u16 = 53;
+/// The physical Q key, used when the layout has no Command character for a key.
+pub const QUIT_KEY_CODE: u16 = 12;
+
+/// The stored Quit Protection preferences.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Configuration {
+    /// The hidden gate under the visible switch; off leaves Command-Q alone.
+    pub quit_enabled: bool,
+    /// How a quit is confirmed.
+    pub mode: QuitMode,
+}
+
+impl Default for Configuration {
+    fn default() -> Self {
+        Self {
+            quit_enabled: true,
+            mode: QuitMode::Hold,
+        }
+    }
+}
+
+/// The app a confirmed Command-Q quits.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Target {
+    /// The front app's process identifier.
+    pub process_identifier: i32,
+    /// The front app's bundle identifier.
+    pub bundle_identifier: String,
+}
+
+/// A key as the tap saw it, with its character in the layout's Command table.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Key {
+    /// The virtual key code.
+    pub code: u16,
+    /// What the key types with Command held, when the layout translates it.
+    pub command_character: Option<String>,
+}
+
+impl Key {
+    /// The layout's Command table wins; the physical Q key counts only without a translation.
+    #[must_use]
+    pub fn is_quit(&self) -> bool {
+        match &self.command_character {
+            Some(character) => character.to_lowercase() == "q",
+            None => self.code == QUIT_KEY_CODE,
+        }
+    }
+}
+
+/// The four modifiers the engine tells apart. Fn and Caps Lock are not among them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Modifiers(u8);
+
+impl Modifiers {
+    /// No modifier held.
+    pub const NONE: Self = Self(0);
+    /// Either Command key.
+    pub const COMMAND: Self = Self(1);
+    /// Either Shift key.
+    pub const SHIFT: Self = Self(2);
+    /// Either Option key.
+    pub const OPTION: Self = Self(4);
+    /// Either Control key.
+    pub const CONTROL: Self = Self(8);
+
+    /// The modifiers held in either value.
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether every modifier of `other` is held.
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// Whether no modifier is held.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// One input to the engine.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// A key went down, or repeated while held.
+    KeyDown {
+        /// The key.
+        key: Key,
+        /// The modifiers held with it.
+        modifiers: Modifiers,
+        /// Whether macOS generated the event from a held key.
+        is_repeat: bool,
+    },
+    /// A key came up.
+    KeyUp(Key),
+    /// The held modifiers changed.
+    ModifiersChanged(Modifiers),
+    /// Time passed while a confirmation is pending.
+    Tick,
+    /// Forget everything.
+    Cancel,
+}
+
+/// What happens to the event the engine was given.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Decision {
+    /// Deliver the event.
+    Pass,
+    /// Drop the event.
+    Swallow,
+    /// Drop the event and quit this app.
+    Quit(Target),
+}
+
+#[derive(Clone, Debug)]
+struct Pending {
+    key: Key,
+    target: Target,
+    started: f64,
+    mode: QuitMode,
+    released: bool,
+}
+
+/// Decides, event by event, whether a Command-Q is a slip or a confirmed quit.
+#[derive(Clone, Debug, Default)]
+pub struct Engine {
+    configuration: Configuration,
+    pending: Option<Pending>,
+    swallowed_keys: BTreeSet<u16>,
+    last_timestamp: Option<f64>,
+    /// Command held since Command-Tab: Q then belongs to the app switcher, never to the front app.
+    switching: bool,
+}
+
+impl Engine {
+    /// An engine with nothing pending.
+    #[must_use]
+    pub fn new(configuration: Configuration) -> Self {
+        Self {
+            configuration,
+            ..Self::default()
+        }
+    }
+
+    /// The preferences the engine judges with.
+    #[must_use]
+    pub fn configuration(&self) -> Configuration {
+        self.configuration
+    }
+
+    /// Replaces the preferences; a change drops a pending confirmation but keeps its release
+    /// paired.
+    pub fn set_configuration(&mut self, configuration: Configuration) {
+        if configuration != self.configuration {
+            self.pending = None;
+        }
+        self.configuration = configuration;
+    }
+
+    /// When the pending confirmation fires (hold) or lapses (double press), in uptime seconds.
+    #[must_use]
+    pub fn deadline(&self) -> Option<f64> {
+        self.pending.as_ref().map(|pending| {
+            pending.started
+                + match pending.mode {
+                    QuitMode::Hold => HOLD_INTERVAL,
+                    QuitMode::DoublePress => DOUBLE_PRESS_INTERVAL,
+                }
+        })
+    }
+
+    /// Forgets the pending confirmation, the swallowed keys and the clock.
+    pub fn reset(&mut self) {
+        self.pending = None;
+        self.swallowed_keys.clear();
+        self.last_timestamp = None;
+        self.switching = false;
+    }
+
+    /// Judges one event at an uptime in seconds against the app that is in front right now.
+    pub fn consume(&mut self, event: Event, timestamp: f64, target: Option<&Target>) -> Decision {
+        if !timestamp.is_finite() {
+            self.reset();
+            return Decision::Pass;
+        }
+        if self.last_timestamp.is_some_and(|last| timestamp < last) {
+            self.reset();
+        }
+        self.last_timestamp = Some(timestamp);
+        if self.pending.as_ref().map(|pending| &pending.target) != target {
+            self.pending = None;
+        }
+
+        match event {
+            Event::Cancel => {
+                self.reset();
+                Decision::Pass
+            }
+            Event::ModifiersChanged(modifiers) => {
+                if !modifiers.contains(Modifiers::COMMAND) {
+                    self.switching = false;
+                }
+                let between_double_presses = modifiers.is_empty()
+                    && self
+                        .pending
+                        .as_ref()
+                        .is_some_and(|pending| pending.mode == QuitMode::DoublePress);
+                if modifiers != Modifiers::COMMAND && !between_double_presses {
+                    self.pending = None;
+                }
+                let held = self
+                    .pending
+                    .as_ref()
+                    .filter(|pending| !pending.released)
+                    .map(|pending| pending.key.code);
+                self.swallowed_keys.retain(|code| Some(*code) == held);
+                Decision::Pass
+            }
+            Event::KeyUp(key) => {
+                if !self.swallowed_keys.remove(&key.code) {
+                    return Decision::Pass;
+                }
+                if let Some(mode) = self
+                    .pending
+                    .as_ref()
+                    .filter(|pending| pending.key.code == key.code)
+                    .map(|pending| pending.mode)
+                {
+                    if mode == QuitMode::Hold {
+                        let decision = self.tick(timestamp);
+                        self.pending = None;
+                        if decision != Decision::Pass {
+                            return decision;
+                        }
+                    } else if let Some(pending) = &mut self.pending {
+                        pending.released = true;
+                    }
+                }
+                Decision::Swallow
+            }
+            Event::Tick => self.tick(timestamp),
+            Event::KeyDown {
+                key,
+                modifiers,
+                is_repeat,
+            } => self.key_down(key, modifiers, is_repeat, timestamp, target),
+        }
+    }
+
+    fn key_down(
+        &mut self,
+        key: Key,
+        modifiers: Modifiers,
+        is_repeat: bool,
+        timestamp: f64,
+        target: Option<&Target>,
+    ) -> Decision {
+        if key.code == TAB_KEY_CODE && modifiers.contains(Modifiers::COMMAND) {
+            self.switching = true;
+            self.pending = None;
+            self.swallowed_keys.clear();
+            return Decision::Pass;
+        }
+        if self.switching {
+            if modifiers.contains(Modifiers::COMMAND) {
+                return Decision::Pass;
+            }
+            self.switching = false;
+        }
+        if !key.is_quit() {
+            self.swallowed_keys.clear();
+        }
+        if self.swallowed_keys.contains(&key.code) {
+            return Decision::Swallow;
+        }
+        if key.code == ESCAPE_KEY_CODE && self.pending.is_some() {
+            self.pending = None;
+            self.swallowed_keys.insert(key.code);
+            return Decision::Swallow;
+        }
+        let Some(target) = target.filter(|_| {
+            key.is_quit() && modifiers == Modifiers::COMMAND && self.configuration.quit_enabled
+        }) else {
+            self.pending = None;
+            return Decision::Pass;
+        };
+        if is_repeat {
+            return Decision::Swallow;
+        }
+        self.swallowed_keys.insert(key.code);
+        if self.pending.as_ref().is_some_and(|pending| {
+            pending.mode == QuitMode::DoublePress
+                && pending.key.code == key.code
+                && pending.released
+                && timestamp <= pending.started + DOUBLE_PRESS_INTERVAL
+        }) {
+            self.pending = None;
+            return Decision::Quit(target.clone());
+        }
+        self.pending = Some(Pending {
+            key,
+            target: target.clone(),
+            started: timestamp,
+            mode: self.configuration.mode,
+            released: false,
+        });
+        Decision::Swallow
+    }
+
+    fn tick(&mut self, timestamp: f64) -> Decision {
+        let (Some(pending), Some(deadline)) = (&self.pending, self.deadline()) else {
+            return Decision::Pass;
+        };
+        if pending.mode == QuitMode::DoublePress {
+            if timestamp > deadline {
+                self.pending = None;
+            }
+            return Decision::Pass;
+        }
+        if timestamp < deadline {
+            return Decision::Pass;
+        }
+        let target = pending.target.clone();
+        self.pending = None;
+        Decision::Quit(target)
+    }
+}
+
+/// A confirmed quit waiting for the main thread to carry it out.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Action {
+    /// The app to quit.
+    pub target: Target,
+    /// The key to replay with Command when the app cannot be asked to terminate.
+    pub key_code: u16,
+}
+
+/// What the main thread has to do after the tap thread's events.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    /// The quits confirmed since the last drain, oldest first.
+    pub actions: Vec<Action>,
+    /// The engine's deadline; the ticker runs while there is one.
+    pub deadline: Option<f64>,
+}
+
+/// What one event did to the session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Consumed {
+    /// Whether to drop the event.
+    pub swallow: bool,
+    /// Whether the main thread has something new to do.
+    pub changed: bool,
+}
+
+/// The engine plus what the tap thread and the main thread share around it.
+#[derive(Clone, Debug)]
+pub struct Session {
+    /// The engine itself.
+    pub engine: Engine,
+    /// The front app, as last read on the main thread.
+    pub target: Option<Target>,
+    /// The layout's Command characters by key code.
+    pub characters: BTreeMap<u16, String>,
+    /// The key of the last key-down, replayed when terminating fails.
+    pub key_code: u16,
+    actions: Vec<Action>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            engine: Engine::default(),
+            target: None,
+            characters: BTreeMap::new(),
+            key_code: QUIT_KEY_CODE,
+            actions: Vec::new(),
+        }
+    }
+}
+
+impl Session {
+    /// Feeds the engine one event and queues the quit it may confirm.
+    pub fn consume(&mut self, event: Event, time: f64) -> Consumed {
+        let deadline = self.engine.deadline();
+        let decision = self.engine.consume(event, time, self.target.as_ref());
+        let swallow = decision != Decision::Pass;
+        if let Decision::Quit(target) = decision {
+            self.actions.push(Action {
+                target,
+                key_code: self.key_code,
+            });
+        }
+        Consumed {
+            swallow,
+            changed: !self.actions.is_empty() || self.engine.deadline() != deadline,
+        }
+    }
+
+    /// Ticks the engine and hands over the queued quits.
+    pub fn drain(&mut self, time: f64) -> Snapshot {
+        self.consume(Event::Tick, time);
+        Snapshot {
+            actions: std::mem::take(&mut self.actions),
+            deadline: self.engine.deadline(),
+        }
+    }
+
+    /// Drops quits queued for the main thread, as after a tap that lost events.
+    pub fn clear_actions(&mut self) {
+        self.actions.clear();
+    }
+}

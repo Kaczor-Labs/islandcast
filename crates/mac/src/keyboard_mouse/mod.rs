@@ -1,36 +1,43 @@
 //! macOS event delivery and system actions for Keyboard & Mouse.
 
+mod context;
+mod drag_monitor;
+mod hide_command_m;
+mod hub;
+mod middle_click;
+mod quit_protection;
+mod router;
+mod show_desktop;
 mod system;
 mod tap;
+mod tap_thread;
+#[cfg(test)]
+mod tests;
+mod touch_source;
 
 use std::cell::{Cell, RefCell};
-use std::ffi::c_void;
 use std::fmt;
-use std::ptr::{self, NonNull};
-use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use block2::RcBlock;
-use islandcast_core::keyboard_mouse::{App, Feature, Settings, Switch};
-use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, Message};
-use objc2_app_kit::{
-    NSApplicationDidBecomeActiveNotification, NSWindowDidBecomeKeyNotification, NSWorkspace,
-    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
-    NSWorkspaceDidWakeNotification,
-};
-use objc2_core_foundation::{
-    CFDictionary, CFNotificationCenter, CFNotificationSuspensionBehavior, CFRetained, CFString,
-};
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSOperationQueue, NSString};
+use islandcast_core::keyboard_mouse::quit_protection::Configuration;
+use islandcast_core::keyboard_mouse::{Feature, Settings, Switch};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplicationDidBecomeActiveNotification, NSWindowDidBecomeKeyNotification};
+use objc2_foundation::NSNotificationCenter;
 
-use tap::{Revisions, Worker};
+use context::Context;
+use hide_command_m::{HideCommandM, HideSystem};
+use hub::Hub;
+use middle_click::{MiddleClick, MiddleClickSystem};
+use quit_protection::{QuitProtection, QuitSystem};
+use show_desktop::{ShowDesktop, ShowDesktopSystem};
+use system::Observation;
+use tap::{EVENT_TAG, MainQueue};
+use tap_thread::TapThread;
 
-thread_local! {
-    static ACTIVE: RefCell<Weak<Control>> = const { RefCell::new(Weak::new()) };
-}
+static RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// Failure to start the keyboard event worker.
+/// Failure to start Keyboard & Mouse.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StartError {
@@ -40,25 +47,18 @@ pub enum StartError {
     /// This process already owns a keyboard and mouse runtime.
     #[error("keyboard and mouse is already running")]
     AlreadyRunning,
-    /// The OS could not spawn the event worker thread.
-    #[error("could not start keyboard and mouse worker: {0}")]
-    Thread(#[source] std::io::Error),
-    /// The event worker could not initialize its Core Foundation run loop.
-    #[error("could not start keyboard and mouse run loop")]
-    RunLoop,
 }
 
 /// The current state of the shared event tap.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
 pub enum TapStatus {
-    /// No eligible subscription is active, or the worker is processing a settings change.
+    /// No feature is on, or Accessibility is missing, so no tap is wanted.
     #[default]
-    Inactive = 0,
-    /// The worker installed the event tap.
-    Active = 1,
+    Inactive,
+    /// The event tap is installed and enabled.
+    Active,
     /// Installation or re-enabling failed and input is passing through normally.
-    Failed = 2,
+    Failed,
 }
 
 /// The desired settings and current availability for the settings page.
@@ -66,12 +66,13 @@ pub enum TapStatus {
 pub struct Status {
     settings: Settings,
     trusted: bool,
-    desktop: Switch,
+    desktop: bool,
+    trackpad: bool,
     tap: TapStatus,
 }
 
 impl Status {
-    /// Reports whether the OS has granted Accessibility to this process.
+    /// Reports whether the OS has granted Accessibility to this process, as last read.
     #[must_use]
     pub fn accessibility_trusted(self) -> bool {
         self.trusted
@@ -83,27 +84,114 @@ impl Status {
         self.settings.switch(feature) == Switch::On && !self.trusted
     }
 
-    /// Reports whether macOS can supply the feature's required system integration.
+    /// Reports whether this system has the entry points the feature calls.
     #[must_use]
     pub fn supported(self, feature: Feature) -> bool {
         match feature {
-            Feature::TrackpadMiddleClick => false,
-            Feature::ShowDesktop => self.desktop == Switch::On,
+            Feature::TrackpadMiddleClick => self.trackpad,
+            Feature::ShowDesktop => self.desktop,
             Feature::HideCommandM | Feature::QuitProtection => true,
         }
     }
 
-    /// Returns the worker's most recent tap state.
+    /// Returns the shared tap's state.
     #[must_use]
     pub fn tap(self) -> TapStatus {
         self.tap
     }
 }
 
-/// Owns the system-session event tap and its event-driven settings observers.
+/// The four features, each running only while its switch is on.
+struct Modules {
+    contexts: [Context; Feature::ALL.len()],
+    main: MainQueue,
+    hide: Option<HideCommandM>,
+    show_desktop: Option<ShowDesktop>,
+    quit: Option<QuitProtection>,
+    middle_click: Option<MiddleClick>,
+}
+
+impl Modules {
+    fn context(&self, feature: Feature) -> Context {
+        self.contexts[feature as usize].clone()
+    }
+
+    /// Starts the module of every switch that went on and stops the others, in settings order.
+    fn apply(&mut self, settings: Settings) {
+        let wanted = |feature| settings.switch(feature) == Switch::On;
+        let configuration = Configuration {
+            quit_enabled: settings.quit_enabled(),
+            mode: settings.quit_mode(),
+        };
+
+        if !wanted(Feature::HideCommandM) {
+            if let Some(mut module) = self.hide.take() {
+                module.stop();
+            }
+        } else if self.hide.is_none() {
+            let mut module = HideCommandM::new(
+                self.context(Feature::HideCommandM),
+                HideSystem::live(),
+                self.main.clone(),
+            );
+            module.start();
+            self.hide = Some(module);
+        }
+
+        if !wanted(Feature::ShowDesktop) {
+            if let Some(mut module) = self.show_desktop.take() {
+                module.stop();
+            }
+        } else if self.show_desktop.is_none() {
+            let mut module = ShowDesktop::new(
+                self.context(Feature::ShowDesktop),
+                ShowDesktopSystem::live(),
+                self.main.clone(),
+            );
+            module.start();
+            self.show_desktop = Some(module);
+        }
+
+        if !wanted(Feature::QuitProtection) {
+            if let Some(mut module) = self.quit.take() {
+                module.stop();
+            }
+        } else if let Some(module) = &mut self.quit {
+            module.set_configuration(configuration);
+        } else {
+            let mut module = QuitProtection::new(
+                self.context(Feature::QuitProtection),
+                QuitSystem::live(),
+                configuration,
+                self.main.clone(),
+            );
+            module.start();
+            self.quit = Some(module);
+        }
+
+        if !wanted(Feature::TrackpadMiddleClick) {
+            if let Some(mut module) = self.middle_click.take() {
+                module.stop();
+            }
+        } else if self.middle_click.is_none() {
+            let mut module = MiddleClick::new(
+                self.context(Feature::TrackpadMiddleClick),
+                MiddleClickSystem::live(),
+            );
+            module.start();
+            self.middle_click = Some(module);
+        }
+    }
+}
+
+/// Owns the shared event tap and the modules of the four Keyboard & Mouse features.
 pub struct Runtime {
-    _observers: Observers,
-    control: Rc<Control>,
+    settings: Cell<Settings>,
+    hub: Hub,
+    modules: RefCell<Modules>,
+    desktop: bool,
+    trackpad: bool,
+    _trust: [Observation; 2],
 }
 
 impl fmt::Debug for Runtime {
@@ -116,63 +204,89 @@ impl fmt::Debug for Runtime {
 }
 
 impl Runtime {
-    /// Starts keyboard handling on the main thread, with tap delivery on a dedicated run loop.
+    /// Starts the features whose switches are on. Call it on the main thread.
     ///
     /// # Errors
-    /// Returns an error off the main thread, if already running, or if the worker cannot start.
+    /// Returns an error off the main thread or while another runtime is alive.
     pub fn start(settings: Settings) -> Result<Self, StartError> {
         MainThreadMarker::new().ok_or(StartError::MainThread)?;
-        if ACTIVE.with(|active| active.borrow().strong_count() != 0) {
+        if RUNNING.swap(true, Ordering::AcqRel) {
             return Err(StartError::AlreadyRunning);
         }
-        let desktop = system::desktop_available();
-        let control = Rc::new(Control {
-            worker: Worker::start(desktop)?,
-            settings: Cell::new(settings),
-            revisions: Cell::default(),
-            trusted: Cell::new(false),
-            desktop,
-            front: RefCell::new(None),
-        });
-        ACTIVE.with(|active| active.replace(Rc::downgrade(&control)));
-        let observers = Observers::new();
-        control.layout_changed();
-        control.function_keys_changed();
-        control.refresh();
+        let main = system::main_queue();
+        let hub = Hub::new(
+            EVENT_TAG,
+            system::accessibility_trusted,
+            TapThread::start,
+            main.clone(),
+        );
+        // macOS announces no Accessibility grant, so trust is reread whenever the app or a
+        // window comes forward.
+        let trust = {
+            // SAFETY: AppKit exports these immutable notification names for the process
+            // lifetime.
+            let names = unsafe {
+                [
+                    NSApplicationDidBecomeActiveNotification,
+                    NSWindowDidBecomeKeyNotification,
+                ]
+            };
+            names.map(|name| {
+                let hub = hub.clone();
+                system::observe(
+                    &NSNotificationCenter::defaultCenter(),
+                    name,
+                    std::sync::Arc::new(move || hub.refresh_permission()),
+                )
+            })
+        };
+        let mut modules = Modules {
+            contexts: Context::all(&hub),
+            main,
+            hide: None,
+            show_desktop: None,
+            quit: None,
+            middle_click: None,
+        };
+        modules.apply(settings);
         Ok(Self {
-            _observers: observers,
-            control,
+            settings: Cell::new(settings),
+            hub,
+            modules: RefCell::new(modules),
+            desktop: show_desktop::is_available(),
+            trackpad: middle_click::is_available(),
+            _trust: trust,
         })
     }
 
     /// Applies a newly saved settings snapshot without restarting the application.
     pub fn apply_settings(&self, settings: Settings) {
-        let previous = self.control.settings.replace(settings);
-        for feature in Feature::ALL {
-            let changed = previous.switch(feature) != settings.switch(feature)
-                || feature == Feature::QuitProtection
-                    && (previous.quit_mode() != settings.quit_mode()
-                        || previous.protects_quit() != settings.protects_quit());
-            if changed {
-                self.control.bump(feature);
-            }
-        }
-        self.control.refresh();
+        self.settings.set(settings);
+        self.modules.borrow_mut().apply(settings);
     }
 
-    /// Rechecks Accessibility and schedules a tap refresh, for example when Settings opens.
+    /// Rereads Accessibility and installs a tap that could not start, as when Settings opens.
     pub fn refresh_permissions(&self) {
-        self.control.refresh();
+        self.hub.refresh_permission();
     }
 
     /// Returns the current Accessibility, platform support, and tap status for Settings.
     #[must_use]
     pub fn status(&self) -> Status {
+        let trusted = self.hub.is_trusted();
+        let tap = if self.hub.is_running() {
+            TapStatus::Active
+        } else if trusted && self.hub.subscriber_count() > 0 {
+            TapStatus::Failed
+        } else {
+            TapStatus::Inactive
+        };
         Status {
-            settings: self.control.settings.get(),
-            trusted: self.control.trusted.get(),
-            desktop: self.control.desktop,
-            tap: self.control.worker.status(),
+            settings: self.settings.get(),
+            trusted,
+            desktop: self.desktop,
+            trackpad: self.trackpad,
+            tap,
         }
     }
 
@@ -182,210 +296,10 @@ impl Runtime {
     }
 }
 
-struct Control {
-    worker: Worker,
-    settings: Cell<Settings>,
-    revisions: Cell<Revisions>,
-    trusted: Cell<bool>,
-    desktop: Switch,
-    front: RefCell<Option<App>>,
-}
-
-impl Control {
-    fn refresh(&self) {
-        self.front_changed();
-        let trusted = system::accessibility_trusted();
-        self.trusted.set(trusted);
-        self.worker
-            .configure(self.settings.get(), trusted, self.revisions.get());
-    }
-
-    fn bump(&self, feature: Feature) -> u64 {
-        let mut revisions = self.revisions.get();
-        let revision = &mut revisions[feature as usize];
-        *revision = revision.wrapping_add(1);
-        self.revisions.set(revisions);
-        revisions[feature as usize]
-    }
-
-    fn front_changed(&self) {
-        let front = system::front_app();
-        if *self.front.borrow() != front {
-            self.front.replace(front.clone());
-            self.worker
-                .front_app(front, self.bump(Feature::QuitProtection));
-        }
-    }
-
-    fn layout_changed(&self) {
-        self.worker.layout(
-            system::keyboard_layout(),
-            self.bump(Feature::QuitProtection),
-        );
-    }
-
-    fn function_keys_changed(&self) {
-        self.worker.function_keys(system::standard_function_keys());
-    }
-
-    fn wake(&self) {
-        self.worker.reset();
-        self.refresh();
-    }
-}
-
-#[derive(Default)]
-struct Observers {
-    local: Vec<(Retained<NSNotificationCenter>, Retained<AnyObject>)>,
-    distributed: Option<CFRetained<CFNotificationCenter>>,
-}
-
-impl Observers {
-    fn new() -> Self {
-        let mut observers = Self::default();
-        let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
-        let local = NSNotificationCenter::defaultCenter();
-        // SAFETY: AppKit exports these immutable notification names for the process lifetime.
-        unsafe {
-            observers.observe(
-                &workspace,
-                NSWorkspaceDidActivateApplicationNotification,
-                Control::front_changed,
-            );
-            observers.observe(
-                &workspace,
-                NSWorkspaceDidTerminateApplicationNotification,
-                Control::front_changed,
-            );
-            observers.observe(&workspace, NSWorkspaceDidWakeNotification, Control::wake);
-            observers.observe(
-                &local,
-                NSApplicationDidBecomeActiveNotification,
-                Control::refresh,
-            );
-            observers.observe(&local, NSWindowDidBecomeKeyNotification, Control::refresh);
-        }
-        if let Some(center) = CFNotificationCenter::distributed_center() {
-            let function = CFString::from_str(system::FUNCTION_KEYS_CHANGED);
-            for name in [system::input_source_changed(), &*function] {
-                // SAFETY: the distributed centre uses the main run loop. The callback has
-                // no borrowed context and the names are retained by the registration.
-                unsafe {
-                    center.add_observer(
-                        observer_id(),
-                        Some(system_changed),
-                        Some(name),
-                        ptr::null(),
-                        CFNotificationSuspensionBehavior::DeliverImmediately,
-                    );
-                }
-            }
-            observers.distributed = Some(center);
-        }
-        observers
-    }
-
-    fn observe(&mut self, center: &NSNotificationCenter, name: &NSString, update: fn(&Control)) {
-        let callback = RcBlock::new(move |_: NonNull<NSNotification>| with_active(update));
-        // SAFETY: the block captures only a function pointer and runs on the main queue.
-        let observer = unsafe {
-            center.addObserverForName_object_queue_usingBlock(
-                Some(name),
-                None,
-                Some(&NSOperationQueue::mainQueue()),
-                &callback,
-            )
-        };
-        self.local.push((center.retain(), observer.into()));
-    }
-}
-
-impl Drop for Observers {
+impl Drop for Runtime {
     fn drop(&mut self) {
-        for (center, observer) in &self.local {
-            // SAFETY: each token remains retained and is removed from its registering centre.
-            unsafe { center.removeObserver(observer) };
-        }
-        if let Some(center) = &self.distributed {
-            // SAFETY: the address is the identity used to register both distributed observers.
-            unsafe { center.remove_every_observer(observer_id()) };
-        }
-    }
-}
-
-fn observer_id() -> *const c_void {
-    static ID: u8 = 0;
-    ptr::from_ref(&ID).cast()
-}
-
-fn refresh_front_app() {
-    with_active(Control::front_changed);
-}
-
-fn with_active(action: impl FnOnce(&Control)) {
-    if MainThreadMarker::new().is_some() {
-        let control = ACTIVE.with(|active| active.borrow().upgrade());
-        if let Some(control) = control {
-            action(&control);
-        }
-    }
-}
-
-extern "C-unwind" fn system_changed(
-    _: *mut CFNotificationCenter,
-    _: *mut c_void,
-    name: *const CFString,
-    _: *const c_void,
-    _: *const CFDictionary,
-) {
-    with_active(|control| {
-        // SAFETY: the centre supplies a notification name valid for the duration of this call.
-        if unsafe { name.as_ref() } == Some(system::input_source_changed()) {
-            control.layout_changed();
-        } else {
-            control.function_keys_changed();
-        }
-    });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runtime_entry_point_rejects_a_background_thread() {
-        let rejected = std::thread::spawn(|| {
-            matches!(
-                Runtime::start(Settings::default()),
-                Err(StartError::MainThread)
-            )
-        })
-        .join()
-        .expect("runtime main-thread check must not panic");
-        assert!(rejected);
-    }
-
-    #[test]
-    fn grant_warning_depends_on_trust_and_the_individual_switch() {
-        let mut settings = Settings::default();
-        settings.set_switch(Feature::HideCommandM, Switch::Off);
-        let missing = Status {
-            settings,
-            trusted: false,
-            tap: TapStatus::Inactive,
-            desktop: Switch::On,
-        };
-        assert!(!missing.needs_accessibility(Feature::HideCommandM));
-        assert!(missing.needs_accessibility(Feature::QuitProtection));
-        assert!(missing.needs_accessibility(Feature::TrackpadMiddleClick));
-        assert!(!missing.supported(Feature::TrackpadMiddleClick));
-        let trusted = Status {
-            trusted: true,
-            tap: TapStatus::Failed,
-            ..missing
-        };
-        assert!(!trusted.needs_accessibility(Feature::QuitProtection));
-        assert!(trusted.supported(Feature::QuitProtection));
-        assert_eq!(trusted.tap(), TapStatus::Failed);
+        self.modules.borrow_mut().apply(Settings::all_off());
+        self.hub.stop();
+        RUNNING.store(false, Ordering::Release);
     }
 }

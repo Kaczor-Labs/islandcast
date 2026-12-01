@@ -83,6 +83,21 @@ impl Settings {
         self.quit_mode = mode;
     }
 
+    /// Returns the hidden gate under the Quit Protection switch; off leaves Command-Q alone.
+    #[must_use]
+    pub fn quit_enabled(&self) -> bool {
+        self.quit_enabled
+    }
+
+    /// A snapshot with every switch off and the quit settings at their defaults.
+    #[must_use]
+    pub fn all_off() -> Self {
+        Self {
+            switches: [Switch::Off; Feature::ALL.len()],
+            ..Self::default()
+        }
+    }
+
     /// Returns whether Quit Protection is enabled by both its switch and the legacy gate.
     #[must_use]
     pub fn protects_quit(&self) -> bool {

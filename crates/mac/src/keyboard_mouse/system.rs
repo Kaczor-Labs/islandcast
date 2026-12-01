@@ -1,27 +1,27 @@
+// Ported from Tinycast ea30b309809b1337a7716c4239a28a119d831fc5 (AGPL-3.0-or-later):
+// Tinycast/Platform/ASCIIKeyboardLayout.swift (the Command character of a key) and
+// Tinycast/Platform/Permissions.swift (Accessibility trust and its Settings pane).
+// The rest of this file is the glue the features share: the main queue, observers and the clock.
+
+use std::any::Any;
 use std::ffi::{c_ulong, c_void};
-use std::path::Path;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 use block2::RcBlock;
-use islandcast_core::keyboard_mouse::{App, Layout, Modifiers, Switch, System};
+use dispatch2::DispatchQueue;
+use objc2::Message;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{
-    NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration,
-};
+use objc2_app_kit::NSWorkspace;
 use objc2_core_foundation::{CFData, CFRetained, CFString, CFType};
-use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID,
-    CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID, kCGWindowLayer,
-    kCGWindowOwnerPID,
-};
+use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags};
 use objc2_foundation::{
-    NSArray, NSDictionary, NSError, NSNumber, NSString, NSURL, NSUserDefaults, ns_string,
+    NSDistributedNotificationCenter, NSNotification, NSNotificationCenter, NSOperationQueue,
+    NSProcessInfo, NSString, NSURL, ns_string,
 };
 
-const MISSION_CONTROL: &str = "/System/Applications/Mission Control.app";
-pub(super) const FUNCTION_KEYS_CHANGED: &str = "com.apple.keyboard.fnstatedidchange";
-pub(super) const REPLAY_TAG: i64 = 0x49_53_4c_41_4e_44;
+use super::tap::{Callback, EVENT_TAG, MainQueue};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -30,7 +30,6 @@ unsafe extern "C" {
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
-    fn IsSecureEventInputEnabled() -> u8;
     fn TISCopyCurrentASCIICapableKeyboardLayoutInputSource() -> Option<NonNull<CFType>>;
     fn TISGetInputSourceProperty(source: &CFType, key: &CFString) -> *const c_void;
     static kTISPropertyUnicodeKeyLayoutData: &'static CFString;
@@ -50,119 +49,16 @@ unsafe extern "C" {
     ) -> i32;
 }
 
+/// `kUCKeyActionDisplay`.
+const DISPLAY_ACTION: u16 = 3;
+/// `cmdKey >> 8`: the Command bit in `UCKeyTranslate`'s modifier byte.
+const COMMAND_MODIFIER: u32 = 1;
+/// `kUCKeyTranslateNoDeadKeysBit`, as the source passes it.
+const NO_DEAD_KEYS: u32 = 0;
+
 pub(super) fn accessibility_trusted() -> bool {
     // SAFETY: this public query takes no pointers and never prompts for access.
     unsafe { AXIsProcessTrusted() }
-}
-
-pub(super) fn secure_input() -> bool {
-    // SAFETY: this public query takes no pointers and does not change Secure Input.
-    unsafe { IsSecureEventInputEnabled() != 0 }
-}
-
-pub(super) fn input_source_changed() -> &'static CFString {
-    // SAFETY: Carbon exports this immutable notification name for the life of the process.
-    unsafe { kTISNotifySelectedKeyboardInputSourceChanged }
-}
-
-pub(super) fn keyboard_layout() -> Layout {
-    // SAFETY: the Copy function returns a retained Core Foundation object, if any.
-    let Some(source) = (unsafe {
-        TISCopyCurrentASCIICapableKeyboardLayoutInputSource().map(|ptr| CFRetained::from_raw(ptr))
-    }) else {
-        return Layout::default();
-    };
-    // SAFETY: the public property is a CFData whose bytes live as long as the input source.
-    let Some(data) = (unsafe {
-        TISGetInputSourceProperty(&source, kTISPropertyUnicodeKeyLayoutData)
-            .cast::<CFData>()
-            .as_ref()
-    }) else {
-        return Layout::default();
-    };
-    let bytes = data.byte_ptr();
-    if bytes.is_null() || data.is_empty() {
-        return Layout::default();
-    }
-    // SAFETY: this public query takes no pointers.
-    let keyboard_type = u32::from(unsafe { LMGetKbdType() });
-    let mut characters = [None; 128];
-    for (code, character) in (0_u16..).zip(&mut characters) {
-        const DISPLAY_ACTION: u16 = 3;
-        const COMMAND_MODIFIER: u32 = 1;
-        const NO_DEAD_KEYS: u32 = 1;
-        let mut output = [0; 4];
-        let mut length = 0;
-        // SAFETY: bytes point to a system-provided UCKeyboardLayout. The capacity matches output.
-        let status = unsafe {
-            UCKeyTranslate(
-                bytes,
-                code,
-                DISPLAY_ACTION,
-                COMMAND_MODIFIER,
-                keyboard_type,
-                NO_DEAD_KEYS,
-                &mut 0,
-                4,
-                &mut length,
-                output.as_mut_ptr(),
-            )
-        };
-        if status == 0 && length != 0 {
-            // A multi-character translation is present but is neither M nor Q.
-            *character = Some(if length == 1 {
-                char::from_u32(u32::from(output[0])).unwrap_or('\u{fffd}')
-            } else {
-                '\u{fffd}'
-            });
-        }
-    }
-    Layout::new(characters)
-}
-
-pub(super) fn standard_function_keys() -> Switch {
-    if NSUserDefaults::standardUserDefaults().boolForKey(ns_string!("com.apple.keyboard.fnState")) {
-        Switch::On
-    } else {
-        Switch::Off
-    }
-}
-
-pub(super) fn desktop_available() -> Switch {
-    if Path::new(MISSION_CONTROL).is_dir() {
-        Switch::On
-    } else {
-        Switch::Off
-    }
-}
-
-pub(super) fn modifiers(flags: CGEventFlags) -> Modifiers {
-    Modifiers {
-        command: flags.contains(CGEventFlags::MaskCommand),
-        shift: flags.contains(CGEventFlags::MaskShift),
-        option: flags.contains(CGEventFlags::MaskAlternate),
-        control: flags.contains(CGEventFlags::MaskControl),
-        function: flags.contains(CGEventFlags::MaskSecondaryFn),
-    }
-}
-
-pub(super) fn still_holding_quit(code: u16) -> bool {
-    let source = CGEventSourceStateID::HIDSystemState;
-    let flags = modifiers(CGEventSource::flags_state(source));
-    flags.command
-        && !flags.shift
-        && !flags.option
-        && !flags.control
-        && CGEventSource::key_state(source, code)
-}
-
-pub(super) fn front_app() -> Option<App> {
-    let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
-    Some(App {
-        pid: app.processIdentifier(),
-        bundle_id: app.bundleIdentifier().map(|bundle| bundle.to_string()),
-        regular: app.activationPolicy() == NSApplicationActivationPolicy::Regular,
-    })
 }
 
 pub(super) fn open_accessibility_settings() -> bool {
@@ -174,87 +70,135 @@ pub(super) fn open_accessibility_settings() -> bool {
     NSWorkspace::sharedWorkspace().openURL(&url)
 }
 
-pub(super) struct MacSystem;
-
-impl System for MacSystem {
-    fn front_app(&self) -> Option<App> {
-        front_app()
+/// What the key types with Command held in the current ASCII-capable layout.
+pub(super) fn command_character(key_code: u16) -> Option<String> {
+    // SAFETY: the Copy function returns a retained Core Foundation object, if any.
+    let source = unsafe {
+        TISCopyCurrentASCIICapableKeyboardLayoutInputSource().map(|ptr| CFRetained::from_raw(ptr))
+    }?;
+    // SAFETY: the property is a CFData whose bytes belong to `source`, retained until return.
+    let data = unsafe {
+        TISGetInputSourceProperty(&source, kTISPropertyUnicodeKeyLayoutData)
+            .cast::<CFData>()
+            .as_ref()
+    }?;
+    let layout = data.byte_ptr();
+    if layout.is_null() {
+        return None;
     }
+    let mut output = [0_u16; 4];
+    let mut length: c_ulong = 0;
+    // SAFETY: `layout` points at the system's keyboard layout and the capacity matches `output`.
+    let status = unsafe {
+        UCKeyTranslate(
+            layout,
+            key_code,
+            DISPLAY_ACTION,
+            COMMAND_MODIFIER,
+            u32::from(LMGetKbdType()),
+            NO_DEAD_KEYS,
+            &mut 0,
+            output.len() as c_ulong,
+            &mut length,
+            output.as_mut_ptr(),
+        )
+    };
+    let length = usize::try_from(length).ok()?.min(output.len());
+    (status == 0 && length > 0).then(|| String::from_utf16_lossy(&output[..length]))
+}
 
-    fn finder_has_window(&self, pid: i32) -> bool {
-        let options =
-            CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
-        let Some(windows) = CGWindowListCopyWindowInfo(options, kCGNullWindowID) else {
-            return false;
+/// Seconds since boot, not counting sleep: the clock every rule is judged on.
+pub(super) fn uptime() -> f64 {
+    NSProcessInfo::processInfo().systemUptime()
+}
+
+pub(super) fn main_queue() -> MainQueue {
+    Arc::new(|work| DispatchQueue::main().exec_async(work))
+}
+
+/// Posts a Command key-down and key-up for `key_code` to one process, tagged as our own.
+pub(super) fn post_command_key(pid: i32, key_code: u16) {
+    for down in [true, false] {
+        let Some(event) = CGEvent::new_keyboard_event(None, key_code, down) else {
+            continue;
         };
-        let windows: &AnyObject = windows.as_ref();
-        let Some(windows) = windows.downcast_ref::<NSArray>() else {
-            return false;
-        };
-        // SAFETY: Core Graphics exports immutable names for these window attributes.
-        let (owner, layer) = unsafe { (kCGWindowOwnerPID, kCGWindowLayer) };
-        windows.iter().any(|window| {
-            let Some(window) = window.downcast_ref::<NSDictionary>() else {
-                return false;
-            };
-            let number = |name: &CFString| {
-                let name: &NSString = name.as_ref();
-                Some(
-                    window
-                        .objectForKey(name)?
-                        .downcast::<NSNumber>()
-                        .ok()?
-                        .intValue(),
-                )
-            };
-            number(owner) == Some(pid) && number(layer) == Some(0)
-        })
-    }
-
-    fn hide(&mut self, pid: i32) -> bool {
-        running_app(pid).is_some_and(|app| app.hide())
-    }
-
-    fn terminate(&mut self, pid: i32) -> bool {
-        running_app(pid).is_some_and(|app| app.terminate())
-    }
-
-    fn replay_command(&mut self, pid: i32, code: u16) {
-        let (Some(down), Some(up)) = (
-            CGEvent::new_keyboard_event(None, code, true),
-            CGEvent::new_keyboard_event(None, code, false),
-        ) else {
-            return;
-        };
-        for event in [&*down, &*up] {
-            CGEvent::set_flags(Some(event), CGEventFlags::MaskCommand);
-            CGEvent::set_integer_value_field(
-                Some(event),
-                CGEventField::EventSourceUserData,
-                REPLAY_TAG,
-            );
-            CGEvent::post_to_pid(pid, Some(event));
-        }
-    }
-
-    fn show_desktop(&mut self) {
-        let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(MISSION_CONTROL), true);
-        let config = NSWorkspaceOpenConfiguration::configuration();
-        config.setArguments(&NSArray::from_slice(&[ns_string!("1")]));
-        config.setPromptsUserIfNeeded(false);
-        let completion = RcBlock::new(|_: *mut NSRunningApplication, error: *mut NSError| {
-            if !error.is_null() {
-                log::warn!("Mission Control could not open Show Desktop");
-            }
-        });
-        NSWorkspace::sharedWorkspace().openApplicationAtURL_configuration_completionHandler(
-            &url,
-            &config,
-            Some(&completion),
+        CGEvent::set_flags(Some(&event), CGEventFlags::MaskCommand);
+        CGEvent::set_integer_value_field(
+            Some(&event),
+            CGEventField::EventSourceUserData,
+            EVENT_TAG,
         );
+        CGEvent::post_to_pid(pid, Some(&event));
     }
 }
 
-fn running_app(pid: i32) -> Option<Retained<NSRunningApplication>> {
-    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+/// A registered observer; dropping it stops the callbacks.
+pub(super) struct Observation(#[expect(dead_code, reason = "held for its Drop")] Box<dyn Any>);
+
+impl Observation {
+    pub(super) fn new(guard: impl Any) -> Self {
+        Self(Box::new(guard))
+    }
+}
+
+/// Registers a callback for one kind of change and returns its registration.
+pub(super) type Observe = Box<dyn Fn(Callback) -> Observation + Send + Sync>;
+
+struct NotificationToken {
+    center: Retained<NSNotificationCenter>,
+    observer: Retained<AnyObject>,
+}
+
+impl Drop for NotificationToken {
+    fn drop(&mut self) {
+        // SAFETY: the token is the object the centre returned when the block was registered.
+        unsafe { self.center.removeObserver(&self.observer) };
+    }
+}
+
+/// Calls `callback` on the main queue for every notification of `name` from `center`.
+pub(super) fn observe(
+    center: &NSNotificationCenter,
+    name: &NSString,
+    callback: Callback,
+) -> Observation {
+    let block = RcBlock::new(move |_: NonNull<NSNotification>| callback());
+    // SAFETY: the block owns its `Send + Sync` callback and runs on the main queue.
+    let observer = unsafe {
+        center.addObserverForName_object_queue_usingBlock(
+            Some(name),
+            None,
+            Some(&NSOperationQueue::mainQueue()),
+            &block,
+        )
+    };
+    Observation::new(NotificationToken {
+        center: center.retain(),
+        observer: observer.into(),
+    })
+}
+
+/// A notification macOS posts to every process, such as a changed keyboard setting.
+pub(super) fn observe_distributed(name: &NSString, callback: Callback) -> Observation {
+    observe(
+        &NSDistributedNotificationCenter::defaultCenter(),
+        name,
+        callback,
+    )
+}
+
+/// A notification of `NSWorkspace`, such as another app coming forward.
+pub(super) fn observe_workspace(name: &NSString, callback: Callback) -> Observation {
+    observe(
+        &NSWorkspace::sharedWorkspace().notificationCenter(),
+        name,
+        callback,
+    )
+}
+
+/// The selected keyboard input source changed, so the Command characters may have moved.
+pub(super) fn observe_input_source(callback: Callback) -> Observation {
+    // SAFETY: Carbon exports this immutable notification name for the life of the process.
+    let name: &NSString = unsafe { kTISNotifySelectedKeyboardInputSourceChanged }.as_ref();
+    observe_distributed(name, callback)
 }
