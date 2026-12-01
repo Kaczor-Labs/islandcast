@@ -165,6 +165,7 @@ pub struct Entry {
     pub subtitle: Option<String>,
     /// A per-item SF Symbol where the kind supports authored icons.
     pub symbol: Option<String>,
+    pub text_item_menu: Option<crate::text_items::launcher::TextItemMenu>,
     /// Ranked like the name: a translation, a rename, `CFBundleAlternateNames`.
     pub alternate_titles: Vec<String>,
     /// Found by, never ranked by: a declared name.
@@ -396,6 +397,23 @@ impl Index {
     pub fn replace_kind(&mut self, kind: Kind, entries: Vec<Entry>) {
         self.search_entries.retain(|entry| entry.kind != kind);
         self.search_entries.extend(named(entries));
+    }
+
+    /// Replaces the commands owned by one feature. The caller supplies its full ownership set.
+    pub fn replace_commands(&mut self, ids: &[&str], entries: Vec<Entry>) {
+        self.search_entries
+            .retain(|entry| !ids.contains(&entry.id.as_str()));
+        let start = self
+            .search_entries
+            .partition_point(|entry| matches!(entry.kind, Kind::Application | Kind::SystemAction));
+        self.search_entries.splice(start..start, named(entries));
+        let end = start
+            + self.search_entries[start..]
+                .iter()
+                .take_while(|entry| entry.kind == Kind::Command)
+                .count();
+        self.search_entries[start..end]
+            .sort_by(|left, right| caseless_compare(&left.name, &right.name));
     }
 
     /// Replaces the scanned application slice after the launcher closes.

@@ -2,25 +2,25 @@
 // Tinycast/Features/Snippets/UI/SnippetsScreen.swift,
 // ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
 
+mod browser;
 mod editor;
 
-use std::path::PathBuf;
 use std::rc::Rc;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::{
     App, Context, Entity, KeystrokeEvent, ScrollHandle, Subscription, Window, div, prelude::*, px,
 };
-use islandcast_core::fuzzy;
+use islandcast_core::launcher::command::Command;
 use islandcast_core::text_items::{
     placeholders::{Argument, Arguments},
     quicklinks, snippets,
 };
 
-use crate::form::{self, Row};
+use crate::form;
 use crate::images::Images;
 use crate::theme::{self, font, size, spacing};
 use islandcast_core::IconTint;
@@ -54,6 +54,35 @@ pub enum Item {
 }
 
 impl Item {
+    pub fn kind(&self) -> LibraryKind {
+        match self {
+            Self::Link(_) => LibraryKind::Quicklinks,
+            Self::Snippet(_) => LibraryKind::Snippets,
+        }
+    }
+
+    pub fn menu(&self, copy_by_default: bool) -> TextItemMenu {
+        match self {
+            Self::Link(link) => {
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_default();
+                let revealable = !link.draft.link.contains(['{', '}'])
+                    && matches!(quicklinks::Destination::resolve(&link.draft.link, &home),
+                        Some(quicklinks::Destination::Path(path)) if path.exists());
+                TextItemMenu::Quicklink {
+                    alternate_app: link.draft.bundle_id.is_some(),
+                    pinned: link.draft.pinned,
+                    revealable,
+                }
+            }
+            Self::Snippet(snippet) => TextItemMenu::Snippet {
+                copy_by_default,
+                pinned: snippet.draft.pinned,
+            },
+        }
+    }
+
     pub fn key(&self) -> String {
         match self {
             Self::Link(link) => format!("quicklink:{}", link.id.as_str()),
@@ -114,6 +143,10 @@ pub struct Library {
     pub link_error: Option<String>,
     pub snippet_error: Option<String>,
     pub applications: Vec<(String, String)>,
+    pub shortcuts: BTreeMap<String, quicklinks::Shortcut>,
+    pub aliases: BTreeMap<String, String>,
+    pub hidden_commands: Vec<Command>,
+    pub link_dates: BTreeMap<String, String>,
 }
 
 impl Library {
@@ -125,26 +158,18 @@ impl Library {
     }
 }
 
-#[derive(Clone, Copy)]
-pub enum ItemAction {
-    Open,
-    DefaultHandler,
-    Copy,
-    Paste,
-    Edit,
-    Duplicate,
-    Pin,
-    Reveal,
-    Delete,
-    Toggle,
-    Shortcut,
-}
+pub use islandcast_core::text_items::launcher::ItemAction;
+use islandcast_core::text_items::launcher::TextItemMenu;
 
 pub enum Request {
     Back,
     Browse(LibraryKind),
     Create(LibraryKind),
     Item(Item, ItemAction),
+    OpenBrowserLink(quicklinks::Id, quicklinks::Handler, Arguments),
+    RecordCommand(Command),
+    CommandVisibility(Command, bool),
+    Alias(String, String),
     SaveLink(Option<quicklinks::Id>, quicklinks::Draft),
     SaveSnippet(Option<snippets::Snippet>, snippets::Draft),
     Submit(Arguments),
@@ -165,6 +190,22 @@ pub enum Request {
     RevealFolder,
     Reload,
     Settings(LibraryKind),
+}
+
+pub fn shortcut_label(shortcut: quicklinks::Shortcut) -> String {
+    use islandcast_core::chord::{Chord, Modifiers};
+    Chord {
+        key_code: shortcut.key_code,
+        modifiers: Modifiers {
+            command: shortcut.command,
+            option: shortcut.option,
+            control: shortcut.control,
+            shift: shortcut.shift,
+            function: false,
+        },
+    }
+    .keycaps()
+    .join("")
 }
 
 pub type Dispatch = Rc<dyn Fn(Request, &mut App)>;
@@ -189,7 +230,7 @@ pub struct TextItems {
 }
 
 enum Page {
-    Browse(LibraryKind, Entity<InputState>, usize),
+    Browse(browser::Browser),
     Edit(editor::Editor),
     Arguments(String, Vec<editor::ArgumentField>, &'static str),
     Confirm(String, String, Option<&'static str>),
@@ -213,16 +254,20 @@ impl TextItems {
                 };
                 let input = editor::input("", prompt, window, cx);
                 input.update(cx, |input, cx| input.focus(window, cx));
-                subscriptions.push(cx.subscribe(&input, |view, _, event, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Page::Browse(_, _, selected) = &mut view.page {
-                            *selected = 0;
+                subscriptions.push(cx.subscribe_in(
+                    &input,
+                    window,
+                    |view, _, event, window, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            if let Page::Browse(browser) = &mut view.page {
+                                browser.select(0, &view.library, window, cx);
+                            }
+                            view.scroll.set_offset(Default::default());
+                            cx.notify();
                         }
-                        view.scroll.set_offset(Default::default());
-                        cx.notify();
-                    }
-                }));
-                Page::Browse(kind, input, 0)
+                    },
+                ));
+                Page::Browse(browser::Browser::new(kind, input, &library, window, cx))
             }
             Screen::EditLink(row) => Page::Edit(editor::Editor::link(row, window, cx)),
             Screen::EditSnippet(row) => Page::Edit(editor::Editor::snippet(row, window, cx)),
@@ -236,7 +281,7 @@ impl TextItems {
         let handle = window.window_handle();
         subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
             if handle == window.window_handle() {
-                this.update(cx, |view, cx| view.key(event, cx)).ok();
+                this.update(cx, |view, cx| view.key(event, window, cx)).ok();
             }
         }));
         Self {
@@ -255,7 +300,7 @@ impl TextItems {
         cx.notify();
     }
 
-    fn key(&mut self, event: &KeystrokeEvent, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
         if stroke.key == "escape" {
             cx.stop_propagation();
@@ -263,39 +308,14 @@ impl TextItems {
             return;
         }
         let request = match &mut self.page {
-            Page::Browse(kind, query, selected) => {
-                let library = self.library.read(cx);
-                let value = query.read(cx).value();
-                let mut rows = matches(library, *kind, &value);
-                let len = rows.clone().count();
-                match stroke.key.as_str() {
-                    "down" | "up" => {
-                        *selected = if stroke.key == "down" {
-                            (*selected + 1).min(len.saturating_sub(1))
-                        } else {
-                            selected.saturating_sub(1)
-                        };
-                        drop(rows);
-                        self.scroll.scroll_to_item(*selected);
-                        cx.notify();
-                        cx.stop_propagation();
-                        None
-                    }
-                    "enter" => rows.nth(*selected).cloned().map(|row| {
-                        let action = if stroke.modifiers.platform && *kind == LibraryKind::Snippets
-                        {
-                            if library.copy_by_default {
-                                ItemAction::Paste
-                            } else {
-                                ItemAction::Copy
-                            }
-                        } else {
-                            ItemAction::Open
-                        };
-                        Request::Item(row, action)
-                    }),
-                    _ => None,
+            Page::Browse(browser) => {
+                if let Some(selected) = browser.navigate(stroke, &self.library, window, cx) {
+                    self.scroll.scroll_to_item(selected);
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
                 }
+                browser.request_for_key(stroke, self.library.read(cx), cx)
             }
             Page::Edit(editor) if stroke.key == "enter" && stroke.modifiers.platform => {
                 Some(editor.request(cx))
@@ -317,22 +337,6 @@ impl TextItems {
     }
 }
 
-fn matches<'a>(
-    library: &'a Library,
-    kind: LibraryKind,
-    query: &str,
-) -> impl Iterator<Item = &'a Item> + Clone {
-    let query = fuzzy::normalized(query.trim());
-    library.items(kind).iter().filter(move |row| {
-        row.enabled()
-            && (fuzzy::normalized(row.name()).contains(&query)
-                || matches!(row, Item::Snippet(_))
-                    && row
-                        .detail()
-                        .is_some_and(|keyword| fuzzy::normalized(keyword).contains(&query)))
-    })
-}
-
 pub(crate) fn button(
     id: impl Into<gpui_kit::ElementId>,
     title: &'static str,
@@ -347,132 +351,18 @@ pub(crate) fn button(
         .on_click(move |_, _, cx| dispatch(request(), cx))
 }
 
-fn actions(row: &Item, copy_by_default: bool) -> Vec<(&'static str, ItemAction)> {
-    let mut actions = match row {
-        Item::Link(link) => {
-            let mut actions = vec![("Open Quicklink", ItemAction::Open)];
-            if link.draft.bundle_id.is_some() {
-                actions.push(("Open with Default App", ItemAction::DefaultHandler));
-            }
-            actions.extend([
-                ("Edit Quicklink", ItemAction::Edit),
-                ("Duplicate Quicklink", ItemAction::Duplicate),
-                ("Copy Link", ItemAction::Copy),
-            ]);
-            actions
-        }
-        Item::Snippet(_) => {
-            let mut actions = if copy_by_default {
-                vec![
-                    ("Copy Snippet", ItemAction::Copy),
-                    ("Paste Snippet", ItemAction::Paste),
-                ]
-            } else {
-                vec![
-                    ("Paste Snippet", ItemAction::Paste),
-                    ("Copy Snippet", ItemAction::Copy),
-                ]
-            };
-            actions.push(("Edit Snippet", ItemAction::Edit));
-            actions
-        }
-    };
-    actions.push((
-        if row.pinned() {
-            "Unpin from Top"
-        } else {
-            "Pin to Top"
-        },
-        ItemAction::Pin,
-    ));
-    if matches!(row, Item::Snippet(_))
-        || matches!(row, Item::Link(link)
-        if !link.draft.link.contains(['{', '}'])
-            && (link.draft.link.starts_with('/') || link.draft.link.starts_with("~/")))
-    {
-        actions.push(("Show in Finder", ItemAction::Reveal));
-    }
-    actions.push(("Delete", ItemAction::Delete));
-    actions
-}
-
 impl Render for TextItems {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, body, primary) = match &self.page {
-            Page::Browse(kind, input, selected) => {
-                let library = self.library.read(cx);
-                let query = input.read(cx).value();
-                let rows = matches(library, *kind, &query)
-                    .enumerate()
-                    .map(|(index, row)| {
-                        let key = row.key();
-                        let selected = index == *selected;
-                        let dispatch = self.dispatch.clone();
-                        let values = actions(row, library.copy_by_default);
-                        let menu_row = row.clone();
-                        let open_row = row.clone();
-                        let open = dispatch.clone();
-                        let mut label = Row::new(row.name().to_owned())
-                            .icon(row.icon(&mut self.images, size::RESULT_ROW_ICON))
-                            .height(form::metrics::ROW_MIN_HEIGHT);
-                        if let Some(detail) = row.detail() {
-                            label = label.subtitle(detail.to_owned());
-                        }
-                        label = label.trailing(
-                            Button::new(format!("{key}-actions"))
-                                .small()
-                                .ghost()
-                                .label("Actions")
-                                .dropdown_menu(move |menu, _, _| {
-                                    values.iter().fold(menu, |menu, (label, action)| {
-                                        let (dispatch, row, action) =
-                                            (dispatch.clone(), menu_row.clone(), *action);
-                                        menu.item(PopupMenuItem::new(*label).on_click(
-                                            move |_, _, cx| {
-                                                dispatch(Request::Item(row.clone(), action), cx);
-                                            },
-                                        ))
-                                    })
-                                }),
-                        );
-                        div()
-                            .id(key)
-                            .rounded(px(theme::radius::ROW))
-                            .when(selected, |row| row.bg(theme::selection()))
-                            .hover(|row| row.bg(theme::row_hover()))
-                            .on_click(move |_, _, cx| {
-                                open(Request::Item(open_row.clone(), ItemAction::Open), cx)
-                            })
-                            .child(label.build())
-                    })
-                    .collect::<Vec<_>>();
-                let empty = rows.is_empty();
-                let kind = *kind;
-                let content = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::MD))
-                    .child(Input::new(input).appearance(false))
-                    .child(
-                        div()
-                            .id("text-item-rows")
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .flex()
-                            .flex_col()
-                            .children(rows)
-                            .when(empty, |empty| empty.child(Row::new("No results").build())),
-                    );
-                (
-                    kind.title().into(),
-                    content.into_any_element(),
-                    Some(button(
-                        "add-text-item",
-                        kind.add(),
-                        &self.dispatch,
-                        move || Request::Create(kind),
-                    )),
-                )
+            Page::Browse(browser) => {
+                let (content, primary) = browser.render(
+                    &self.library,
+                    &mut self.images,
+                    &self.scroll,
+                    &self.dispatch,
+                    cx,
+                );
+                (browser.kind().title().into(), content, Some(primary))
             }
             Page::Edit(editor) => {
                 let library = self.library.read(cx);
@@ -486,7 +376,7 @@ impl Render for TextItems {
                 (
                     editor.title().into(),
                     editor.render(library, cx),
-                    Some(save),
+                    Some(save.into_any_element()),
                 )
             }
             Page::Arguments(title, fields, verb) => {
@@ -502,7 +392,7 @@ impl Render for TextItems {
                 (
                     title.clone(),
                     editor::render_arguments(fields),
-                    Some(submit),
+                    Some(submit.into_any_element()),
                 )
             }
             Page::Confirm(title, message, verb) => {
@@ -511,9 +401,15 @@ impl Render for TextItems {
                     .text_color(theme::text_secondary())
                     .child(message.clone());
                 let primary = verb.map(|verb| {
-                    button("confirm-text-item", verb, &self.dispatch, || {
+                    let button = button("confirm-text-item", verb, &self.dispatch, || {
                         Request::Confirm
-                    })
+                    });
+                    if verb == "Delete" {
+                        button.danger()
+                    } else {
+                        button.primary()
+                    }
+                    .into_any_element()
                 });
                 (title.clone(), body.into_any_element(), primary)
             }
@@ -559,3 +455,6 @@ impl Render for TextItems {
             )
     }
 }
+
+#[cfg(test)]
+mod tests;

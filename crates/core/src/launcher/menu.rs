@@ -38,6 +38,7 @@ pub enum MenuAction {
     /// One of the launcher's own commands: Settings or About.
     RunCommand(Command),
     QuitIslandcast,
+    TextItem(crate::text_items::launcher::ItemAction),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,6 +244,34 @@ pub fn app_actions(
     favorites: FavoriteActions,
     has_ranking: bool,
 ) -> MenuContent {
+    if let Some(menu) = app.text_item_menu {
+        let mut items: Vec<_> = menu
+            .actions()
+            .into_iter()
+            .map(|row| {
+                let item = MenuItem::new(row.title, row.symbol, MenuAction::TextItem(row.action))
+                    .shortcut(row.chord);
+                match row.action {
+                    crate::text_items::launcher::ItemAction::Delete => item.section().destructive(),
+                    crate::text_items::launcher::ItemAction::Edit
+                    | crate::text_items::launcher::ItemAction::Reveal => item.section(),
+                    _ => item,
+                }
+            })
+            .collect();
+        items.extend(favorites.items());
+        if has_ranking {
+            items.push(MenuItem::new(
+                "Reset Ranking",
+                "arrow.counterclockwise",
+                MenuAction::ResetRanking,
+            ));
+        }
+        return MenuContent {
+            header: Some(app.name.clone()),
+            items,
+        };
+    }
     let descriptor = app.kind.descriptor();
     let primary_symbol = match app.kind {
         Kind::Application | Kind::Command => "list.dash.header.rectangle",

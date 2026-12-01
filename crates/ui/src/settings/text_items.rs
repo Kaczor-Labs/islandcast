@@ -8,13 +8,16 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{
     AnyElement, AppContext, Context, Entity, ScrollHandle, Subscription, Window, div, prelude::*,
+    px,
 };
 use islandcast_core::fuzzy;
 use islandcast_core::launcher::command::Command;
 
 use crate::form::{self, Row};
 use crate::images::Images;
-use crate::text_items::{Dispatch, Item, ItemAction, Library, LibraryKind, Request, button};
+use crate::text_items::{
+    Dispatch, Item, ItemAction, Library, LibraryKind, Request, button, shortcut_label,
+};
 
 pub struct TextItemsSettings {
     kind: LibraryKind,
@@ -23,7 +26,9 @@ pub struct TextItemsSettings {
     images: Images,
     filter: Entity<InputState>,
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 2],
+    alias: Entity<InputState>,
+    editing: Option<String>,
+    _subscriptions: [Subscription; 3],
 }
 
 impl TextItemsSettings {
@@ -42,6 +47,16 @@ impl TextItemsSettings {
                 cx.notify();
             }
         });
+        let alias = cx.new(|cx| InputState::new(window, cx).placeholder("Add Alias"));
+        let alias_edited =
+            cx.subscribe_in(&alias, window, |view, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    view.commit_alias(cx);
+                    window.blur(cx);
+                }
+                InputEvent::Blur => view.commit_alias(cx),
+                _ => {}
+            });
         Self {
             kind,
             library,
@@ -49,7 +64,9 @@ impl TextItemsSettings {
             images,
             filter,
             scroll: ScrollHandle::new(),
-            _subscriptions: [observed, typed],
+            alias,
+            editing: None,
+            _subscriptions: [observed, typed, alias_edited],
         }
     }
 
@@ -70,27 +87,124 @@ impl TextItemsSettings {
             .build()
     }
 
-    fn commands(&mut self, commands: &[(Command, fn() -> Request)]) -> AnyElement {
+    fn commit_alias(&mut self, cx: &mut Context<Self>) {
+        if let Some(key) = self.editing.take() {
+            let value = self.alias.read(cx).value().to_string();
+            (self.dispatch)(Request::Alias(key, value), cx);
+            cx.notify();
+        }
+    }
+
+    fn alias_field(
+        &self,
+        key: &str,
+        library: &Library,
+        enabled: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let value = library.aliases.get(key).cloned().unwrap_or_default();
+        let label = if value.is_empty() {
+            "Add Alias".into()
+        } else {
+            value.clone()
+        };
+        let row = form::field_well(true);
+        if self.editing.as_deref() == Some(key) {
+            row.child(
+                Input::new(&self.alias)
+                    .appearance(false)
+                    .w_full()
+                    .h(px(form::metrics::FIELD_HEIGHT - 2.0)),
+            )
+        } else {
+            let key = key.to_owned();
+            row.child(
+                Button::new(format!("alias-{key}"))
+                    .label(label)
+                    .ghost()
+                    .xsmall()
+                    .disabled(!enabled)
+                    .w_full()
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.commit_alias(cx);
+                        view.editing = Some(key.clone());
+                        view.alias.update(cx, |input, cx| {
+                            input.set_value(value.clone(), window, cx);
+                            input.focus(window, cx);
+                        });
+                        cx.notify();
+                    })),
+            )
+        }
+        .into_any_element()
+    }
+
+    fn shortcut(
+        &self,
+        key: &str,
+        library: &Library,
+        enabled: bool,
+        request: impl Fn() -> Request + 'static,
+    ) -> Button {
+        let title = library
+            .shortcuts
+            .get(key)
+            .copied()
+            .map_or_else(|| "Record Shortcut".into(), shortcut_label);
+        let dispatch = self.dispatch.clone();
+        Button::new(format!("{key}-shortcut"))
+            .small()
+            .ghost()
+            .label(title)
+            .disabled(!enabled)
+            .on_click(move |_, _, cx| dispatch(request(), cx))
+    }
+
+    fn commands(
+        &mut self,
+        commands: &[Command],
+        library: &Library,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         form::section(
             Some("Commands"),
             commands
                 .iter()
-                .map(|(command, request)| {
-                    let invoke = *request;
+                .copied()
+                .map(|command| {
+                    let dispatch = self.dispatch.clone();
+                    let visible = !library.hidden_commands.contains(&command);
                     Row::new(command.name())
                         .icon(self.images.tile(
                             command.sf_symbol(),
                             command.tint(),
                             form::metrics::LIST_ICON,
                         ))
-                        .trailing(button(command.id(), "Run", &self.dispatch, invoke))
+                        .label_opacity(if visible {
+                            1.0
+                        } else {
+                            form::metrics::DISABLED_OPACITY
+                        })
+                        .trailing(self.alias_field(command.id(), library, true, cx))
+                        .trailing(self.shortcut(command.id(), library, true, move || {
+                            Request::RecordCommand(command)
+                        }))
+                        .trailing(form::checkbox(
+                            format!("show-{}", command.id()),
+                            format!("Show {} in launcher", command.name()),
+                            visible,
+                            move |visible, _, cx| {
+                                dispatch(Request::CommandVisibility(command, visible), cx)
+                            },
+                        ))
                         .build()
                 })
                 .collect(),
         )
     }
 
-    fn rows(&mut self, items: &[Item], needle: &str) -> Vec<AnyElement> {
+    fn rows(&mut self, library: &Library, needle: &str, cx: &Context<Self>) -> Vec<AnyElement> {
+        let items = library.items(self.kind);
         items
             .iter()
             .filter(|item| {
@@ -104,74 +218,84 @@ impl TextItemsSettings {
                 let mut row = Row::new(item.name().to_owned())
                     .icon(item.icon(&mut self.images, form::metrics::LIST_ICON))
                     .height(form::metrics::TABLE_ROW_HEIGHT);
-                if let Some(detail) = item.detail() {
-                    row = row.subtitle(detail.to_owned());
-                }
-                if item.pinned() {
-                    row = row.trailing(form::text(
-                        "Pinned",
-                        form::metrics::SUBTITLE_FONT,
-                        crate::theme::text_secondary(),
-                    ));
+                if let Item::Snippet(snippet) = item {
+                    let file = snippet
+                        .id
+                        .path()
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy();
+                    let metadata = snippet
+                        .draft
+                        .keyword
+                        .as_ref()
+                        .map_or_else(|| file.to_string(), |keyword| format!("{keyword} · {file}"));
+                    row = row.subtitle(metadata);
                 }
                 if let Item::Link(link) = item {
-                    if !link.draft.show_in_root {
-                        row = row.trailing(form::text(
-                            "Hidden from Search",
-                            form::metrics::SUBTITLE_FONT,
+                    if link.draft.pinned {
+                        row = row.trailing(self.images.symbol(
+                            "pin.fill",
+                            11.0,
+                            crate::images::Weight::Regular,
                             crate::theme::text_secondary(),
+                            13.0,
                         ));
                     }
-                    let shortcut = link.bindings.shortcut;
-                    let title = shortcut.map_or_else(
-                        || "Record Shortcut".into(),
-                        |shortcut| {
-                            use islandcast_core::chord::{Chord, Modifiers};
-                            Chord {
-                                key_code: shortcut.key_code,
-                                modifiers: Modifiers {
-                                    command: shortcut.command,
-                                    option: shortcut.option,
-                                    control: shortcut.control,
-                                    shift: shortcut.shift,
-                                    function: false,
-                                },
-                            }
-                            .keycaps()
-                            .join("")
-                        },
-                    );
-                    let dispatch = self.dispatch.clone();
-                    let row_item = item.clone();
-                    row = row.trailing(
-                        Button::new(format!("{key}-shortcut"))
-                            .small()
-                            .ghost()
-                            .label(title)
-                            .on_click(move |_, _, cx| {
-                                dispatch(Request::Item(row_item.clone(), ItemAction::Shortcut), cx)
-                            }),
-                    );
+                    if !link.draft.show_in_root {
+                        row = row.trailing(self.images.symbol(
+                            "eye.slash",
+                            11.0,
+                            crate::images::Weight::Regular,
+                            crate::theme::text_secondary(),
+                            13.0,
+                        ));
+                    }
+                    row = row.trailing(self.alias_field(
+                        &key,
+                        library,
+                        link.enabled && link.draft.show_in_root,
+                        cx,
+                    ));
                 }
+                let row_item = item.clone();
+                row = row.trailing(self.shortcut(&key, library, item.enabled(), move || {
+                    Request::Item(row_item.clone(), ItemAction::Shortcut)
+                }));
                 let edit = item.clone();
                 let delete = item.clone();
+                let edit_dispatch = self.dispatch.clone();
+                let delete_dispatch = self.dispatch.clone();
                 row = row
-                    .trailing(button(
-                        format!("{key}-edit"),
-                        "Edit",
-                        &self.dispatch,
-                        move || Request::Item(edit.clone(), ItemAction::Edit),
-                    ))
-                    .trailing(button(
-                        format!("{key}-delete"),
-                        "Delete",
-                        &self.dispatch,
-                        move || Request::Item(delete.clone(), ItemAction::Delete),
-                    ));
+                    .trailing(
+                        Button::new(format!("{key}-edit"))
+                            .small()
+                            .ghost()
+                            .icon(gpui_kit::assets::IconName::Pencil)
+                            .accessibility_label(format!("Edit {}", item.name()))
+                            .tooltip("Edit")
+                            .on_click(move |_, _, cx| {
+                                edit_dispatch(Request::Item(edit.clone(), ItemAction::Edit), cx)
+                            }),
+                    )
+                    .trailing(
+                        Button::new(format!("{key}-delete"))
+                            .small()
+                            .ghost()
+                            .icon(gpui_kit::assets::IconName::Trash)
+                            .accessibility_label(format!("Delete {}", item.name()))
+                            .tooltip("Delete")
+                            .on_click(move |_, _, cx| {
+                                delete_dispatch(
+                                    Request::Item(delete.clone(), ItemAction::Delete),
+                                    cx,
+                                )
+                            }),
+                    );
                 if matches!(item, Item::Link(_)) {
                     let item = item.clone();
                     let dispatch = self.dispatch.clone();
-                    row = row.trailing(form::switch(
+                    row = row.trailing(form::checkbox(
                         format!("{key}-enabled"),
                         "Enabled",
                         item.enabled(),
@@ -218,26 +342,33 @@ impl Render for TextItemsSettings {
                         .subtitle(error.clone()).build()]));
                 }
                 if preferences.enabled {
-                    sections.push(self.commands(&[
-                        (Command::CreateQuicklink, || {
-                            Request::Create(LibraryKind::Quicklinks)
-                        }),
-                        (Command::SearchQuicklinks, || {
-                            Request::Browse(LibraryKind::Quicklinks)
-                        }),
-                        (Command::ImportQuicklinks, || Request::Import),
-                        (Command::ExportQuicklinks, || Request::Export),
-                    ]));
+                    sections.push(self.commands(
+                        &[
+                            Command::CreateQuicklink,
+                            Command::SearchQuicklinks,
+                            Command::ImportQuicklinks,
+                            Command::ExportQuicklinks,
+                        ],
+                        library,
+                        cx,
+                    ));
                     let query = self.filter.read(cx).value();
                     let mut rows = vec![];
                     if !library.links.is_empty() {
                         rows.push(
-                            Row::new("Search quicklinks")
-                                .trailing(Input::new(&self.filter).small())
-                                .build(),
+                            div()
+                                .px(px(form::metrics::ROW_PADDING))
+                                .py(px(crate::theme::spacing::MD))
+                                .child(
+                                    Input::new(&self.filter)
+                                        .small()
+                                        .w_full()
+                                        .aria_label("Search quicklinks"),
+                                )
+                                .into_any_element(),
                         );
                     }
-                    let matched = self.rows(&library.links, &fuzzy::normalized(query.trim()));
+                    let matched = self.rows(library, &fuzzy::normalized(query.trim()), cx);
                     if matched.is_empty() {
                         let message = if library.links.is_empty() {
                             "No quicklinks yet.".to_owned()
@@ -375,15 +506,12 @@ impl Render for TextItemsSettings {
                                 .build(),
                         ],
                     ));
-                    sections.push(self.commands(&[
-                        (Command::SearchSnippets, || {
-                            Request::Browse(LibraryKind::Snippets)
-                        }),
-                        (Command::CreateSnippet, || {
-                            Request::Create(LibraryKind::Snippets)
-                        }),
-                    ]));
-                    let mut rows = self.rows(&library.snippets, "");
+                    sections.push(self.commands(
+                        &[Command::SearchSnippets, Command::CreateSnippet],
+                        library,
+                        cx,
+                    ));
+                    let mut rows = self.rows(library, "", cx);
                     if rows.is_empty() {
                         rows.push(Row::new("No snippets yet.").build());
                     }

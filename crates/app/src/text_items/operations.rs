@@ -4,12 +4,11 @@
 use std::rc::Rc;
 
 use gpui_kit::{App, AppContext, PathPromptOptions};
-use islandcast_core::chord::{self, Capture};
 use islandcast_core::text_items::{quicklinks, snippets};
 use islandcast_mac::text_items::{MacLinks, TextTarget};
 use islandcast_ui::text_items::{Item, ItemAction, LibraryKind, Request, Screen};
 
-use super::{Confirmation, ReturnTo, Runtime, activation::LinkSource, epoch};
+use super::{Confirmation, ReturnTo, Runtime, activation::LinkSource, epoch, shortcuts::HotKey};
 
 impl Runtime {
     pub(super) fn handle(self: &Rc<Self>, request: Request, cx: &mut App) {
@@ -45,7 +44,51 @@ impl Runtime {
                 Ok(())
             }
             Request::Item(item, action) => self.item(item, action, cx),
+            Request::OpenBrowserLink(id, handler, arguments) => {
+                self.remember_browser();
+                self.start_link_with_arguments(id, LinkSource::Browser, handler, arguments, cx);
+                Ok(())
+            }
+            Request::RecordCommand(command) => {
+                self.record(HotKey::Command(command), cx);
+                Ok(())
+            }
+            Request::CommandVisibility(command, visible) => {
+                self.edit_palette(cx, |palette| {
+                    palette.visibility.set_item_visible(visible, command.id())
+                });
+                Ok(())
+            }
+            Request::Alias(key, alias) => {
+                if let Some(id) = self
+                    .library
+                    .read(cx)
+                    .links
+                    .iter()
+                    .find_map(|row| match row {
+                        Item::Link(row) if format!("quicklink:{}", row.id.as_str()) == key => {
+                            Some(row.id.clone())
+                        }
+                        _ => None,
+                    })
+                {
+                    self.edit_links(|links| {
+                        let mut bindings = links.find(&id)?.bindings;
+                        bindings.alias = (!alias.trim().is_empty()).then_some(alias);
+                        links.set_bindings(&id, bindings)
+                    })
+                    .map(|_| self.publish(cx))
+                } else {
+                    self.edit_palette(cx, |palette| palette.aliases.set_alias(&alias, &key));
+                    Ok(())
+                }
+            }
             Request::SaveLink(id, draft) => {
+                let message = if id.is_some() {
+                    "Quicklink saved"
+                } else {
+                    "Quicklink created"
+                };
                 let saved = self.edit_links(|links| match id {
                     Some(id) => links.edit(&id, &draft, epoch()),
                     None => links.create(&draft, epoch()),
@@ -53,10 +96,16 @@ impl Runtime {
                 if saved.is_ok() {
                     self.publish(cx);
                     self.leave(cx);
+                    self.feedback(message.into(), cx);
                 }
                 saved.map(|_| ())
             }
             Request::SaveSnippet(original, draft) => {
+                let message = if original.is_some() {
+                    "Snippet saved"
+                } else {
+                    "Snippet created"
+                };
                 let saved = self.edit_snippets(|snippets| match original {
                     Some(original) => snippets.edit(&original, &draft),
                     None => snippets.create(&draft),
@@ -65,6 +114,7 @@ impl Runtime {
                     self.reload_snippets();
                     self.publish(cx);
                     self.leave(cx);
+                    self.feedback(message.into(), cx);
                 }
                 saved.map(|_| ())
             }
@@ -191,6 +241,7 @@ impl Runtime {
                         .copy(&row.id, &MacLinks)
                         .map_err(|error| error.to_string())?;
                     self.hide(cx);
+                    self.feedback("Link copied".into(), cx);
                 }
                 Item::Link(row) => self.start_link(
                     row.id,
@@ -257,13 +308,26 @@ impl Runtime {
                 }
                 self.hide(cx);
             }
-            ItemAction::Shortcut => {
-                if let Item::Link(row) = item {
-                    self.record(row, cx)?;
-                }
-            }
+            ItemAction::Create => self.handle(Request::Create(item.kind()), cx),
+            ItemAction::Settings => self.handle(Request::Settings(item.kind()), cx),
+            ItemAction::Shortcut => self.record(HotKey::item(item), cx),
         }
         Ok(())
+    }
+
+    fn edit_palette(
+        &self,
+        cx: &mut App,
+        edit: impl FnOnce(&mut islandcast_core::launcher::palette::Palette),
+    ) {
+        if let Some(island) = self.island() {
+            island.view.update(cx, |view, cx| {
+                edit(view.palette_mut());
+                crate::save(view.palette(), island.shortcut.get());
+                cx.notify();
+            });
+            self.publish(cx);
+        }
     }
 
     fn remember_browser(&self) {
@@ -468,115 +532,6 @@ impl Runtime {
         .detach();
     }
 
-    fn record(self: &Rc<Self>, row: quicklinks::Quicklink, cx: &mut App) -> Result<(), String> {
-        self.stop_capture();
-        self.present(
-            Screen::Notice(
-                "Record Shortcut".into(),
-                "Press a shortcut, Delete to clear, or Escape to cancel.".into(),
-                None,
-            ),
-            cx,
-        );
-        self.shortcuts.borrow_mut().clear();
-        let _ = islandcast_mac::set_launcher_shortcut(None);
-        let runtime = Rc::downgrade(self);
-        let executor = cx.foreground_executor().clone();
-        let app = cx.to_async();
-        let capture = islandcast_mac::KeyCapture::start(move |key| {
-            let action = chord::capture(key);
-            if action != Capture::Ignore {
-                let (runtime, row, app) = (runtime.clone(), row.clone(), app.clone());
-                executor
-                    .spawn(async move {
-                        app.update(|cx| {
-                            let Some(runtime) = runtime.upgrade() else {
-                                return;
-                            };
-                            if runtime.capture.borrow().is_none() {
-                                return;
-                            }
-                            runtime.stop_capture();
-                            let result = match action {
-                                Capture::Clear => runtime.save_shortcut(&row.id, None),
-                                Capture::Bind(key) => runtime.save_shortcut(
-                                    &row.id,
-                                    Some(quicklinks::Shortcut {
-                                        key_code: key.key_code,
-                                        control: key.modifiers.control,
-                                        option: key.modifiers.option,
-                                        shift: key.modifiers.shift,
-                                        command: key.modifiers.command,
-                                    }),
-                                ),
-                                Capture::Cancel | Capture::Ignore => Ok(()),
-                            };
-                            runtime.publish(cx);
-                            match result {
-                                Ok(()) => runtime.leave(cx),
-                                Err(error) => runtime.error(error, cx),
-                            }
-                        });
-                    })
-                    .detach();
-            }
-            true
-        });
-        if capture.is_none() {
-            if let Some(island) = self.island() {
-                island.register_shortcut();
-            }
-            self.sync_shortcuts();
-            return Err("macOS did not start the shortcut recorder.".into());
-        }
-        self.capture.replace(capture);
-        Ok(())
-    }
-
-    fn save_shortcut(
-        &self,
-        id: &quicklinks::Id,
-        shortcut: Option<quicklinks::Shortcut>,
-    ) -> Result<(), String> {
-        if let Some(shortcut) = shortcut {
-            let launcher_conflict = self
-                .island()
-                .and_then(|island| island.shortcut.get())
-                .is_some_and(|key| {
-                    key.key_code == shortcut.key_code
-                        && key.modifiers.control == shortcut.control
-                        && key.modifiers.option == shortcut.option
-                        && key.modifiers.command == shortcut.command
-                        && key.modifiers.shift == shortcut.shift
-                        && !key.modifiers.function
-                });
-            let conflict = self
-                .edit_links(|links| links.list())?
-                .iter()
-                .any(|link| link.id != *id && link.bindings.shortcut == Some(shortcut));
-            if launcher_conflict || conflict {
-                return Err("That shortcut is already in use.".into());
-            }
-            islandcast_mac::text_items::ShortcutRegistration::register(shortcut, || {})
-                .map_err(|error| error.to_string())?;
-        }
-        self.edit_links(|links| {
-            let mut bindings = links.find(id)?.bindings;
-            bindings.shortcut = shortcut;
-            links.set_bindings(id, bindings)
-        })
-        .map(|_| ())
-    }
-
-    pub(super) fn stop_capture(&self) {
-        if self.capture.take().is_some()
-            && let Some(island) = self.island()
-        {
-            island.register_shortcut();
-            self.sync_shortcuts();
-        }
-    }
-
     pub(super) fn current_target(&self) -> Option<TextTarget> {
         self.target
             .borrow()
@@ -603,6 +558,14 @@ impl Runtime {
                 Some(islandcast_core::settings::tab::Tab::About),
                 cx,
             );
+        } else if let Some(command) = route
+            .strip_prefix("command/")
+            .and_then(|id| {
+                islandcast_core::launcher::command::Command::for_entry_id(&format!("command:{id}"))
+            })
+            .and_then(super::command_request)
+        {
+            self.handle(command, cx);
         } else if route == "launcher" {
             self.leave(cx);
         } else {

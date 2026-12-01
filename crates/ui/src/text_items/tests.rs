@@ -1,0 +1,119 @@
+// Ported from Tinycast, Tests/QuicklinkCoordinatorTests.swift and Tests/SnippetsTests.swift,
+// ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
+
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
+use islandcast_core::text_items::placeholders::{Argument, Arguments};
+
+use super::{Dispatch, Library, Request, Screen, TextItems};
+use crate::images::Images;
+
+fn open(
+    screen: Screen,
+    cx: &mut TestAppContext,
+) -> (
+    AnyWindowHandle,
+    Entity<TextItems>,
+    Rc<RefCell<Vec<Request>>>,
+) {
+    cx.update(gpui_kit::init);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let dispatch: Dispatch = {
+        let events = events.clone();
+        Rc::new(move |request, _| events.borrow_mut().push(request))
+    };
+    let (window, view) = cx
+        .update(|cx| {
+            let library = cx.new(|_| Library::default());
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| TextItems::new(screen, library, dispatch, Images::none(), window, cx))
+            })
+        })
+        .expect("the text items view opens");
+    (window, view, events)
+}
+
+#[gpui_kit::test]
+fn an_argument_prompt_submits_the_typed_value_for_the_named_field(cx: &mut TestAppContext) {
+    let (window, _, events) = open(
+        Screen::Arguments(
+            "Planet search".into(),
+            vec![Argument {
+                name: "Planet".into(),
+                options: vec![],
+                default: None,
+                required: true,
+            }],
+            Arguments::new(),
+            "Open Quicklink",
+        ),
+        cx,
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("Saturn", cx);
+        window.press("enter", cx);
+    })
+    .expect("the prompt is open");
+    let events = events.borrow();
+    let [Request::Submit(values)] = events.as_slice() else {
+        panic!("one answer should be sent");
+    };
+    assert_eq!(values.get("Planet").map(String::as_str), Some("Saturn"));
+}
+
+#[gpui_kit::test]
+fn a_quicklink_editor_keeps_its_draft_after_a_failed_save(cx: &mut TestAppContext) {
+    let (window, view, events) = open(Screen::EditLink(None), cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("https://example.com", cx);
+        window.click("save-text-item", cx);
+        view.update(cx, |view, cx| view.set_error("Enter a name.".into(), cx));
+        window.render_frame(cx);
+        window.click("save-text-item", cx);
+    })
+    .expect("the editor is open");
+    let events = events.borrow();
+    let [
+        Request::SaveLink(None, before),
+        Request::SaveLink(None, after),
+    ] = events.as_slice()
+    else {
+        panic!("each save should send a new-link draft");
+    };
+    assert_eq!(before.link, "https://example.com");
+    assert_eq!(before, after);
+}
+
+#[gpui_kit::test]
+fn snippet_argument_prompt_keeps_an_explicit_empty_value(cx: &mut TestAppContext) {
+    let (window, _, events) = open(
+        Screen::Arguments(
+            "Meeting notes".into(),
+            vec![Argument {
+                name: "Attendees".into(),
+                options: vec![],
+                default: Some("Team".into()),
+                required: false,
+            }],
+            Arguments::new(),
+            "Paste Snippet",
+        ),
+        cx,
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("cmd-a", cx);
+        window.press("backspace", cx);
+        window.press("enter", cx);
+    })
+    .expect("the prompt is open");
+    let events = events.borrow();
+    let [Request::Submit(values)] = events.as_slice() else {
+        panic!("one answer should be sent");
+    };
+    assert_eq!(values.get("Attendees").map(String::as_str), Some(""));
+}

@@ -89,6 +89,17 @@ impl Runtime {
         handler: Handler,
         cx: &mut App,
     ) {
+        self.start_link_with_arguments(id, source, handler, Arguments::new(), cx);
+    }
+
+    pub(super) fn start_link_with_arguments(
+        self: &Rc<Self>,
+        id: quicklinks::Id,
+        source: LinkSource,
+        handler: Handler,
+        arguments: Arguments,
+        cx: &mut App,
+    ) {
         let target = if matches!(source, LinkSource::Shortcut)
             && self
                 .island()
@@ -106,7 +117,7 @@ impl Runtime {
                 source,
                 handler,
                 capture: Captured::new(target, &history),
-                arguments: Arguments::new(),
+                arguments,
                 selection_tried: false,
             },
             cx,
@@ -158,7 +169,13 @@ impl Runtime {
 
         match result {
             Ok(Launch::Arguments { missing, handler }) => {
-                let (title, fields) = details.unwrap_or_else(|| ("Open Quicklink".into(), missing));
+                let (title, mut fields) =
+                    details.unwrap_or_else(|| ("Open Quicklink".into(), missing.clone()));
+                if matches!(run.source, LinkSource::Shortcut)
+                    && !run.capture.context.selection.is_empty()
+                {
+                    fields = missing;
+                }
                 run.handler = handler;
                 let values = run.arguments.clone();
                 self.pending.replace(Some(Pending::Link(run)));
@@ -215,7 +232,10 @@ impl Runtime {
                     return;
                 }
                 match result {
-                    Ok(()) => runtime.hide(cx),
+                    Ok(()) => {
+                        runtime.publish(cx);
+                        runtime.hide(cx);
+                    }
                     Err(OpenError::MissingHandler(_)) => runtime.ask(
                         Confirmation::DefaultHandler(request.use_default_handler()),
                         "Application Not Found",
@@ -442,7 +462,7 @@ impl Runtime {
             .unwrap_or_default()
     }
 
-    fn feedback(self: &Rc<Self>, message: String, cx: &mut App) {
+    pub(super) fn feedback(self: &Rc<Self>, message: String, cx: &mut App) {
         use islandcast_ui::theme;
 
         let Some(pill) = crate::Island::resting_frame() else {

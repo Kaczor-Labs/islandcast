@@ -8,7 +8,9 @@ use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::{AnyElement, App, AppContext, Context, Entity, Window, div, prelude::*, px};
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, Focusable, Window, div, prelude::*, px,
+};
 use islandcast_core::text_items::{
     placeholders::{Argument, Arguments},
     quicklinks, snippets,
@@ -179,7 +181,7 @@ impl Editor {
     }
 
     pub fn render(&self, library: &Library, cx: &Context<TextItems>) -> AnyElement {
-        let form = div().flex().flex_col().gap(px(spacing::MD));
+        let form = div().flex().flex_col().gap(px(spacing::SM));
         let content = match self {
             Self::Link {
                 draft, name, link, ..
@@ -311,7 +313,7 @@ impl Editor {
                 };
                 let owner = cx.entity();
                 let insert = body.clone();
-                form.child(field("Snippet", Textarea::new(body).h(px(120.0))))
+                form.child(field("Snippet", Textarea::new(body).h(px(96.0))))
                     .child(div().flex().justify_between().items_center()
                         .child(form::text("Use placeholders for the clipboard, current date, arguments and more.",
                             font::ROW_TRAILING, theme::text_secondary()))
@@ -362,6 +364,7 @@ fn toggle(
 ) -> AnyElement {
     Row::new(title)
         .subtitle(detail)
+        .height(form::metrics::TABLE_ROW_HEIGHT)
         .trailing(form::switch(id, title, checked, on_change))
         .build()
 }
@@ -420,7 +423,20 @@ pub(super) fn arguments(
     window: &mut Window,
     cx: &mut Context<TextItems>,
 ) -> Vec<ArgumentField> {
-    let fields = fields
+    let fields = argument_fields(fields, values, window, cx);
+    if let Some(first) = fields.first() {
+        first.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+    fields
+}
+
+pub(super) fn argument_fields(
+    fields: Vec<Argument>,
+    values: &Arguments,
+    window: &mut Window,
+    cx: &mut Context<TextItems>,
+) -> Vec<ArgumentField> {
+    fields
         .into_iter()
         .map(|argument| {
             let value = values
@@ -431,11 +447,13 @@ pub(super) fn arguments(
             let input = input(value, &argument.name, window, cx);
             ArgumentField { argument, input }
         })
-        .collect::<Vec<_>>();
-    if let Some(first) = fields.first() {
-        first.input.update(cx, |input, cx| input.focus(window, cx));
-    }
+        .collect::<Vec<_>>()
+}
+
+pub(super) fn argument_focused(fields: &[ArgumentField], window: &Window, cx: &App) -> bool {
     fields
+        .iter()
+        .any(|field| field.input.read(cx).focus_handle(cx).is_focused(window))
 }
 
 pub(super) fn values(fields: &[ArgumentField], cx: &App) -> Arguments {
@@ -450,45 +468,68 @@ pub(super) fn values(fields: &[ArgumentField], cx: &App) -> Arguments {
         .collect()
 }
 
+pub(super) fn render_inline(fields: &[ArgumentField]) -> AnyElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(spacing::SM))
+        .children(fields.iter().map(|field| {
+            div()
+                .w(px(form::metrics::FIELD_WIDTH + spacing::LG))
+                .child(argument_control(field))
+        }))
+        .into_any_element()
+}
+
 pub(super) fn render_arguments(fields: &[ArgumentField]) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .gap(px(spacing::LG))
-        .children(fields.iter().map(|field_state| {
-            let input = &field_state.input;
-            let options = &field_state.argument.options;
-            let label = field_state.argument.name.clone();
-            let control = div()
-                .flex()
-                .items_center()
-                .gap(px(spacing::MD))
-                .child(div().flex_1().child(Input::new(input).small()))
-                .when(!options.is_empty(), |control| {
-                    let input = input.clone();
-                    control.child(
-                        Button::new(format!("argument-options-{label}"))
-                            .small()
-                            .ghost()
-                            .label("Options")
-                            .dropdown_menu({
-                                let options = options.clone();
-                                move |menu, _, _| {
-                                    options.iter().fold(menu, |menu, value| {
-                                        let (input, value) = (input.clone(), value.clone());
-                                        menu.item(PopupMenuItem::new(value.clone()).on_click(
-                                            move |_, window, cx| {
-                                                input.update(cx, |input, cx| {
-                                                    input.set_value(value.clone(), window, cx)
-                                                });
-                                            },
-                                        ))
-                                    })
-                                }
-                            }),
-                    )
-                });
-            field(label, control)
-        }))
+        .children(
+            fields
+                .iter()
+                .map(|state| field(state.argument.name.clone(), argument_control(state))),
+        )
         .into_any_element()
+}
+
+fn argument_control(state: &ArgumentField) -> impl IntoElement {
+    let input = &state.input;
+    let options = &state.argument.options;
+    let label = state.argument.name.clone();
+    div()
+        .flex()
+        .items_center()
+        .gap(px(spacing::MD))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(input).small().aria_label(label.clone())),
+        )
+        .when(!options.is_empty(), |control| {
+            let input = input.clone();
+            control.child(
+                Button::new(format!("argument-options-{label}"))
+                    .small()
+                    .ghost()
+                    .label("Options")
+                    .dropdown_menu({
+                        let options = options.clone();
+                        move |menu, _, _| {
+                            options.iter().fold(menu, |menu, value| {
+                                let (input, value) = (input.clone(), value.clone());
+                                menu.item(PopupMenuItem::new(value.clone()).on_click(
+                                    move |_, window, cx| {
+                                        input.update(cx, |input, cx| {
+                                            input.set_value(value.clone(), window, cx)
+                                        });
+                                    },
+                                ))
+                            })
+                        }
+                    }),
+            )
+        })
 }

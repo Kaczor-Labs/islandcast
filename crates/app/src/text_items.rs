@@ -4,18 +4,21 @@
 
 mod activation;
 mod operations;
+mod shortcuts;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use gpui_kit::{AnyView, App, AppContext, Entity, Global, Window};
+use gpui_kit::{AnyView, AnyWindowHandle, App, AppContext, Entity, Global, Window};
 use islandcast_core::launcher::command::Command;
 use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::settings::tab::Tab;
 use islandcast_core::text_items::{
-    Enabled, quicklinks,
+    Enabled,
+    placeholders::{DatePart, DateRequest, DynamicValues},
+    quicklinks,
     snippets::{self, KeywordBuffer, ListenerAction, ListenerState, TapState, listener_action},
 };
 use islandcast_mac::text_items::{
@@ -28,6 +31,7 @@ use islandcast_ui::text_items::{
 };
 
 use crate::{Island, data_folder, images, now};
+use shortcuts::HotKey;
 
 const LINKS: [Command; 4] = [
     Command::CreateQuicklink,
@@ -40,7 +44,7 @@ const SNIPPETS: [Command; 2] = [Command::SearchSnippets, Command::CreateSnippet]
 enum Event {
     Reload,
     Workspace,
-    Shortcut(quicklinks::Id),
+    Shortcut(HotKey),
 }
 
 #[derive(Clone, Copy)]
@@ -72,10 +76,12 @@ struct Runtime {
     watch: RefCell<Option<SnippetWatch>>,
     tap: RefCell<Option<KeywordTap>>,
     keywords: RefCell<KeywordBuffer>,
-    shortcuts: RefCell<Vec<(quicklinks::Id, quicklinks::Shortcut, ShortcutRegistration)>>,
+    shortcuts: RefCell<Vec<(HotKey, quicklinks::Shortcut, ShortcutRegistration)>>,
+    saved_shortcuts: RefCell<Result<snippets::Shortcuts, String>>,
     capture: RefCell<Option<islandcast_mac::KeyCapture>>,
     target: RefCell<Option<TextTarget>>,
     page: RefCell<Option<Entity<TextItems>>>,
+    separate_window: Cell<Option<AnyWindowHandle>>,
     browser: Cell<Option<LibraryKind>>,
     return_to: Cell<ReturnTo>,
     pending: RefCell<Option<activation::Pending>>,
@@ -109,6 +115,9 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
         home: std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_default(),
+        saved_shortcuts: RefCell::new(
+            snippets::Shortcuts::load(&data).map_err(|error| error.to_string()),
+        ),
         data,
         snippets: RefCell::new(None),
         snapshot: RefCell::new(Rc::default()),
@@ -122,6 +131,7 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
         capture: RefCell::new(None),
         target: RefCell::new(None),
         page: RefCell::new(None),
+        separate_window: Cell::new(None),
         browser: Cell::new(None),
         return_to: Cell::new(ReturnTo::Root),
         pending: RefCell::new(None),
@@ -129,6 +139,24 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
         generation: Cell::new(0),
     });
     cx.set_global(Feature(runtime.clone()));
+    cx.on_window_closed({
+        let runtime = Rc::downgrade(&runtime);
+        move |_, id| {
+            if let Some(runtime) = runtime.upgrade()
+                && runtime
+                    .separate_window
+                    .get()
+                    .is_some_and(|window| window.window_id() == id)
+            {
+                runtime.separate_window.take();
+                runtime.page.take();
+                runtime.browser.set(None);
+                runtime.stop_capture();
+                runtime.cancel();
+            }
+        }
+    })
+    .detach();
     let initial = runtime.clone();
     cx.defer(move |cx| {
         initial.open_snippets();
@@ -151,15 +179,7 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
                         runtime.publish(cx);
                     }
                 }
-                Event::Shortcut(id) => {
-                    runtime.return_to.set(ReturnTo::External);
-                    runtime.start_link(
-                        id,
-                        activation::LinkSource::Shortcut,
-                        quicklinks::Handler::Configured,
-                        cx,
-                    );
-                }
+                Event::Shortcut(binding) => runtime.fire(binding, cx),
             });
         }
     })
@@ -205,30 +225,38 @@ pub(super) fn launcher_closed(cx: &mut App) {
         runtime.page.take();
         runtime.browser.set(None);
         runtime.stop_capture();
-        if runtime.pending.borrow().is_some() {
+        if runtime.pending.borrow().is_some() || runtime.confirmation.borrow().is_some() {
             runtime.cancel();
         }
     }
 }
 
-pub(super) fn command(id: &str, query: &str, cx: &mut App) {
+fn command_request(command: Command) -> Option<Request> {
+    Some(match command {
+        Command::CreateQuicklink => Request::Create(LibraryKind::Quicklinks),
+        Command::SearchQuicklinks => Request::Browse(LibraryKind::Quicklinks),
+        Command::ImportQuicklinks => Request::Import,
+        Command::ExportQuicklinks => Request::Export,
+        Command::SearchSnippets => Request::Browse(LibraryKind::Snippets),
+        Command::CreateSnippet => Request::Create(LibraryKind::Snippets),
+        _ => return None,
+    })
+}
+
+pub(super) fn command(id: &str, cx: &mut App) {
+    if let Some(feature) = cx.try_global::<Feature>()
+        && let Some(request) = Command::for_entry_id(id).and_then(command_request)
+    {
+        feature.0.return_to.set(ReturnTo::Root);
+        (feature.0.dispatch())(request, cx);
+    }
+}
+
+pub(super) fn root_item(id: &str, action: ItemAction, query: String, cx: &mut App) {
     let Some(feature) = cx.try_global::<Feature>() else {
         return;
     };
     let runtime = feature.0.clone();
-    if let Some(command) = Command::for_entry_id(id) {
-        let request = match command {
-            Command::CreateQuicklink => Request::Create(LibraryKind::Quicklinks),
-            Command::SearchQuicklinks => Request::Browse(LibraryKind::Quicklinks),
-            Command::ImportQuicklinks => Request::Import,
-            Command::ExportQuicklinks => Request::Export,
-            Command::SearchSnippets => Request::Browse(LibraryKind::Snippets),
-            Command::CreateSnippet => Request::Create(LibraryKind::Snippets),
-            _ => return,
-        };
-        (runtime.dispatch())(request, cx);
-        return;
-    }
     let item = {
         let library = runtime.library.read(cx);
         library
@@ -238,18 +266,27 @@ pub(super) fn command(id: &str, query: &str, cx: &mut App) {
             .find(|row| row.key() == id)
             .cloned()
     };
-    let query = query.to_owned();
     if let Some(item) = item {
         cx.defer(move |cx| {
             runtime.return_to.set(ReturnTo::Root);
-            match item {
-                Item::Link(row) => runtime.start_link(
-                    row.id,
-                    activation::LinkSource::Root(query),
-                    quicklinks::Handler::Configured,
-                    cx,
-                ),
-                Item::Snippet(row) => runtime.start_snippet(row.id, ItemAction::Open, None, cx),
+            match (&item, action) {
+                (Item::Link(row), ItemAction::Open | ItemAction::DefaultHandler) => {
+                    let handler = if action == ItemAction::Open {
+                        quicklinks::Handler::Configured
+                    } else {
+                        quicklinks::Handler::SystemDefault
+                    };
+                    runtime.start_link(
+                        row.id.clone(),
+                        activation::LinkSource::Root(query),
+                        handler,
+                        cx,
+                    );
+                }
+                (Item::Snippet(row), ItemAction::Open | ItemAction::Copy | ItemAction::Paste) => {
+                    runtime.start_snippet(row.id.clone(), action, None, cx);
+                }
+                _ => runtime.handle(Request::Item(item, action), cx),
             }
         });
     }
@@ -276,6 +313,9 @@ impl Runtime {
         let Some(island) = self.island() else {
             return false;
         };
+        if Island::resting_frame().is_none() {
+            return self.present_separate(screen, cx);
+        }
         if !island.launcher.is_visible() {
             let runtime = self.clone();
             cx.spawn(async move |cx| {
@@ -312,13 +352,62 @@ impl Runtime {
             .is_ok()
     }
 
+    // A keyword or global shortcut can run while the island has no external display.
+    fn present_separate(self: &Rc<Self>, screen: Screen, cx: &mut App) -> bool {
+        self.close_separate(cx);
+        let options = gpui_kit::WindowOptions {
+            window_bounds: Some(gpui_kit::WindowBounds::Windowed(
+                gpui_kit::Bounds::centered(
+                    None,
+                    gpui_kit::size(gpui_kit::px(630.0), gpui_kit::px(400.0)),
+                    cx,
+                ),
+            )),
+            is_resizable: false,
+            ..Default::default()
+        };
+        match gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| {
+                TextItems::new(
+                    screen,
+                    self.library.clone(),
+                    self.dispatch(),
+                    images(),
+                    window,
+                    cx,
+                )
+            })
+        }) {
+            Ok((window, view)) => {
+                self.separate_window.set(Some(window));
+                self.page.replace(Some(view));
+                true
+            }
+            Err(_) => {
+                self.cancel();
+                false
+            }
+        }
+    }
+
+    fn close_separate(&self, cx: &mut App) {
+        if let Some(window) = self.separate_window.take() {
+            self.page.take();
+            window
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
+        }
+    }
+
     fn hide(&self, cx: &mut App) {
+        self.close_separate(cx);
         if let Some(island) = self.island() {
             crate::later_hide(&island, cx);
         }
     }
 
     fn leave(self: &Rc<Self>, cx: &mut App) {
+        self.close_separate(cx);
         let Some(island) = self.island() else { return };
         match self.return_to.replace(ReturnTo::Root) {
             ReturnTo::Browse(kind) => self.browse(kind, cx),
@@ -464,6 +553,24 @@ impl Runtime {
                 .then_with(|| left.id.path().cmp(right.id.path()))
         });
         let links = rows.into_iter().map(Item::Link).collect::<Vec<_>>();
+        let link_dates = links
+            .iter()
+            .filter_map(|row| match row {
+                Item::Link(link) => {
+                    let clock = islandcast_mac::text_items::Clock::at_unix_seconds(
+                        link.created_at as f64 / 1_000.0,
+                    );
+                    let date = clock.format_date(&DateRequest {
+                        part: DatePart::DateTime,
+                        format: None,
+                        locale: None,
+                        offsets: vec![],
+                    });
+                    Some((row.key(), date))
+                }
+                Item::Snippet(_) => None,
+            })
+            .collect();
         let snippets_error = snippets
             .as_ref()
             .err()
@@ -474,6 +581,30 @@ impl Runtime {
             .map(Item::Snippet)
             .collect::<Vec<_>>();
         let mut applications = Vec::new();
+        let mut hidden_commands = Vec::new();
+        let mut aliases = std::collections::BTreeMap::new();
+        let commands = LINKS.into_iter().chain(SNIPPETS);
+        let mut shortcuts = self
+            .saved_shortcuts
+            .borrow()
+            .as_ref()
+            .map(|saved| {
+                saved
+                    .iter()
+                    .map(|(id, shortcut)| (id.to_owned(), shortcut))
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            })
+            .unwrap_or_default();
+        for row in &links {
+            if let Item::Link(link) = row {
+                if let Some(shortcut) = link.bindings.shortcut {
+                    shortcuts.insert(row.key(), shortcut);
+                }
+                if let Some(alias) = &link.bindings.alias {
+                    aliases.insert(row.key(), alias.clone());
+                }
+            }
+        }
         if let Some(island) = self.island() {
             island.view.update(cx, |view, cx| {
                 let palette = view.palette_mut();
@@ -500,7 +631,7 @@ impl Runtime {
                                     && link.enabled
                                     && link.draft.show_in_root =>
                             {
-                                let mut entry = entry(row, Kind::Quicklink);
+                                let mut entry = entry(row, Kind::Quicklink, false);
                                 entry.symbol = Some(link.icon().into());
                                 entry
                                     .alternate_titles
@@ -528,21 +659,31 @@ impl Runtime {
                                 && snippet_settings.show_in_launcher
                                 && row.enabled()
                         })
-                        .map(|row| entry(row, Kind::Snippet))
+                        .map(|row| entry(row, Kind::Snippet, snippet_settings.copy_by_default))
                         .collect(),
                 );
-                for command in LINKS {
-                    palette.visibility.set_item_visible(
-                        preferences.enabled && preferences.show_in_launcher,
-                        command.id(),
-                    );
-                }
-                for command in SNIPPETS {
-                    palette.visibility.set_item_visible(
-                        snippet_settings.enabled && snippet_settings.show_in_launcher,
-                        command.id(),
-                    );
-                }
+                let entries = commands
+                    .clone()
+                    .filter(|command| {
+                        let enabled = if LINKS.contains(command) {
+                            preferences.enabled && preferences.show_in_launcher
+                        } else {
+                            snippet_settings.enabled && snippet_settings.show_in_launcher
+                        };
+                        if !palette.visibility.is_item_visible(command.id()) {
+                            hidden_commands.push(*command);
+                        }
+                        if let Some(alias) = palette.aliases.alias(command.id()) {
+                            aliases.insert(command.id().to_owned(), alias.to_owned());
+                        }
+                        enabled
+                    })
+                    .map(|command| Entry::new(command.id(), command.name(), Kind::Command))
+                    .collect();
+                palette.index.replace_commands(
+                    &commands.clone().map(Command::id).collect::<Vec<_>>(),
+                    entries,
+                );
                 cx.notify();
             });
         }
@@ -561,47 +702,14 @@ impl Runtime {
                 link_error,
                 snippet_error: snippets_error,
                 applications,
+                aliases,
+                shortcuts,
+                hidden_commands,
+                link_dates,
             };
             cx.notify();
         });
         self.sync_shortcuts();
-    }
-
-    fn sync_shortcuts(&self) {
-        if self.capture.borrow().is_some() {
-            return;
-        }
-        let bindings = self
-            .links
-            .borrow()
-            .as_ref()
-            .ok()
-            .and_then(|library| library.shortcuts().ok())
-            .unwrap_or_default();
-        let mut registrations = self.shortcuts.borrow_mut();
-        registrations.retain(|(id, shortcut, _)| {
-            bindings
-                .iter()
-                .any(|binding| binding == &(id.clone(), *shortcut))
-        });
-        for (id, shortcut) in bindings {
-            if registrations
-                .iter()
-                .any(|(registered, _, _)| id == *registered)
-            {
-                continue;
-            }
-            let events = self.events.clone();
-            let pressed = id.clone();
-            match ShortcutRegistration::register(shortcut, move || {
-                let _ = events.try_send(Event::Shortcut(pressed.clone()));
-            }) {
-                Ok(registration) => registrations.push((id, shortcut, registration)),
-                Err(error) => {
-                    eprintln!("Islandcast could not register a quicklink shortcut: {error}")
-                }
-            }
-        }
     }
 
     fn sync_listener(self: &Rc<Self>, cx: &mut App) -> bool {
@@ -676,9 +784,10 @@ impl Runtime {
     }
 }
 
-fn entry(item: &Item, kind: Kind) -> Entry {
+fn entry(item: &Item, kind: Kind, copy_by_default: bool) -> Entry {
     let mut entry = Entry::new(item.key(), item.name(), kind);
     entry.subtitle = item.detail().map(str::to_owned);
+    entry.text_item_menu = Some(item.menu(copy_by_default));
     entry
 }
 

@@ -43,6 +43,7 @@ pub enum Effect {
     RunSystemAction(SystemAction),
     /// Run the built-in command with this entry id.
     RunCommand(String),
+    TextItem(String, crate::text_items::launcher::ItemAction),
     ShowInFinder(String),
     /// Quit the application; the launcher hides only when something was running.
     Quit {
@@ -218,7 +219,14 @@ impl Screen {
     pub fn primary_action_title(&self, index: &Index, selection: usize) -> &'static str {
         match self.row(selection) {
             Some(Row::Calc) => "Copy Answer",
-            Some(Row::Entry(entry)) => index.entries()[entry].kind.descriptor().open_verb,
+            Some(Row::Entry(entry)) => {
+                let entry = &index.entries()[entry];
+                entry
+                    .text_item_menu
+                    .map_or(entry.kind.descriptor().open_verb, |menu| {
+                        menu.primary_title()
+                    })
+            }
             None => "Open Application",
         }
     }
@@ -885,6 +893,16 @@ impl Palette {
             MenuAction::RunCommand(command) => {
                 effects.push(Effect::RunCommand(command.id().to_owned()));
             }
+            MenuAction::TextItem(action) => {
+                if action == crate::text_items::launcher::ItemAction::Open {
+                    self.activate(&screen, selection, environment, effects);
+                } else if let Some(ix) = screen.entry(selection) {
+                    effects.push(Effect::TextItem(
+                        self.index.entries()[ix].id.clone(),
+                        action,
+                    ));
+                }
+            }
             MenuAction::QuitIslandcast => effects.push(Effect::QuitIslandcast),
         }
     }
@@ -926,9 +944,11 @@ impl Palette {
                     effects.push(Effect::RunSystemAction(action));
                 }
             }
-            Kind::Command | Kind::Quicklink | Kind::Snippet => {
-                effects.push(Effect::RunCommand(app.id.clone()))
-            }
+            Kind::Command => effects.push(Effect::RunCommand(app.id.clone())),
+            Kind::Quicklink | Kind::Snippet => effects.push(Effect::TextItem(
+                app.id.clone(),
+                crate::text_items::launcher::ItemAction::Open,
+            )),
             Kind::Application => {
                 effects.push(Effect::Hide);
                 effects.push(Effect::Launch(app.id.clone()));
@@ -953,6 +973,10 @@ impl Palette {
             }
             Some(Row::Entry(entry)) => {
                 let app = &self.index.entries()[entry];
+                if let Some(action) = app.text_item_menu.and_then(|menu| menu.secondary()) {
+                    effects.push(Effect::TextItem(app.id.clone(), action));
+                    return true;
+                }
                 if !app.kind.descriptor().can_reveal_in_finder {
                     return false;
                 }
@@ -973,6 +997,16 @@ impl Palette {
     ) -> bool {
         let screen = self.screen(environment);
         let selection = self.selection(&screen);
+        if let Some(ix) = screen.entry(selection) {
+            let entry = &self.index.entries()[ix];
+            if let Some(action) = entry
+                .text_item_menu
+                .and_then(|menu| menu.shortcut(shortcut))
+            {
+                effects.push(Effect::TextItem(entry.id.clone(), action));
+                return true;
+            }
+        }
         match shortcut {
             PaletteShortcut::ToggleFavorite => {
                 self.toggle_favorite(&screen, selection, environment, effects)

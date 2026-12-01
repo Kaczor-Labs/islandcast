@@ -441,11 +441,12 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             Some(Command::Settings) => later_settings(island, None, cx),
             Some(Command::About) => later_settings(island, Some(Tab::About), cx),
             Some(Command::Quit) => cx.quit(),
-            _ => {
-                let query = view.read(cx).palette().query().to_owned();
-                text_items::command(&id, &query, cx);
-            }
+            _ => text_items::command(&id, cx),
         },
+        Effect::TextItem(id, action) => {
+            let query = view.read(cx).palette().query().to_owned();
+            text_items::root_item(&id, action, query, cx);
+        }
         Effect::QuitIslandcast => cx.quit(),
     }
 }

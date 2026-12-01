@@ -245,6 +245,41 @@ impl Preferences {
     }
 }
 
+/// Global chords for snippet files and the feature's built-in commands.
+#[cfg(feature = "storage")]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Shortcuts(std::collections::BTreeMap<String, super::quicklinks::Shortcut>);
+
+#[cfg(feature = "storage")]
+impl Shortcuts {
+    pub fn load(app_data: &Path) -> Result<Self, Error> {
+        let connection = database::open(app_data).map_err(Error::Preferences)?;
+        database::preference(&connection, "text-item-shortcuts").map_err(Error::Preferences)
+    }
+
+    pub fn save(&self, app_data: &Path) -> Result<(), Error> {
+        let connection = database::open(app_data).map_err(Error::Preferences)?;
+        database::set_preference(&connection, "text-item-shortcuts", self)
+            .map_err(Error::Preferences)
+    }
+
+    pub fn get(&self, id: &str) -> Option<super::quicklinks::Shortcut> {
+        self.0.get(id).copied()
+    }
+
+    pub fn set(&mut self, id: String, shortcut: Option<super::quicklinks::Shortcut>) {
+        if let Some(shortcut) = shortcut {
+            self.0.insert(id, shortcut);
+        } else {
+            self.0.remove(&id);
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, super::quicklinks::Shortcut)> {
+        self.0.iter().map(|(id, shortcut)| (id.as_str(), *shortcut))
+    }
+}
+
 /// Validation or storage failure with enough detail to retry or display a notice.
 #[derive(Debug, Error)]
 #[non_exhaustive]
