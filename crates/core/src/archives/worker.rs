@@ -6,7 +6,7 @@
 
 use std::fs::{self, DirBuilder};
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -234,6 +234,8 @@ impl Tools {
             }
         }
 
+        // The tools reopen the archive by path, so it must still be the file whose listing passed.
+        unchanged(archive, &archive_info)?;
         // Only a journal-owned directory is eligible for resuming HatchZip. Other engines
         // restart in clean staging, and cannot consume the original archive.
         work.cancel.check()?;
@@ -332,6 +334,10 @@ impl Tools {
                 }
             }
         }
+        // In place, the tool consumes the archive, so only the check before extracting applies.
+        if !work.in_place {
+            unchanged(archive, &archive_info)?;
+        }
 
         work.cancel.before_publish(|| {
             self.place(&work.staging, archive, &route.stem)
@@ -427,6 +433,25 @@ fn check_result(engine: Engine, result: &ResultText) -> Result<(), Error> {
         _ => Error::Tool(result.detail("Extraction failed.")),
     };
     Err(error)
+}
+
+/// Refuses an archive replaced or rewritten since `checked` was read, as sync can do.
+fn unchanged(archive: &Path, checked: &fs::Metadata) -> Result<(), Error> {
+    let identity = |file: &fs::Metadata| {
+        (
+            file.dev(),
+            file.ino(),
+            file.len(),
+            file.mtime(),
+            file.mtime_nsec(),
+        )
+    };
+    match fs::metadata(archive) {
+        Ok(now) if identity(&now) == identity(checked) => Ok(()),
+        _ => Err(Error::Unsafe(
+            "the archive changed while it was being extracted.".into(),
+        )),
+    }
 }
 
 fn unsupported(error: &io::Error) -> bool {

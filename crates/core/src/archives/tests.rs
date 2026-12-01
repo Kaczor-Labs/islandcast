@@ -199,6 +199,7 @@ list)
       [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
     recover.7z|elsewhere.7z)
       [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
+    swapped.zip) printf replaced > "$2.new" && mv "$2.new" "$2" ;;
   esac
   printf '%s\n' '       3 B  notes.txt' '1 file, 3 B uncompressed, 300 B archive' ;;
 extract)
@@ -207,6 +208,7 @@ extract)
     recover.7z) [ -f "$4/checkpoint" ] || exit 1; rm "$4/checkpoint" ;;
     elsewhere.7z) printf '%s\n' 'already partially extracted to another directory' >&2; exit 1 ;;
     nospace.zip) [ "$6" = "-y" ] || exit 3 ;;
+    rewritten.zip) printf rewritten > "$2.new" && mv "$2.new" "$2" ;;
   esac
   [ "$6" != "-y" ] || rm "$2"
   printf abc > "$4/notes.txt" ;;
@@ -283,6 +285,37 @@ fn extraction_asks_up_to_three_passwords_and_places_beside_the_archive() {
     assert_eq!(asked, 3);
     assert!(matches!(end.result, Err(Error::Password)));
     assert!(!job.staging().exists());
+}
+
+#[test]
+fn an_archive_replaced_after_its_listing_passed_is_not_extracted() {
+    for (name, in_place) in [
+        ("swapped.zip", false),
+        ("swapped.zip", true),
+        ("rewritten.zip", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        fs::write(&path, "checked").unwrap();
+        let job = Job::new(path.clone(), in_place);
+        let tools = Tools::new(test_tools, copy, placement::exclusive);
+        let end = tools.extract(&job, None, &Cancellation::default(), |_| None);
+        assert!(
+            matches!(&end.result, Err(Error::Unsafe(reason)) if reason.contains("changed")),
+            "{name} in place {in_place}: {:?}",
+            end.result
+        );
+        let mut left: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [name],
+            "{name}: nothing is placed and staging is gone"
+        );
+    }
 }
 
 #[test]
