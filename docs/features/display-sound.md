@@ -2,7 +2,7 @@
 
 Display & Sound in Settings controls brightness per display, extra dimming, the Apple Music launch blocker and the island volume overlay. It offers an Accessibility settings link when enabled key features need access. Extra dimming and the display sliders are under Display Brightness.
 
-The launcher lists volume presets, Toggle Mute, Turn Volume Up, Turn Volume Down, Set Volume…, Sleep Displays, Play / Pause, Next Track and Previous Track. Set Volume starts at the current output level and applies only on confirmation. The launcher steps and picker keyboard use a 5% grid. System Actions settings can record or clear a global shortcut for each of these actions.
+The launcher lists volume presets, Toggle Mute, Turn Volume Up, Turn Volume Down, Set Volume…, Sleep Displays, Play / Pause, Next Track and Previous Track. Set Volume starts at the current output level and applies only on confirmation. The launcher steps and picker keyboard use a 5% grid. System Actions settings can record or clear a global shortcut for every system action, these and the launcher's others. A shortcut does what the action's launcher row does, including the question an action asks first. Hiding an action from the launcher leaves its shortcut working; switching System Actions off unregisters them all.
 
 The island shows the last level while it is resting, and a report below the launcher or Settings while a panel is open. On a built-in-only setup the report sits below the menu bar.
 

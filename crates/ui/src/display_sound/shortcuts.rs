@@ -75,14 +75,6 @@ pub(crate) fn cancel(cx: &mut App) {
 pub(crate) fn field(entry: &Entry, visible: bool, cx: &App) -> Option<AnyElement> {
     let action = SystemAction::for_entry_id(&entry.id)?;
     let entity = cx.try_global::<Installed>()?.0.clone();
-    if !action.is_display_sound() {
-        return Some(
-            div()
-                .w(px(metrics::FIELD_WIDTH))
-                .flex_none()
-                .into_any_element(),
-        );
-    }
     let state = entity.read(cx);
     let recording = state.recording == Some(action);
     let failed = state.failed == Some(action);

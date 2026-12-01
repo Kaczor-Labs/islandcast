@@ -2,23 +2,31 @@
 // ea30b309809b1337a7716c4239a28a119d831fc5,
 // Tinycast/Features/Launcher/Settings/ApplicationsSettingsView.swift, LauncherItemsSection.swift
 // and LauncherItemsTable.swift, Tinycast/Features/SystemActions/Settings/
-// SystemActionsSettingsView.swift, and `AliasField` and `SettingsFilterField` of
-// Tinycast/DesignSystem/SettingsComponents.swift. AGPL-3.0-or-later.
+// SystemActionsSettingsView.swift, `AliasField` and `SettingsFilterField` of
+// Tinycast/DesignSystem/SettingsComponents.swift, and, for an application's hot key,
+// Tinycast/Features/HotKeys/UI/ShortcutRecorder.swift and the commit rules of
+// Tinycast/Features/HotKeys/Service/ShortcutCaptureSession.swift. AGPL-3.0-or-later.
 //
 // Changed in the port: the source hosts each row in an AppKit table that reuses a screenful of
 // cells; here only the rows in view are built. Each source row has a text field of its own; here
 // one field moves to the row being edited. A category switched off shows no list at all. Search
-// scopes and per-item shortcuts are not ported.
+// scopes are not ported. The source says what a recorder is waiting for, and who holds a chord
+// it refused, in a callout beside the field; here the field's own edge and text do. A hot key
+// is a chord: the source's modifier-only hot keys and its Copy Deeplink menu are not ported.
 
 //! The Settings pages that list what the launcher finds: Applications and System Actions.
+
+use std::time::Duration;
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, Context, Entity, KeystrokeEvent, MouseButton, ScrollHandle,
-    SharedString, Subscription, Window, div, point, prelude::*, px,
+    AnyElement, AnyWindowHandle, Context, Entity, EventEmitter, KeystrokeEvent, MouseButton,
+    ScrollHandle, SharedString, Subscription, Task, Window, div, point, prelude::*, px,
 };
 use islandcast_core::IconTint;
+use islandcast_core::chord::{self, Capture, Chord};
+use islandcast_core::launcher::app_hotkeys::AppHotkeys;
 use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::launcher::palette::Effect;
 
@@ -76,7 +84,25 @@ fn wording(kind: Kind) -> Wording {
     }
 }
 
-/// One category's page: its switch, and its items with an alias and a checkbox each.
+/// How long a refused chord's owner stays in the recorder before it waits again.
+const CONFLICT_DWELL: Duration = Duration::from_millis(1500);
+
+/// What the recorder of an application's hot key asks the app to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HotkeyChange {
+    /// A recorder started or stopped waiting. Every hot key is paused while one waits, so the
+    /// chord in force reaches the recorder instead of running.
+    Recording(bool),
+    /// Give the application this chord, or take its hot key away. The app answers a chord with
+    /// [`Items::stop_recording`] once it is stored, or with [`Items::refuse`].
+    Set {
+        bundle_id: String,
+        chord: Option<Chord>,
+    },
+}
+
+/// One category's page: its switch, and its items with an alias and a checkbox each. An
+/// application also has the recorder of its hot key.
 pub struct Items {
     launcher: Entity<Launcher>,
     kind: Kind,
@@ -84,6 +110,10 @@ pub struct Items {
     alias: Entity<InputState>,
     /// The preference key of the item whose alias is being edited.
     editing: Option<String>,
+    /// The bundle identifier of the application whose hot key is being recorded.
+    recording: Option<String>,
+    /// Who holds the chord the recorder just refused, and the wait that takes the note away.
+    conflict: Option<(SharedString, Task<()>)>,
     scroll: ScrollHandle,
     images: Images,
     window: AnyWindowHandle,
@@ -128,6 +158,8 @@ impl Items {
             filter,
             alias,
             editing: None,
+            recording: None,
+            conflict: None,
             scroll: ScrollHandle::new(),
             images,
             window: window.window_handle(),
@@ -195,6 +227,161 @@ impl Items {
         }
         self.set_alias("", key, cx);
         cx.notify();
+    }
+
+    /// Moves the recording to this application, or ends it with `None`.
+    fn record(&mut self, bundle_id: Option<String>, cx: &mut Context<Self>) {
+        if self.recording == bundle_id {
+            return;
+        }
+        let (was_recording, records) = (self.recording.is_some(), bundle_id.is_some());
+        self.recording = bundle_id;
+        self.conflict = None;
+        if was_recording != records {
+            cx.emit(HotkeyChange::Recording(records));
+        }
+        cx.notify();
+    }
+
+    /// Stops a recording that is under way: the chord was stored, or the window is put away.
+    pub fn stop_recording(&mut self, cx: &mut Context<Self>) {
+        self.record(None, cx);
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// The chord just pressed is held by `owner`. The recorder says so for a moment and keeps
+    /// waiting for another.
+    pub fn refuse(&mut self, owner: &str, cx: &mut Context<Self>) {
+        if self.recording.is_none() {
+            return;
+        }
+        let dwell = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CONFLICT_DWELL).await;
+            this.update(cx, |view, cx| {
+                view.conflict = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.conflict = Some((format!("Used by {owner}").into(), dwell));
+        cx.notify();
+    }
+
+    /// A key was pressed in the window. Returns whether a recorder took it: while one records
+    /// it takes every key, so nothing is typed elsewhere.
+    pub fn key_pressed(&mut self, chord: Chord, cx: &mut Context<Self>) -> bool {
+        let Some(bundle_id) = self.recording.clone() else {
+            return false;
+        };
+        match chord::capture(chord) {
+            Capture::Ignore => {}
+            Capture::Cancel => self.record(None, cx),
+            Capture::Clear => {
+                cx.emit(HotkeyChange::Set {
+                    bundle_id,
+                    chord: None,
+                });
+                self.record(None, cx);
+            }
+            Capture::Bind(chord) => cx.emit(HotkeyChange::Set {
+                bundle_id,
+                chord: Some(chord),
+            }),
+        }
+        true
+    }
+
+    /// The recorder of an application's hot key. Deliberately not a focusable control.
+    fn recorder(&mut self, entry: &Entry, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let bundle_id = AppHotkeys::key(entry)?.to_owned();
+        let recording = self.recording.as_deref() == Some(bundle_id.as_str());
+        let caps = self.launcher.read(cx).hotkey_caps(entry);
+        let conflict = self
+            .conflict
+            .as_ref()
+            .filter(|_| recording)
+            .map(|(owner, _)| owner.clone());
+        let group = SharedString::from(format!("recorder-{bundle_id}"));
+        let content = match (conflict, caps) {
+            (Some(owner), _) => text(owner, font::KEY_CAP, theme::text_secondary())
+                .overflow_hidden()
+                .text_ellipsis()
+                .into_any_element(),
+            (None, Some(caps)) => {
+                let clear = self.images.symbol(
+                    "xmark.circle.fill",
+                    11.0,
+                    Weight::Regular,
+                    theme::text_tertiary(),
+                    metrics::RECORDER_KEY_CAP,
+                );
+                let cleared = bundle_id.clone();
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .child(form::recorder_key_caps(&caps))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("clear-hotkey-{bundle_id}")))
+                            .absolute()
+                            .right_0()
+                            .rounded_full()
+                            .bg(theme::menu_surface())
+                            .invisible()
+                            .group_hover(group.clone(), |style| style.visible())
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(HotkeyChange::Set {
+                                        bundle_id: cleared.clone(),
+                                        chord: None,
+                                    });
+                                }),
+                            )
+                            .child(clear)
+                            .test_support(),
+                    )
+                    .into_any_element()
+            }
+            (None, None) => text(
+                if recording {
+                    "Waiting for a shortcut…"
+                } else {
+                    "Record Hotkey"
+                },
+                font::KEY_CAP,
+                theme::text_secondary(),
+            )
+            .into_any_element(),
+        };
+        let well = form::field_well(true)
+            .id(SharedString::from(format!("record-hotkey-{bundle_id}")))
+            .group(group)
+            .cursor_pointer()
+            .when(recording, |this| {
+                this.border_color(theme::white(0.45))
+                    // A click anywhere else ends the recording and then does what it was for,
+                    // so one click can move the recording to another row.
+                    .on_mouse_down_out(cx.listener(|view, _, _, cx| view.record(None, cx)))
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, _, _, cx| {
+                    // The page's own handler would read this click as one outside a field.
+                    cx.stop_propagation();
+                    view.record((!recording).then(|| bundle_id.clone()), cx);
+                }),
+            )
+            .child(content)
+            .test_support();
+        Some(well.into_any_element())
     }
 
     fn keystroke(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -364,11 +551,12 @@ impl Items {
             })
             .icon(icon(&mut self.images, entry, metrics::LIST_ICON))
             .trailing(self.alias_field(entry, cx));
-        let row = if let Some(field) = crate::display_sound::shortcuts::field(entry, is_visible, cx)
-        {
-            row.trailing(field)
-        } else {
-            row
+        let recorder = self
+            .recorder(entry, cx)
+            .or_else(|| crate::display_sound::shortcuts::field(entry, is_visible, cx));
+        let row = match recorder {
+            Some(field) => row.trailing(field),
+            None => row,
         };
         row.trailing(checkbox)
     }
@@ -498,6 +686,18 @@ impl Items {
                 })
                 .collect()
         };
+        // Rows are built as they come in view: a recording row scrolled or filtered away must
+        // release the keyboard.
+        if let Some(recording) = &self.recording
+            && !rows
+                .iter()
+                .any(|(entry, _)| AppHotkeys::key(entry) == Some(recording.as_str()))
+        {
+            let this = cx.weak_entity();
+            cx.defer(move |cx| {
+                this.update(cx, |view, cx| view.record(None, cx)).ok();
+            });
+        }
         let filter = self.filter_row(cx);
         let body = if count == 0 {
             let query = self.filter.read(cx).value();
@@ -527,6 +727,8 @@ impl Items {
         form::section(Some(wording(self.kind).header), body)
     }
 }
+
+impl EventEmitter<HotkeyChange> for Items {}
 
 impl Render for Items {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

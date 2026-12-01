@@ -9,7 +9,7 @@ Search: type in the field at the top of the sidebar, or press Command–F to put
 Pages:
 
 - **General**: the launcher shortcut, launch at login, pop-to-root delay, Escape behavior, animation, calculator number format, search sensitivity and learned ranking.
-- **Applications** and **System Actions**: a switch for the whole category, then every item with an alias field and a checkbox that hides it from the launcher. The field at the top narrows the list.
+- **Applications** and **System Actions**: a switch for the whole category, then every item with an alias field, a hot key recorder and a checkbox that hides it from the launcher. The field at the top narrows the list. A feature's own page lists that feature's commands the same way.
 - **Backup**: export settings and local feature data, or validate and restore an Islandcast backup. See [Backup](backup.md).
 - **Island**: choose whether Islandcast makes its windows available to capture tools. The island has a fixed appearance and position.
 - **About**: the name, the version, and links to the source and to Tinycast.
@@ -34,6 +34,11 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - A row Tinycast's fork keeps from its user is not listed, and neither is a row Islandcast does not draw.
 - The pulse is the one timer in the window: two seconds lit, then a 0.6 second fade. Any other navigation puts it out at once. The page scrolls to the lit name once and leaves later scrolling alone.
 - The application list builds only the rows in view. Keep it that way: every row draws an icon.
+- A command's row is the same on every page: its alias, its hot key recorder, then the checkbox that shows it in the launcher. The checkbox only hides the row from the launcher. The hot key stays registered and still runs the command. A hot key goes away when its category or its feature is switched off, never when one row is hidden.
+- An application's hot key brings the application forward, opens it when it is not running, and hides it when it is already in front. It is kept by bundle identifier in `settings.json` under `hotkey.app`, so it is part of a backup. An application that is deleted loses its hot key at the next scan.
+- A system action's hot key does what its launcher row does. An action that asks first brings the launcher up with the question.
+- An application's recorder refuses a chord that is taken and says who holds it for a second and a half: the launcher, a window command or another application by name, any other command as "another shortcut". While it waits, the launcher's shortcut, the window commands and the applications' hot keys are unregistered so the chord in force can be pressed again.
+- Changing Include Shift of the Hyper Key moves the applications' Hyper hot keys to the new chord, except onto a chord something else holds.
 - An alias is stored on Return, on Tab (which goes on to the item below) and on a click anywhere else. Escape puts the stored one back. A blank alias removes it.
 - Nothing else runs on a timer. Frames are drawn for the grow, the shrink and a search result's fade and then stop. A hidden Settings window draws nothing.
 - The capture setting applies the same AppKit sharing type to the pill, launcher and Settings panels. macOS and capture tools may ignore the legacy exclusion flag.
@@ -48,4 +53,7 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - Switches, checkboxes, the picker and buttons are GPUI Kit's, in its dark theme, where Tinycast's are the system's.
 - The General page leaves out the source's hidden rows, update delivery, welcome guide and allowed deep links. Permissions and System Settings are hidden in the source.
 - The search field is GPUI Kit's and always shown, where Tinycast's is the system's. The jump to a result is made in one frame, not animated. A breadcrumb too long for its row is cut at its end, not in its middle. The pill is the theme's primary colour, where Tinycast's is the system accent.
-- iCloud, search scopes and individual shortcuts are outside this port.
+- Each feature registers its own hot keys, where Tinycast has one manager. So a recorder names the holder of a taken chord only for the launcher, the window commands and the applications, and the other features' recorders say only that macOS refused it.
+- A hot key is a chord. Tinycast's double-tapped and single-modifier hot keys are not ported.
+- Islandcast Settings, About Islandcast and Quit Islandcast have no row: the source's fork hides the page that lists them, and Quit never takes a hot key.
+- iCloud and search scopes are outside this port.

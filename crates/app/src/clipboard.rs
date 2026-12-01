@@ -42,7 +42,7 @@ use islandcast_mac::clipboard::{
 use islandcast_mac::{KeyCapture, Panel, set_launcher_shortcut};
 use islandcast_ui::clipboard::notice::{Notice, SIZE as NOTICE_SIZE, Tone};
 use islandcast_ui::clipboard::{History as Screen, Inspection, Presented, Request};
-use islandcast_ui::settings::clipboard::{Change, Excluded, Kind, Page, Values};
+use islandcast_ui::settings::clipboard::{Change, Excluded, Kind, Page, Values, chord_of};
 
 use super::{Island, data_folder, later_hide, panel_options};
 
@@ -501,6 +501,13 @@ impl Clipboard {
                     .map_or("", |command| command.alias.as_str());
                 palette.aliases.set_alias(alias, command.id());
             }
+            palette.replace_hotkey_caps(
+                |id| Command::ALL.iter().any(|command| command.id() == id),
+                Command::ALL.into_iter().filter_map(|command| {
+                    let shortcut = settings.shortcut(command)?;
+                    Some((command.id().to_owned(), chord_of(shortcut).keycaps()))
+                }),
+            );
             cx.notify();
         });
         let values = Values {

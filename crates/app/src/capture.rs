@@ -126,9 +126,13 @@ pub(crate) fn run(island: &Rc<Island>, id: &str, cx: &mut App) {
 impl Runtime {
     pub(crate) fn populate(&self, palette: &mut Palette) {
         let mut entries = Vec::new();
+        let mut hotkeys = Vec::new();
         let model = self.model.borrow();
         for command in Command::ALL {
             if let Ok(settings) = model.store().command(command) {
+                if let Some(chord) = settings.hotkey.and_then(chord_from_hotkey) {
+                    hotkeys.push((command.id().to_owned(), chord.keycaps()));
+                }
                 palette
                     .aliases
                     .set_alias(settings.alias.as_deref().unwrap_or(""), command.id());
@@ -143,6 +147,7 @@ impl Runtime {
         palette
             .index
             .replace_commands(|id| Command::from_id(id).is_some(), entries);
+        palette.replace_hotkey_caps(|id| Command::from_id(id).is_some(), hotkeys);
     }
 
     fn values(&self) -> Values {

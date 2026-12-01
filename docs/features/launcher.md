@@ -19,7 +19,8 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 - Nothing runs on a timer. Frames are drawn for the 0.18 s grow and the 0.12 s shrink and then stop. The search field's caret is steady. Applications are scanned again after each hide, off the main thread. Running applications come from the workspace's launch and quit notifications.
 - Rows are told apart by bundle path. Two installed bundles with the same name are both listed, each with its version and folder.
 - Application icons come from `NSWorkspace`, so they follow the system's icon style, tinted and clear styles included.
-- Favourites, hidden entries, aliases, the launcher settings and the shortcut are kept in `settings.json`, and what ranking learned in `launcher-ranking.json`, both in `~/Library/Application Support/Islandcast`. The keys are Tinycast's.
+- A row spells the hot key of its entry after the alias, and an entry with a hot key is never suggested. An application's hot key lives in the palette (`app_hotkeys`). Every other feature keeps its own and reports the key caps with `Palette::replace_hotkey_caps` whenever they change; a window command's ride on its entry.
+- Favourites, hidden entries, aliases, the applications' hot keys, the launcher settings and the shortcut are kept in `settings.json`, and what ranking learned in `launcher-ranking.json`, both in `~/Library/Application Support/Islandcast`. The keys are Tinycast's.
 - The calculator reads and writes numbers in the Mac’s Language & Region format by default. Choose English in General to use a decimal dot and comma grouping.
 - After a visible change, render the states offscreen and look at them: `cargo run -p islandcast --example shots -- <folder>`.
 
@@ -29,4 +30,4 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 - The panel's blur is `NSVisualEffectView`. The bar's buttons, key caps and menus are tinted fills where Tinycast uses glass.
 - The caret in the search field does not blink, so an open launcher does no periodic work.
 - Fourteen system actions are listed: lock, restart, shut down, mute, five volume levels, open and empty the Trash, eject all disks, quit all applications and dismiss notifications.
-- Not ported: the calculator's units, currency, dates and worded phrases, and its history; file search and file favourites; per-entry shortcuts; uninstalling; the volume overlay and the message shown after an action; the search folders setting.
+- Not ported: the calculator's units, currency, dates and worded phrases, and its history; file search and file favourites; uninstalling; the volume overlay and the message shown after an action; the search folders setting.

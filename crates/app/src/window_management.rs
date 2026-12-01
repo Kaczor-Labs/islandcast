@@ -317,6 +317,16 @@ pub(super) fn allows_launcher_shortcut(island: &Island, chord: Option<Chord>) ->
     true
 }
 
+/// The window command that holds `chord`, for a recorder elsewhere to name.
+pub(super) fn shortcut_owner(island: &Island, chord: Chord) -> Option<String> {
+    let store = island.window_management.store.as_ref()?;
+    let actions = store.borrow().actions().ok()?;
+    actions
+        .into_iter()
+        .find(|action| action.shortcut == Some(Shortcut::Chord(chord)))
+        .map(|action| action.title.to_string())
+}
+
 pub(super) fn take_launcher_conflict(island: &Island) -> Option<SharedString> {
     island.window_management.launcher_conflict.take()
 }

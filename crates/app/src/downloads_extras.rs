@@ -328,30 +328,49 @@ impl Runtime {
             .search("")
             .map(|command| {
                 let (title, terms) = command.metadata();
-                let prefs = self.settings.command(command);
                 let mut entry = Entry::new(command.entry_id(), title, Kind::Command);
-                for alias in terms.iter().copied().chain([prefs.alias.as_str()]) {
-                    entry.add_alternate_title(alias);
+                for term in terms {
+                    entry.add_alternate_title(term);
                 }
                 entry
             })
             .collect();
         if let Ok(rows) = Scripts::search(&self.store, &self.settings, "") {
             entries.extend(rows.into_iter().filter_map(|row| {
-                let mut entry = Entry::new(row.id.entry_id(), row.title()?, Kind::Command);
-                entry.add_alternate_title(&row.draft.command.alias);
-                Some(entry)
+                Some(Entry::new(row.id.entry_id(), row.title()?, Kind::Command))
             }));
         }
         entries
     }
 
+    /// One value from the preferences of each built-in command and each script, by entry id.
+    fn bindings<T>(&self, value: impl Fn(&CommandPreferences) -> Option<T>) -> Vec<(String, T)> {
+        let builtins = Builtin::ALL.into_iter().filter_map(|command| {
+            Some((
+                command.entry_id().to_owned(),
+                value(&self.settings.command(command))?,
+            ))
+        });
+        let scripts = Scripts::list(&self.store).unwrap_or_default();
+        let scripts = scripts.iter().filter_map(|row| {
+            row.title()?;
+            Some((row.id.entry_id(), value(&row.draft.command)?))
+        });
+        builtins.chain(scripts).collect()
+    }
+
     fn update_commands(&self, cx: &mut Context<Self>) {
         let entries = self.entries();
+        let aliases = self.bindings(|prefs| Some(prefs.alias.clone()));
         self.island.view.update(cx, |view, cx| {
-            view.palette_mut()
+            let palette = view.palette_mut();
+            palette
                 .index
                 .replace_commands(|id| id.starts_with(ENTRY_PREFIX), entries);
+            // The launcher's own alias table, so the alias ranks and shows as one.
+            for (id, alias) in aliases {
+                palette.aliases.set_alias(&alias, &id);
+            }
             cx.notify();
         });
     }

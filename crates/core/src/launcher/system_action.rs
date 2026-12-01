@@ -228,15 +228,6 @@ impl SystemAction {
         }
     }
 
-    /// Actions whose keyboard bindings are owned by Display & Sound.
-    pub fn is_display_sound(self) -> bool {
-        self.shows_volume_feedback()
-            || matches!(
-                self,
-                Self::SleepDisplays | Self::PlayPause | Self::NextTrack | Self::PreviousTrack
-            )
-    }
-
     /// The level a volume preset sets, from 0 to 1.
     pub fn volume(self) -> Option<f32> {
         match self {

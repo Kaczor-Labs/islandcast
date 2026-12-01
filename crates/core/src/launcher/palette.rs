@@ -16,9 +16,10 @@
 
 //! The launcher's state: what is listed, what is highlighted, and what each key does.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::aliases::Aliases;
+use super::app_hotkeys::AppHotkeys;
 
 use super::command::Command;
 use super::escape::EscapeAction;
@@ -313,6 +314,11 @@ pub struct Palette {
     pub visibility: Visibility,
     pub ranking: RankingStore,
     pub aliases: Aliases,
+    pub app_hotkeys: AppHotkeys,
+    /// The key caps of the hot key a feature gave one of its entries, by entry id: what the
+    /// entry's row spells, and why it leaves the suggestions. Each feature keeps and registers
+    /// its own hot keys and reports them with [`Palette::replace_hotkey_caps`].
+    hotkey_caps: HashMap<String, Vec<String>>,
     pub shows_suggestions: bool,
     pub sensitivity: SearchSensitivity,
     query: String,
@@ -332,6 +338,8 @@ impl Palette {
             visibility: Visibility::default(),
             ranking: RankingStore::default(),
             aliases: Aliases::default(),
+            app_hotkeys: AppHotkeys::default(),
+            hotkey_caps: HashMap::new(),
             shows_suggestions: true,
             sensitivity: SearchSensitivity::default(),
             query: String::new(),
@@ -380,12 +388,29 @@ impl Palette {
         }
     }
 
+    /// Replaces the hot keys of the entries one feature owns.
+    pub fn replace_hotkey_caps(
+        &mut self,
+        owns: impl Fn(&str) -> bool,
+        keycaps: impl IntoIterator<Item = (String, Vec<String>)>,
+    ) {
+        self.hotkey_caps.retain(|id, _| !owns(id));
+        self.hotkey_caps.extend(keycaps);
+    }
+
+    /// The key caps of the hot key an entry's feature reported for it.
+    pub fn hotkey_caps(&self, entry: &Entry) -> Option<&[String]> {
+        self.hotkey_caps.get(&entry.id).map(Vec::as_slice)
+    }
+
     fn stores(&self, now: f64) -> Stores<'_> {
         Stores {
             visibility: &self.visibility,
             favorites: &self.favorites,
             ranking: &self.ranking,
             aliases: &self.aliases,
+            hotkeys: &self.app_hotkeys,
+            hotkey_caps: &self.hotkey_caps,
             shows_suggestions: self.shows_suggestions,
             sensitivity: self.sensitivity,
             now,

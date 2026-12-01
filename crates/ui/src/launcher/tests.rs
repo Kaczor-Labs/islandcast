@@ -252,3 +252,71 @@ fn the_volume_picker_only_applies_the_confirmed_level(cx: &mut TestAppContext) {
     );
     assert!(scene.effects.borrow().is_empty());
 }
+
+#[gpui_kit::test]
+fn an_application_row_spells_the_hot_key_it_was_given(cx: &mut TestAppContext) {
+    use islandcast_core::hyper_key::{PhysicalKey, Preferences};
+    use islandcast_core::launcher::DEFAULT_SHORTCUT;
+
+    let scene = open(cx);
+    let caps = |cx: &mut TestAppContext, name: &str| {
+        cx.update(|cx| scene.view.read(cx).hotkey_caps(&application(name)))
+    };
+    assert_eq!(caps(cx, "Mail"), None);
+
+    scene.update(cx, |view, _, cx| {
+        view.palette_mut()
+            .app_hotkeys
+            .set("com.example.mail", Some(DEFAULT_SHORTCUT));
+        cx.notify();
+    });
+    assert_eq!(
+        caps(cx, "Mail"),
+        Some(["⌃", "⌥", "⇧", "⌘", "Space"].map(String::from).to_vec())
+    );
+    assert_eq!(caps(cx, "Notes"), None);
+
+    // With a Hyper Key the same chord reads as that one key.
+    scene.update(cx, |view, _, cx| {
+        let hyper = Preferences {
+            key: PhysicalKey::CapsLock,
+            ..Preferences::default()
+        };
+        view.set_hyper_key(hyper, cx);
+    });
+    assert_eq!(caps(cx, "Mail").map(|caps| caps.len()), Some(2));
+}
+
+#[gpui_kit::test]
+fn a_command_row_spells_the_hot_key_its_feature_reported(cx: &mut TestAppContext) {
+    use islandcast_core::launcher::DEFAULT_SHORTCUT;
+    use islandcast_core::launcher::command::Command;
+
+    let scene = open(cx);
+    let caps = |cx: &mut TestAppContext, id: &str| {
+        let entry = Entry::new(id, "A command", Kind::Command);
+        cx.update(|cx| scene.view.read(cx).hotkey_caps(&entry))
+    };
+    let lock = "system-action:lock-screen";
+    assert_eq!(caps(cx, lock), None);
+    scene.update(cx, |view, _, cx| {
+        let keys = vec!["⌘".to_owned(), "L".to_owned()];
+        view.palette_mut().replace_hotkey_caps(
+            |id| id.starts_with("system-action:"),
+            [(lock.to_owned(), keys)],
+        );
+        cx.notify();
+    });
+    assert_eq!(caps(cx, lock), Some(vec!["⌘".to_owned(), "L".to_owned()]));
+
+    // The emoji picker's shortcut is reported with the shortcut itself.
+    let emoji = Command::SearchEmoji.id();
+    assert_eq!(caps(cx, emoji), None);
+    scene.update(cx, |view, _, cx| {
+        view.set_emoji_shortcut(Some(DEFAULT_SHORTCUT), None, cx);
+    });
+    assert_eq!(caps(cx, emoji), Some(DEFAULT_SHORTCUT.keycaps()));
+    assert!(caps(cx, lock).is_some(), "another feature's is left alone");
+    scene.update(cx, |view, _, cx| view.set_emoji_shortcut(None, None, cx));
+    assert_eq!(caps(cx, emoji), None);
+}
