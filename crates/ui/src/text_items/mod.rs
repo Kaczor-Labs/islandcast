@@ -15,6 +15,7 @@ use gpui_kit::{
     App, Context, Entity, KeystrokeEvent, ScrollHandle, Subscription, Window, div, prelude::*, px,
 };
 use islandcast_core::launcher::command::Command;
+use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::text_items::{
     placeholders::{Argument, Arguments},
     quicklinks, snippets,
@@ -82,6 +83,21 @@ impl Item {
                 pinned: snippet.draft.pinned,
             },
         }
+    }
+
+    /// The row this item adds to the launcher. Return there always inserts a snippet, so its
+    /// menu leads with Paste, and its keyword finds it (Tinycast/Features/Launcher/Service/AppIndex.swift:544).
+    pub fn entry(&self) -> Entry {
+        let kind = match self {
+            Self::Link(_) => Kind::Quicklink,
+            Self::Snippet(_) => Kind::Snippet,
+        };
+        let mut entry = Entry::new(self.key(), self.name(), kind);
+        entry.text_item_menu = Some(self.menu(false));
+        if let Self::Snippet(snippet) = self {
+            entry.alternate_titles.extend(snippet.draft.keyword.clone());
+        }
+        entry
     }
 
     pub fn key(&self) -> String {

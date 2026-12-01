@@ -669,7 +669,7 @@ impl Runtime {
                                     && link.enabled
                                     && link.draft.show_in_root =>
                             {
-                                let mut entry = entry(row, Kind::Quicklink, false);
+                                let mut entry = row.entry();
                                 entry.symbol = Some(link.icon().into());
                                 entry.arguments = link.template().arguments();
                                 palette.aliases.set_alias(
@@ -699,7 +699,7 @@ impl Runtime {
                                 && snippet_settings.show_in_launcher
                                 && row.enabled()
                         })
-                        .map(|row| entry(row, Kind::Snippet, snippet_settings.copy_by_default))
+                        .map(Item::entry)
                         .collect(),
                 );
                 let entries: Vec<Entry> = commands
@@ -832,12 +832,6 @@ impl Runtime {
             }
         }
     }
-}
-
-fn entry(item: &Item, kind: Kind, copy_by_default: bool) -> Entry {
-    let mut entry = Entry::new(item.key(), item.name(), kind);
-    entry.text_item_menu = Some(item.menu(copy_by_default));
-    entry
 }
 
 fn epoch() -> i64 {

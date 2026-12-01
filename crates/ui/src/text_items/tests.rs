@@ -130,3 +130,46 @@ fn snippet_argument_prompt_keeps_an_explicit_empty_value(cx: &mut TestAppContext
     };
     assert_eq!(values.get("Attendees").map(String::as_str), Some(""));
 }
+
+#[test]
+fn a_launcher_snippet_is_found_by_its_keyword_and_return_pastes_it() {
+    use islandcast_core::launcher::index::{Index, Kind};
+    use islandcast_core::launcher::palette::{Environment, Palette};
+    use islandcast_core::text_items::snippets;
+
+    let folder = std::env::temp_dir().join(format!(
+        "islandcast-launcher-snippet-{}",
+        std::process::id()
+    ));
+    let snippet = snippets::Snippets::open(&folder)
+        .and_then(|library| {
+            library.create(&snippets::Draft {
+                name: "Email signature".into(),
+                keyword: Some("zqx".into()),
+                body: "Best regards".into(),
+                ..snippets::Draft::default()
+            })
+        })
+        .expect("a snippet in a fresh folder");
+    std::fs::remove_dir_all(&folder).expect("remove the test folder");
+    let mut palette = Palette::new(Index::new(Vec::new(), Vec::new()));
+    palette
+        .index
+        .replace_kind(Kind::Snippet, vec![super::Item::Snippet(snippet).entry()]);
+    palette.set_query("zqx");
+    let running = Default::default();
+    let environment = Environment {
+        now: 0.0,
+        running: &running,
+        version: "1.0",
+    };
+    let found = palette
+        .selected_entry(environment)
+        .map(|entry| entry.name.clone());
+    assert_eq!(found.as_deref(), Some("Email signature"));
+    let screen = palette.screen(environment);
+    assert_eq!(
+        screen.primary_action_title(&palette.index, palette.selection(&screen)),
+        "Paste Snippet"
+    );
+}
