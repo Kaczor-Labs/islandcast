@@ -1,5 +1,6 @@
 import AppKit
 import CIslandcast
+import OSLog
 import SwiftUI
 
 @MainActor
@@ -51,6 +52,10 @@ final class Island: NSObject, NSApplicationDelegate {
             ic_pill_frame($0.baseAddress, UInt32($0.count), &frame, &visible)
         }
         guard status == IC_OK, visible == 1 else {
+            if status != IC_OK {
+                Logger(subsystem: "com.kaczor-labs.islandcast", category: "Island")
+                    .error("Hiding the pill after a placement error (status \(status, privacy: .public))")
+            }
             panel?.orderOut(nil)
             return
         }
