@@ -4,11 +4,13 @@
 //! The on-disk file index format, independent of how the bytes are read.
 
 use std::collections::HashMap;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use tempfile::NamedTempFile;
 
 use super::{Policy, name_mask};
 
@@ -31,6 +33,79 @@ pub struct Snapshot<B> {
     bytes_offset: usize,
     event: u64,
     built_at: u64,
+}
+
+/// Controls whether a valid on-disk snapshot can be reused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BuildMode {
+    /// Rebuilds when no compatible snapshot is available.
+    IfNeeded,
+    /// Rebuilds even when the current snapshot is valid.
+    Force,
+}
+
+/// Holds a current snapshot or a validated replacement awaiting publication.
+#[derive(Debug)]
+pub struct PreparedSnapshot<B> {
+    snapshot: Snapshot<B>,
+    replacement: Option<(NamedTempFile, PathBuf)>,
+}
+
+impl<B: Deref<Target = [u8]>> PreparedSnapshot<B> {
+    /// Opens a compatible snapshot or builds and validates a same-volume replacement.
+    ///
+    /// The reader can map or read the bytes. The build callback must wait for the producer
+    /// to succeed before returning. The current file is untouched until commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the replacement cannot be staged, built, read, or validated.
+    pub fn prepare(
+        path: &Path,
+        policy: &Policy,
+        mode: BuildMode,
+        read: impl Fn(&Path) -> io::Result<B>,
+        build: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        if mode == BuildMode::IfNeeded
+            && let Ok(bytes) = read(path)
+            && let Some(snapshot) = Snapshot::parse(bytes, policy)
+        {
+            return Ok(Self {
+                snapshot,
+                replacement: None,
+            });
+        }
+
+        let folder = path
+            .parent()
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(folder)?;
+        let staging = NamedTempFile::new_in(folder)?;
+        build(staging.path())?;
+        let snapshot = Snapshot::parse(read(staging.path())?, policy)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid file index"))?;
+        Ok(Self {
+            snapshot,
+            replacement: Some((staging, path.to_owned())),
+        })
+    }
+
+    /// Publishes a replacement by rename and returns its already-open snapshot.
+    ///
+    /// Callers synchronize this step with cancellation and other builds for the same path.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the rename fails.
+    pub fn commit(self) -> io::Result<Snapshot<B>> {
+        if let Some((staging, path)) = self.replacement {
+            staging.persist(path)?;
+        }
+        Ok(self.snapshot)
+    }
 }
 
 /// A decoded file or directory row.
@@ -321,8 +396,24 @@ pub fn write(
     path: &Path,
     policy: &Policy,
     roots: &[PathBuf],
+    listings: HashMap<PathBuf, Vec<Child>>,
+    event: u64,
+) -> io::Result<()> {
+    write_at(path, policy, roots, listings, event, || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    })
+}
+
+fn write_at(
+    path: &Path,
+    policy: &Policy,
+    roots: &[PathBuf],
     mut listings: HashMap<PathBuf, Vec<Child>>,
     event: u64,
+    built_at: impl FnOnce() -> u64,
 ) -> io::Result<()> {
     let mut layout = Layout::default();
     let mut pending = Vec::new();
@@ -364,10 +455,7 @@ pub fn write(
         }
     }
     let mut output = BufWriter::new(File::create(path)?);
-    let built_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let built_at = built_at();
     output.write_all(MAGIC)?;
     for value in [fingerprint(policy), event, built_at] {
         output.write_all(&value.to_le_bytes())?;
@@ -436,12 +524,86 @@ fn u64_at(bytes: &[u8], offset: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::file_search::Preferences;
+    use std::fs;
+
+    #[test]
+    fn an_old_snapshot_rebuilds_and_a_current_snapshot_is_reused() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = PathBuf::from("/search");
+        let path = folder.path().join("index.bin");
+        let policy = Policy::new(&Preferences::default(), root.clone());
+        write_at(
+            &path,
+            &policy,
+            std::slice::from_ref(&root),
+            HashMap::new(),
+            5,
+            || 100,
+        )
+        .unwrap();
+        let mut legacy = fs::read(&path).unwrap();
+        legacy[..8].copy_from_slice(b"ICFILES2");
+        fs::write(&path, &legacy).unwrap();
+
+        let next = PreparedSnapshot::prepare(
+            &path,
+            &policy,
+            BuildMode::IfNeeded,
+            |path| fs::read(path),
+            |staging| {
+                assert_eq!(fs::read(&path).unwrap(), legacy);
+                write_at(staging, &policy, &[root], HashMap::new(), 10, || 200)
+            },
+        )
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), legacy);
+        assert_eq!(next.commit().unwrap().event(), 10);
+
+        let current = PreparedSnapshot::prepare(
+            &path,
+            &policy,
+            BuildMode::IfNeeded,
+            |path| fs::read(path),
+            |_| panic!("the current snapshot can be reused"),
+        )
+        .unwrap()
+        .commit()
+        .unwrap();
+        assert_eq!((current.event(), current.built_at()), (10, 200));
+    }
+
+    #[test]
+    fn a_helper_crash_or_invalid_output_keeps_the_last_valid_snapshot() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = PathBuf::from("/search");
+        let roots = std::slice::from_ref(&root);
+        let path = folder.path().join("index.bin");
+        let policy = Policy::new(&Preferences::default(), root.clone());
+        write_at(&path, &policy, roots, HashMap::new(), 5, || 100).unwrap();
+        let previous = fs::read(&path).unwrap();
+        for failure in [io::ErrorKind::BrokenPipe, io::ErrorKind::InvalidData] {
+            let update = PreparedSnapshot::prepare(
+                &path,
+                &policy,
+                BuildMode::Force,
+                |path| fs::read(path),
+                |staging| {
+                    if failure == io::ErrorKind::BrokenPipe {
+                        write_at(staging, &policy, roots, HashMap::new(), 10, || 200)?;
+                        return Err(failure.into());
+                    }
+                    fs::write(staging, b"incomplete snapshot")
+                },
+            );
+            assert_eq!(update.unwrap_err().kind(), failure);
+            assert_eq!(fs::read(&path).unwrap(), previous);
+            assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+        }
+    }
 
     #[test]
     fn ordinary_rows_are_compact_and_bad_sections_are_rejected_on_open() {
-        use crate::file_search::Preferences;
-        use std::fs;
-
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().to_owned();
         let path = root.join("index.bin");

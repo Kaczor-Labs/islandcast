@@ -1032,6 +1032,55 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn busy_speech_fails_regular_transcripts_and_holds_distill() {
+        use crate::downloads_extras::speech_use::SpeechUse;
+
+        let mut store = Store::memory();
+        let mut queues = Queues::open(&mut store, || 1).unwrap();
+        let settings = Settings {
+            downloads: true,
+            ..Settings::default()
+        };
+        let speech = SpeechUse::default();
+        let _user = speech.yield_to_user().unwrap();
+        for (kind, job, expected) in [
+            (
+                QueueKind::Downloads,
+                JobKind::Transcript,
+                State::Failed(
+                    "Dictation is in use. Choose Download Transcript when it is free.".into(),
+                ),
+            ),
+            (
+                QueueKind::Distill,
+                JobKind::Distill,
+                State::Held(Some(
+                    "Dictation is in use. Run Distill again when it is free.".into(),
+                )),
+            ),
+        ] {
+            let queue = queues.get_mut(kind);
+            queue
+                .enqueue(&mut store, job, "https://example.com/video", 1)
+                .unwrap();
+            if kind == QueueKind::Distill {
+                queue.release_distill(&mut store).unwrap();
+            }
+            let run = queue
+                .pump(&mut store, &settings)
+                .unwrap()
+                .runs
+                .unwrap()
+                .remove(0);
+            let busy = speech.before_preparing().unwrap_err();
+            queue
+                .complete(&mut store, &run, busy.outcome(job), 2)
+                .unwrap();
+            assert_eq!(queue.list(&store).unwrap()[0].state, expected);
+        }
+    }
+
+    #[test]
     fn link_detector_keeps_order_and_exact_case_without_credentials() {
         let input = "https://example.com/a. (HTTPS://Example.com/e) https://example.com/a http://user:pass@example.com/ ftp://example.com/z bare.example.net http:///missing";
         assert_eq!(

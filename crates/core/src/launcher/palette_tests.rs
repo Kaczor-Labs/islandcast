@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use super::*;
-use crate::launcher::index::system_action_entries;
+use crate::launcher::index::{ScannedBundle, scan, system_action_entries};
 
 const NOW: f64 = 1_800_000_000.0;
 
@@ -238,6 +238,55 @@ fn return_launches_and_teaches_the_ranking() {
         .ranking
         .usage(&selected_key(&palette, &nothing), NOW);
     assert!(!learned.search_terms.contains(&"applications".to_owned()));
+}
+
+#[test]
+fn same_named_bundles_keep_separate_rows_and_ranking() {
+    let bundles = [
+        ("/Applications/Reader.app", "org.example.reader"),
+        ("/Applications/Preview/Reader.app", "org.example.preview"),
+    ];
+    let applications = scan(
+        bundles
+            .iter()
+            .map(|&(path, id)| ScannedBundle {
+                path: path.into(),
+                bundle_id: Some(id.into()),
+                names: vec!["Reader".into()],
+                version: Some("1.0".into()),
+                ..ScannedBundle::default()
+            })
+            .collect(),
+        str::to_owned,
+    );
+    let running = HashSet::new();
+    let mut palette = Palette::new(Index::new(applications, Vec::new()));
+    palette.set_query("reader");
+    let screen = palette.screen(environment(&running));
+    let rows: Vec<_> = screen
+        .rows()
+        .iter()
+        .filter_map(|row| match row {
+            Row::Entry(index) => Some(&palette.index.entries()[*index]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0].subtitle, rows[1].subtitle);
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.id.as_str())
+            .collect::<HashSet<_>>(),
+        bundles.map(|(path, _)| path).into_iter().collect()
+    );
+    let chosen_path = rows[1].id.clone();
+    let chosen_key = rows[1].preference_key().to_owned();
+    let other_key = rows[0].preference_key().to_owned();
+    press(&mut palette, Key::Down, BARE, &running);
+    let outcome = press(&mut palette, Key::Return, BARE, &running);
+    assert!(outcome.effects.contains(&Effect::Launch(chosen_path)));
+    assert!(palette.ranking.has_ranking(&chosen_key));
+    assert!(!palette.ranking.has_ranking(&other_key));
 }
 
 fn selected_key(palette: &Palette, running: &HashSet<String>) -> String {

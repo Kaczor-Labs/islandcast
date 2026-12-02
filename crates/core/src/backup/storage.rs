@@ -398,6 +398,8 @@ fn managed(path: &Path) -> bool {
     allows(path, false)
         || allows(path, true)
         || [
+            super::INCOMPLETE,
+            super::restore::INSTALLED,
             "images/.thumbnails",
             "Clipboard/images/.thumbnails",
             "Snippets/.islandcast-snippets.lock",
