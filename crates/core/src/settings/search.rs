@@ -848,6 +848,28 @@ pub static ENTRIES: &[Entry] = &[
         crate::archives::Command::TarZstd.title(),
         &["pack"],
     ),
+    Entry::pane(Tab::Dictation, &["microphone", "speech to text", "voice"]),
+    Entry::row(
+        Anchor::DICTATION,
+        "Enable Dictation",
+        &["mic", "offline", "local"],
+    ),
+    Entry::row(Anchor::DICTATION_OPTIONS, "Shortcut", &["global hotkey"]),
+    Entry::row(
+        Anchor::DICTATION_OPTIONS,
+        "Shortcut behavior",
+        &["toggle", "hold to talk"],
+    ),
+    Entry::row(
+        Anchor::DICTATION_OPTIONS,
+        "Destination",
+        &["paste", "copy", "clipboard"],
+    ),
+    Entry::row(
+        Anchor::DICTATION_OPTIONS,
+        "Transcription Model",
+        &["parakeet ultra"],
+    ),
     Entry::pane(Tab::Downloads, &["islandcast", "addons"]),
     Entry::row(
         Anchor::DOWNLOADS,
@@ -1000,13 +1022,14 @@ mod tests {
     use super::*;
 
     /// Islandcast's own pages, in the order the index lists them.
-    const OWN: [Tab; 11] = [
+    const OWN: [Tab; 12] = [
         Tab::Island,
         Tab::AiUsage,
         Tab::KeyboardMouse,
         Tab::DisplaySound,
         Tab::Capture,
         Tab::ClipboardFiles,
+        Tab::Dictation,
         Tab::Downloads,
         Tab::Transcription,
         Tab::SmallTools,
@@ -1289,6 +1312,12 @@ mod tests {
                 "Compress to ZIP",
                 "Compress to 7z",
                 "Compress to .tar.zst",
+                "Dictation",
+                "Enable Dictation",
+                "Shortcut",
+                "Shortcut behavior",
+                "Destination",
+                "Transcription Model",
                 "Downloads",
                 "Downloads",
                 "Distill",

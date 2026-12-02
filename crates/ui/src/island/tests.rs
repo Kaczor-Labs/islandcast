@@ -374,10 +374,56 @@ fn a_notice_click_may_redraw_the_pill(cx: &mut TestAppContext) {
     assert!(cx.read_entity(&pill, |pill, _| pill.bluetooth.is_none()));
 }
 
+thread_local! {
+    static DICTATION_PILL: RefCell<Option<gpui_kit::WeakEntity<Pill>>> =
+        const { RefCell::new(None) };
+}
+
+#[gpui_kit::test]
+fn a_dictation_click_may_redraw_the_pill(cx: &mut TestAppContext) {
+    use islandcast_core::dictation::Phase;
+
+    // As the app does: a click while recording finishes, a click while transcribing cancels.
+    fn click(cx: &mut gpui_kit::App) {
+        let pill = DICTATION_PILL.with_borrow(|pill| pill.clone().and_then(|pill| pill.upgrade()));
+        if let Some(pill) = pill {
+            pill.update(cx, |pill, cx| {
+                let next =
+                    (pill.dictation == Some(Phase::Recording)).then_some(Phase::Transcribing);
+                pill.set_dictation(next, click, cx);
+            });
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(PILL.0), px(PILL.1)), |_, _| {
+        Pill::new(|_| {}, |_| {})
+    });
+    let pill = window.root(cx).expect("the pill window is open");
+    DICTATION_PILL.set(Some(pill.downgrade()));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    window
+        .update(&mut cx, |pill, _, cx| {
+            pill.set_dictation(Some(Phase::Recording), click, cx);
+        })
+        .unwrap();
+    for expected in [Some(Phase::Transcribing), None] {
+        let center = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let size = window.viewport_size();
+            point(size.width / 2., size.height / 2.)
+        });
+        cx.simulate_click(center, Default::default());
+        cx.run_until_parked();
+        assert_eq!(cx.read_entity(&pill, |pill, _| pill.dictation), expected);
+    }
+}
+
 #[gpui_kit::test]
 fn a_notice_over_the_countdown_takes_it_off_the_top(cx: &mut TestAppContext) {
     use islandcast_core::bluetooth::LowBattery;
 
+    cx.update(gpui_kit::init);
     let window = cx.open_window(size(px(PILL.0), px(PILL.1)), |_, _| {
         Pill::new(|_| {}, |_| {})
     });
@@ -387,6 +433,16 @@ fn a_notice_over_the_countdown_takes_it_off_the_top(cx: &mut TestAppContext) {
     timer.start("5m".parse().expect("a valid timer"), Duration::ZERO);
     let face = Face::new(&timer, Duration::ZERO);
     pill.update(cx, |pill, cx| pill.set_timer(face, |_| {}, cx));
+    assert!(on_top(cx));
+
+    for phase in [
+        islandcast_core::dictation::Phase::Recording,
+        islandcast_core::dictation::Phase::Transcribing,
+    ] {
+        pill.update(cx, |pill, cx| pill.set_dictation(Some(phase), |_| {}, cx));
+        assert!(!on_top(cx), "Dictation covers the countdown");
+    }
+    pill.update(cx, |pill, cx| pill.set_dictation(None, |_| {}, cx));
     assert!(on_top(cx));
 
     let notice = LowBattery {

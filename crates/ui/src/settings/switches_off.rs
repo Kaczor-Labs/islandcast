@@ -475,6 +475,26 @@ fn islandcast_pages(cx: &mut TestAppContext) -> Vec<Off> {
         });
     }
 
+    let asked = Rc::new(Cell::new(0));
+    let (window, page) = open(cx, |window, cx| {
+        cx.new(|cx| crate::dictation::Settings::new(Default::default(), window, cx))
+    });
+    count::<_, crate::dictation::Change>(cx, &page, &asked);
+    pages.push(Off {
+        page: "Dictation",
+        window,
+        asked,
+        switch: "enable-dictation".into(),
+        governed: ids(&[
+            "dictation-shortcut",
+            "dictation-clear",
+            "dictation-mode",
+            "dictation-destination",
+            "dictation-model",
+            "dictation-accessibility",
+        ]),
+    });
+
     let mut snapshot = crate::downloads_extras::Snapshot::default();
     let settings = &mut snapshot.settings;
     (settings.downloads, settings.distill, settings.torrents) = (false, false, false);
@@ -677,7 +697,7 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
     pages.extend(launcher_pages(cx));
     pages.extend(clipboard_pages(cx));
     pages.extend(islandcast_pages(cx));
-    assert_eq!(pages.len(), 27, "every feature switch is walked");
+    assert_eq!(pages.len(), 28, "every feature switch is walked");
     let mut took_keys = Vec::new();
     let mut took_clicks = Vec::new();
     // Outside the count above, so the count stays the one other switches change.

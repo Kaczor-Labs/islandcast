@@ -579,3 +579,23 @@ fn a_missing_clipboard_image_is_left_out_and_the_rest_exports() {
     assert_eq!(queued, 0, "the restore would delete an image it never had");
     assert!(bundle.path().join("settings.json").is_file());
 }
+
+#[test]
+fn dictation_consent_and_crash_snapshot_stay_out_of_backups() {
+    let data = tempfile::tempdir().unwrap();
+    let bundle = tempfile::tempdir().unwrap();
+    let install = tempfile::tempdir().unwrap();
+    for name in crate::dictation::LOCAL_FILES {
+        std::fs::write(data.path().join(name), b"local only").unwrap();
+        assert!(!super::allows(std::path::Path::new(name), false));
+    }
+    super::compose(data.path(), bundle.path(), "test").unwrap();
+    super::prepare_install(bundle.path(), data.path(), install.path()).unwrap();
+    for name in crate::dictation::LOCAL_FILES {
+        assert!(!bundle.path().join(name).exists());
+        assert_eq!(
+            std::fs::read(install.path().join(name)).unwrap(),
+            b"local only"
+        );
+    }
+}

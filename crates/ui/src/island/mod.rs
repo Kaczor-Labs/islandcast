@@ -64,6 +64,8 @@ pub struct Pill {
     monitor_images: Option<crate::images::Images>,
     push_badge: Option<islandcast_core::ipc::Badge>,
     push_action: Option<fn(&mut App)>,
+    dictation: Option<islandcast_core::dictation::Phase>,
+    dictation_action: Option<fn(&mut App)>,
     timer: Option<crate::timer::Face>,
     timer_action: Option<fn(&mut App)>,
     music: Option<islandcast_core::music::Summary>,
@@ -101,6 +103,8 @@ impl Pill {
             monitor_images: None,
             push_badge: None,
             push_action: None,
+            dictation: None,
+            dictation_action: None,
             timer: None,
             timer_action: None,
             music: None,
@@ -283,6 +287,20 @@ impl Pill {
         }
     }
 
+    /// Gives active Dictation the pill ahead of countdowns and background work.
+    pub fn set_dictation(
+        &mut self,
+        phase: Option<islandcast_core::dictation::Phase>,
+        action: fn(&mut App),
+        cx: &mut Context<Self>,
+    ) {
+        self.dictation_action = Some(action);
+        if self.dictation != phase {
+            self.dictation = phase;
+            cx.notify();
+        }
+    }
+
     /// Whether the pill draws the countdown: an alarm, notice or script card above it covers it.
     /// A level is left out: it goes within seconds and does not redraw the pill when it does.
     pub fn countdown_on_top(&self) -> bool {
@@ -292,6 +310,7 @@ impl Pill {
             && self.system_notice.is_none()
             && self.bluetooth.is_none()
             && self.script_card.is_none()
+            && self.dictation.is_none()
     }
 
     /// Installs the Finder action for completed downloads.
@@ -345,6 +364,11 @@ impl Render for Pill {
             .zip(self.script_card_images.as_mut())
             .map(|(card, images)| crate::script_commands::island_card(card, images, cx));
         free &= script.is_none();
+        let dictation = self
+            .dictation
+            .filter(|_| free)
+            .map(|phase| crate::dictation::badge(phase, cx));
+        free &= dictation.is_none();
         let timer = self
             .timer
             .as_ref()
@@ -411,6 +435,10 @@ impl Render for Pill {
                         if let Some(action) = pill.script_card_action {
                             return cx.defer(action);
                         }
+                    } else if pill.dictation.is_some() {
+                        if let Some(action) = pill.dictation_action {
+                            return cx.defer(action);
+                        }
                     } else if pill.timer.is_some() {
                         if let Some(action) = pill.timer_action {
                             return cx.defer(action);
@@ -446,6 +474,7 @@ impl Render for Pill {
             .children(system)
             .children(bluetooth)
             .children(script)
+            .children(dictation)
             .children(timer)
             .children(push)
             .children(download)

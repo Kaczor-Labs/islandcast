@@ -9,6 +9,7 @@ pub mod bluetooth;
 pub mod capture;
 pub mod clipboard;
 pub mod day;
+pub mod dictation;
 pub mod downloads_extras;
 mod memory;
 pub mod music;
@@ -33,7 +34,8 @@ pub(crate) use downloads_extras::locate_executable;
 pub use memory::release_memory;
 pub use settings_window::SettingsWindow;
 pub use shortcut::{
-    ActionShortcut, KeyCapture, ShortcutError, on_launcher_shortcut, set_launcher_shortcut,
+    ActionShortcut, KeyCapture, ShortcutError, ShortcutPhase, on_launcher_shortcut,
+    set_launcher_shortcut,
 };
 pub use symbols::{SymbolImage, SymbolStyle, SymbolWeight, icon_style, symbol_image};
 pub use system_actions::{

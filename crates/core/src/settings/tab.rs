@@ -27,6 +27,7 @@ pub enum Tab {
     DisplaySound,
     Emoji,
     Capture,
+    Dictation,
     Downloads,
     Transcription,
     SmallTools,
@@ -36,7 +37,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::General,
         Self::Island,
         Self::AiUsage,
@@ -53,6 +54,7 @@ impl Tab {
         Self::DisplaySound,
         Self::Emoji,
         Self::Capture,
+        Self::Dictation,
         Self::Downloads,
         Self::Transcription,
         Self::SmallTools,
@@ -62,9 +64,6 @@ impl Tab {
     ];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
-        if slug == "dictation" {
-            return Some(Self::Downloads);
-        }
         Self::ALL.into_iter().find(|tab| tab.slug() == slug)
     }
 
@@ -81,6 +80,7 @@ impl Tab {
             Self::Emoji => "emoji",
             Self::WindowManagement => "window-management",
             Self::Capture => "capture",
+            Self::Dictation => "dictation",
             Self::Quicklinks => "quicklinks",
             Self::Snippets => "snippets",
             Self::FileSearch => "file-search",
@@ -108,6 +108,7 @@ impl Tab {
             Self::Emoji => "Emoji & Symbols",
             Self::WindowManagement => "Window Management",
             Self::Capture => "Capture",
+            Self::Dictation => "Dictation",
             Self::Quicklinks => "Quicklinks",
             Self::Snippets => "Snippets",
             Self::FileSearch => "File Search",
@@ -135,6 +136,7 @@ impl Tab {
             Self::Emoji => "face.smiling.inverse",
             Self::WindowManagement => "macwindow",
             Self::Capture => "camera.viewfinder",
+            Self::Dictation => "mic.fill",
             Self::Quicklinks => "link",
             Self::Snippets => "curlybraces",
             Self::FileSearch => "doc.text.magnifyingglass",
@@ -160,6 +162,7 @@ impl Tab {
             Self::Emoji => IconTint::Orange,
             Self::WindowManagement => IconTint::Mint,
             Self::Capture => IconTint::Blue,
+            Self::Dictation => IconTint::Purple,
             Self::Quicklinks | Self::FileSearch => IconTint::Blue,
             Self::Snippets => IconTint::Brown,
             Self::Clipboard | Self::ClipboardFiles => IconTint::Indigo,
@@ -221,6 +224,7 @@ impl Section {
                 Tab::DisplaySound,
                 Tab::Emoji,
                 Tab::Capture,
+                Tab::Dictation,
                 Tab::Downloads,
                 Tab::Transcription,
                 Tab::SmallTools,

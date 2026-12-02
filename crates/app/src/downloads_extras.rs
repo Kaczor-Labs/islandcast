@@ -125,6 +125,13 @@ struct Runtime {
     handlers: Vec<String>,
 }
 
+pub(super) fn speech_notice(text: &str, cx: &mut App) {
+    if let Some(active) = cx.try_global::<Active>() {
+        let runtime = active.0.clone();
+        runtime.update(cx, |runtime, cx| runtime.error(text, cx));
+    }
+}
+
 pub(super) fn setup(island: &Rc<Island>, speech: SpeechUse, cx: &mut App) {
     let folders = super::data_folder().zip(std::env::var_os("HOME"));
     let Some((folder, home)) = folders else {
@@ -1178,7 +1185,7 @@ fn now() -> i64 {
 
 /// The first active slot holds the pill, in the order the pill draws, and hides the ones after
 /// it. Activity widens the pill, never narrows it below the resting width.
-fn active_pill_width(slots: [Option<f64>; 9]) -> f64 {
+fn active_pill_width<const N: usize>(slots: [Option<f64>; N]) -> f64 {
     let rest = islandcast_core::island::PILL_WIDTH;
     slots
         .into_iter()
@@ -1198,6 +1205,7 @@ impl Island {
             self.system_pill_width.get(),
             self.bluetooth_pill_width.get(),
             self.script_pill_width.get(),
+            self.dictation_pill_width.get(),
             self.timer_pill_width.get(),
             super::push::pill_width(),
             self.download_pill_width.get(),

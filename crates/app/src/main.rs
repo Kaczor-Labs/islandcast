@@ -53,6 +53,7 @@ use islandcast_ui::settings::{Close, EndRecording, Settings};
 mod capture;
 mod clipboard;
 mod day;
+mod dictation;
 mod downloads_extras;
 mod emoji;
 mod file_search;
@@ -345,6 +346,7 @@ fn start(cx: &mut App) {
         system_notices: RefCell::default(),
         bluetooth_pill_width: Cell::new(None),
         timer_pill_width: Cell::new(None),
+        dictation_pill_width: Cell::new(None),
         launcher_search_expires: Cell::new(None),
         application_scan: RefCell::new(None),
         previous_app_pid: Cell::new(None),
@@ -559,7 +561,8 @@ fn start(cx: &mut App) {
     window_management::wire(&bound, cx);
     capture::setup(&bound, cx);
     timer::setup(&bound, cx);
-    downloads_extras::setup(&bound, speech, cx);
+    downloads_extras::setup(&bound, speech.clone(), cx);
+    dictation::setup(&bound, speech, cx);
     archives::setup(&bound, cx);
     script_commands::setup(&bound, cx);
     system_notices::setup(&bound, cx);
@@ -683,7 +686,11 @@ fn open_settings(
                     cx,
                 )
             });
+            let dictation_page = cx.new(|cx| {
+                islandcast_ui::dictation::Settings::new(dictation::preferences(), window, cx)
+            });
             let mut panes = vec![
+                (Tab::Dictation, dictation_page.clone().into()),
                 (Tab::General, general.clone().into()),
                 (Tab::Backup, backup::page(backup_status, cx).into()),
                 (Tab::Applications, applications.clone().into()),
@@ -733,6 +740,7 @@ fn open_settings(
                 file_search,
                 window_management,
                 capture_page,
+                dictation_page,
                 island_settings,
             ));
             view
@@ -748,6 +756,7 @@ fn open_settings(
         file_search,
         window_management,
         capture_page,
+        dictation_page,
         island,
     ) = views.get().expect("the Settings views were built").clone();
     let native = window
@@ -773,6 +782,7 @@ fn open_settings(
         file_search,
         window_management,
         capture_page,
+        dictation_page,
         island,
     }
 }
@@ -1112,6 +1122,7 @@ struct SettingsWindow {
     file_search: Entity<islandcast_ui::file_search::Settings>,
     window_management: Entity<islandcast_ui::settings::window_management::WindowManagement>,
     capture_page: Entity<islandcast_ui::settings::capture::CapturePage>,
+    dictation_page: Entity<islandcast_ui::dictation::Settings>,
     island: Entity<IslandSettings>,
 }
 
@@ -1148,6 +1159,7 @@ struct Island {
     bluetooth_pill_width: Cell<Option<f64>>,
     /// The resting pill's width while it shows a countdown.
     timer_pill_width: Cell<Option<f64>>,
+    dictation_pill_width: Cell<Option<f64>>,
     launcher_search_expires: Cell<Option<Instant>>,
     application_scan: RefCell<Option<Task<()>>>,
     previous_app_pid: Cell<Option<i32>>,

@@ -443,12 +443,8 @@ impl Runtime {
             let insertion = run.matched.as_ref().map_or(Insertion::Explicit, |matched| {
                 Insertion::Keyword(&matched.typed)
             });
-            let result = target
-                .deliver(&expansion, insertion, current, async |delay| {
-                    executor.timer(delay).await;
-                    current()
-                })
-                .await;
+            let result =
+                super::deliver_text(&target, &expansion, insertion, current, &executor).await;
             let still_current = current();
             if run.prompted && run.matched.is_some() && still_current {
                 runtime.keywords.borrow_mut().finish_prompt();
