@@ -1,4 +1,5 @@
 import CIslandcast
+import CoreFoundation
 import Darwin
 import Dispatch
 import Foundation
@@ -10,7 +11,7 @@ final class WorkerChild: @unchecked Sendable {
     let connection: FileHandle
     private let lock = NSLock()
     private let exited = DispatchGroup()
-    private var reaped = false
+    private var exitStatus: Int32?
     private var exitSource: DispatchSourceProcess?
 
     private init(pid: pid_t, socket: Int32) {
@@ -54,7 +55,14 @@ final class WorkerChild: @unchecked Sendable {
         try check(posix_spawnattr_init(&attributes))
         defer { posix_spawnattr_destroy(&attributes) }
         try check(posix_spawnattr_setpgroup(&attributes, 0))
-        let flags = POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP
+        var signals = sigset_t()
+        sigemptyset(&signals)
+        try check(posix_spawnattr_setsigmask(&attributes, &signals))
+        sigaddset(&signals, SIGINT)
+        sigaddset(&signals, SIGTERM)
+        try check(posix_spawnattr_setsigdefault(&attributes, &signals))
+        let flags = POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP |
+            POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
         try check(posix_spawnattr_setflags(&attributes, Int16(flags)))
 
         var argv = ([executable] + arguments).map { strdup($0) }
@@ -79,18 +87,22 @@ final class WorkerChild: @unchecked Sendable {
         return WorkerChild(pid: pid, socket: host)
     }
 
-    func reap(graceful: Bool = true) {
-        if graceful, exited.wait(timeout: .now() + .seconds(1)) == .success { return }
-        lock.withLock {
-            guard !reaped else { return }
+    @discardableResult
+    func reap(graceful: Bool = true) -> Int32 {
+        if graceful { _ = exited.wait(timeout: .now() + .seconds(1)) }
+        return lock.withLock {
+            if let exitStatus { return exitStatus }
             // Keep the worker PID reserved until the group signal has been sent.
             _ = kill(-pid, SIGKILL)
-            var status: Int32 = 0
-            while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
-            reaped = true
+            var status: Int32 = -1
+            var result: pid_t
+            repeat { result = waitpid(pid, &status, 0) } while result < 0 && errno == EINTR
+            if result != pid { status = -1 }
+            exitStatus = status
             exitSource?.cancel()
             exitSource = nil
             exited.leave()
+            return status
         }
     }
 
@@ -151,12 +163,15 @@ final class WorkerJob: @unchecked Sendable {
             throw Failure(status: status)
         }
         if message == IC_WORKER_DONE || message == IC_WORKER_ERROR {
+            let exitStatus = child.reap()
             let wasCancelled = lock.withLock {
                 finished = true
                 return cancelled
             }
-            child.reap()
-            if wasCancelled && message == IC_WORKER_DONE { throw CancellationError() }
+            if message == IC_WORKER_DONE {
+                if wasCancelled { throw CancellationError() }
+                guard exitStatus == 0 else { throw Failure(status: IC_INTERNAL) }
+            }
         }
         let data = buffer.data.map { Data(bytes: $0, count: Int(buffer.len)) } ?? Data()
         return Reply(message: message, sequence: sequence, data: data)
@@ -186,6 +201,56 @@ final class WorkerJob: @unchecked Sendable {
         }
     }
 
+    func terminate() {
+        child.reap(graceful: false)
+    }
+
+    static func publishStaged(_ reply: Reply, in stage: URL, to destination: URL) throws {
+        guard reply.message == IC_WORKER_DONE, stage.isFileURL, destination.isFileURL,
+              let object = try JSONSerialization.jsonObject(with: reply.data) as? [String: Any],
+              let name = object["output"] as? String, !name.isEmpty, name != ".", name != "..",
+              !name.contains("/"), !name.contains("\0") else {
+            throw Failure(status: IC_INVALID_ARGUMENT)
+        }
+        let source = stage.appendingPathComponent(name)
+        try withPath(source) { bytes, count in
+            try withPath(destination) { target, targetCount in
+                try checked(ic_worker_publish_file(bytes, count, target, targetCount))
+            }
+        }
+    }
+
+    static func crawlIndex(_ request: Data) throws {
+        guard request.count < IC_MAX_FRAME_BYTES else { throw Failure(status: IC_FRAME_TOO_LARGE) }
+        try request.withUnsafeBytes {
+            try checked(ic_worker_index_crawl($0.bindMemory(to: UInt8.self).baseAddress, UInt32($0.count)))
+        }
+    }
+
+    static func commitIndex(_ request: Data, to destination: URL) throws {
+        guard request.count < IC_MAX_FRAME_BYTES else { throw Failure(status: IC_FRAME_TOO_LARGE) }
+        try withPath(destination) { path, count in
+            try request.withUnsafeBytes {
+                try checked(ic_worker_index_commit($0.bindMemory(to: UInt8.self).baseAddress,
+                                                   UInt32($0.count), path, count))
+            }
+        }
+    }
+
+    private static func withPath<T>(_ url: URL, _ body: (UnsafePointer<UInt8>, UInt32) throws -> T) throws -> T {
+        guard url.isFileURL else { throw Failure(status: IC_INVALID_ARGUMENT) }
+        return try url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { throw Failure(status: IC_INVALID_ARGUMENT) }
+            let count = strlen(path)
+            guard count <= IC_MAX_FRAME_BYTES else { throw Failure(status: IC_FRAME_TOO_LARGE) }
+            return try body(UnsafeRawPointer(path).assumingMemoryBound(to: UInt8.self), UInt32(count))
+        }
+    }
+
+    private static func checked(_ status: Int32) throws {
+        if status != IC_OK { throw Failure(status: status) }
+    }
+
     static func publish(_ reply: Reply, to destination: URL) throws {
         guard reply.message == IC_WORKER_DONE, destination.isFileURL,
               reply.data.count <= IC_MAX_FRAME_BYTES else {
@@ -206,6 +271,102 @@ final class WorkerJob: @unchecked Sendable {
     deinit { _ = ic_worker_close(worker) }
 }
 
+// A one-shot owner for a background build and the app-owned staging file.
+final class WorkerIndexBuild: @unchecked Sendable {
+    struct Policy: Encodable {
+        let home: String
+        let roots: [String]
+        let ignores: [String]
+        let includeHidden: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case home, roots, ignores
+            case includeHidden = "include_hidden"
+        }
+    }
+
+    struct WorkerFailure: Error {
+        let detail: String
+    }
+
+    private struct Input: Encodable {
+        let op = "snapshot"
+        let stage: String
+        let policy: Policy
+    }
+
+    private let lock = NSLock()
+    private var started = false
+    private var cancelled = false
+    private var job: WorkerJob?
+
+    func cancel() {
+        let active = lock.withLock {
+            cancelled = true
+            return job
+        }
+        active?.cancel()
+    }
+
+    // Call on a background executor. The host checks the feature and grant before starting.
+    func rebuild(id: UInt64, policy: Policy, destination: URL, authorized: () -> Bool) throws {
+        guard authorized() else { throw POSIXError(.EACCES) }
+        guard destination.isFileURL else { throw POSIXError(.EINVAL) }
+        try lock.withLock {
+            guard !started, !cancelled else { throw CancellationError() }
+            started = true
+        }
+        let template = destination.deletingLastPathComponent().appendingPathComponent(".index-XXXXXX")
+        var path = template.path.utf8CString
+        let fd = path.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        close(fd)
+        let stage = String(decoding: path.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        defer { unlink(stage) }
+        let request = Data("ICJ1\n".utf8) + (try JSONEncoder().encode(Input(stage: stage, policy: policy)))
+        let active = try lock.withLock {
+            guard !cancelled else { throw CancellationError() }
+            let active = try WorkerJob(id: id, kind: UInt8(IC_WORKER_INDEX), input: request)
+            job = active
+            return active
+        }
+        defer { lock.withLock { job = nil } }
+        while let reply = try active.next() {
+            if reply.message == IC_WORKER_DONE {
+                try commit(request, to: destination, authorized: authorized)
+                return
+            }
+            if reply.message == IC_WORKER_ERROR {
+                try recover(reply, request: request, to: destination, authorized: authorized)
+                return
+            }
+        }
+        throw POSIXError(.EPROTO)
+    }
+
+    func recover(_ reply: WorkerJob.Reply, request: Data, to destination: URL,
+                 authorized: () -> Bool) throws {
+        guard reply.message == IC_WORKER_ERROR,
+              reply.data == Data("permission_denied".utf8) else {
+            throw WorkerFailure(detail: String(decoding: reply.data, as: UTF8.self))
+        }
+        guard authorized() else { throw POSIXError(.EACCES) }
+        try lock.withLock {
+            guard !cancelled else { throw CancellationError() }
+        }
+        try WorkerJob.crawlIndex(request)
+        try commit(request, to: destination, authorized: authorized)
+    }
+
+    private func commit(_ request: Data, to destination: URL, authorized: () -> Bool) throws {
+        guard authorized() else { throw POSIXError(.EACCES) }
+        try lock.withLock {
+            guard !cancelled else { throw CancellationError() }
+            try WorkerJob.commitIndex(request, to: destination)
+        }
+    }
+}
+
 enum WorkerEntry {
     static func run() -> Int32 {
         var peer: pid_t = 0
@@ -217,11 +378,24 @@ enum WorkerEntry {
             FileHandle.standardError.write(Data("islandcast --worker: missing inherited socket\n".utf8))
             return 2
         }
-        var toolGroup: UInt8 = 0
-        let status = ic_worker_run(workerDescriptor, &toolGroup)
-        close(workerDescriptor)
-        // The direct tool has been reaped. This also covers descendants after host loss.
-        if toolGroup == 1 { _ = kill(0, SIGKILL) }
-        return status == IC_OK ? 0 : 1
+        var context = CFRunLoopSourceContext()
+        context.perform = { _ in }
+        guard let source = CFRunLoopSourceCreate(nil, 0, &context) else { return 1 }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+        DispatchQueue.global(qos: .userInitiated).async {
+            var signals = sigset_t()
+            sigemptyset(&signals)
+            sigaddset(&signals, SIGINT)
+            sigaddset(&signals, SIGTERM)
+            pthread_sigmask(SIG_UNBLOCK, &signals, nil)
+            var toolGroup: UInt8 = 0
+            let status = ic_worker_run(workerDescriptor, &toolGroup)
+            close(workerDescriptor)
+            // A disconnected host cannot clean up the remaining tool group.
+            if status != IC_OK && toolGroup == 1 { _ = kill(0, SIGKILL) }
+            DispatchQueue.main.async { exit(status == IC_OK ? 0 : 1) }
+        }
+        CFRunLoopRun()
+        return 1
     }
 }

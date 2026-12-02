@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+
 use std::time::{Duration, Instant};
 
 use block2::{DynBlock, RcBlock};
@@ -83,7 +83,7 @@ pub(super) fn render(source: &Url, cancellation: &Cancellation) -> Result<Page, 
     let proxy = Proxy::start(deadline)?;
     let lease = Lease(NEXT.fetch_add(1, Ordering::Relaxed));
     let id = lease.0;
-    let (loaded, events) = mpsc::sync_channel(1);
+    let (loaded, events, _load_wake) = http::Reply::channel(cancellation);
     let params = Start {
         id,
         url: source.to_string(),
@@ -95,7 +95,9 @@ pub(super) fn render(source: &Url, cancellation: &Cancellation) -> Result<Page, 
         loaded,
     };
     DispatchQueue::main().exec_async(move || begin(params));
-    let navigation = match receive(&events, deadline, cancellation)? {
+    let navigation = match http::receive(&events, deadline, cancellation)?
+        .ok_or_else(|| rendering("WebKit released the operation"))?
+    {
         Err(web::Error::Rendering(_)) if proxy.refusal().is_some() => {
             return Err(proxy.refusal().unwrap_or(web::Error::Unresolved).into());
         }
@@ -111,32 +113,11 @@ pub(super) fn render(source: &Url, cancellation: &Cancellation) -> Result<Page, 
         return Err(web::Error::Timeout.into());
     }
     process::wait(SETTLE, cancellation)?;
-    let (send, results) = mpsc::sync_channel(1);
+    let (send, results, _result_wake) = http::Reply::channel(cancellation);
     DispatchQueue::main().exec_async(move || extract(id, send));
-    let article = receive(&results, deadline, cancellation)??;
+    let article = http::receive(&results, deadline, cancellation)?
+        .ok_or_else(|| rendering("WebKit released the operation"))??;
     Ok(Page::Article(article))
-}
-
-fn receive<T>(
-    events: &Receiver<T>,
-    deadline: Instant,
-    cancel: &Cancellation,
-) -> Result<T, http::Error> {
-    loop {
-        if cancel.is_cancelled() {
-            return Err(process::Error::Cancelled.into());
-        }
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .ok_or(web::Error::Timeout)?;
-        match events.recv_timeout(remaining.min(Duration::from_millis(50))) {
-            Ok(event) => return Ok(event),
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(rendering("WebKit released the operation").into());
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-        }
-    }
 }
 
 struct Start {
@@ -147,7 +128,7 @@ struct Start {
     password: String,
     cancel: Cancellation,
     deadline: Instant,
-    loaded: SyncSender<LoadResult>,
+    loaded: http::Reply<LoadResult>,
 }
 
 fn begin(params: Start) {
@@ -177,9 +158,9 @@ fn begin(params: Start) {
     let rules = NSString::from_str(&serde_json::Value::Array(rules).to_string());
     // SAFETY: the WebKit store is acquired on the main queue.
     let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(mtm) }) else {
-        let _ = params
+        params
             .loaded
-            .try_send(Err(rendering("WebKit content rules are unavailable")));
+            .send(Err(rendering("WebKit content rules are unavailable")));
         return;
     };
     let callback = RcBlock::new(move |rule: *mut WKContentRuleList, _error: *mut NSError| {
@@ -190,7 +171,7 @@ fn begin(params: Start) {
         let result = unsafe { rule.as_ref() }
             .ok_or_else(|| rendering("could not compile public address rules"));
         if let Err(error) = result.and_then(|rule| load(&params, rule, mtm)) {
-            let _ = params.loaded.try_send(Err(error));
+            params.loaded.send(Err(error));
         }
     });
     // SAFETY: rule input and the retained completion block match WebKit's API.
@@ -297,7 +278,7 @@ fn configuration(params: &Start) -> Result<Retained<AnyObject>, web::Error> {
 
 struct NavigationState {
     loaded: Cell<bool>,
-    result: SyncSender<LoadResult>,
+    result: http::Reply<LoadResult>,
 }
 
 define_class!(
@@ -332,7 +313,7 @@ define_class!(
             if let Err(error) = valid {
                 // SAFETY: a present frame belongs to the navigation action.
                 if frame.is_some_and(|frame| unsafe { frame.isMainFrame() }) {
-                    let _ = self.ivars().result.try_send(Err(error));
+                    self.ivars().result.send(Err(error));
                 }
                 decision.call((WKNavigationActionPolicy::Cancel,));
             } else {
@@ -391,22 +372,21 @@ define_class!(
                     }),
                 None => Err(web::Error::Unsupported),
             };
-            let _ = self.ivars().result.try_send(result);
+            self.ivars().result.send(result);
             decision.call((WKNavigationResponsePolicy::Cancel,));
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn finished(&self, _view: &WKWebView, _navigation: Option<&WKNavigation>) {
             self.ivars().loaded.set(true);
-            let _ = self.ivars().result.try_send(Ok(Navigation::Html));
+            self.ivars().result.send(Ok(Navigation::Html));
         }
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
         fn failed(&self, _view: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
-            let _ = self
-                .ivars()
+            self.ivars()
                 .result
-                .try_send(Err(rendering(error.localizedDescription().to_string())));
+                .send(Err(rendering(error.localizedDescription().to_string())));
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
@@ -416,15 +396,14 @@ define_class!(
             _navigation: Option<&WKNavigation>,
             error: &NSError,
         ) {
-            let _ = self
-                .ivars()
+            self.ivars()
                 .result
-                .try_send(Err(rendering(error.localizedDescription().to_string())));
+                .send(Err(rendering(error.localizedDescription().to_string())));
         }
     }
 );
 
-fn extract(id: u64, results: SyncSender<Result<Article, web::Error>>) {
+fn extract(id: u64, results: http::Reply<Result<Article, web::Error>>) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -443,7 +422,7 @@ fn extract(id: u64, results: SyncSender<Result<Article, web::Error>>) {
         let result = value
             .ok_or_else(|| rendering("missing article extraction result"))
             .and_then(|value| from_json(&value.to_string(), loaded.as_deref()));
-        let _ = results.try_send(result);
+        results.send(result);
     });
     // SAFETY: the isolated content world and completion are valid for the retained main-thread view.
     unsafe {

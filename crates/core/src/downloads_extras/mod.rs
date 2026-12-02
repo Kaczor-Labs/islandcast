@@ -35,18 +35,92 @@ pub(crate) use storage::DATABASE;
 #[cfg(feature = "storage")]
 pub use storage::{Store, StoreError};
 
-use std::sync::Arc;
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
+
+type Wake = Mutex<Option<Box<dyn FnOnce() + Send>>>;
 
 /// A cancellation signal shared between dispatch and its worker.
 #[derive(Clone, Debug, Default)]
-pub struct Cancellation(Arc<AtomicBool>);
+pub struct Cancellation(Arc<CancelState>);
+
+#[derive(Default)]
+struct CancelState {
+    cancelled: AtomicBool,
+    inherited_group: bool,
+    wakes: Mutex<Vec<Weak<Wake>>>,
+}
+
+impl fmt::Debug for CancelState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CancelState")
+            .field("cancelled", &self.cancelled)
+            .field("inherited_group", &self.inherited_group)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Keeps one wake callback registered until it is no longer needed.
+pub struct CancelWake(Arc<Wake>);
+
+impl Drop for CancelWake {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .expect("download cancellation callback lock")
+            .take();
+    }
+}
 
 impl Cancellation {
+    /// Leaves child processes in the worker's supervised group.
+    pub fn in_worker() -> Self {
+        Self(Arc::new(CancelState {
+            inherited_group: true,
+            ..CancelState::default()
+        }))
+    }
+
+    /// Reports whether child processes must inherit the worker group.
+    pub fn inherits_group(&self) -> bool {
+        self.0.inherited_group
+    }
+
     /// Signals the worker and any child processes it owns.
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
+        let wakes = {
+            let mut wakes = self.0.wakes.lock().expect("download cancellation lock");
+            self.0.cancelled.store(true, Ordering::Release);
+            std::mem::take(&mut *wakes)
+        };
+        for wake in wakes.into_iter().filter_map(|wake| wake.upgrade()) {
+            let callback = wake
+                .lock()
+                .expect("download cancellation callback lock")
+                .take();
+            if let Some(callback) = callback {
+                callback();
+            }
+        }
+    }
+
+    /// Calls a wake callback once, including when cancellation preceded registration.
+    pub fn on_cancel(&self, callback: impl FnOnce() + Send + 'static) -> CancelWake {
+        let mut wakes = self.0.wakes.lock().expect("download cancellation lock");
+        if self.is_cancelled() {
+            drop(wakes);
+            callback();
+            return CancelWake(Arc::new(Mutex::new(None)));
+        }
+        let wake = Arc::new(Mutex::new(Some(
+            Box::new(callback) as Box<dyn FnOnce() + Send>
+        )));
+        wakes.retain(|wake| wake.strong_count() > 0);
+        wakes.push(Arc::downgrade(&wake));
+        CancelWake(wake)
     }
 
     /// Identifies notifications from the same reservation, even across cloned handles.
@@ -56,7 +130,7 @@ impl Cancellation {
 
     /// Reports whether the operation was cancelled.
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.cancelled.load(Ordering::Acquire)
     }
 }
 

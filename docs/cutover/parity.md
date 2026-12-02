@@ -60,6 +60,14 @@ The first eleven pull requests target `native-cutover`. Position 12 rehearses ro
 
 Row 17 records the epic's private-symbol condition. [Keyboard and Mouse](../features/keyboard-mouse.md) also requires runtime lookup of MultitouchSupport for trackpad gestures. [The owner of row 17](https://github.com/Kaczor-Labs/islandcast/issues/206) needs to reconcile those requirements before marking it passed.
 
+## File worker coverage
+
+- Row 3 exercises question and write cancellation through a headless Tools worker. The existing output and its resource fork survive.
+- Row 12 exercises staging, worker loss, retry, no-overwrite publication, and torrent handoff with the launcher closed. Signed offscreen WebKit and the app's queue, torrent session and speech wiring still need their integration checks.
+- Row 14 exercises staged replacement, helper loss before commit, legacy-format rollback, the authorized app crawler and unmount filtering. Signed Full Disk Access attribution and the native search UI still need their integration checks.
+- Row 30 exercises target validation, the host selection question and send cancellation. Finder consent and UI remain in the host slice.
+- Row 6, the Media worker and capture overlays remain follow-up. G8 and the signed G4 checks remain release gates.
+
 ## Baseline data
 
 [Fixtures](../../crates/core/tests/fixtures/cutover) hold synthetic data written in the baseline checkout:

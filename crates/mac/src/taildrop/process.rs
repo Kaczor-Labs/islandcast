@@ -21,6 +21,7 @@ const MAX_REPLY: usize = 8 << 20;
 #[derive(Debug, Default)]
 pub struct Cancellation {
     state: Mutex<CancelState>,
+    inherited_group: bool,
 }
 
 #[derive(Debug, Default)]
@@ -30,6 +31,14 @@ struct CancelState {
 }
 
 impl Cancellation {
+    /// Leaves the CLI in the worker's supervised process group.
+    pub fn in_worker() -> Self {
+        Self {
+            inherited_group: true,
+            ..Self::default()
+        }
+    }
+
     /// Requests cancellation and closes the active tool's wake pipe.
     pub fn cancel(&self) {
         let wake = {
@@ -94,9 +103,12 @@ pub(super) fn run(
 ) -> Result<Output, Failure> {
     let (stopping, _subscription) = cancel.subscribe()?;
     let (exited, notify_exit) = io::pipe().map_err(|_| Failure::Tool)?;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    if !cancel.inherited_group {
+        command.process_group(0);
+    }
+    let mut child = command
         .args(args)
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -110,6 +122,7 @@ pub(super) fn run(
         let _ = child.wait();
         return Err(Failure::Tool);
     };
+    let target = if cancel.inherited_group { pid } else { -pid };
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
 
@@ -120,7 +133,7 @@ pub(super) fn run(
         }) {
             Ok(waiter) => waiter,
             Err(_) => {
-                signal_group(pid, libc::SIGKILL);
+                signal(target, libc::SIGKILL);
                 let _ = child.kill();
                 return Err(Failure::Tool);
             }
@@ -128,13 +141,13 @@ pub(super) fn run(
         let output = collect(
             &stopping,
             &exited,
-            pid,
+            target,
             stdout,
             stderr,
             Capture::stdout(args),
         );
         if output.is_err() {
-            signal_group(pid, libc::SIGKILL);
+            signal(target, libc::SIGKILL);
             let _ = child.kill();
         }
         waiter
@@ -176,9 +189,9 @@ fn wait_for_exit(pid: libc::pid_t) -> io::Result<()> {
     }
 }
 
-fn signal_group(pid: libc::pid_t, signal: libc::c_int) {
+fn signal(target: libc::pid_t, signal: libc::c_int) {
     // SAFETY: the child started as group leader and its PID is still reserved.
-    unsafe { libc::kill(-pid, signal) };
+    unsafe { libc::kill(target, signal) };
 }
 
 fn poll_fd(fd: RawFd) -> libc::pollfd {
@@ -215,7 +228,7 @@ fn wait_ready(fds: &mut [libc::pollfd], deadline: Option<Instant>) -> io::Result
 fn collect(
     stopping: &PipeReader,
     exited: &PipeReader,
-    pid: libc::pid_t,
+    target: libc::pid_t,
     mut stdout: impl Read + AsRawFd,
     mut stderr: impl Read + AsRawFd,
     mut text: Capture,
@@ -234,7 +247,7 @@ fn collect(
         }
         let [stopping, exited, output, diagnostic] = &mut fds;
         if stopping.revents != 0 {
-            signal_group(pid, libc::SIGTERM);
+            signal(target, libc::SIGTERM);
             deadline = Some(Instant::now() + STOP_GRACE);
             stopping.fd = -1;
         }

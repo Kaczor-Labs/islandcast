@@ -50,29 +50,41 @@ pub fn helper(arguments: impl Iterator<Item = OsString>) -> Option<io::Result<()
             .and_then(|value| value.into_string().ok())
             .ok_or_else(|| io::Error::other("missing index policy"))?;
         let policy: Policy = serde_json::from_str(&request).map_err(io::Error::other)?;
-        if !has_full_disk_access(&policy.home) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Full Disk Access required",
-            ));
-        }
-        let _io_policy = crawler::NoMaterialization::enter();
-        let mut roots: Vec<_> = policy
-            .roots
-            .iter()
-            .filter_map(|path| path.canonicalize().ok())
-            .filter(|path| path.is_dir())
-            .collect();
-        roots.sort();
-        roots.dedup();
-        if roots.is_empty() {
-            return Err(io::Error::other("no accessible search folders"));
-        }
-        // SAFETY: Reads the current system event identifier without parameters.
-        let event = unsafe { FSEventsGetCurrentEventId() };
-        let listed = crawler::crawl(&policy, roots.clone());
-        islandcast_core::file_search::snapshot::write(&output, &policy, &roots, listed, event)
+        build_snapshot(&output, &policy, || false, |count| println!("{count}"))
     })())
+}
+
+/// Builds a snapshot in a caller-owned staging file using this process's access.
+pub fn build_snapshot(
+    output: &Path,
+    policy: &Policy,
+    cancelled: impl Fn() -> bool + Sync,
+    progress: impl Fn(usize) + Sync,
+) -> io::Result<()> {
+    if !has_full_disk_access(&policy.home) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Full Disk Access required",
+        ));
+    }
+    let mut roots: Vec<_> = policy
+        .roots
+        .iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .filter(|path| path.is_dir())
+        .collect();
+    roots.sort();
+    roots.dedup();
+    if roots.is_empty() {
+        return Err(io::Error::other("no accessible search folders"));
+    }
+    // SAFETY: Reads the current system event identifier without parameters.
+    let event = unsafe { FSEventsGetCurrentEventId() };
+    let listed = crawler::crawl(policy, roots.clone(), &cancelled, progress);
+    if cancelled() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted));
+    }
+    islandcast_core::file_search::snapshot::write(output, policy, &roots, listed, event)
 }
 
 #[derive(Default)]

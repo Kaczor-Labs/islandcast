@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define IC_ABI_VERSION 3
+#define IC_ABI_VERSION 4
 #define IC_MAX_FRAME_BYTES 65536
 #define IC_MAX_PENDING_EFFECTS 32
 
@@ -22,6 +22,7 @@ extern "C" {
 #define IC_QUEUE_FULL (-8)
 #define IC_INTERNAL (-9)
 #define IC_WORKER_CLOSED (-10)
+#define IC_WORKER_ACCESS_DENIED (-11)
 
 #define IC_MOD_COMMAND 1
 #define IC_MOD_OPTION 2
@@ -159,6 +160,19 @@ int32_t ic_worker_run(int32_t fd, uint8_t *out_tool_group);
  * it atomically under an unused name. A failure leaves any existing file intact. */
 int32_t ic_worker_publish(const uint8_t *path, uint32_t path_len,
                           const uint8_t *data, uint32_t len);
+
+/* After a successful, reaped job, publish a synchronized regular file from
+ * a host-owned staging directory on the destination volume. Never overwrite. */
+int32_t ic_worker_publish_file(const uint8_t *stage, uint32_t stage_len,
+                              const uint8_t *destination, uint32_t destination_len);
+
+/* The JSON request is the Index Start data, including ICJ1 and newline.
+ * Crawl synchronously in the authorized app process only after a worker access
+ * denial. Commit only after a successful worker or app crawl. The staged file
+ * and destination must be siblings. Other platforms return IC_INTERNAL. */
+int32_t ic_worker_index_crawl(const uint8_t *request, uint32_t len);
+int32_t ic_worker_index_commit(const uint8_t *request, uint32_t len,
+                              const uint8_t *destination, uint32_t destination_len);
 
 #ifdef __cplusplus
 }

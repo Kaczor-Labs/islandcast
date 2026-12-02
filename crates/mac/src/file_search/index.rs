@@ -11,7 +11,9 @@ use std::sync::{
 };
 
 use islandcast_core::file_search::snapshot::{Child, Snapshot};
-use islandcast_core::file_search::{Filter, Hit, Policy, Query, Ranking, typed_location};
+use islandcast_core::file_search::{
+    Filter, Hit, Policy, Query, Ranking, UnmountedVolumes, typed_location,
+};
 use memmap2::Mmap;
 use objc2::rc::autoreleasepool;
 
@@ -154,6 +156,7 @@ struct IndexData {
     policy: Policy,
     roots: Vec<PathBuf>,
     live: RwLock<Overlay>,
+    unmounted: RwLock<UnmountedVolumes>,
     lister: Mutex<Option<Lister>>,
 }
 
@@ -179,6 +182,7 @@ impl Index {
             policy,
             roots,
             live: RwLock::default(),
+            unmounted: RwLock::default(),
             lister: Mutex::default(),
         })))
     }
@@ -207,8 +211,17 @@ impl Index {
     }
 
     fn apply(&self, events: Events) -> Option<Change> {
-        let Events::Folders(folders) = events else {
-            return Some(Change::Rebuild);
+        let folders = match events {
+            Events::Folders(folders) => folders,
+            Events::Rebuild => return Some(Change::Rebuild),
+            Events::Unmount(root) => {
+                self.unmount(root);
+                return Some(Change::Rebuild);
+            }
+            Events::Mount(root) => {
+                self.mount(&root);
+                return Some(Change::Rebuild);
+            }
         };
         let data = &self.0;
         if folders.iter().any(|(folder, &recursive)| {
@@ -408,11 +421,42 @@ impl Index {
         })
     }
 
-    pub fn search(&self, text: &str, filter: Filter, cancelled: &AtomicBool) -> Vec<Hit> {
-        autoreleasepool(|_| self.find(text, filter, cancelled))
+    /// Hides results under a volume immediately, including from the existing snapshot.
+    pub fn unmount(&self, root: PathBuf) {
+        self.0
+            .unmounted
+            .write()
+            .expect("file volume lock")
+            .unmount(root);
     }
 
-    fn find(&self, text: &str, filter: Filter, cancelled: &AtomicBool) -> Vec<Hit> {
+    /// Allows results from the volume again when the native watcher reports its mount.
+    pub fn mount(&self, root: &Path) {
+        self.0
+            .unmounted
+            .write()
+            .expect("file volume lock")
+            .mount(root);
+    }
+
+    pub fn search(&self, text: &str, filter: Filter, cancelled: &AtomicBool) -> Vec<Hit> {
+        let volumes = self.0.unmounted.read().expect("file volume lock").clone();
+        let mut hits = autoreleasepool(|_| self.find(text, filter, cancelled, &volumes));
+        self.0
+            .unmounted
+            .read()
+            .expect("file volume lock")
+            .retain_hits(&mut hits);
+        hits
+    }
+
+    fn find(
+        &self,
+        text: &str,
+        filter: Filter,
+        cancelled: &AtomicBool,
+        volumes: &UnmountedVolumes,
+    ) -> Vec<Hit> {
         let data = &self.0;
         let mut types = TypeFilter::new(filter);
         let query = Query::prepare(text);
@@ -421,7 +465,8 @@ impl Index {
         }
         let location = query
             .as_ref()
-            .and_then(|query| direct(query, &data.policy.home, &mut types));
+            .and_then(|query| direct(query, &data.policy.home, &mut types))
+            .filter(|hit| !volumes.excludes(&hit.path));
         if cancelled.load(Ordering::Relaxed) {
             return Vec::new();
         }
@@ -431,6 +476,14 @@ impl Index {
         let live = data.live.read().expect("file overlay lock");
         let mut ranking = Ranking::default();
         let snapshot = &data.snapshot;
+        let visible_row = |index| {
+            volumes.is_empty()
+                || snapshot
+                    .path(index)
+                    .is_some_and(|path| !volumes.excludes(&path))
+        };
+        let visible_child =
+            |folder: &Path, name: &str| volumes.is_empty() || !volumes.excludes(&folder.join(name));
         let mut live_names = HashMap::new();
         let Some(query) = query else {
             for index in snapshot.entries() {
@@ -444,6 +497,7 @@ impl Index {
                     && snapshot
                         .name(row.name)
                         .is_some_and(|name| types.accepts(name, false))
+                    && visible_row(index)
                 {
                     ranking.recent(row.modified, || snapshot.path(index).unwrap_or_default());
                 }
@@ -453,7 +507,11 @@ impl Index {
                     if cancelled.load(Ordering::Relaxed) {
                         return Vec::new();
                     }
-                    if child.prior == 2 && !child.directory && types.accepts(&child.name, false) {
+                    if child.prior == 2
+                        && !child.directory
+                        && types.accepts(&child.name, false)
+                        && visible_child(folder, &child.name)
+                    {
                         ranking.recent(child.modified, || folder.join(&child.name));
                     }
                 }
@@ -483,6 +541,7 @@ impl Index {
                 && snapshot
                     .name(row.name)
                     .is_some_and(|name| types.accepts(name, row.directory()))
+                && visible_row(index)
             {
                 ranking.name(score, row.prior, row.directory(), || {
                     snapshot.path(index).unwrap_or_default()
@@ -499,6 +558,7 @@ impl Index {
                     .or_insert_with(|| query.name_match(&child.name));
                 if let Some(score) = matched.score
                     && types.accepts(&child.name, child.directory)
+                    && visible_child(folder, &child.name)
                 {
                     ranking.name(score, child.prior, child.directory, || {
                         folder.join(&child.name)
@@ -530,6 +590,7 @@ impl Index {
                     && snapshot
                         .name(row.name)
                         .is_some_and(|name| types.accepts(name, row.directory()))
+                    && visible_row(index)
                 {
                     ranking.folder(score, row.prior, row.directory(), || {
                         snapshot.path(index).unwrap_or_default()
@@ -564,6 +625,7 @@ impl Index {
                         && m.score.is_none()
                         && m.held | terms == every
                         && types.accepts(&child.name, child.directory)
+                        && visible_child(folder, &child.name)
                     {
                         ranking.folder(score, child.prior, child.directory, || {
                             folder.join(&child.name)
@@ -629,6 +691,39 @@ mod tests {
     }
 
     #[test]
+    fn unmount_drops_hits_from_the_open_snapshot_until_remount() {
+        let fixture = tempfile::tempdir().unwrap();
+        let scope = fixture.path();
+        let volume = scope.join("volume");
+        fs::create_dir(&volume).unwrap();
+        let policy = Policy::new(&Preferences::default(), scope.to_owned());
+        let path = scope.join("index.bin");
+        snapshot::write(
+            &path,
+            &policy,
+            std::slice::from_ref(&volume),
+            HashMap::from([(
+                volume.clone(),
+                vec![Child {
+                    name: "known-file.txt".into(),
+                    directory: false,
+                    modified: 1,
+                    prior: 2,
+                }],
+            )]),
+            0,
+        )
+        .unwrap();
+        let index = Index::load(&path, policy).unwrap();
+        let search = || index.search("known-file", Filter::All, &AtomicBool::new(false));
+        assert_eq!(search().len(), 1);
+        index.unmount(volume.clone());
+        assert!(search().is_empty());
+        index.mount(&volume);
+        assert_eq!(search().len(), 1);
+    }
+
+    #[test]
     fn an_oversized_diff_stays_private() {
         let fixture = tempfile::tempdir().unwrap();
         let index = empty_index(fixture.path());
@@ -658,7 +753,7 @@ mod tests {
         );
         let path = home.join("index.bin");
         let roots = vec![scope.clone()];
-        let listings = crawler::crawl(&policy, roots.clone());
+        let listings = crawler::crawl(&policy, roots.clone(), || false, |_| {});
         snapshot::write(&path, &policy, &roots, listings, 17).unwrap();
         let index = Index::load(&path, policy).expect("map the fixture snapshot");
         let cancel = AtomicBool::new(false);

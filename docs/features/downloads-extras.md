@@ -25,6 +25,12 @@ The [local transcription server](transcription-server.md) uses the same Parakeet
 - The rate refresh schedule is exposed as data for the caller. A complete quote table includes a usable quote for a supported coin. A complete table is refreshed after 24 hours, and an unsuccessful attempt is retried after 30 minutes. A partial response can answer fiat queries for the current refresh and does not replace the complete cache.
 - Enabling the iPhone backup toggle stages confirmation. Apply verifies a durable typed journal before writing Boolean true in the current user's any-host preference layer. Undo restores the previous type or absence only while the exact applied value remains. Failed restoration retains the journal, and a corrupt journal is preserved and reported once.
 
+## Native workers
+
+- The [Tools worker](workers.md) stages one video or audio download. The Web worker stages a webpage with the offscreen renderer or validates a torrent handoff. A handoff works independently of the launcher and returns a magnet or an app-owned staged metadata file for the torrent session.
+- The queue owner supplies a fresh staging directory on the destination volume. It can publish only after Done and a successful worker exit. Publication synchronizes the output and uses a no-overwrite rename. A worker killed during staging cannot modify the destination.
+- The speech lease remains app-owned. Native transcript and Distill scheduling, torrent session wiring, and signed WebKit attribution checks are tracked in #207 and #208.
+
 ## Application wiring
 
 - The launcher indexes enabled, visible commands with their search terms and aliases. Carbon bindings stay registered while the corresponding row is hidden. Dispatch checks the current feature and script switches before it reads the clipboard, runs a shell or starts a worker.

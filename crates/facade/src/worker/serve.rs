@@ -44,6 +44,8 @@ pub(crate) fn serve(
             answer: None,
             stop: None,
             tool: None,
+            on_stop: None,
+            cancelled_reply: None,
         }),
         changed: Condvar::new(),
     };
@@ -89,14 +91,17 @@ struct State {
     answer: Option<Vec<u8>>,
     stop: Option<Stop>,
     tool: Option<Pid>,
+    on_stop: Option<Box<dyn FnOnce() + Send>>,
+    cancelled_reply: Option<Vec<u8>>,
 }
 
 impl State {
-    fn stop(&mut self, reason: Stop) {
+    fn stop(&mut self, reason: Stop) -> Option<Box<dyn FnOnce() + Send>> {
         self.stop = Some(reason);
         if let Some(pid) = self.tool {
             let _ = kill_process(pid, Signal::KILL);
         }
+        self.on_stop.take()
     }
 }
 
@@ -144,13 +149,33 @@ impl Control {
         self.lock().stop.is_some()
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn on_stop(&self, callback: impl FnOnce() + Send + 'static) {
+        let mut state = self.lock();
+        if state.stop.is_none() {
+            state.on_stop = Some(Box::new(callback));
+        } else {
+            drop(state);
+            callback();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn cancelled_reply(&self, bytes: Vec<u8>) {
+        self.lock().cancelled_reply = Some(bytes);
+    }
+
     pub(super) fn wait_for_tool(&self, mut child: Child) -> io::Result<ExitStatus> {
         let pid = Pid::from_child(&child);
         {
             let mut state = self.lock();
             state.tool = Some(pid);
             if let Some(reason) = state.stop {
-                state.stop(reason);
+                debug_assert!(
+                    state.on_stop.is_none(),
+                    "raw tools have no cancellation callback"
+                );
+                let _ = state.stop(reason);
             }
         }
         let exited = loop {
@@ -179,16 +204,27 @@ impl Control {
     fn finish(&self, result: io::Result<Vec<u8>>) {
         let mut state = self.lock();
         let reply = if state.stop == Some(Stop::Cancelled) {
-            Err(b"cancelled".to_vec())
+            Err(state
+                .cancelled_reply
+                .take()
+                .unwrap_or_else(|| b"cancelled".to_vec()))
         } else {
-            result.map_err(|error| error.to_string().into_bytes())
+            result.map_err(|error| {
+                if error.kind() == ErrorKind::PermissionDenied {
+                    return b"permission_denied".to_vec();
+                }
+                error.to_string().into_bytes()
+            })
         };
         state.replies.finish(reply);
         self.changed.notify_all();
     }
 
     fn stop(&self, reason: Stop) {
-        self.lock().stop(reason);
+        let callback = self.lock().stop(reason);
+        if let Some(callback) = callback {
+            callback();
+        }
         self.changed.notify_all();
     }
 
@@ -204,7 +240,11 @@ impl Control {
                     self.changed.notify_all();
                 }
                 Message::Cancel => {
-                    state.stop(Stop::Cancelled);
+                    let callback = state.stop(Stop::Cancelled);
+                    drop(state);
+                    if let Some(callback) = callback {
+                        callback();
+                    }
                     self.changed.notify_all();
                     return;
                 }

@@ -11,8 +11,9 @@ for arch in $archs; do
     symbols=$(xcrun nm -arch "$arch" --no-llvm-bc -P "$binary")
     map="${map_prefix}-${arch}.txt"
     map_entries=$(sed -E '/^# Path:/d; s@^(\[[[:space:]]*[0-9]+\][[:space:]]+).*/@\1@' "$map")
-    if grep -Eiq 'gpui|objc2' <<< "$dependencies"$'\n'"$symbols" || grep -Eiq 'gpui|objc2' <<< "$map_entries"; then
-        echo "$arch: found GPUI or objc2 linkage" >&2
+    if grep -Eiq 'gpui|objc2' <<< "$dependencies" ||
+        grep -Eiq 'gpui|islandcast_ui' <<< "$symbols"$'\n'"$map_entries"; then
+        echo "$arch: found a legacy UI or dynamic objc2 dependency" >&2
         exit 1
     fi
     if ! grep -Eq 'libislandcast_core[.]a\(islandcast_core[.-][^)]*[.]o\)' "$map"; then
@@ -31,5 +32,5 @@ for arch in $archs; do
             exit 1
         fi
     done
-    echo "$arch: Rust facade is linked without GPUI or objc2"
+    echo "$arch: Rust facade is linked without the legacy UI or dynamic objc2"
 done
