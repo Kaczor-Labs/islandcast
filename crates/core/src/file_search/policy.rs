@@ -139,8 +139,14 @@ pub fn expand(value: &str, home: &Path) -> PathBuf {
     normalize(
         &value
             .strip_prefix("~/")
-            .map_or_else(|| PathBuf::from(value), |tail| home.join(tail)),
+            .map_or_else(|| PathBuf::from(value), |tail| home_join(home, tail)),
     )
+}
+
+/// `home` joined with what follows `~/`. Extra slashes stay inside home, as in
+/// `expandingTildeInPath`: joining an absolute tail would replace home.
+pub(super) fn home_join(home: &Path, tail: &str) -> PathBuf {
+    home.join(tail.trim_start_matches('/'))
 }
 
 pub fn abbreviate(path: &Path, home: &Path) -> String {
