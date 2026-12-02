@@ -10,6 +10,7 @@ pub mod torrents;
 mod process;
 mod proxy;
 mod renderer;
+mod rpc_http;
 mod web;
 
 use std::collections::HashSet;

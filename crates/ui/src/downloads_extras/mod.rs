@@ -4,6 +4,7 @@ mod panel;
 pub use panel::{Panel, Screen};
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui_kit::Global;
 use islandcast_core::downloads_extras::{
@@ -87,7 +88,7 @@ pub struct Snapshot {
     pub torrent_tool: Option<PathBuf>,
     pub handlers: Vec<String>,
     pub scripts: Vec<scripts::Row>,
-    pub script_output: Vec<(scripts::Id, bool, Option<String>)>,
+    pub script_output: Vec<(scripts::Id, bool, Option<Arc<str>>)>,
     pub history: Vec<HistoryEntry>,
     pub number_format: NumberFormat,
     pub system_number_format: NumberFormat,

@@ -35,6 +35,7 @@ pub(super) enum Capture {
     CombinedTail(usize),
     Tail(usize),
     Limited(usize),
+    Prefix(usize),
 }
 
 pub(super) struct Group {
@@ -52,6 +53,10 @@ impl Group {
                 child,
                 reaped: false,
             })
+    }
+
+    pub fn id(&self) -> u32 {
+        self.child.id()
     }
 
     pub fn status(&mut self) -> io::Result<Option<ExitStatus>> {
@@ -200,22 +205,28 @@ pub(super) fn run(
                 }
             }
         };
+        let stderr_capture = match capture {
+            Capture::Prefix(_) => Capture::Tail(8192),
+            capture => capture,
+        };
         let status = loop {
             let result =
                 drain(&mut output, &mut stdout, capture, &mut output_line).and_then(|()| {
-                    errors
-                        .as_mut()
-                        .map_or(Ok(()), |errors| drain(errors, &mut stderr, capture, |_| {}))
+                    errors.as_mut().map_or(Ok(()), |errors| {
+                        drain(errors, &mut stderr, stderr_capture, |_| {})
+                    })
                 });
             if let Err(error) = result {
-                group.terminate();
+                if !matches!((capture, &error), (Capture::Prefix(_), Error::Limit)) {
+                    group.terminate();
+                }
                 break Err(error);
             }
             if cancellation.is_cancelled() || start.elapsed() >= timeout {
                 group.terminate();
                 let _ = drain(&mut output, &mut stdout, capture, &mut output_line);
                 if let Some(errors) = &mut errors {
-                    let _ = drain(errors, &mut stderr, capture, |_| {});
+                    let _ = drain(errors, &mut stderr, stderr_capture, |_| {});
                 }
                 break Err(if cancellation.is_cancelled() {
                     Error::Cancelled
@@ -226,7 +237,7 @@ pub(super) fn run(
             if let Some(status) = group.finished()? {
                 drain(&mut output, &mut stdout, capture, &mut output_line)?;
                 if let Some(errors) = &mut errors {
-                    drain(errors, &mut stderr, capture, |_| {})?;
+                    drain(errors, &mut stderr, stderr_capture, |_| {})?;
                 }
                 break Ok(status);
             }
@@ -262,13 +273,24 @@ fn drain(
 ) -> std::result::Result<(), Error> {
     let mut chunk = [0; 8192];
     let limit = match capture {
-        Capture::CombinedTail(limit) | Capture::Tail(limit) | Capture::Limited(limit) => limit,
+        Capture::CombinedTail(limit)
+        | Capture::Tail(limit)
+        | Capture::Limited(limit)
+        | Capture::Prefix(limit) => limit,
     };
     for _ in 0..128 {
         match reader.read(&mut chunk) {
             Ok(0) => break,
             Ok(count) => {
                 let bytes = &chunk[..count];
+                if matches!(capture, Capture::Prefix(_)) {
+                    let take = count.min(limit - output.len());
+                    output.extend_from_slice(&bytes[..take]);
+                    if output.len() == limit {
+                        return Err(Error::Limit);
+                    }
+                    continue;
+                }
                 bytes_read(bytes);
                 let overflow = (output.len() + bytes.len()).saturating_sub(limit);
                 if overflow > 0 && matches!(capture, Capture::Limited(_)) {

@@ -80,25 +80,7 @@ impl Transfer for Network {
         let url = file.url();
         let size = file.size.to_string();
         let result = process::run(
-            Command::new("/usr/bin/curl")
-                .args([
-                    "--disable",
-                    "--noproxy",
-                    "*",
-                    "--proto",
-                    "=https",
-                    "--proto-redir",
-                    "=https",
-                    "--location",
-                    "--fail",
-                    "--progress-bar",
-                    "--show-error",
-                    "--max-filesize",
-                    &size,
-                    "--output",
-                ])
-                .arg(target)
-                .args(["--write-out", "\nHTTP %{http_code}\n", "--", &url]),
+            &mut file_request(&url, &size, target),
             Duration::MAX,
             cancellation,
             process::Capture::CombinedTail(8192),
@@ -121,6 +103,36 @@ impl Transfer for Network {
             Err(Error::Network)
         }
     }
+}
+
+fn file_request(url: &str, size: &str, target: &Path) -> Command {
+    let mut command = Command::new("/usr/bin/curl");
+    command
+        .args([
+            "--disable",
+            "--noproxy",
+            "*",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--location",
+            "--fail",
+            "--progress-bar",
+            "--show-error",
+            "--connect-timeout",
+            "15",
+            "--speed-time",
+            "60",
+            "--speed-limit",
+            "1",
+            "--max-filesize",
+            size,
+            "--output",
+        ])
+        .arg(target)
+        .args(["--write-out", "\nHTTP %{http_code}\n", "--", url]);
+    command
 }
 
 #[derive(Clone, Copy)]
@@ -375,6 +387,18 @@ fn hash_file<D: Digest>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_file_transfer_bounds_connection_and_inactivity() {
+        let request = file_request("https://example.com/model", "1024", Path::new("model"));
+        let args: Vec<_> = request.get_args().collect();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--connect-timeout", "15"])
+        );
+        assert!(args.windows(2).any(|pair| pair == ["--speed-time", "60"]));
+        assert!(args.windows(2).any(|pair| pair == ["--speed-limit", "1"]));
+    }
 
     struct Fixture {
         mismatch: bool,

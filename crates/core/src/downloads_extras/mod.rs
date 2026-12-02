@@ -85,6 +85,7 @@ pub struct NoticeStack(Vec<VisibleNotice>);
 struct VisibleNotice {
     notice: Notice,
     remaining: Duration,
+    small_tool: bool,
     reveal: Option<std::path::PathBuf>,
 }
 
@@ -94,12 +95,24 @@ impl NoticeStack {
         self.push_with_reveal(notice, None);
     }
 
+    /// Replaces the previous Small Tools result, even while the pill is covered.
+    pub fn push_small_tool(&mut self, notice: Notice) {
+        self.0.retain(|item| !item.small_tool);
+        self.0.push(VisibleNotice {
+            remaining: notice.dwell(),
+            notice,
+            reveal: None,
+            small_tool: true,
+        });
+    }
+
     /// Retains a result's Finder target for the entire time it can be shown.
     pub fn push_with_reveal(&mut self, notice: Notice, reveal: Option<std::path::PathBuf>) {
         self.0.push(VisibleNotice {
             remaining: notice.dwell(),
             notice,
             reveal,
+            small_tool: false,
         });
     }
 
@@ -140,6 +153,31 @@ fn shorten(text: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replaces_covered_small_tool_results_without_discarding_download_results() {
+        let mut notices = NoticeStack::default();
+        for text in ["First copy", "Second copy"] {
+            notices.push_small_tool(Notice {
+                text: text.into(),
+                failure: false,
+            });
+        }
+        notices.push(Notice {
+            text: "Saved a.txt".into(),
+            failure: false,
+        });
+        notices.push_small_tool(Notice {
+            text: "Latest copy".into(),
+            failure: false,
+        });
+
+        assert_eq!(notices.visible().unwrap().text, "Latest copy");
+        notices.advance(Duration::from_secs(10));
+        assert_eq!(notices.visible().unwrap().text, "Saved a.txt");
+        notices.advance(Duration::from_secs(10));
+        assert!(notices.visible().is_none());
+    }
 
     #[test]
     fn only_the_front_notice_spends_its_remaining_dwell() {

@@ -27,9 +27,8 @@ use super::{ENTRY_PREFIX, Runtime, UPDATE_INTERVAL, now};
 
 pub(super) struct Desktop {
     pub scripts: Scripts,
-    pub live_logs: BTreeMap<scripts::Id, String>,
-    pub small: small_tools::Operations,
-    air_drop: Option<desktop::AirDrop>,
+    pub live_logs: BTreeMap<scripts::Id, Arc<str>>,
+    pub small: small_tools::Operations<desktop::AirDrop>,
     pub recording: Option<Binding>,
     pub shortcut_error: Option<String>,
     key_capture: Option<KeyCapture>,
@@ -61,7 +60,6 @@ impl Desktop {
             scripts: Scripts::default(),
             live_logs: BTreeMap::new(),
             small: small_tools::Operations::default(),
-            air_drop: None,
             recording: None,
             shortcut_error: None,
             key_capture: None,
@@ -292,7 +290,7 @@ impl Runtime {
                                 runtime
                                     .desktop
                                     .live_logs
-                                    .insert(id, scripts::format_output(&bytes));
+                                    .insert(id, scripts::format_output(&bytes).into());
                                 runtime.publish(cx);
                             }
                         })
@@ -319,7 +317,6 @@ impl Runtime {
 
     pub(super) fn small_tool(&mut self, command: Builtin, cx: &mut Context<Self>) {
         let operation = self.desktop.small.start();
-        self.desktop.air_drop = None;
         match command {
             Builtin::Password => {
                 let result = operation.copy_password(&mut desktop::SmallTools);
@@ -334,7 +331,13 @@ impl Runtime {
                         )
                         .await;
                     let _ = runtime.update(cx, |runtime, cx| {
-                        runtime.complete_small(&operation, result, cx)
+                        if let Some(notice) = runtime.desktop.small.complete_short_link(
+                            &operation,
+                            result,
+                            &mut desktop::SmallTools,
+                        ) {
+                            runtime.small_result(notice, cx);
+                        }
                     });
                 })
                 .detach();
@@ -362,7 +365,7 @@ impl Runtime {
                                         .spawn(async move {
                                             let _ = weak.update(&mut app, |runtime, cx| {
                                                 if !task.cancellation.is_cancelled() {
-                                                    runtime.desktop.air_drop = None;
+                                                    runtime.desktop.small.detach(&task);
                                                     runtime.complete_small(&task, result, cx);
                                                 }
                                             });
@@ -371,7 +374,7 @@ impl Runtime {
                                 },
                             );
                             let _ = runtime.update(cx, |runtime, cx| match share {
-                                Ok(sheet) => runtime.desktop.air_drop = Some(sheet),
+                                Ok(sheet) => runtime.desktop.small.attach(&operation, sheet),
                                 Err(error) => runtime.complete_small(&operation, Err(error), cx),
                             });
                         }
@@ -395,7 +398,7 @@ impl Runtime {
         cx: &mut Context<Self>,
     ) {
         if let Some(notice) = self.desktop.small.complete(operation, result) {
-            self.result(notice, cx);
+            self.small_result(notice, cx);
         }
     }
 
