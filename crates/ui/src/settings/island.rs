@@ -501,7 +501,10 @@ impl Render for Island {
             notices,
         ));
         let mut sections = vec![
-            form::section(Some("Island"), vec![sharing.build(), monitor.build(), music.build()]),
+            form::section(
+                Some("Island"),
+                vec![sharing.build(), monitor.build(), music.build()],
+            ),
             form::section(
                 Some("Appearance"),
                 vec![displays.build(), size.build(), opacity.build(), reset],
@@ -756,14 +759,16 @@ mod tests {
                         settings: DaySettings::default(),
                         calendar: asking,
                     };
-                    cx.new(|cx| Island::new(
+                    cx.new(|cx| {
+                        Island::new(
                             true,
                             Appearance::default(),
                             Default::default(),
                             values,
                             window,
                             cx,
-                        ))
+                        )
+                    })
                 })
             })
             .expect("the window opens");

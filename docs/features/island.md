@@ -11,7 +11,7 @@ The Island settings page stores `islandAppearance` in settings.json. Unknown or 
 - **Resting pill opacity**: the tint's alpha. Subtle 0.45, Balanced 0.60 (default), Solid 0.82.
 - **Reset to Defaults** restores all three.
 
-On a built-in display the pill hangs just below the menu bar, clear of the camera housing. Download and archive activity can widen the pill but never narrow it below the chosen size. A change moves the pill at once, from a task of its own.
+On a built-in display the pill hangs just below the menu bar, clear of the camera housing. Activity can widen the pill but never narrow it below the chosen size. A change moves the pill at once, from a task of its own.
 
 Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (the pill and the surface that grows out of it), the panels in `crates/mac`.
 
@@ -25,6 +25,7 @@ Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (th
 - A surface that opens from the island grows out of the pill and shrinks back into it: 0.18 s out, 0.12 s back, or at once when the system reduces motion or General’s Show animations switch is off. A shrink that is turned around keeps growing from where it was.
 - The pill and the open surface are two panels. The open one is the surface's full size from the first frame, and only its outline moves, so its content never reflows while it grows. The pill hides while the surface shows and returns when the shrink ends.
 - The open surface's blur follows the outline frame by frame (`Panel::set_outline`). Frames are requested only while the outline moves.
+- The resting pill shows one thing at a time, in this order: a level being shown, an archive notice, a low disk or low battery notice, a low Bluetooth battery notice, a script command's card, the countdown, the push badge, a download, the playing track, the System Monitor's warning. A click goes to what the pill shows. The first of them that is wider than the chosen size widens the pill.
 - The Island settings page controls AppKit window sharing for the pill and every panel. Supported capture tools honor the preference.
 - The open surface's window shows nothing outside the outline. Open it with `island::open_clear_window` so the Kit root leaves the blur visible. `Panel::set_outline` clips the GPUI layer, including fills and dialog scrims, to the rounded outline on every frame.
 

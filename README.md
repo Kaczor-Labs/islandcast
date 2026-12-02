@@ -36,6 +36,7 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 - `ai_usage` in core, ui and app: [the island's Agents page](docs/features/ai-usage.md), with each AI account's quota read through its own CLI.
 - `crates/core/src/clipboard` and `crates/mac/src/clipboard`: [clipboard history and file commands](docs/features/clipboard.md).
 - `system_notices` in `core`, `mac` and `ui`: [low disk space and low battery notices](docs/features/system-notices.md) in the pill.
+- `bluetooth` in core, mac, ui and app: [Bluetooth accessories](docs/features/bluetooth.md), the low-battery notice and headphone noise control.
 - `system_monitor` in core, mac, ui and app: [the System page and the pill's warning](docs/features/system-monitor.md).
 - `timer` in core, ui and mac, wired in `crates/app/src/timer.rs`: [the island's countdown timer](docs/features/timer.md).
 - `scripts/idle-measure.py`: measures idle CPU, wake-ups and memory of a release build ([how](docs/features/island.md#measuring-idle-cost)).

@@ -2,7 +2,7 @@
 
 An on-demand System page inside the open island. It shows CPU load, memory used of total, the startup disk's free and used space, network download and upload rates, the five busiest processes with their memory footprint, and ejectable disks with an Eject button. The page header carries a one-line summary (the Home line). The feature is off until the System Monitor switch on Settings › Island turns it on. While it is on, the launcher lists System Monitor.
 
-When CPU, memory pressure or the startup disk crosses its warning line, the page says so in words beside the value, and the resting pill shows the resource's glyph and one word in warning ink: Hot (CPU), Memory or Disk. The pill shows the state of the last read taken while the page was open; it never reads the system while the island is closed. The pill gives way to a level, an archive notice or a download.
+When CPU, memory pressure or the startup disk crosses its warning line, the page says so in words beside the value, and the resting pill shows the resource's glyph and one word in warning ink: Hot (CPU), Memory or Disk. The pill shows the state of the last read taken while the page was open; it never reads the system while the island is closed. The pill gives way to every other activity; see the [pill order](island.md#invariants).
 
 The launcher's Eject All Disks system action ejects every disk the page lists, with the same rule.
 

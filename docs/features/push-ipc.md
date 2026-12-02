@@ -27,4 +27,4 @@ The frame on the socket is one line: `{"v":1,"event":{"kind":"alert","id":"pr-7"
 - A client has 2 seconds in total to write its frame, so a slow writer cannot hold the listener.
 - The board holds at most 32 entries, one per id. A new id beyond that takes the oldest entry's place. Expiry is checked against the time passed in, when an event arrives and at the one wake.
 - Open only opens `http` and `https` links that have a host. Any other scheme gets no Open button and is refused again before it reaches macOS.
-- The pill shows a level, then an archive, then a download, then the push badge: alerts count first, then the newest progress, then the newest notice.
+- The push badge follows the countdown and comes before a download in the [pill order](island.md#invariants). It shows the alerts count first, then the newest progress, then the newest notice.

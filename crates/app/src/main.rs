@@ -55,11 +55,11 @@ mod emoji;
 mod file_search;
 mod keyboard_mouse;
 mod mac_tools;
+mod music;
 mod processes;
 mod script_commands;
-mod system_notices;
 mod system_monitor;
-mod music;
+mod system_notices;
 mod window_management;
 use std::time::Instant;
 

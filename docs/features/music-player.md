@@ -13,7 +13,7 @@ Code: `crates/core/src/music` (the model, the scripts and what the pill shows), 
 - `osascript` runs only when the page opens (one read of each app) or the user presses a control or runs a launcher row. Each run is stopped after 2 seconds and never runs on the main thread.
 - Every script starts with `if application id "…" is running`, so reading or controlling never launches a closed app. A control goes to one app only: the one last heard from, else the first one running.
 - Elapsed time is the last sample plus the time since it, only while playing, and never past the track's length. A pause without a position keeps the interpolated position.
-- The closed island shows the playing line only while the switch is on and the state is Playing. Paused, stopped or off hides it. A level, an archive or a download notice takes the pill first.
+- The closed island shows the playing line only while the switch is on and the state is Playing. Paused, stopped or off hides it. Every other activity but the System Monitor's warning takes the pill first. See the [pill order](island.md#invariants).
 - The page redraws once a second only while it is on screen and a track plays. The redraw stops when the page closes, the island closes or playback pauses.
 - Another app's pause or stop does not replace a playing app; its play does.
 

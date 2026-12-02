@@ -182,14 +182,14 @@ fn the_store_round_trips_and_sets_an_unreadable_account_list_aside() {
 
 #[test]
 fn search_folders_add_installer_folders_once() {
-    let home = Path::new("/home/someone");
+    let home = Path::new("/home/example");
     let dirs = search_dirs(Some("/usr/bin:/usr/local/bin".into()), Some(home));
     let want: Vec<PathBuf> = [
         "/usr/bin",
         "/usr/local/bin",
-        "/home/someone/.local/bin",
-        "/home/someone/.bun/bin",
-        "/home/someone/.npm-global/bin",
+        "/home/example/.local/bin",
+        "/home/example/.bun/bin",
+        "/home/example/.npm-global/bin",
         "/opt/homebrew/bin",
     ]
     .map(PathBuf::from)
@@ -197,7 +197,7 @@ fn search_folders_add_installer_folders_once() {
     assert_eq!(dirs, want);
     assert_eq!(
         expand_home("~/.claude-two", Some(home)),
-        PathBuf::from("/home/someone/.claude-two")
+        PathBuf::from("/home/example/.claude-two")
     );
 }
 

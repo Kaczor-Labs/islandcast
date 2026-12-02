@@ -14,7 +14,7 @@ The launcher lists four commands: **Noise Control: Active Noise Cancellation**, 
 - **Dismiss.** Clicking the notice hides it for 4 hours. It comes back after that if the battery is still under the clear level. Charging to the clear level ends the dismissal, so the next low battery shows at once.
 - **Which notice.** Only connected accessories show. With several low, the lowest level shows. A dismissal holds while the accessory is away and after it reconnects.
 - **Switched off.** With the notice off, nothing shows. The low and dismissed states are still kept, so turning it on again shows the right notice.
-- **Pill order.** A volume or brightness level comes first, then an archive operation, then the battery notice, then a download.
+- **Pill order.** A level, an archive operation and a low disk or low battery notice come first, then the battery notice, then the rest of the [pill order](island.md#invariants).
 - **Noise control.** A command for the mode the headphones are in already reports it and changes nothing. With no connected headphones that report a listening mode, the island says so.
 
 ## Sources

@@ -220,16 +220,6 @@ fn survives<T: Debug>(name: &str, inputs: &[String], parse: impl Fn(&str) -> T) 
     }
 }
 
-/// Inputs short enough for the parsers whose cost still grows faster than their input; see
-/// https://github.com/Kaczor-Labs/islandcast/issues/148.
-fn short(inputs: &[String]) -> Vec<String> {
-    inputs
-        .iter()
-        .filter(|input| input.len() <= 4_096)
-        .cloned()
-        .collect()
-}
-
 fn environment(zone: &str) -> Environment {
     Environment {
         unix_seconds: 1_785_000_000,
@@ -262,8 +252,8 @@ fn rates() -> Rates {
 fn calculator_dates_and_colors_never_panic() {
     let inputs = corpus(0xC0FF_EE00, 250);
     let rates = rates();
-    // Every fixed case up to 4 KiB comes before the random ones, so the first 80 keep them all.
-    let few = &short(&inputs)[..80];
+    // Every fixed case comes before the random ones, so the first 80 keep them all.
+    let few = &inputs[..80];
     for (zone, cases) in [("Pacific/Kiritimati", &inputs[..]), ("Not/AZone", few)] {
         let env = environment(zone);
         survives("calculate", cases, |query| {
@@ -287,8 +277,7 @@ fn calculator_dates_and_colors_never_panic() {
 fn search_text_never_panics() {
     let inputs = corpus(0x5EA2_C400, 200);
     let mut rng = Rng(7);
-    let short = short(&inputs);
-    let mut fuzzed = short.clone();
+    let mut fuzzed = inputs.clone();
     fuzzed.push("\u{0301}".repeat(5_000));
     survives("fuzzy", &fuzzed, |text| {
         let other = &fuzzed[rng_index(text, fuzzed.len())];
@@ -312,9 +301,9 @@ fn search_text_never_panics() {
     survives("launcher query", &inputs, |text| {
         (Query::new(text), CategoryQuery::new(text).name)
     });
-    let names: Vec<&String> = (0..10).map(|_| &short[rng.below(short.len())]).collect();
+    let names: Vec<&String> = (0..10).map(|_| &inputs[rng.below(inputs.len())]).collect();
     let entries = index(names.iter().map(|name| name.as_str()));
-    survives("launcher ranking", &short[..60], |text| {
+    survives("launcher ranking", &inputs, |text| {
         rank(&entries, text).len()
     });
 }
@@ -337,7 +326,7 @@ impl DynamicValues for Clock {
 
 #[test]
 fn placeholders_never_panic() {
-    let inputs = short(&corpus(0x7E47_1735, 500));
+    let inputs = corpus(0x7E47_1735, 500);
     let history: Vec<String> = inputs.iter().take(30).cloned().collect();
     survives("quicklink template", &inputs, |source| {
         let template = Template::quicklink(source);

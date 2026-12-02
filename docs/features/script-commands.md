@@ -38,5 +38,5 @@ Executable files in one folder become launcher commands. Islandcast reads the sa
 - Only an `http` or `https` link without credentials becomes the card's action. Any other link is dropped.
 - A failed run shows a danger card with the last error line and the exit status. A `fullOutput` run adds the status at the end of its page.
 - Card text is limited: title 80 characters, subtitle 120, badge 16, detail 2,000. Terminal escape codes are removed.
-- A card widens the pill to fit, up to 460 points. A level being shown and an archive notice take precedence over it; it takes precedence over a download.
+- A card widens the pill to fit, up to 460 points. A level being shown, an archive notice and the system and Bluetooth notices take precedence over it; it takes precedence over the countdown, the push badge and a download. See the [pill order](island.md#invariants).
 - A card stays 6 seconds, with one timer that a newer card replaces. A click opens its link, or else its detail as a page, and takes it down.
