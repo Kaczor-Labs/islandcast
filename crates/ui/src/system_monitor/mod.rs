@@ -46,7 +46,9 @@ pub struct SystemPage {
     images: Images,
     monitor: Monitor,
     snapshot: Option<Snapshot>,
-    badge: Option<Hot>,
+    /// The warning last sent to the pill; `None` until the first read sends one, so a fresh
+    /// page also clears a warning the pill kept from an earlier page.
+    sent_badge: Option<Option<Hot>>,
     sampling: Option<Task<()>>,
     scroll: ScrollHandle,
 }
@@ -61,7 +63,7 @@ impl SystemPage {
             images,
             monitor: Monitor::default(),
             snapshot: None,
-            badge: None,
+            sent_badge: None,
             sampling: None,
             scroll: ScrollHandle::new(),
         }
@@ -103,14 +105,14 @@ impl SystemPage {
 
     /// The warning the closed pill shows, from the last read.
     pub fn badge(&self) -> Option<Hot> {
-        self.badge
+        self.sent_badge.flatten()
     }
 
     fn record(&mut self, sample: Sample, cx: &mut Context<Self>) {
         self.snapshot = Some(self.monitor.record(sample));
         let badge = self.monitor.badge();
-        if badge != self.badge {
-            self.badge = badge;
+        if self.sent_badge != Some(badge) {
+            self.sent_badge = Some(badge);
             cx.emit(Intent::Badge(badge));
         }
         cx.notify();
@@ -142,8 +144,12 @@ impl SystemPage {
             .map_or_else(|| "Reading…".to_owned(), Snapshot::home_line);
         page_header()
             .child(
-                back_button(&mut self.images, "system-back")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Intent::Close))),
+                back_button(&mut self.images, "system-back").on_click(cx.listener(
+                    |page, _, _, cx| {
+                        page.stop(cx);
+                        cx.emit(Intent::Close);
+                    },
+                )),
             )
             .child(text("System", font::ROW_TITLE, theme::text_primary()))
             .child(

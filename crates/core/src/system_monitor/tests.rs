@@ -55,13 +55,13 @@ fn memory(pressure: MemoryPressure) -> MemoryReading {
 fn sample(at: Instant, cpu: CpuTicks, network: NetworkCounters) -> Sample {
     Sample {
         at,
-        cpu,
+        cpu: Some(cpu),
         memory: memory(MemoryPressure::Normal),
         disk: Some(DiskReading {
             total: 500 * GB,
             free: 200 * GB,
         }),
-        network,
+        network: Some(network),
         processes: vec![process(1, "launchd", 0, 10)],
         volumes: Vec::new(),
     }
@@ -516,5 +516,45 @@ fn the_home_line_sums_up_and_names_warnings_in_words() {
     assert_eq!(
         baseline.home_line(),
         "CPU — · Memory 6.0 of 16.0 GB · 200 GB free"
+    );
+}
+
+#[test]
+fn a_failed_read_keeps_the_earlier_baseline() {
+    let start = Instant::now();
+    let mut monitor = Monitor::default();
+    monitor.record(sample(
+        start,
+        ticks(0, 0, 0, 0),
+        NetworkCounters {
+            received: 1_000,
+            sent: 1_000,
+        },
+    ));
+    let mut failed = sample(
+        start + SAMPLE_INTERVAL,
+        ticks(0, 0, 0, 0),
+        NetworkCounters::default(),
+    );
+    failed.cpu = None;
+    failed.network = None;
+    let blank = monitor.record(failed);
+    assert_eq!((blank.cpu, blank.network), (None, None));
+    let next = monitor.record(sample(
+        start + SAMPLE_INTERVAL * 2,
+        ticks(10, 0, 30, 0),
+        NetworkCounters {
+            received: 5_000,
+            sent: 3_000,
+        },
+    ));
+    assert_eq!(next.cpu, Some(0.25));
+    assert_eq!(
+        next.network,
+        Some(NetworkRate {
+            down: 1_000,
+            up: 500
+        }),
+        "the rate spans back to the last good read"
     );
 }

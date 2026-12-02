@@ -344,10 +344,12 @@ impl Warnings {
 #[derive(Clone, Debug)]
 pub struct Sample {
     pub at: Instant,
-    pub cpu: CpuTicks,
+    /// `None` when the kernel would not say; the earlier baseline then stays.
+    pub cpu: Option<CpuTicks>,
     pub memory: MemoryReading,
     pub disk: Option<DiskReading>,
-    pub network: NetworkCounters,
+    /// `None` when the kernel would not say; the earlier baseline then stays.
+    pub network: Option<NetworkCounters>,
     pub processes: Vec<ProcessReading>,
     /// Every mounted volume; [`Monitor::record`] keeps the ejectable ones.
     pub volumes: Vec<Volume>,
@@ -400,43 +402,47 @@ impl Snapshot {
 /// The page's memory between reads: the last read, the warnings and the ejects.
 #[derive(Clone, Debug, Default)]
 pub struct Monitor {
-    previous: Option<Sample>,
+    /// The last good read of each counter, kept apart so one failed read leaves the others.
+    cpu: Option<CpuTicks>,
+    network: Option<(Instant, NetworkCounters)>,
+    processes: Option<(Instant, Vec<ProcessReading>)>,
     warnings: Warnings,
     ejections: Ejections,
 }
 
 impl Monitor {
     pub fn record(&mut self, sample: Sample) -> Snapshot {
-        let previous = self.previous.take();
-        let elapsed = previous
-            .as_ref()
-            .map(|previous| sample.at.saturating_duration_since(previous.at));
-        let cpu = previous
-            .as_ref()
-            .and_then(|previous| cpu_load(previous.cpu, sample.cpu));
+        let at = sample.at;
+        let cpu = sample.cpu.and_then(|current| {
+            let load = self.cpu.and_then(|previous| cpu_load(previous, current));
+            self.cpu = Some(current);
+            load
+        });
         if let Some(load) = cpu {
-            self.warnings.update_cpu(load, sample.at);
+            self.warnings.update_cpu(load, at);
         }
         self.warnings.update_memory(sample.memory.pressure);
         if let Some(disk) = sample.disk {
             self.warnings.update_disk(disk);
         }
-        let network = previous
-            .as_ref()
-            .zip(elapsed)
-            .and_then(|(previous, elapsed)| {
-                network_rate(previous.network, sample.network, elapsed)
+        let network = sample.network.and_then(|current| {
+            let rate = self.network.and_then(|(then, previous)| {
+                network_rate(previous, current, at.saturating_duration_since(then))
             });
-        let top = top_processes(
-            previous
-                .as_ref()
-                .map_or(&[][..], |previous| &previous.processes),
-            &sample.processes,
-            elapsed.unwrap_or_default(),
-        );
-        let volumes = ejectable(sample.volumes.clone());
+            self.network = Some((at, current));
+            rate
+        });
+        let (previous, elapsed) = self
+            .processes
+            .as_ref()
+            .map_or((&[][..], Duration::ZERO), |(then, previous)| {
+                (&previous[..], at.saturating_duration_since(*then))
+            });
+        let top = top_processes(previous, &sample.processes, elapsed);
+        self.processes = Some((at, sample.processes));
+        let volumes = ejectable(sample.volumes);
         self.ejections.retain_mounted(&volumes);
-        let snapshot = Snapshot {
+        Snapshot {
             cpu,
             memory: sample.memory,
             disk: sample.disk,
@@ -444,15 +450,15 @@ impl Monitor {
             top,
             volumes,
             hot: self.warnings.hot(),
-        };
-        self.previous = Some(sample);
-        snapshot
+        }
     }
 
     /// The page left the screen: the next read is a new baseline and pending ejects are no
     /// longer awaited. The warnings stay for the closed pill.
     pub fn stop(&mut self) {
-        self.previous = None;
+        self.cpu = None;
+        self.network = None;
+        self.processes = None;
         self.warnings.interrupt();
         self.ejections.clear();
     }

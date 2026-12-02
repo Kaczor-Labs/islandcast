@@ -12,14 +12,14 @@ use super::*;
 fn sample(pressure: MemoryPressure) -> Sample {
     Sample {
         at: Instant::now(),
-        cpu: CpuTicks::default(),
+        cpu: Some(CpuTicks::default()),
         memory: MemoryReading {
             used: 1 << 33,
             total: 1 << 34,
             pressure,
         },
         disk: None,
-        network: NetworkCounters::default(),
+        network: Some(NetworkCounters::default()),
         processes: vec![ProcessReading {
             pid: 42,
             name: "Finder".to_owned(),
@@ -139,4 +139,28 @@ fn critical_pressure_reaches_the_pill_and_the_page_draws_it(cx: &mut TestAppCont
         page.read_with(cx, |page, _| page.badge()),
         Some(Hot::Memory)
     );
+}
+
+fn read_normal() -> Sample {
+    sample(MemoryPressure::Normal)
+}
+
+#[gpui_kit::test]
+fn a_fresh_page_clears_a_warning_the_pill_still_shows(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let page = cx.new(|_| SystemPage::new(read_normal, ejected, Images::none()));
+    let badges = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let badges = badges.clone();
+        cx.subscribe(&page, move |_, intent: &Intent, _| {
+            badges.borrow_mut().push(*intent);
+        })
+        .detach();
+    });
+    page.update(cx, |page, cx| page.start(cx));
+    cx.run_until_parked();
+    assert_eq!(*badges.borrow(), [Intent::Badge(None)]);
+    cx.executor().advance_clock(FOLLOW_UP);
+    cx.run_until_parked();
+    assert_eq!(badges.borrow().len(), 1, "an unchanged badge is sent once");
 }

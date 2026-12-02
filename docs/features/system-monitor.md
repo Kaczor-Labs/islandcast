@@ -14,6 +14,8 @@ Code: `crates/core/src/system_monitor` (rates, warning lines, process ranking, w
 - The page owns one task that reads: a baseline when the page opens, a second read 0.5 s later, then one every 2 s. `SystemPage::stop`, putting the page away, Escape, Back, the island starting to close and the switch turning off each drop that task at once. A read already under way finishes on its thread and its result is discarded. Before each read the task checks that the page is still alive.
 - The launcher owns the page; the app keeps only a weak handle, so a page that leaves the launcher takes its reads with it. Reopening the island starts from the launcher, not the page.
 - After a stop the next read is a new baseline: no rate, process CPU or CPU hold spans a gap.
+- A CPU or network read the kernel refuses is `None`, never zeros: the last good read stays the baseline, so a failure never shows as a burst.
+- A fresh page always tells the pill its warning on its first read, so a warning kept from an earlier page clears once the resource has cooled.
 - CPU turns hot after 12 s without a break at or above 90% and cools below 75%. Memory turns hot at critical pressure and cools at normal; warning pressure keeps the current state. A startup disk of 10 GB or more is almost full under 10% free and under 20 GB free, and cools at 12% free or 24 GB free.
 - A warning is never colour alone: "Running hot", "Pressure critical", "Almost full" on the page, a glyph and a word on the pill. The pill picks memory, then CPU, then the disk.
 - CPU tick counters are 32-bit and wrap; deltas use wrapping subtraction. A network counter that goes back reads as an interface reset, 0 bytes per second, never a burst.

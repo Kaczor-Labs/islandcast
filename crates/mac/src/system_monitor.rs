@@ -67,7 +67,7 @@ fn host() -> libc::mach_port_t {
     *HOST.get_or_init(|| unsafe { mach2::mach_init::mach_host_self() })
 }
 
-fn cpu() -> CpuTicks {
+fn cpu() -> Option<CpuTicks> {
     // SAFETY: a plain array of integers, valid when zeroed.
     let mut info: libc::host_cpu_load_info = unsafe { mem::zeroed() };
     let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
@@ -81,15 +81,15 @@ fn cpu() -> CpuTicks {
         )
     };
     if status != libc::KERN_SUCCESS {
-        return CpuTicks::default();
+        return None;
     }
     let ticks = info.cpu_ticks;
-    CpuTicks {
+    Some(CpuTicks {
         user: ticks[libc::CPU_STATE_USER as usize],
         system: ticks[libc::CPU_STATE_SYSTEM as usize],
         idle: ticks[libc::CPU_STATE_IDLE as usize],
         nice: ticks[libc::CPU_STATE_NICE as usize],
-    }
+    })
 }
 
 /// A fixed-size sysctl value by name.
@@ -157,13 +157,14 @@ fn startup_disk() -> Option<DiskReading> {
     }
     let block = u64::from(stats.f_bsize);
     Some(DiskReading {
-        total: stats.f_blocks * block,
-        free: stats.f_bavail * block,
+        total: stats.f_blocks.saturating_mul(block),
+        free: stats.f_bavail.saturating_mul(block),
     })
 }
 
 /// Bytes through every interface but loopback, from the routing table's 64-bit counters.
-fn network() -> NetworkCounters {
+/// `None` when the table cannot be read, so a failure never reads as counters at zero.
+fn network() -> Option<NetworkCounters> {
     let mut mib = [libc::CTL_NET, libc::PF_ROUTE, 0, 0, libc::NET_RT_IFLIST2, 0];
     let mut size = 0;
     // SAFETY: asks only for the size; no buffer is written.
@@ -178,8 +179,10 @@ fn network() -> NetworkCounters {
         )
     };
     if sized != 0 || size == 0 {
-        return NetworkCounters::default();
+        return None;
     }
+    // Room for interfaces that appear between the two calls.
+    size += size / 4;
     let mut buffer = vec![0_u8; size];
     // SAFETY: `buffer` has `size` writable bytes; the kernel writes no more and updates `size`.
     let read = unsafe {
@@ -193,7 +196,7 @@ fn network() -> NetworkCounters {
         )
     };
     if read != 0 {
-        return NetworkCounters::default();
+        return None;
     }
     buffer.truncate(size);
     let mut counters = NetworkCounters::default();
@@ -219,7 +222,7 @@ fn network() -> NetworkCounters {
         }
         offset += length;
     }
-    counters
+    Some(counters)
 }
 
 /// Mach time units per nanosecond, as a ratio.
@@ -319,6 +322,6 @@ fn holder(path: &str) -> Option<String> {
     let own = libc::pid_t::try_from(std::process::id()).ok()?;
     pids[..count.min(pids.len())]
         .iter()
-        .find(|&&pid| pid > 0 && pid != own)
-        .and_then(|&pid| process_name(pid))
+        .filter(|&&pid| pid > 0 && pid != own)
+        .find_map(|&pid| process_name(pid))
 }
