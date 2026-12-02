@@ -49,6 +49,7 @@ mod downloads_extras;
 mod emoji;
 mod file_search;
 mod keyboard_mouse;
+mod system_notices;
 mod window_management;
 use std::time::Instant;
 
@@ -291,6 +292,8 @@ fn start(cx: &mut App) {
         pill_view,
         download_pill_width: Cell::new(PILL_WIDTH),
         archive_pill_width: Cell::new(PILL_WIDTH),
+        system_pill_width: Cell::new(PILL_WIDTH),
+        system_notices: RefCell::default(),
         launcher_search_expires: Cell::new(None),
         application_scan: RefCell::new(None),
         previous_app_pid: Cell::new(None),
@@ -459,6 +462,7 @@ fn start(cx: &mut App) {
     capture::setup(&bound, cx);
     downloads_extras::setup(&bound, cx);
     archives::setup(&bound, cx);
+    system_notices::setup(&bound, cx);
 }
 
 /// Does what the Applications page's Search Scopes ask: opens the panel that adds some, and
@@ -980,6 +984,8 @@ struct Island {
     pill_view: Entity<Pill>,
     download_pill_width: Cell<f64>,
     archive_pill_width: Cell<f64>,
+    system_pill_width: Cell<f64>,
+    system_notices: RefCell<islandcast_core::system_notices::Monitor>,
     launcher_search_expires: Cell<Option<Instant>>,
     application_scan: RefCell<Option<Task<()>>>,
     previous_app_pid: Cell<Option<i32>>,
@@ -1047,6 +1053,7 @@ impl Island {
         let Some(frame) = Self::resting_frame() else {
             return;
         };
+        cx.update(|cx| self.probe_system(cx));
         if !self.launcher_is_open(cx) && !self.settings.native.is_key() {
             self.previous_app_pid
                 .set(islandcast_mac::frontmost_application_pid());

@@ -1078,12 +1078,11 @@ impl Island {
         &self,
         mut frame: islandcast_core::Rect,
     ) -> islandcast_core::Rect {
-        let archive = self.archive_pill_width.get();
-        let width = if archive > islandcast_core::island::PILL_WIDTH {
-            archive
-        } else {
-            self.download_pill_width.get()
-        };
+        // The pill shows an archive first, then a system notice, then a download.
+        let width = [self.archive_pill_width.get(), self.system_pill_width.get()]
+            .into_iter()
+            .find(|width| *width > islandcast_core::island::PILL_WIDTH)
+            .unwrap_or_else(|| self.download_pill_width.get());
         frame.x -= (width - frame.width) / 2.0;
         frame.width = width;
         frame

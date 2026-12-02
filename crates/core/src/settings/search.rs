@@ -556,6 +556,16 @@ pub static ENTRIES: &[Entry] = &[
         "Show in screenshots and videos",
         &["screen recording", "screen sharing", "capture", "hide"],
     ),
+    Entry::row(
+        Anchor::ISLAND,
+        "Low disk space",
+        &["storage", "free space", "notice", "alert"],
+    ),
+    Entry::row(
+        Anchor::ISLAND,
+        "Low battery",
+        &["power", "charge", "notice", "alert"],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -1037,6 +1047,8 @@ mod tests {
             [
                 "Island",
                 "Show in screenshots and videos",
+                "Low disk space",
+                "Low battery",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",

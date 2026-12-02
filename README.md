@@ -31,6 +31,7 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 - `crates/app`: the `islandcast` binary, which wires the three together.
 - `crates/app/examples/shots.rs`: renders the launcher's states and the Settings pages offscreen, for looking at a visible change.
 - `crates/core/src/clipboard` and `crates/mac/src/clipboard`: [clipboard history and file commands](docs/features/clipboard.md).
+- `system_notices` in `core`, `mac` and `ui`: [low disk space and low battery notices](docs/features/system-notices.md) in the pill.
 - `scripts/idle-measure.py`: measures idle CPU, wake-ups and memory of a release build ([how](docs/features/island.md#measuring-idle-cost)).
 - `docs/features`: one document per feature, with the rules that must not break.
 - `crates/core/src/window_management` and `crates/mac/src/window_management`: [window placement and shortcuts](docs/features/window-management.md).

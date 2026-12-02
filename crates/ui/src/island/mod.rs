@@ -34,6 +34,9 @@ pub fn open_clear_window<V: Render>(
     Ok((window, view))
 }
 
+/// Hides the pill's system notice.
+pub type Dismiss = Rc<dyn Fn(&mut App)>;
+
 /// The resting island: a dark tint and a thin light edge over the window's blur.
 pub struct Pill {
     on_click: Box<dyn Fn(&mut App)>,
@@ -44,6 +47,9 @@ pub struct Pill {
     archive: Option<crate::archives::Notice>,
     archive_images: Option<crate::images::Images>,
     archive_action: Option<fn(&mut App)>,
+    system_notice: Option<islandcast_core::system_notices::Notice>,
+    system_images: Option<crate::images::Images>,
+    dismiss_system_notice: Option<Dismiss>,
 }
 
 impl Pill {
@@ -60,6 +66,9 @@ impl Pill {
             archive: None,
             archive_images: None,
             archive_action: None,
+            system_notice: None,
+            system_images: None,
+            dismiss_system_notice: None,
         }
     }
 
@@ -98,6 +107,23 @@ impl Pill {
         }
     }
 
+    /// Shows a low disk or low battery notice in the pill, below a level or an archive.
+    /// A click on it calls `dismiss`.
+    pub fn set_system_notice(
+        &mut self,
+        notice: Option<islandcast_core::system_notices::Notice>,
+        dismiss: Dismiss,
+        images: crate::images::Images,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_system_notice = Some(dismiss);
+        if self.system_notice != notice {
+            self.system_images.get_or_insert(images);
+            self.system_notice = notice;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -121,10 +147,15 @@ impl Render for Pill {
             .filter(|_| level.is_none())
             .zip(self.archive_images.as_mut())
             .map(|(notice, images)| crate::archives::activity(notice, images));
+        let system = self
+            .system_notice
+            .filter(|_| level.is_none() && archive.is_none())
+            .zip(self.system_images.as_mut())
+            .map(|(notice, images)| crate::system_notices::activity(notice, images));
         let download = self
             .download_activity
             .as_ref()
-            .filter(|_| level.is_none() && archive.is_none())
+            .filter(|_| level.is_none() && archive.is_none() && system.is_none())
             .map(crate::downloads_extras::island_activity);
         div()
             .size_full()
@@ -143,6 +174,15 @@ impl Render for Pill {
                             .is_none_or(|level| !level.read(cx).is_showing(cx))
                     {
                         action(cx);
+                    } else if pill.archive.is_none()
+                        && pill.system_notice.is_some()
+                        && let Some(dismiss) = pill.dismiss_system_notice.clone()
+                        && pill
+                            .level_indicator
+                            .as_ref()
+                            .is_none_or(|level| !level.read(cx).is_showing(cx))
+                    {
+                        dismiss(cx);
                     } else if pill.archive.is_none()
                         && pill
                             .level_indicator
@@ -167,6 +207,7 @@ impl Render for Pill {
             // A level being shown takes the pill for as long as it shows.
             .children(level)
             .children(archive)
+            .children(system)
             .children(download)
     }
 }

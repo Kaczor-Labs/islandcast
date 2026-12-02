@@ -119,6 +119,8 @@ pub struct Preferences {
     pub calc_number_style: CalcNumberStyle,
     pub animations_enabled: bool,
     pub island_shows_in_captures: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub system_notices: crate::system_notices::Settings,
 }
 
 impl Default for Preferences {
@@ -129,6 +131,7 @@ impl Default for Preferences {
             calc_number_style: CalcNumberStyle::default(),
             animations_enabled: true,
             island_shows_in_captures: true,
+            system_notices: crate::system_notices::Settings::default(),
         }
     }
 }
