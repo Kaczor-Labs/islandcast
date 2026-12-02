@@ -4,6 +4,7 @@
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
@@ -46,9 +47,14 @@ pub(super) struct Tap {
     worker: Option<thread::JoinHandle<()>>,
 }
 
+pub(super) enum StartError {
+    Refused,
+    Inactive,
+}
+
 impl Tap {
-    /// Create synchronously so a denied tap can never leave a Caps Lock remap installed.
-    pub(super) fn start(prefs: Preferences, route: Route) -> Option<Self> {
+    /// Wait for the run-loop source before any keyboard can be remapped.
+    pub(super) fn start(prefs: Preferences, route: Route) -> Result<Self, StartError> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let state = Arc::new(Mutex::new(State {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
@@ -71,17 +77,26 @@ impl Tap {
                 Some(receive),
                 Arc::as_ptr(&state).cast_mut().cast(),
             )
-        }?;
+        }
+        .ok_or(StartError::Refused)?;
         lock(&state).installation = Some(Installation {
             port,
             run_loop: None,
         });
+        let (ready, installed) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("islandcast.hyper-key".into())
-            .spawn(move || autoreleasepool(|_| run(&state)))
-            .ok()?;
+            .spawn(move || autoreleasepool(|_| run(&state, ready)))
+            .map_err(|error| {
+                log::warn!("Could not start the Hyper Key event thread: {error}");
+                StartError::Inactive
+            })?;
         tap.worker = Some(worker);
-        Some(tap)
+        installed.recv().map_err(|_| StartError::Inactive)?;
+        if !tap.operational() {
+            return Err(StartError::Inactive);
+        }
+        Ok(tap)
     }
 
     pub(super) fn configure(&self, prefs: Preferences, route: Route) {
@@ -115,6 +130,24 @@ impl Tap {
             .as_ref()
             .and_then(|installed| installed.run_loop.as_ref())
             .is_some_and(|(_, source)| source.is_valid())
+    }
+
+    pub(super) fn operational(&self) -> bool {
+        lock(&self.state)
+            .installation
+            .as_ref()
+            .is_some_and(|installed| {
+                installed.port.is_valid()
+                    && installed
+                        .run_loop
+                        .as_ref()
+                        .is_some_and(|(_, source)| source.is_valid())
+                    && CGEvent::tap_is_enabled(&installed.port)
+            })
+    }
+
+    pub(super) fn id(&self) -> u64 {
+        lock(&self.state).id
     }
 
     pub(super) fn set_forwarding(&self, enabled: bool) {
@@ -177,7 +210,7 @@ fn default_mode() -> &'static CFRunLoopMode {
     unsafe { kCFRunLoopDefaultMode.expect("CFRunLoop has a default mode") }
 }
 
-fn run(state: &Mutex<State>) {
+fn run(state: &Mutex<State>, ready: SyncSender<()>) {
     // SAFETY: setting QoS affects only this worker; relative priority zero is valid.
     unsafe { pthread_set_qos_class_self_np(0x21, 0) };
     let Some(port) = lock(state)
@@ -187,26 +220,36 @@ fn run(state: &Mutex<State>) {
     else {
         return;
     };
-    if let (Some(source), Some(run_loop)) = (
-        CFMachPort::new_run_loop_source(None, Some(&port), 0),
-        CFRunLoop::current(),
-    ) {
+    let source = CFMachPort::new_run_loop_source(None, Some(&port), 0);
+    if let (Some(source), Some(run_loop)) = (source, CFRunLoop::current()) {
         run_loop.add_source(Some(&source), Some(default_mode()));
         let should_run = {
-            if let Some(installed) = &mut lock(state).installation {
+            let mut state = lock(state);
+            if let Some(installed) = &mut state.installation
+                && source.is_valid()
+                && CGEvent::tap_is_enabled(&port)
+            {
                 installed.run_loop = Some((run_loop.clone(), source.clone()));
                 true
             } else {
                 false
             }
         };
-        if should_run {
+        if should_run && ready.send(()).is_ok() {
+            drop(ready);
             CFRunLoop::run();
         }
         run_loop.remove_source(Some(&source), Some(default_mode()));
     }
     invalidate(&port);
-    lock(state).installation = None;
+    let mut state = lock(state);
+    if state.installation.take().is_some() {
+        report_stopped(state.id);
+    }
+}
+
+fn report_stopped(id: u64) {
+    DispatchQueue::main().exec_async(move || system_event(SystemEvent::TapStopped(id)));
 }
 
 unsafe extern "C" {
@@ -234,6 +277,9 @@ unsafe extern "C-unwind" fn receive(
             let mut state = lock(state);
             if let Some(installed) = &state.installation {
                 CGEvent::tap_enable(&installed.port, true);
+                if !CGEvent::tap_is_enabled(&installed.port) {
+                    report_stopped(state.id);
+                }
             }
             state.engine.reset()
         };

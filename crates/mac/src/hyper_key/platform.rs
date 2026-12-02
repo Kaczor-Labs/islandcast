@@ -97,6 +97,10 @@ pub(super) fn secure_input() -> bool {
     unsafe { IsSecureEventInputEnabled() != 0 }
 }
 
+pub(super) fn quartz_input_monitoring_granted() -> bool {
+    objc2_core_graphics::CGPreflightListenEventAccess()
+}
+
 pub(super) fn input_monitoring_granted() -> bool {
     const LISTEN_EVENT: u32 = 1;
     const GRANTED: u32 = 0;

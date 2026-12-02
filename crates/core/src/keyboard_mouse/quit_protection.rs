@@ -127,7 +127,7 @@ pub enum Decision {
     /// Drop the event.
     Swallow,
     /// Drop the event and quit this app.
-    Quit(Target),
+    Quit(Action),
 }
 
 #[derive(Clone, Debug)]
@@ -226,12 +226,6 @@ impl Engine {
                 if modifiers != Modifiers::COMMAND && !between_double_presses {
                     self.pending = None;
                 }
-                let held = self
-                    .pending
-                    .as_ref()
-                    .filter(|pending| !pending.released)
-                    .map(|pending| pending.key.code);
-                self.swallowed_keys.retain(|code| Some(*code) == held);
                 Decision::Pass
             }
             Event::KeyUp(key) => {
@@ -273,10 +267,19 @@ impl Engine {
         timestamp: f64,
         target: Option<&Target>,
     ) -> Decision {
+        if self.swallowed_keys.contains(&key.code) {
+            let pending_key = self
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.key.code == key.code && !pending.released);
+            if is_repeat || pending_key {
+                return Decision::Swallow;
+            }
+            self.swallowed_keys.remove(&key.code);
+        }
         if key.code == TAB_KEY_CODE && modifiers.contains(Modifiers::COMMAND) {
             self.switching = true;
             self.pending = None;
-            self.swallowed_keys.clear();
             return Decision::Pass;
         }
         if self.switching {
@@ -284,12 +287,6 @@ impl Engine {
                 return Decision::Pass;
             }
             self.switching = false;
-        }
-        if !key.is_quit() {
-            self.swallowed_keys.clear();
-        }
-        if self.swallowed_keys.contains(&key.code) {
-            return Decision::Swallow;
         }
         if key.code == ESCAPE_KEY_CODE && self.pending.is_some() {
             self.pending = None;
@@ -313,7 +310,10 @@ impl Engine {
                 && timestamp <= pending.started + DOUBLE_PRESS_INTERVAL
         }) {
             self.pending = None;
-            return Decision::Quit(target.clone());
+            return Decision::Quit(Action {
+                target: target.clone(),
+                key_code: key.code,
+            });
         }
         self.pending = Some(Pending {
             key,
@@ -338,9 +338,12 @@ impl Engine {
         if timestamp < deadline {
             return Decision::Pass;
         }
-        let target = pending.target.clone();
+        let action = Action {
+            target: pending.target.clone(),
+            key_code: pending.key.code,
+        };
         self.pending = None;
-        Decision::Quit(target)
+        Decision::Quit(action)
     }
 }
 
@@ -372,7 +375,7 @@ pub struct Consumed {
 }
 
 /// The engine plus what the tap thread and the main thread share around it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Session {
     /// The engine itself.
     pub engine: Engine,
@@ -380,21 +383,7 @@ pub struct Session {
     pub target: Option<Target>,
     /// The layout's Command characters by key code.
     pub characters: BTreeMap<u16, String>,
-    /// The key of the last key-down, replayed when terminating fails.
-    pub key_code: u16,
     actions: Vec<Action>,
-}
-
-impl Default for Session {
-    fn default() -> Self {
-        Self {
-            engine: Engine::default(),
-            target: None,
-            characters: BTreeMap::new(),
-            key_code: QUIT_KEY_CODE,
-            actions: Vec::new(),
-        }
-    }
 }
 
 impl Session {
@@ -403,11 +392,8 @@ impl Session {
         let deadline = self.engine.deadline();
         let decision = self.engine.consume(event, time, self.target.as_ref());
         let swallow = decision != Decision::Pass;
-        if let Decision::Quit(target) = decision {
-            self.actions.push(Action {
-                target,
-                key_code: self.key_code,
-            });
+        if let Decision::Quit(action) = decision {
+            self.actions.push(action);
         }
         Consumed {
             swallow,
@@ -427,5 +413,87 @@ impl Session {
     /// Drops quits queued for the main thread, as after a tap that lost events.
     pub fn clear_actions(&mut self) {
         self.actions.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(code: u16) -> Key {
+        Key {
+            code,
+            command_character: None,
+        }
+    }
+
+    fn target() -> Target {
+        Target {
+            process_identifier: 1,
+            bundle_identifier: "example.app".into(),
+        }
+    }
+
+    #[test]
+    fn escape_stays_swallowed_through_modifier_changes_until_release() {
+        let mut engine = Engine::default();
+        let target = target();
+        let mut send = |event, time| engine.consume(event, time, Some(&target));
+        let down = |code, modifiers, is_repeat| Event::KeyDown {
+            key: key(code),
+            modifiers,
+            is_repeat,
+        };
+
+        assert_eq!(
+            send(down(QUIT_KEY_CODE, Modifiers::COMMAND, false), 1.0),
+            Decision::Swallow
+        );
+        assert_eq!(
+            send(down(ESCAPE_KEY_CODE, Modifiers::COMMAND, false), 1.1),
+            Decision::Swallow
+        );
+        assert_eq!(
+            send(Event::ModifiersChanged(Modifiers::NONE), 1.2),
+            Decision::Pass
+        );
+        assert_eq!(
+            send(down(ESCAPE_KEY_CODE, Modifiers::NONE, true), 1.3),
+            Decision::Swallow
+        );
+        assert_eq!(
+            send(Event::KeyUp(key(ESCAPE_KEY_CODE)), 1.4),
+            Decision::Swallow
+        );
+        assert_eq!(
+            send(Event::KeyUp(key(QUIT_KEY_CODE)), 1.5),
+            Decision::Swallow
+        );
+    }
+
+    #[test]
+    fn confirmed_hold_replays_the_physical_key_that_started_it() {
+        let mut session = Session {
+            target: Some(target()),
+            ..Session::default()
+        };
+        let layout_q = Key {
+            code: 42,
+            command_character: Some("Q".into()),
+        };
+        assert!(
+            session
+                .consume(
+                    Event::KeyDown {
+                        key: layout_q.clone(),
+                        modifiers: Modifiers::COMMAND,
+                        is_repeat: false,
+                    },
+                    1.0
+                )
+                .swallow
+        );
+        assert!(session.consume(Event::KeyUp(layout_q), 2.0).swallow);
+        assert_eq!(session.drain(2.1).actions[0].key_code, 42);
     }
 }

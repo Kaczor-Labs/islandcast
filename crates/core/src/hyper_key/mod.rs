@@ -336,6 +336,9 @@ pub enum Status {
     NeedsAccessibility,
     /// Accessibility reads as granted, yet macOS refused the keyboard event tap.
     TapRefused,
+    TapRefusedWithoutInputMonitoring,
+    TapInactive,
+    SecureInput,
     Blocked(String),
     RemapUnavailable,
     Paused,
@@ -397,6 +400,8 @@ pub struct Diagnostics {
     pub active_key: Option<PhysicalKey>,
     pub event_tap_enabled: Option<bool>,
     pub run_loop_source_valid: Option<bool>,
+    pub accessibility_granted: bool,
+    pub input_monitoring_granted: bool,
     pub remapped_keyboards: Vec<String>,
     pub conflicting_apps: Vec<ConflictingApp>,
     pub karabiner_virtual_keyboards: Vec<String>,

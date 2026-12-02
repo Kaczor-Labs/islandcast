@@ -9,7 +9,7 @@ fn engine(key: PhysicalKey, shift: bool, secure: bool) -> (Engine, Route) {
         key,
         includes_shift: shift,
         secure_input_compatibility: secure,
-        ..Preferences::default()
+        quick_press: QuickPress::Escape,
     };
     let route = prefs.route().unwrap();
     let mut engine = Engine::default();
@@ -516,4 +516,28 @@ fn a_bad_preference_costs_only_its_own_setting() {
     assert_eq!(prefs.key, PhysicalKey::CapsLock);
     assert!(prefs.includes_shift);
     assert_eq!(prefs.quick_press, QuickPress::Escape);
+}
+
+#[test]
+fn caps_lock_with_quick_press_off_only_rewrites_the_chord() {
+    for compatible in [false, true] {
+        let prefs = Preferences {
+            key: PhysicalKey::CapsLock,
+            secure_input_compatibility: compatible,
+            ..Preferences::default()
+        };
+        let route = prefs.route().unwrap();
+        let mut engine = Engine::default();
+        engine.configure(prefs, Some(route));
+        let (down, up, flags) = if compatible {
+            (EventKind::FlagsChanged, EventKind::FlagsChanged, 0x2000)
+        } else {
+            (EventKind::Down, EventKind::Up, FN_FLAG)
+        };
+        engine.handle(event(down, route.key_code, flags, 0.0));
+        assert_eq!(
+            engine.handle(event(up, route.key_code, 0, 0.2)),
+            (transition(0), None)
+        );
+    }
 }

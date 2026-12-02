@@ -98,6 +98,8 @@ pub(super) struct Keyboard {
 pub(super) struct HidSystem {
     client: CFRetained<CFType>,
     functions: Box<Functions>,
+    observing: bool,
+    registered: bool,
 }
 
 impl HidSystem {
@@ -105,18 +107,36 @@ impl HidSystem {
         let functions = Box::new(Functions::load()?);
         // SAFETY: null selects the default allocator; Create returns a retained object.
         let client = unsafe { CFRetained::from_raw((functions.create)(ptr::null())?) };
-        let system = Self { client, functions };
-        // SAFETY: the main queue owns delivery, and the boxed function table stays live until unscheduling.
-        unsafe {
-            (system.functions.register)(
-                &system.client,
-                keyboard_matched,
-                ptr::from_ref(&*system.functions).cast_mut().cast(),
-                ptr::null_mut(),
-            );
-            (system.functions.schedule)(&system.client, DispatchQueue::main());
+        Some(Self {
+            client,
+            functions,
+            observing: false,
+            registered: false,
+        })
+    }
+
+    pub(super) fn set_observing(&mut self, observing: bool) {
+        if self.observing == observing {
+            return;
         }
-        Some(system)
+        // SAFETY: the callback context stays live until unscheduling on the main queue.
+        unsafe {
+            if observing {
+                if !self.registered {
+                    (self.functions.register)(
+                        &self.client,
+                        keyboard_matched,
+                        ptr::from_ref(&*self.functions).cast_mut().cast(),
+                        ptr::null_mut(),
+                    );
+                    self.registered = true;
+                }
+                (self.functions.schedule)(&self.client, DispatchQueue::main());
+            } else {
+                (self.functions.unschedule)(&self.client, DispatchQueue::main());
+            }
+        }
+        self.observing = observing;
     }
 
     fn services(&self) -> Option<CFRetained<CFArray<CFType>>> {
@@ -215,8 +235,7 @@ impl HidSystem {
 
 impl Drop for HidSystem {
     fn drop(&mut self) {
-        // SAFETY: the client is still alive and is unscheduled from the queue it was registered on.
-        unsafe { (self.functions.unschedule)(&self.client, DispatchQueue::main()) };
+        self.set_observing(false);
     }
 }
 

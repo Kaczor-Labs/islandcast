@@ -134,17 +134,27 @@ impl Remapper {
     }
 
     pub(super) fn has_journal(&self) -> bool {
-        self.journal.path.exists()
+        self.journal.path.try_exists().unwrap_or(true)
     }
 
     /// Call while holding the instance lock, including cleanup and connection callbacks.
     pub(super) fn apply(&mut self, mapping: Option<Mapping>) -> (bool, bool) {
         self.mapping = mapping;
-        self.reconcile(None)
+        let result = self.reconcile(None);
+        self.sync_observer();
+        result
     }
 
     pub(super) fn connected(&mut self, id: u64) {
         self.reconcile(Some(id));
+        self.sync_observer();
+    }
+
+    fn sync_observer(&mut self) {
+        let observe = self.mapping.is_some() || self.has_journal();
+        if let Some(system) = &mut self.system {
+            system.set_observing(observe);
+        }
     }
 
     fn reconcile(&mut self, connected: Option<u64>) -> (bool, bool) {
@@ -155,7 +165,13 @@ impl Remapper {
         let (Some(system), Some(boot)) = (self.system.as_ref(), self.journal.boot.as_ref()) else {
             return (false, false);
         };
-        let records = self.journal.read(boot);
+        let records = match self.journal.read(boot) {
+            Ok(records) => records,
+            Err(error) => {
+                log::warn!("Could not read the Hyper Key recovery journal: {error}");
+                return (false, false);
+            }
+        };
         let (success, changed, conflict) =
             reconcile(system, &self.journal.path, records, self.mapping, connected);
         if connected.is_none() {
@@ -173,14 +189,21 @@ struct Journal {
 }
 
 impl Journal {
-    fn read(&self, boot: &str) -> Recovery {
-        let keyboards = std::fs::read_to_string(&self.path)
-            .ok()
-            .map_or_else(BTreeMap::new, |text| Recovery::decode(&text, boot));
-        Recovery {
-            boot_session_id: boot.into(),
-            keyboards,
+    fn read(&self, boot: &str) -> io::Result<Recovery> {
+        match std::fs::read_to_string(&self.path) {
+            Ok(text) => {
+                let recovery: Recovery = serde_json::from_str(&text)?;
+                if recovery.boot_session_id == boot {
+                    return Ok(recovery);
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
+        Ok(Recovery {
+            boot_session_id: boot.into(),
+            keyboards: BTreeMap::new(),
+        })
     }
 }
 

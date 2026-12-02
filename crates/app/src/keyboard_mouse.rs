@@ -4,7 +4,7 @@ use std::path::Path;
 
 use gpui_kit::{App, AppContext, Entity, Window};
 use islandcast_core::keyboard_mouse::{Settings, Store, StoreError};
-use islandcast_mac::keyboard_mouse::Runtime;
+use islandcast_mac::keyboard_mouse::{Runtime, TapStatus};
 use islandcast_ui::settings::keyboard_mouse::{Change, KeyboardMouse, Values};
 
 /// Starts the saved behaviors at app launch, when the hidden Settings window is built.
@@ -63,12 +63,15 @@ impl KeyboardMouseRuntime {
 
     fn values(&self) -> Values {
         let mut values = Values::new(self.settings);
-        if self
-            .runtime
-            .as_ref()
-            .is_some_and(|runtime| !runtime.status().accessibility_trusted())
-        {
-            values = values.with_missing_accessibility();
+        if let Some(runtime) = &self.runtime {
+            let status = runtime.status();
+            if !status.accessibility_trusted() {
+                values = values.with_missing_accessibility();
+            } else if status.tap() == TapStatus::Failed {
+                values = values.with_note(
+                    "macOS couldn’t start the keyboard and mouse event tap. Return to Settings to retry.",
+                );
+            }
         }
         if let Some(note) = self.note {
             values = values.with_note(note);

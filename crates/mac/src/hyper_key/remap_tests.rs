@@ -51,13 +51,10 @@ impl Fake {
             path: self.journal.clone(),
             boot: Some("boot".into()),
         };
-        reconcile(
-            self,
-            &self.journal,
-            journal.read("boot"),
-            mapping,
-            connected,
-        )
+        let Ok(records) = journal.read("boot") else {
+            return (false, false, false);
+        };
+        reconcile(self, &self.journal, records, mapping, connected)
     }
 }
 
@@ -256,4 +253,24 @@ fn the_virtual_keyboard_is_mapped_and_reports_a_displaced_caps_lock() {
     assert_eq!(fake.apply(Some(F18), None), (true, false, true));
     assert!(fake.apply(None, None).0);
     assert_eq!(fake.get(3), [OTHER, ORIGINAL]);
+}
+
+#[test]
+fn unreadable_recovery_data_blocks_writes_and_preserves_ownership() {
+    let folder = tempfile::tempdir().unwrap();
+    let fake = Fake::new(&folder.path().join("journal"));
+    fake.set(1, &[ORIGINAL]);
+    assert!(fake.apply(Some(F18), None).0);
+    let journal = std::fs::read(&fake.journal).unwrap();
+    let writes = fake.writes.get();
+    for damaged in [b"\xff".as_slice(), b"{"] {
+        std::fs::write(&fake.journal, damaged).unwrap();
+        assert!(!fake.apply(Some(CONTROL), None).0);
+        assert_eq!(std::fs::read(&fake.journal).unwrap(), damaged);
+        assert_eq!(fake.get(1), [F18]);
+        assert_eq!(fake.writes.get(), writes);
+    }
+    std::fs::write(&fake.journal, journal).unwrap();
+    assert!(fake.apply(None, None).0);
+    assert_eq!(fake.get(1), [ORIGINAL]);
 }

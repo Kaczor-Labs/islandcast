@@ -78,6 +78,11 @@ impl Hub {
         session.is_some_and(|session| session.is_running())
     }
 
+    pub(super) fn has_live_session(&self) -> bool {
+        let session = self.0.lock().session.clone();
+        session.is_some_and(|session| session.router().is_active())
+    }
+
     /// The whole ordered list each time: synchronous handlers run in this order.
     pub(super) fn set_subscribers(&self, subscribers: Vec<(Id, Tap)>) {
         assert!(

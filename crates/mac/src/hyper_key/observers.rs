@@ -3,6 +3,7 @@
 
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use block2::RcBlock;
@@ -192,15 +193,20 @@ unsafe extern "C-unwind" fn permission(
     _: *const c_void,
     _: *const CFDictionary,
 ) {
-    after_second(SystemEvent::PermissionChanged);
-}
-
-pub(super) fn after_second(event: SystemEvent) {
-    let Ok(time) = DispatchTime::try_from(Duration::from_secs(1)) else {
+    static PERMISSION_REFRESH_PENDING: AtomicBool = AtomicBool::new(false);
+    if PERMISSION_REFRESH_PENDING.swap(true, Ordering::AcqRel) {
         return;
-    };
-    if let Err(error) = DispatchQueue::main().after(time, move || system_event(event)) {
-        log::warn!("Could not schedule Hyper Key health check: {error:?}");
+    }
+    let time = DispatchTime::try_from(Duration::from_secs(1))
+        .expect("one second is a valid dispatch interval");
+    if DispatchQueue::main()
+        .after(time, || {
+            PERMISSION_REFRESH_PENDING.store(false, Ordering::Release);
+            system_event(SystemEvent::PermissionChanged);
+        })
+        .is_err()
+    {
+        PERMISSION_REFRESH_PENDING.store(false, Ordering::Release);
     }
 }
 
