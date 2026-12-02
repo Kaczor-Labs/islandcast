@@ -44,3 +44,7 @@ The native launcher uses the core palette for rows, keys and effects. The IME ow
 - There is no Window mode and there are no Compact Shortcuts, which Tinycast 0.17.0 has: a fresh or reset launcher opens as the compact bar, and the bar holds only the search field. See [Not planned](../not-planned.md).
 - Calculator History shows recorded expressions and answers. It uses the existing history records, which have no timestamps.
 - Root search answers with the calculator, including units, currency, dates and worded phrases; its invariants are in [Downloads and extras](downloads-extras.md). The app uninstaller remains outside the launcher.
+
+## Native host
+
+The native launcher sends accepted calculator results to the core history store and shows them in Calculator History. Chaining updates the query without copying. Reset Ranking clears learned entries through core and persists the resulting ranking file. Native clipboard, emoji and text item views share the launcher editor and keep the original paste target while they are open.

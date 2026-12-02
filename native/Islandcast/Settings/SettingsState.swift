@@ -6,6 +6,11 @@ enum SettingsPage: String, CaseIterable {
     case island = "Island"
     case applications = "Applications"
     case actions = "System Actions"
+    case clipboard = "Clipboard"
+    case clipboardFiles = "Clipboard & Files"
+    case quicklinks = "Quicklinks"
+    case snippets = "Snippets"
+    case backup = "Backup"
     case about = "About"
 
     var icon: String {
@@ -14,6 +19,11 @@ enum SettingsPage: String, CaseIterable {
         case .island: "capsule"
         case .applications: "square.grid.2x2"
         case .actions: "bolt"
+        case .clipboard: "list.clipboard"
+        case .clipboardFiles: "doc.on.clipboard"
+        case .quicklinks: "link"
+        case .snippets: "curlybraces"
+        case .backup: "externaldrive"
         case .about: "info.circle"
         }
     }
@@ -23,11 +33,16 @@ enum SettingsPage: String, CaseIterable {
     var targets: Set<String> {
         switch self {
         case .general: ["Show Launcher", "Launch at login", "Pop to Root Search", "Escape Key Behavior",
-                        "Show animations", "Number format", "Show suggestions", "Search sensitivity"]
+                        "Show animations", "Number format", "Show suggestions", "Search sensitivity", "Reset Ranking"]
         case .island: ["Show in screenshots and videos", "Display placement", "Resting pill size",
                        "Resting pill opacity", "Reset to Defaults"]
         case .applications: ["Enable Applications", "Search Scopes"]
         case .actions: ["Enable System Actions"]
+        case .clipboard: ["Enable Clipboard History", "Search text in images and PDFs"]
+        case .clipboardFiles: ["Clean Copied Links"]
+        case .quicklinks: ["Enable Quicklinks", "Import quicklinks", "Export quicklinks"]
+        case .snippets: ["Enable Snippet Expansion", "Snippets Folder"]
+        case .backup: ["Export Backup", "Backup File", "Restore Backup"]
         case .about: ["Links"]
         }
     }
@@ -87,6 +102,8 @@ final class SettingsState {
 
     var canGoBack: Bool { !back.isEmpty }
     var canGoForward: Bool { !forward.isEmpty }
+
+    func resetRanking() { launcher.update("reset_ranking") }
 
     func focusSearch() { focusRevision += 1 }
 

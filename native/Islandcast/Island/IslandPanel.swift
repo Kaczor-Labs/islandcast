@@ -128,6 +128,21 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         canvas.showSearch = { [weak self] in self?.showSearch() }
         launcher.close = { [weak self] in self?.close() }
+        launcher.features?.closeLauncher = { [weak self] in self?.close() }
+        launcher.features?.closeForPaste = { [weak self] in self?.close(animated: false) }
+        launcher.features?.focusSearch = { [weak self] in
+            Task { @MainActor in
+                await Task.yield()
+                guard let self, self.expanded, let editor = self.editor else { return }
+                editor.wantsFocus = true
+                self.surface?.makeFirstResponder(editor)
+            }
+        }
+        launcher.features?.showLauncher = { [weak self] in self?.open() }
+        launcher.features?.onChange = { [weak self] in
+            guard let self, self.expanded else { return }
+            self.move(animated: true)
+        }
         launcher.onScreenChange = { [weak self] in
             guard let self, self.expanded else { return }
             self.move(animated: true)
@@ -200,6 +215,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard !expanded, resting != nil, let surface else { return }
         savedFocus = NSWorkspace.shared.frontmostApplication
         if let keyWindow = NSApp.keyWindow, keyWindow !== surface { savedKeyWindow = keyWindow }
+        if launcher.features?.preservesActionOnOpen != true {
+            launcher.features?.remember(savedFocus, window: savedKeyWindow)
+        }
         expanded = true
         canvas.waiting = waiting
         canvas.showsLauncher = true
@@ -218,7 +236,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    func close(restoreFocus: Bool = true) {
+    func close(restoreFocus: Bool = true, animated: Bool = true) {
         guard expanded else { return }
         expanded = false
         if let outsideClick { NSEvent.removeMonitor(outsideClick) }
@@ -242,7 +260,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             activate: { previous?.activate() },
             makeKey: { previousWindow?.makeKey() }
         )
-        move(animated: true)
+        move(animated: animated)
     }
 
     static func restoreFocus(
@@ -328,7 +346,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard let resting, let display, let surface else { return }
         let size = CGSize(width: min(PanelLayout.width, display.visibleFrame.width),
                           height: min(PanelLayout.height, resting.maxY - display.visibleFrame.minY))
-        let full = canvas.waiting || !launcher.screen.compact || launcher.prompt != nil || launcher.error != nil
+        let full = launcher.features?.active == true || canvas.waiting || !launcher.screen.compact || launcher.prompt != nil || launcher.error != nil
         let height = full ? size.height : PanelLayout.searchHeight
         if expanded {
             canvas.width = size.width

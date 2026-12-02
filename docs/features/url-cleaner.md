@@ -24,3 +24,7 @@ Settings → Clipboard & Files already has **Clean Copied Links**, which rewrite
 ## Left out
 
 - An inline argument in the launcher. Built-in commands take no argument field, and a typed address does not match the command's row. Copy the address, then run `Clean URL`.
+
+## Native host
+
+The native Clean URL command checks the pasteboard version before writing. Clean Copied Links applies the core's copy rules on observed versions and preserves native URL flavors. Both native writes carry the internal history marker so the observer skips its own copy.

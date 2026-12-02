@@ -529,18 +529,24 @@ impl Calculation {
             expression: self.expression.clone(),
             result: display.clone(),
         };
-        store.update::<Vec<HistoryEntry>, _>(HISTORY, |entries| {
-            // Copying the same answer again stacks no duplicate
-            // (Tinycast/Features/Calculator/Service/CalculatorHistoryStore.swift:51).
-            if entries.first() == Some(&row) {
-                return Ok(());
-            }
-            entries.insert(0, row);
-            entries.truncate(HISTORY_LIMIT);
-            Ok(())
-        })?;
+        record_history(store, row)?;
         Ok(Some(text))
     }
+}
+
+/// Records an accepted calculator result using its canonical display values.
+///
+/// # Errors
+/// Returns a storage error if the history cannot be updated.
+#[cfg(feature = "storage")]
+pub fn record_history(store: &mut Store, row: HistoryEntry) -> Result<(), StoreError> {
+    store.update::<Vec<HistoryEntry>, _>(HISTORY, |entries| {
+        if entries.first() != Some(&row) {
+            entries.insert(0, row);
+            entries.truncate(HISTORY_LIMIT);
+        }
+        Ok(())
+    })
 }
 
 #[cfg(feature = "storage")]

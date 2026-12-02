@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 import Observation
 import XCTest
@@ -187,27 +188,32 @@ extension IslandPanelTests {
     }
 
     @MainActor
-    func testInactiveClipboardSessionHasNoScheduledTimer() throws {
-        let core = NativeCore()
-        XCTAssertTrue(core.open(dataRoot: []))
-        defer { core.close() }
-        let clipboard = ClipboardMonitor(core: core, changeCount: { 17 })
-        defer { clipboard.stop() }
+    func testClipboardChecksOnlyWhenTheSessionIsActiveAndAnEventArrives() {
+        var version = 17
+        let clipboard = ClipboardMonitor(changeCount: { version })
+        var baselines: [Int] = []
+        var changes: [Int] = []
+        clipboard.baseline = { baselines.append($0) }
+        let subscription = clipboard.changes.sink { changes.append($0) }
+        defer {
+            clipboard.stop()
+            subscription.cancel()
+        }
         clipboard.setEnabled(true)
-        XCTAssertNil(clipboard.timer)
-        clipboard.sessionWake()
-        let timer = try XCTUnwrap(clipboard.timer)
-        XCTAssertTrue(timer.isValid)
-        XCTAssertEqual(timer.timeInterval, 0.5)
-        XCTAssertEqual(timer.tolerance, 0.1)
-        clipboard.sessionResigned()
-        XCTAssertFalse(timer.isValid)
-        XCTAssertNil(clipboard.timer)
         clipboard.launcherOpened()
-        XCTAssertNil(clipboard.timer)
+        XCTAssertTrue(baselines.isEmpty)
         clipboard.sessionWake()
-        XCTAssertTrue(clipboard.timer?.isValid == true)
-        XCTAssertFalse(clipboard.timer === timer)
+        XCTAssertEqual(baselines, [17])
+        version = 18
+        XCTAssertTrue(changes.isEmpty)
+        clipboard.launcherOpened()
+        XCTAssertEqual(changes, [18])
+        clipboard.sessionResigned()
+        version = 19
+        clipboard.launcherOpened()
+        XCTAssertEqual(changes, [18])
+        clipboard.sessionWake()
+        XCTAssertEqual(baselines, [17, 19])
     }
 
     @MainActor
@@ -274,5 +280,61 @@ extension IslandPanelTests {
         XCTAssertTrue(icons.image(for: "/Applications/Fixture.app") === first)
         XCTAssertTrue(icons.image(for: "/Applications/Other.app") === second)
         XCTAssertEqual(requests, ["/Applications/Fixture.app", "/Applications/Other.app"])
+    }
+}
+
+extension IslandPanelTests {
+    @MainActor
+    func testNativeTextRowsUseTheCoreWithoutOpeningWindows() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let core = NativeCore()
+        XCTAssertTrue(core.open(dataRoot: Array(root.path.utf8)))
+        defer { core.close() }
+        func request(_ input: [String: Any]) -> [String: Any]? {
+            guard let reply = core.response(input) else { return nil }
+            return (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any]
+        }
+        XCTAssertEqual(request(["kind": "url_cleaner", "text": "https://example.com/?utm_source=test&page=2"])?["text"] as? String,
+                       "https://example.com/?page=2")
+        XCTAssertNotNil(request(["kind": "history", "event": "search", "query": "", "now": 1])?["rows"] as? [[String: Any]])
+        XCTAssertEqual(request(["kind": "history", "event": "secret_begin", "now": 1])?["paused"] as? Bool, true)
+        XCTAssertEqual(request(["kind": "history", "event": "secret_end", "now": 1, "version_at_end": 2])?["paused"] as? Bool, false)
+        XCTAssertEqual(request(["kind": "emoji", "event": "deliver", "glyph": "👩‍💻", "now": 1])?["text"] as? String, "👩‍💻")
+        XCTAssertNotNil(request(["kind": "text_items", "event": "quicklinks", "query": ""])?["rows"] as? [[String: Any]])
+        XCTAssertNotNil(request(["kind": "text_items", "event": "snippets", "query": ""])?["rows"] as? [[String: Any]])
+        XCTAssertNotNil(request(["kind": "launcher", "event": "calculator_history", "query": "", "now": 1])?["rows"] as? [[String: Any]])
+    }
+}
+
+extension IslandPanelTests {
+    func testDelayedPasteKeepsTheCapturedProcessAndClipboardVersion() {
+        let paste = PasteGuard(target: 42, clipboard: 7)
+        XCTAssertTrue(paste.canDeliver(frontmost: 42, changeCount: 7, terminated: false))
+        XCTAssertFalse(paste.canDeliver(frontmost: 43, changeCount: 7, terminated: false))
+        XCTAssertFalse(paste.canDeliver(frontmost: 42, changeCount: 8, terminated: false))
+        XCTAssertFalse(paste.canDeliver(frontmost: 42, changeCount: 7, terminated: true))
+    }
+
+    @MainActor
+    func testNativePasteboardMarksItsOwnWritesAndKeepsTheNewerCopy() {
+        let board = NSPasteboard(name: .init(UUID().uuidString))
+        defer { board.releaseGlobally() }
+        let before = board.changeCount
+        let now = HostPasteboard.write(["text": "👩‍💻", "internal": true], ifVersion: before, board: board)
+        XCTAssertEqual(now, board.changeCount)
+        XCTAssertEqual(board.string(forType: .string), "👩‍💻")
+        XCTAssertTrue(board.types?.contains(HostPasteboard.marker) == true)
+        XCTAssertNil(HostPasteboard.write(["text": "stale"], ifVersion: before, board: board))
+        XCTAssertEqual(board.string(forType: .string), "👩‍💻")
+    }
+
+    @MainActor
+    func testSnippetsRefuseSecureFieldsAndSecureInput() {
+        XCTAssertTrue(PasteTarget.isEditable(role: "AXTextField", subrole: nil, secureInput: false))
+        XCTAssertFalse(PasteTarget.isEditable(role: "AXTextField", subrole: "AXSecureTextField", secureInput: false))
+        XCTAssertFalse(PasteTarget.isEditable(role: "AXTextArea", subrole: nil, secureInput: true))
+        XCTAssertFalse(PasteTarget.isEditable(role: "AXButton", subrole: nil, secureInput: false))
     }
 }

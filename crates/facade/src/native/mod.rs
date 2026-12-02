@@ -1,6 +1,11 @@
+#[cfg(target_os = "macos")]
+mod backup;
 mod clipboard;
+mod emoji;
+mod history;
 mod launcher;
 mod push;
+mod text_items;
 
 use std::{path::Path, str};
 
@@ -13,7 +18,7 @@ use crate::{
     UNSUPPORTED_VERSION, frame, shell::IcDisplay, with_core,
 };
 
-pub(super) const SCHEMA_VERSION: u32 = 1;
+pub(super) const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Deserialize)]
 struct Schema {
@@ -30,6 +35,14 @@ enum Request {
     },
     Clipboard(clipboard::Input),
     ClipboardPreference,
+    #[cfg(target_os = "macos")]
+    Backup(backup::Input),
+    Emoji(emoji::Input),
+    History(history::Input),
+    TextItems(text_items::Input),
+    UrlCleaner {
+        text: String,
+    },
     Push(push::Input),
     Launcher(launcher::Input),
     SettingsSearch {
@@ -46,6 +59,11 @@ pub(super) struct Native {
     clipboard: clipboard::Monitor,
     launcher: launcher::Launcher,
     push: push::Push,
+    #[cfg(target_os = "macos")]
+    backup: backup::Restore,
+    emoji: emoji::Picker,
+    history: history::Session,
+    items: text_items::Items,
 }
 
 impl Native {
@@ -75,11 +93,35 @@ impl Native {
             }
             Request::Clipboard(input) => self.clipboard.update(input),
             Request::ClipboardPreference => json!(
-                data.and_then(core_rules::clipboard::History::saved_settings)
-                    .is_some_and(|settings| settings.history_enabled)
+                data.and_then(|path| core_rules::clipboard::History::saved_settings(
+                    &path.join("Clipboard")
+                ))
+                .is_some_and(|settings| settings.history_enabled)
             ),
             Request::Push(input) => self.push.update(input),
-            Request::Launcher(input) => self.launcher.update(input),
+            Request::Launcher(input) => self.launcher.update(input, data),
+            #[cfg(target_os = "macos")]
+            Request::Backup(input) => self.backup.update(input, data.ok_or(INVALID_ARGUMENT)?),
+            Request::Emoji(input) => self.emoji.update(input, data.ok_or(INVALID_ARGUMENT)?),
+            Request::History(input) => self.history.update(input, data.ok_or(INVALID_ARGUMENT)?),
+            Request::TextItems(input) => {
+                let history = if input.reads_history() {
+                    self.history.recent_text()
+                } else {
+                    Vec::new()
+                };
+                self.items
+                    .update(input, data.ok_or(INVALID_ARGUMENT)?, history)
+            }
+            Request::UrlCleaner { text } => match core_rules::url_cleaner::clean(&text) {
+                core_rules::url_cleaner::Outcome::Cleaned(text) => json!({"text": text}),
+                core_rules::url_cleaner::Outcome::AlreadyClean => {
+                    json!({"notice": "URL Already Clean"})
+                }
+                core_rules::url_cleaner::Outcome::NotUrl => {
+                    json!({"notice": "No link in the clipboard."})
+                }
+            },
             Request::SettingsSearch { query } => {
                 let rows: Vec<_> = search::results(&query, usize::MAX).into_iter().map(|row| {
                     json!({ "id": row.id(), "page": row.tab().title(), "title": row.title(),

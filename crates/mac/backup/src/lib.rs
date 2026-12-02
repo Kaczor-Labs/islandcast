@@ -1,6 +1,8 @@
 // Ported from Tinycast ea30b309809b1337a7716c4239a28a119d831fc5 (AGPL-3.0-or-later).
 // Tinycast/Features/Backup/Model/BackupArchive.swift.
 
+#![cfg(target_os = "macos")]
+
 mod archive;
 
 pub use archive::{open, seal};

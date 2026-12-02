@@ -4032,6 +4032,7 @@ name = "islandcast-facade"
 version = "0.1.0"
 dependencies = [
  "islandcast-core",
+ "islandcast-mac-backup",
  "serde",
  "serde_json",
  "tempfile",
@@ -4048,6 +4049,7 @@ dependencies = [
  "dispatch2",
  "getrandom 0.4.3",
  "islandcast-core",
+ "islandcast-mac-backup",
  "libc",
  "log",
  "mach2",
@@ -4087,6 +4089,14 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "islandcast-mac-backup"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
 ]
 
 [[package]]

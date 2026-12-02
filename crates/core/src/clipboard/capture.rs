@@ -396,7 +396,12 @@ impl Capture {
         settings: &super::Settings,
     ) -> Option<Copy> {
         let old_version = self.last_version?;
-        if !settings.history_enabled || self.suspended || self.borrowed || self.secret_prompt {
+        let clean_links = settings.switches.contains(&super::Switch::CleanCopiedLinks);
+        if (!settings.history_enabled && !clean_links)
+            || self.suspended
+            || self.borrowed
+            || self.secret_prompt
+        {
             return None;
         }
         let version = board.version();
@@ -418,14 +423,12 @@ impl Capture {
         {
             return None;
         }
-        if settings.switches.contains(&super::Switch::CleanCopiedLinks)
-            && let Some(write) = link_rewrite(&frame, board, &settings.links)
-        {
+        if clean_links && let Some(write) = link_rewrite(&frame, board, &settings.links) {
             match write_if_current(board, frame.version, &write, WriteOrigin::Internal) {
                 Ok(written) => {
                     self.last_version = Some(written);
                     if let BoardWrite::Link { url, .. } = write {
-                        return valid_text(&url).then_some(Copy {
+                        return (settings.history_enabled && valid_text(&url)).then_some(Copy {
                             content: Captured::Text(url),
                             source,
                         });
@@ -434,6 +437,9 @@ impl Capture {
                 Err(BoardError::Write) => {}
                 Err(_) => return None,
             }
+        }
+        if !settings.history_enabled {
+            return None;
         }
         let content = payload(&frame, board, environment, source.as_deref())?;
         (board.version() == version).then_some(Copy { content, source })

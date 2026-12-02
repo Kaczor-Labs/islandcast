@@ -4,10 +4,13 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var state: SettingsState
     let preferences: Preferences
+    let text: TextHost
+    let backup: BackupPageState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
+    @State private var confirmRankingReset = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -31,6 +34,8 @@ struct SettingsView: View {
                             case .general: general
                             case .island: island
                             case .applications, .actions: catalogue
+                            case .clipboard, .clipboardFiles, .quicklinks, .snippets: TextSettings(host: text, state: state)
+                            case .backup: BackupPage(backup: backup, state: state)
                             case .about: about
                             }
                             if let warning = preferences.warning { Text(warning).font(.callout) }
@@ -80,8 +85,17 @@ struct SettingsView: View {
                     Section("Launcher") {
                         pageButton(.applications)
                         pageButton(.actions)
+                        pageButton(.quicklinks)
                     }
-                    Section("Advanced") { pageButton(.about) }
+                    Section("Features") {
+                        pageButton(.clipboard)
+                        pageButton(.clipboardFiles)
+                        pageButton(.snippets)
+                    }
+                    Section("Advanced") {
+                        pageButton(.backup)
+                        pageButton(.about)
+                    }
                 }
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
@@ -163,6 +177,11 @@ struct SettingsView: View {
                     Text("High").tag("high")
                 }.jump("Search sensitivity", state: state)
             }
+            Button("Reset Ranking") { confirmRankingReset = true }
+                .jump("Reset Ranking", state: state)
+                .confirmationDialog("Reset learned ranking?", isPresented: $confirmRankingReset) {
+                    Button("Reset Ranking", role: .destructive) { state.resetRanking() }
+                }
         }
     }
 

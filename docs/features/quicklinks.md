@@ -30,3 +30,7 @@ Quicklinks are saved destinations with an optional app, icon, shortcut and templ
 - The same activation path serves a root row, the quicklink browser and a global shortcut. A shortcut can still open a row hidden from root search.
 - The browser uses the launcher header and groups pinned records above Quicklinks. Hide from Root Search writes the row's Show in root search preference and retains the browser row.
 - A selected root quicklink with placeholders puts its fields beside the query. Tab moves between those fields and the search. Return opens the quicklink with the values entered there.
+
+## Native host
+
+The native launcher opens saved quicklinks and gathers arguments before requesting selection. The Quicklinks Settings page and launcher use the same Rust writer and importer for JSON transfer. A successful root request updates the launcher's shared ranking. Cancelling an argument prompt leaves the destination and ranking untouched.

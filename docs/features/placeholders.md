@@ -9,3 +9,7 @@
 - Remove valid cursor tokens and use the first position in expanded graphemes. Apply modifiers left to right. Quicklinks also percent-encode substituted values unless the template is an absolute or tilde path, or the token already requested raw or explicit URL encoding.
 
 - The quicklink and snippet editors insert tokens at the current edit position. Their activation surfaces ask for argument values before completing a transfer.
+
+## Native host
+
+The native host snapshots clipboard text, recent history and the local clock before prompting. Rust parses and expands the template. The host formats the date requests with the captured calendar and locale and applies the returned grapheme cursor in the destination editor.

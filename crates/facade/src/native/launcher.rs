@@ -1,8 +1,13 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 use core_rules::{
-    downloads_extras::inline::{
-        Answer, Environment as CalculatorEnvironment, Value as CalculationValue,
+    downloads_extras::{
+        Store,
+        commands::Builtin,
+        inline::{
+            self, Action as CalcAction, Answer, Environment as CalculatorEnvironment,
+            Value as CalculationValue,
+        },
     },
     launcher::{
         command::{self, Command},
@@ -34,6 +39,24 @@ pub(super) struct Input {
 #[serde(tag = "event", rename_all = "snake_case")]
 enum Change {
     Refresh,
+    CalculatorHistory {
+        query: String,
+        decimal: Option<String>,
+        grouping: Option<String>,
+    },
+    CalculatorAccept {
+        row: inline::HistoryEntry,
+    },
+    ResetRanking,
+    TextCatalogue {
+        quicklinks: Vec<EntryInput>,
+        snippets: Vec<EntryInput>,
+        reset: bool,
+        complete: bool,
+    },
+    QuicklinkOpened {
+        id: String,
+    },
     Catalogue {
         bundles: Vec<Bundle>,
         reset: bool,
@@ -89,6 +112,23 @@ enum Change {
 }
 
 #[derive(Deserialize)]
+struct EntryInput {
+    id: String,
+    title: String,
+    subtitle: Option<String>,
+    symbol: Option<String>,
+}
+
+impl EntryInput {
+    fn entry(self, kind: Kind, prefix: &str) -> Entry {
+        let mut entry = Entry::new(format!("{prefix}:{}", self.id), self.title, kind);
+        entry.subtitle = self.subtitle;
+        entry.symbol = self.symbol;
+        entry
+    }
+}
+
+#[derive(Deserialize)]
 struct Bundle {
     path: String,
     bundle_id: Option<String>,
@@ -103,6 +143,8 @@ struct Bundle {
 pub(super) struct Launcher {
     bundles: Vec<ScannedBundle>,
     palette: Option<Palette>,
+    quicklinks: Vec<Entry>,
+    snippets: Vec<Entry>,
 }
 
 fn action_for(id: &str) -> Option<SystemAction> {
@@ -112,15 +154,37 @@ fn action_for(id: &str) -> Option<SystemAction> {
 }
 
 fn initial_palette() -> Palette {
-    let commands = command::entries()
+    let mut commands: Vec<_> = command::entries()
         .into_iter()
         .filter(|entry| {
             matches!(
                 Command::for_entry_id(&entry.id),
-                Some(Command::Settings | Command::About | Command::Quit)
+                Some(
+                    Command::Settings
+                        | Command::About
+                        | Command::Quit
+                        | Command::ClipboardHistory
+                        | Command::SearchEmoji
+                        | Command::SearchQuicklinks
+                        | Command::CreateQuicklink
+                        | Command::ImportQuicklinks
+                        | Command::ExportQuicklinks
+                        | Command::SearchSnippets
+                        | Command::CreateSnippet
+                )
             )
         })
         .collect();
+    commands.extend(
+        [Builtin::CleanUrl, Builtin::CalculatorHistory]
+            .into_iter()
+            .map(|builtin| {
+                let (title, keywords) = builtin.metadata();
+                let mut entry = Entry::new(builtin.entry_id(), title, Kind::Command);
+                entry.keywords = keywords.iter().map(|key| (*key).to_owned()).collect();
+                entry
+            }),
+    );
     let mut index = Index::new(Vec::new(), commands);
     let actions = index::system_action_entries()
         .into_iter()
@@ -165,7 +229,7 @@ fn category_kind(category: &str) -> Kind {
 }
 
 impl Launcher {
-    pub(super) fn update(&mut self, input: Input) -> Value {
+    pub(super) fn update(&mut self, input: Input, data: Option<&Path>) -> Value {
         let palette = self.palette.get_or_insert_with(initial_palette);
         let env = Environment {
             now: input.now,
@@ -176,6 +240,67 @@ impl Launcher {
         let mut effects = Vec::new();
         match input.change {
             Change::Refresh => {}
+            Change::ResetRanking => {
+                palette.ranking.reset_all();
+                effects.push(Effect::Save);
+            }
+            Change::QuicklinkOpened { id } => {
+                effects.extend(palette.confirm_quicklink_open(&id, input.now));
+            }
+            Change::TextCatalogue {
+                quicklinks,
+                snippets,
+                reset,
+                complete,
+            } => {
+                if reset {
+                    self.quicklinks.clear();
+                    self.snippets.clear();
+                }
+                self.quicklinks.extend(
+                    quicklinks
+                        .into_iter()
+                        .map(|item| item.entry(Kind::Quicklink, "quicklink")),
+                );
+                self.snippets.extend(
+                    snippets
+                        .into_iter()
+                        .map(|item| item.entry(Kind::Snippet, "snippet")),
+                );
+                if complete {
+                    palette
+                        .index
+                        .replace_kind(Kind::Quicklink, std::mem::take(&mut self.quicklinks));
+                    palette
+                        .index
+                        .replace_kind(Kind::Snippet, std::mem::take(&mut self.snippets));
+                }
+            }
+            Change::CalculatorAccept { row } => {
+                let Some(path) = data else { return Value::Null };
+                return match Store::open(path)
+                    .and_then(|mut store| inline::record_history(&mut store, row))
+                {
+                    Ok(()) => json!({"saved": true}),
+                    Err(error) => json!({"error": error.to_string()}),
+                };
+            }
+            Change::CalculatorHistory {
+                query,
+                decimal,
+                grouping,
+            } => {
+                let format = decimal
+                    .and_then(|decimal| {
+                        inline::NumberFormat::from_separators(&decimal, grouping.as_deref(), 3, 3)
+                    })
+                    .unwrap_or_else(|| palette.number_format());
+                let rows = data.and_then(|path| Store::open(path).ok()).and_then(|store| inline::history(&store).ok())
+                    .unwrap_or_default().into_iter().enumerate().filter(|(_, row)| row.matches(&query, format))
+                    .map(|(index, row)| json!({"id": index, "title": row.result, "subtitle": row.expression, "text": row.copy_text()}))
+                    .collect::<Vec<_>>();
+                return json!({"rows": rows});
+            }
             Change::Catalogue {
                 bundles,
                 reset,
@@ -372,7 +497,9 @@ impl Launcher {
 fn entry_value(entry: &Entry, palette: &Palette, env: Environment<'_>) -> Value {
     let symbol = action_for(&entry.id)
         .map(SystemAction::sf_symbol)
-        .or_else(|| Command::for_entry_id(&entry.id).map(Command::sf_symbol));
+        .or_else(|| Command::for_entry_id(&entry.id).map(Command::sf_symbol))
+        .or_else(|| Builtin::for_entry(&entry.id).map(Builtin::symbol))
+        .or(entry.symbol.as_deref());
     json!({ "id": entry.id, "title": entry.name, "subtitle": entry.subtitle,
         "type": entry.kind_label(), "symbol": symbol, "path": (entry.kind == Kind::Application).then_some(&entry.id),
         "running": env.is_running(entry), "keycaps": palette.hotkey_caps(entry) })
@@ -397,7 +524,23 @@ fn effect_value(
         Effect::QuitIslandcast => json!({ "kind": "command", "value": Command::Quit.id() }),
         Effect::Copy(text) => json!({ "kind": "copy", "value": text }),
         Effect::AcceptCalculation(calculation, action, format) => {
-            json!({ "kind": "copy", "value": calculation.action_text(action, format) })
+            let text = calculation.action_text(action, format)?;
+            let CalculationValue::Answer { display, .. } = calculation.value else {
+                return None;
+            };
+            json!({"kind": "calculator_accept", "value": (action != CalcAction::Chain).then_some(text),
+                "history": inline::HistoryEntry { expression: calculation.expression, result: display }})
+        }
+        Effect::TextItem(id, action) => {
+            use core_rules::text_items::launcher::ItemAction;
+            let name = match action {
+                ItemAction::Open => "open",
+                ItemAction::Paste => "paste",
+                ItemAction::Copy => "copy",
+                ItemAction::Edit => "edit",
+                _ => return None,
+            };
+            json!({"kind": "text_item", "value": id, "action": name})
         }
         Effect::RunSystemAction(action) => {
             if action == SystemAction::QuitAllApps && quit_targets == 0 {

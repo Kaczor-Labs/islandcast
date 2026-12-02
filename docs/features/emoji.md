@@ -82,3 +82,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ```
+
+## Native host
+
+The native launcher displays searchable glyph rows. It writes the rendered glyph with the internal history marker, waits the core's one-shot delay and rechecks the captured process and clipboard version. A cancelled paste leaves the copy available. The Rust store records the selection once before delivery.

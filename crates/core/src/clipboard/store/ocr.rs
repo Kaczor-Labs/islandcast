@@ -61,6 +61,27 @@ impl OcrQueue {
             .is_ok_and(|store| self.quiet != Some(store.db.total_changes()))
     }
 
+    /// Next one-shot wake when recognition has work left.
+    pub fn next_deadline(&self, history: &History, now: i64) -> Option<i64> {
+        if !self.has_work(history) {
+            return None;
+        }
+        if let Some(pending) = &self.in_flight {
+            return Some(pending.deadline);
+        }
+        self.earliest
+            .filter(|due| *due > now)
+            .or_else(|| {
+                self.retry
+                    .values()
+                    .filter_map(|(attempts, due)| {
+                        (*attempts < MAX_ATTEMPTS && *due > now).then_some(*due)
+                    })
+                    .min()
+            })
+            .or(Some(now))
+    }
+
     /// Claims the newest eligible job if the system has been idle for two seconds.
     pub fn next(
         &mut self,

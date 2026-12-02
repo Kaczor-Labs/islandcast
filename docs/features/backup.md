@@ -20,3 +20,7 @@ The Not Included rows separate external files, rebuildable caches and macOS perm
 - Backups are manual. There is no scheduled export, cloud sync, third-party import or migration from another app's payload.
 
 The backup rules live in `crates/core/src/backup` under the `storage` feature. Core exposes `queue_restore` and `install_pending` for the native host, which supplies the data lock and atomic directory swap. The AppleArchive adapter and swap live in `crates/mac/src/backup`. The GPUI app coordinates its file panels, staging and restart in `crates/app/src/backup.rs`.
+
+## Native host
+
+The native Backup Settings page validates and exports format 2 through a headless worker. Confirmation queues the staged payload, and the next app start applies it under the data lock before Settings or feature stores open. The restore status appears on the Backup page. The core receipt and stage sweep recover interruptions on either side of the swap.

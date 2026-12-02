@@ -23,3 +23,7 @@ Snippet Settings manages Markdown files. Keyword expansion uses the same [placeh
 - Root search finds a snippet by its name or its keyword. Return there always pastes; the default Copy or Paste action applies in Search Snippets.
 - Search Snippets and Create Snippet open inside the launcher. Settings can also open the editor. Expansion captures its inputs before presenting argument fields. A field with options accepts only a listed choice.
 - The browser puts Pinned above Snippets. The editor puts the template beside its name, keyword and options. Command–Return saves a named snippet.
+
+## Native host
+
+The native host listens for keyword input only when expansion is enabled and Accessibility is already granted. It rejects secure input and secure fields. It reads the captured editor and applies a replacement only after revalidating its value and selection. The snippet editor retains the revision Rust read when editing started.

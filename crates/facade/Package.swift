@@ -11,7 +11,8 @@ let package = Package(
             name: "FacadeTests",
             dependencies: ["CIslandcast"],
             path: "swift-tests",
-            swiftSettings: [.unsafeFlags(["-strict-concurrency=complete"])]
+            swiftSettings: [.unsafeFlags(["-strict-concurrency=complete"])],
+            linkerSettings: [.linkedLibrary("AppleArchive", .when(platforms: [.macOS]))]
         ),
     ],
     swiftLanguageModes: [.v6]

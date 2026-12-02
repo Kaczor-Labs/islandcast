@@ -8,7 +8,7 @@ use super::{open, seal};
 
 #[test]
 fn opens_the_gpui_format_2_archive() {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/cutover");
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/tests/fixtures/cutover");
     let payload = base.join("backup-format-2");
     let destination = tempdir().unwrap();
     let names = [

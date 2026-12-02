@@ -49,3 +49,7 @@ scripts/idle-measure.py --app tinycast --config history-on --config history-off 
 - Stock Tinycast cannot be isolated: it runs on its real data, and its History switch is set with `defaults` and put back afterwards.
 - Leave the Mac alone for the whole run (about four minutes per config). A result is `"valid": false` when input arrived after launch, another copy of the app was running, or the Mac's CPU was under 70% idle before or after a run (`top`'s whole-Mac figure; an untouched Mac reads about 80%, a build under 30%).
 - Results from every Mac go into the comment that starts with `<!-- idle-measurements -->` on issue #87.
+
+## Native host
+
+The native panel gives the captured local responder or foreground app a chance to take the paste key before scheduling delivery. The text host can collapse the launcher immediately for a paste and still refuses to dispatch if focus or the clipboard changes.

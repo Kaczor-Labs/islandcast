@@ -58,6 +58,10 @@ The first eleven pull requests target `native-cutover`. Position 12 rehearses ro
 | 33 | [URL Cleaner](../features/url-cleaner.md) | [#205](https://github.com/Kaczor-Labs/islandcast/issues/205) | Core rules, host pasteboard | URL test corpus and pasteboard echo. | Keep functional parameters, produce the same output on repeated cleaning and avoid a clipboard echo loop. |
 | 34 | [Window Management](../features/window-management.md) | [#206](https://github.com/Kaczor-Labs/islandcast/issues/206) | Core placement, host AX | Display geometry and stale window targets. | Place windows on negative-origin displays, reject stale targets and preserve the existing binding after a refused hotkey. |
 
+Native text features for rows 4, 8, 13, 18, 21, 24, 27 and 33 use ABI version 5. Their headless fixtures cover an archive staged and restored on restart, a retired OCR completion, changed paste targets and versions, accepted calculator results, literal and encoded substitutions, duplicate imports, concurrent snippet edits and clipboard echo. The signed-process release checks still exercise system delivery and downgrade readability.
+
+The native Clipboard host observes input and session events with one-shot checks. It does not keep the active-session fallback timer described in row 7. A clipboard version written during silence is first visible at the next observed event.
+
 Row 17 records the epic's private-symbol condition. [Keyboard and Mouse](../features/keyboard-mouse.md) also requires runtime lookup of MultitouchSupport for trackpad gestures. [The owner of row 17](https://github.com/Kaczor-Labs/islandcast/issues/206) needs to reconcile those requirements before marking it passed.
 
 ## Baseline data

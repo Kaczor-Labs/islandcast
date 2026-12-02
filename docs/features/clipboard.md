@@ -47,3 +47,7 @@
 
 - The backend exposes timers, commands, preview data and result states; the app wires them to the launcher, Settings, the shortcuts and the notice. Dragging a row out, playing audio or video in the preview and Quick Look thumbnails in file rows are not wired.
 - Cloud sync and removed Finder launcher commands are excluded. Retained rows and owned paths are available for the app's backup integration.
+
+## Native host
+
+The native launcher lists Clipboard History with a Files filter. It writes clipboard history results through a version-checked pasteboard adapter. Paste targets are captured before the panel takes focus. The host checks the same process and pasteboard version again at dispatch and uses the original responder for a local paste. The password prompt pauses capture and retires recognition jobs before showing a secure field. Closed prompts rebaseline capture, purge submitted matches and retry a busy checkpoint on bounded deadlines.

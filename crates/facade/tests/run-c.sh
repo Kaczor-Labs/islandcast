@@ -10,6 +10,8 @@ if [[ ${IC_ASAN:-0} == 1 ]]; then
 fi
 if [[ $(uname -s) == Linux ]]; then
     flags+=(-ldl -lpthread -lm)
+elif [[ $(uname -s) == Darwin ]]; then
+    flags+=(-lAppleArchive)
 fi
 
 "${CC:-cc}" -I "$facade/include" \
