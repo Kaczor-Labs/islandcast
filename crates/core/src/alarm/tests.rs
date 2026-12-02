@@ -53,6 +53,9 @@ fn typed_times_read_as_24_hour_or_am_pm() {
         ("12:05pm lunch", time(12, 5), Some("lunch")),
         ("0:00", time(0, 0), None),
         ("6 am wake up", time(6, 0), Some("wake up")),
+        ("7:30a.m.", time(7, 30), None),
+        ("7:30P.M. gym", time(19, 30), Some("gym")),
+        ("9 a.m.", time(9, 0), None),
     ];
     for (text, expected, label) in cases {
         let parsed = spec(text);

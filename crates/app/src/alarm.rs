@@ -310,6 +310,8 @@ impl Runtime {
             .as_ref()
             .map(|parsed| query_entry(&query, parsed, full));
         let listed = entry.is_some();
+        // Stored first: the launcher's notify below runs the query observer again.
+        self.query = Some((query, parsed.and_then(Result::ok)));
         if listed || self.listed {
             self.island.view.update(cx, |view, cx| {
                 view.palette_mut()
@@ -319,7 +321,6 @@ impl Runtime {
             });
         }
         self.listed = listed;
-        self.query = Some((query, parsed.and_then(Result::ok)));
     }
 }
 

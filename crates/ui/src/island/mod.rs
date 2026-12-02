@@ -176,7 +176,8 @@ impl Render for Pill {
                             .is_none_or(|level| !level.read(cx).is_showing(cx))
                     {
                         action(cx);
-                    } else if pill.archive.is_none()
+                    } else if pill.alarm.is_none()
+                        && pill.archive.is_none()
                         && pill
                             .level_indicator
                             .as_ref()

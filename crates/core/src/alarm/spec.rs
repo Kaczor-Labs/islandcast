@@ -100,13 +100,15 @@ fn meridiem(word: &str) -> Option<Half> {
     }
 }
 
-/// `7:30am` into `7:30` and the half of the day.
+/// `7:30am` or `7:30a.m.` into `7:30` and the half of the day.
 fn split_half(word: &str) -> (&str, Option<Half>) {
-    let split = word.len().saturating_sub(2);
-    match word.get(split..).and_then(meridiem) {
-        Some(half) if split > 0 => (&word[..split], Some(half)),
-        _ => (word, None),
-    }
+    [4, 2]
+        .into_iter()
+        .find_map(|len| {
+            let split = word.len().checked_sub(len).filter(|split| *split > 0)?;
+            Some((word.get(..split)?, meridiem(word.get(split..)?)?))
+        })
+        .map_or((word, None), |(clock, half)| (clock, Some(half)))
 }
 
 /// `H:MM` or `HH:MM` on the 24-hour clock, or `H`, `H:MM` with am or pm.

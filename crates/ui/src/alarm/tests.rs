@@ -86,9 +86,10 @@ fn snooze_and_dismiss_show_only_while_an_alarm_rings(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("alarm-snooze").is_none());
+        assert!(window.try_find("alarm-dismiss").is_none());
         assert!(
-            window.try_find("alarm-list").is_none(),
-            "no alarms, no list"
+            window.try_find(("alarm-enabled", 1_usize)).is_none(),
+            "no alarms, no rows"
         );
     })
     .expect("the window is open");
@@ -102,7 +103,9 @@ fn snooze_and_dismiss_show_only_while_an_alarm_rings(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("alarm-snooze").is_some());
-        assert!(window.try_find(("alarm-row", 2_usize)).is_some());
+        assert!(window.try_find("alarm-dismiss").is_some());
+        assert!(window.try_find(("alarm-enabled", 2_usize)).is_some());
+        assert!(window.try_find(("alarm-delete", 2_usize)).is_some());
     })
     .expect("the window is open");
 }

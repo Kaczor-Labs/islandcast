@@ -366,8 +366,8 @@ fn next_time(alarm: &Alarm, now: i64, clock: &impl Clock) -> Option<i64> {
             return None;
         }
         let local = day.checked_mul(DAY)?.checked_add(seconds)?;
-        let guess = local - i64::from(clock.offset(local));
-        let unix = local - i64::from(clock.offset(guess));
+        let guess = local.checked_sub(i64::from(clock.offset(local)))?;
+        let unix = local.checked_sub(i64::from(clock.offset(guess)))?;
         (unix > now).then_some(unix)
     })
 }
