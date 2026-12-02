@@ -46,7 +46,8 @@ impl Cancellation {
         }
     }
 
-    /// Publication and cancellation have a single order, even when they race.
+    /// Refuses to publish once a stop came in. Publishing runs without the lock, so a stop
+    /// request during publication returns at once and publication finishes.
     pub(super) fn before_publish<T>(
         &self,
         publish: impl FnOnce() -> Result<T, Error>,

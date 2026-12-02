@@ -102,7 +102,14 @@ pub(super) fn run(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| Failure::Tool)?;
-    let pid = child.id() as libc::pid_t;
+    let Some(pid) = libc::pid_t::try_from(child.id())
+        .ok()
+        .filter(|&pid| pid > 0)
+    else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Failure::Tool);
+    };
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
 

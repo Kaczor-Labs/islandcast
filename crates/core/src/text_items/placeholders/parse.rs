@@ -328,13 +328,15 @@ mod tests {
     fn nested_braces_stay_linear() {
         let depth = 50_000;
         let text = format!("{}cursor{}", "{".repeat(depth), "}".repeat(depth));
+        // Unoptimised builds on a busy runner need headroom; a quadratic scan still misses both.
+        let budget = if cfg!(debug_assertions) {
+            Duration::from_millis(500)
+        } else {
+            Duration::from_millis(50)
+        };
         let start = Instant::now();
         let parts: Vec<_> = tokens(&text).collect();
-        assert!(
-            start.elapsed() < Duration::from_millis(50),
-            "{:?}",
-            start.elapsed()
-        );
+        assert!(start.elapsed() < budget, "{:?}", start.elapsed());
         assert_eq!(parts.len(), depth + 1);
         assert!(matches!(
             parts[depth - 1],

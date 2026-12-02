@@ -75,3 +75,43 @@ fn a_held_return_ends_one_process(cx: &mut TestAppContext) {
     cx.simulate_event(enter(false));
     assert_eq!(*asked.borrow(), [kill, kill], "a fresh press acts again");
 }
+
+#[gpui_kit::test]
+fn return_held_while_the_window_lost_focus_acts_again(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let seen = asked.clone();
+    let (handle, _page) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let page = cx.new(|cx| {
+                    Processes::new(vec![row(101, "First")], Images::new(|_| None), window, cx)
+                });
+                window
+                    .subscribe(&page, cx, move |_, intent, _, _| {
+                        seen.borrow_mut().push(*intent);
+                    })
+                    .detach();
+                page
+            })
+        })
+        .expect("the test page opens");
+    let mut cx = VisualTestContext::from_window(handle, cx);
+    cx.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+    });
+    cx.run_until_parked();
+
+    cx.simulate_event(enter(false));
+    // Return goes up in another window, so this page never sees the key up.
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.simulate_event(enter(false));
+    assert_eq!(
+        asked.borrow().len(),
+        2,
+        "a fresh press after a deactivation acts"
+    );
+}

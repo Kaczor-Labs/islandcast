@@ -47,7 +47,7 @@ pub struct Processes {
     error: Option<String>,
     /// Return was let go since it last ended a process; a held key's repeats end nothing.
     return_released: bool,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<Intent> for Processes {}
@@ -76,6 +76,12 @@ impl Processes {
                 this.update(cx, |view, cx| view.key(event, window, cx)).ok();
             }
         });
+        // Return let go in another window never reaches this page.
+        let blurred = cx.observe_window_activation(window, |view, window, _| {
+            if !window.is_window_active() {
+                view.return_released = true;
+            }
+        });
         Self {
             rows,
             query,
@@ -84,7 +90,7 @@ impl Processes {
             images,
             error: None,
             return_released: true,
-            _subscriptions: [typed, keys],
+            _subscriptions: [typed, keys, blurred],
         }
     }
 
