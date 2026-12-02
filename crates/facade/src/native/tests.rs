@@ -77,6 +77,15 @@ fn native_shell_routes_rules_through_the_c_abi() {
             .collect();
         assert!(paths.contains(&"/Applications/Editor.app"));
         assert!(paths.contains(&"/Example/Editor.app"));
+        let chord = json!({ "key_code": 13, "modifiers": {
+            "command": true, "option": false, "control": false, "shift": false, "function": false
+        } });
+        let shortcut = update(json!({
+            "kind": "shortcut", "proposed": chord, "settings": { "hotkey.app": { "example.one": chord } }
+        }));
+        assert_eq!(shortcut["collision"], true);
+        assert_ne!(shortcut["chord"], chord);
+
         let settings = update(json!({ "kind": "settings_search", "query": "show animations" }));
         assert_eq!(settings[0]["target"], "Show animations");
         assert_eq!(ic_core_close(core), OK);

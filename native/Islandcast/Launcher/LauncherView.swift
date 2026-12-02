@@ -166,6 +166,7 @@ struct LauncherView: View {
                 .scrollContentBackground(.hidden)
             }
         }
+        .onExitCommand { launcher.close() }
     }
 }
 

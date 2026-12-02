@@ -105,6 +105,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var surface: IslandPanel?
     private var editor: SearchEditor?
     private var savedFocus: NSRunningApplication?
+    private weak var savedKeyWindow: NSWindow?
     private var display: NSScreen?
     private var resting: CGRect?
     private var expanded = false
@@ -198,6 +199,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     func open(waiting: Bool = false) {
         guard !expanded, resting != nil, let surface else { return }
         savedFocus = NSWorkspace.shared.frontmostApplication
+        if let keyWindow = NSApp.keyWindow, keyWindow !== surface { savedKeyWindow = keyWindow }
         expanded = true
         canvas.waiting = waiting
         canvas.showsLauncher = true
@@ -223,16 +225,21 @@ final class PanelController: NSObject, NSWindowDelegate {
         outsideClick = nil
         launcher.closed()
         let previous = savedFocus
+        let previousWindow = savedKeyWindow
         savedFocus = nil
+        savedKeyWindow = nil
         surface?.acceptsKeys = false
         editor?.wantsFocus = false
         if editor?.hasMarkedText() == true { editor?.inputContext?.discardMarkedText() }
         surface?.makeFirstResponder(nil)
         if surface?.isKeyWindow == true { surface?.resignKey() }
         if restoreFocus, let previous, !previous.isTerminated,
-           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
-           previous.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            previous.activate()
+           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            if previous.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                previous.activate()
+            } else if previousWindow?.isVisible == true {
+                previousWindow?.makeKey()
+            }
         }
         move(animated: true)
     }

@@ -39,11 +39,13 @@ if sys.argv[1:] == ["--write-mapping"]:
 elif swift.read_text() != mapping:
     sys.exit("The Swift mapping differs from the pinned role tokens")
 
+color_names = r"(?:black|white|gray|red|green|blue|orange|yellow|pink|purple|mint|cyan|brown|teal|indigo)"
 forbidden = re.compile(
     r'\b(?:Color|NSColor)\s*\(\s*(?:red|white|hue|srgbRed|calibratedRed|deviceRed)\s*:'
     r'|#[0-9a-fA-F]{6,8}\b'
+    r'|\b(?:Color|NSColor)\s*\.\s*' + color_names + r'\b'
     r'|\.(?:foregroundStyle|foregroundColor|fill|stroke|tint|background)\(\s*\.'
-    r'(?:black|white|gray|red|green|blue|orange|yellow|pink|purple|mint|cyan|brown|teal|indigo)\b'
+    + color_names + r'\b'
     r'|\b(?:cornerRadius|radius|duration|animationDuration)\s*[:=(]\s*\d'
     r'|\.(?:easeIn|easeOut|easeInOut|linear)\(\s*duration:\s*\d'
 )
