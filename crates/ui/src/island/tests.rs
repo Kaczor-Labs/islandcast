@@ -40,6 +40,45 @@ fn a_left_click_opens_and_a_right_click_asks_for_the_menu(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn the_grow_starts_at_the_chosen_pill_size(cx: &mut TestAppContext) {
+    use islandcast_core::island::{Appearance, PillSize};
+
+    let outline = Rc::new(Cell::new(None));
+    let report = outline.clone();
+    let window = cx.open_window(size(px(PANEL.0), px(PANEL.1)), |_, cx| {
+        let content = cx.new(|_| Blank);
+        Morph::new(
+            content.into(),
+            PILL,
+            PANEL,
+            move |outline, _| report.set(Some(outline)),
+            |_| {},
+        )
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    window
+        .update(&mut cx, |morph, _, cx| {
+            morph.set_pill(Appearance {
+                size: PillSize::Wide,
+                ..Appearance::default()
+            });
+            morph.open(cx);
+        })
+        .unwrap();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert_eq!(
+        outline.get(),
+        Some(Outline {
+            x: (PANEL.0 - 140.0) / 2.0,
+            y: 0.0,
+            width: 140.0,
+            height: 28.0,
+            radius: 14.0,
+        })
+    );
+}
+
+#[gpui_kit::test]
 fn the_pill_redraws_only_for_a_new_appearance(cx: &mut TestAppContext) {
     use islandcast_core::island::{Appearance, PillOpacity};
 

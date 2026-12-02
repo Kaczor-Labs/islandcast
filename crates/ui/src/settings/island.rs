@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(
             requested.take(),
             Some(Appearance {
-                displays: DisplayPolicy::PrimaryOrExternal,
+                displays: DisplayPolicy::ExternalElseBuiltIn,
                 ..tinted
             })
         );

@@ -12,23 +12,23 @@ pub enum DisplayPolicy {
     #[default]
     ExternalOnly,
     /// The first external display, else the primary display.
-    PrimaryOrExternal,
+    ExternalElseBuiltIn,
     /// The primary display, built-in or external.
-    BuiltInAndExternal,
+    PrimaryDisplay,
 }
 
 impl DisplayPolicy {
     pub const ALL: [Self; 3] = [
         Self::ExternalOnly,
-        Self::PrimaryOrExternal,
-        Self::BuiltInAndExternal,
+        Self::ExternalElseBuiltIn,
+        Self::PrimaryDisplay,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::ExternalOnly => "External displays only",
-            Self::PrimaryOrExternal => "External, else built-in",
-            Self::BuiltInAndExternal => "Primary display",
+            Self::ExternalElseBuiltIn => "External, else built-in",
+            Self::PrimaryDisplay => "Primary display",
         }
     }
 }
@@ -142,14 +142,14 @@ mod tests {
     #[test]
     fn stored_values_round_trip_and_unknown_ones_keep_the_defaults() {
         let wide = Appearance {
-            displays: DisplayPolicy::PrimaryOrExternal,
+            displays: DisplayPolicy::ExternalElseBuiltIn,
             size: PillSize::Wide,
             opacity: PillOpacity::Solid,
         };
         let json = serde_json::to_string(&wide).unwrap();
         assert_eq!(
             json,
-            r#"{"displays":"primaryOrExternal","size":"wide","opacity":"solid"}"#
+            r#"{"displays":"externalElseBuiltIn","size":"wide","opacity":"solid"}"#
         );
         assert_eq!(serde_json::from_str::<Appearance>(&json).unwrap(), wide);
         assert_eq!(

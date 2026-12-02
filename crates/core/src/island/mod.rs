@@ -26,14 +26,14 @@ pub fn pill_frame_with(displays: &[Display], appearance: Appearance) -> Option<R
     let external = displays.iter().find(|display| !display.built_in);
     let display = match appearance.displays {
         DisplayPolicy::ExternalOnly => external,
-        DisplayPolicy::PrimaryOrExternal => external.or(displays.first()),
-        DisplayPolicy::BuiltInAndExternal => displays.first(),
+        DisplayPolicy::ExternalElseBuiltIn => external.or(displays.first()),
+        DisplayPolicy::PrimaryDisplay => displays.first(),
     }?;
     let (width, height) = (appearance.size.width(), appearance.size.height());
     let screen = display.frame;
     // Whole points, so the pill stays sharp at 1x.
     let top_gap = if display.built_in {
-        display.menu_bar_height.ceil()
+        display.menu_bar_height.max(0.0).ceil()
     } else {
         (display.menu_bar_height - height).max(0.0).floor()
     };
@@ -165,18 +165,18 @@ mod tests {
             assert_eq!(x(policy, &[]), None);
         }
         assert_eq!(x(ExternalOnly, &[notebook]), None);
-        assert_eq!(x(PrimaryOrExternal, &[notebook]), Some(on_notebook));
-        assert_eq!(x(BuiltInAndExternal, &[notebook]), Some(on_notebook));
+        assert_eq!(x(ExternalElseBuiltIn, &[notebook]), Some(on_notebook));
+        assert_eq!(x(PrimaryDisplay, &[notebook]), Some(on_notebook));
 
         let primary_notebook = [notebook, left, right];
         assert_eq!(x(ExternalOnly, &primary_notebook), Some(on_left));
-        assert_eq!(x(PrimaryOrExternal, &primary_notebook), Some(on_left));
-        assert_eq!(x(BuiltInAndExternal, &primary_notebook), Some(on_notebook));
+        assert_eq!(x(ExternalElseBuiltIn, &primary_notebook), Some(on_left));
+        assert_eq!(x(PrimaryDisplay, &primary_notebook), Some(on_notebook));
 
         let primary_external = [right, notebook];
         assert_eq!(x(ExternalOnly, &primary_external), Some(on_right));
-        assert_eq!(x(PrimaryOrExternal, &primary_external), Some(on_right));
-        assert_eq!(x(BuiltInAndExternal, &primary_external), Some(on_right));
+        assert_eq!(x(ExternalElseBuiltIn, &primary_external), Some(on_right));
+        assert_eq!(x(PrimaryDisplay, &primary_external), Some(on_right));
 
         let externals = [left, right];
         for policy in DisplayPolicy::ALL {
@@ -190,10 +190,22 @@ mod tests {
         let notebook = built_in(display(0.0, 0.0, 1512.0, 982.0, 37.0));
         let frame = pill_frame_with(
             &[notebook],
-            appearance(DisplayPolicy::PrimaryOrExternal, PillSize::Compact),
+            appearance(DisplayPolicy::ExternalElseBuiltIn, PillSize::Compact),
         )
         .unwrap();
         assert_eq!(frame.y, 982.0 - 37.0 - 24.0);
+
+        let hidden = built_in(display(0.0, 0.0, 1512.0, 982.0, -5.0));
+        let frame = pill_frame_with(
+            &[hidden],
+            appearance(DisplayPolicy::ExternalElseBuiltIn, PillSize::Compact),
+        )
+        .unwrap();
+        assert_eq!(
+            frame.y,
+            982.0 - 24.0,
+            "a negative menu bar height counts as none"
+        );
     }
 
     #[test]
