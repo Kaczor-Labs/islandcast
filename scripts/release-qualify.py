@@ -127,8 +127,15 @@ def write_manifest(folder: Path, commit: str) -> None:
     (folder / "archive.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 
+def unique_object(pairs: list) -> dict:
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return record
+
+
 def check_manifest(folder: Path) -> dict:
-    manifest = json.loads((folder / "archive.json").read_text())
+    manifest = json.loads((folder / "archive.json").read_text(), object_pairs_hook=unique_object)
     if not isinstance(manifest, dict) or not re.fullmatch(r"[a-f0-9]{40}", str(manifest.get("commit"))):
         raise CheckError("invalid archive manifest commit")
     hashes = manifest.get("files")
@@ -147,16 +154,34 @@ def architectures(binary: Path) -> tuple:
     return tuple(actual)
 
 
-def check_signature(app: Path, archs: tuple) -> None:
+def developer_id_requirement(requirement: str, identifier: str, team: str) -> bool:
+    syntax = requirement.replace(" /* exists */", "")
+    name = re.escape(identifier)
+    return re.fullmatch(
+        rf"designated => (?:anchor apple generic and {name}|{name} and anchor apple generic)"
+        r" and \(certificate leaf\[field\.1\.2\.840\.113635\.100\.6\.1\.9\] or "
+        r"certificate 1\[field\.1\.2\.840\.113635\.100\.6\.2\.6\] and "
+        r"certificate leaf\[field\.1\.2\.840\.113635\.100\.6\.1\.13\] and "
+        rf'certificate leaf\[subject\.OU\] = (?:"{team}"|{team})\)', syntax,
+    ) is not None
+
+
+def check_signature(app: Path, archs: tuple, *, allow_untimestamped: bool = False) -> dict:
     run("codesign", "--verify", "--deep", "--strict", "--all-architectures", app)
     expected_entitlements = plistlib.dumps(plistlib.loads(ENTITLEMENTS.read_bytes()))
     requirements = set()
+    signing = {}
     identifier = f'identifier "{IDENTIFIER}"'
     for arch in archs:
         display = ("codesign", "-d", "--architecture", arch)
         details = run(*display, "--verbose=4", app, read_stderr=True).decode()
         if not re.search(r"^CodeDirectory .*flags=0x[0-9a-f]+\([^\n)]*\bruntime\b", details, re.MULTILINE):
             raise CheckError(f"{arch}: Hardened Runtime flag missing")
+        timestamp = re.search(r"^Timestamp=([^\n]+)$", details, re.MULTILINE)
+        timestamp = timestamp[1].strip() if timestamp else None
+        if not timestamp and not allow_untimestamped:
+            raise CheckError(f"{arch}: secure signing timestamp missing")
+        team = re.search(r"^TeamIdentifier=([A-Z0-9]{10})$", details, re.MULTILINE)
         requirement = run(*display, "-r-", app).decode().strip()
         leaf = re.fullmatch(re.escape(f"designated => {identifier}") + r' and certificate leaf = H"([a-fA-F0-9]{40})"',
                             requirement)
@@ -166,14 +191,14 @@ def check_signature(app: Path, archs: tuple) -> None:
                 raise CheckError(f"{arch}: certificate-pinned designated requirement needs the matching identity SHA-1")
             policy = f'{identifier} and certificate leaf = H"{leaf[1]}"'
         else:
-            team = re.search(r"^TeamIdentifier=([A-Z0-9]{10})$", details, re.MULTILINE)
             if not team:
                 raise CheckError(f"{arch}: signing team missing")
             syntax = re.sub(r'"(?:\\.|[^"\\])*"', '""', requirement)
-            if (not requirement.startswith(f"designated => {identifier} and ")
+            developer_id = developer_id_requirement(requirement, identifier, team[1])
+            if (not (developer_id or requirement.startswith(f"designated => {identifier} and "))
                     or not re.search(r"\banchor apple generic\b", syntax)
                     or not re.search(r"\bcertificate leaf(?:\[subject\.(?:OU|CN)\])?\s*=", syntax)
-                    or re.search(r"\bor\b|!", syntax)):
+                    or (not developer_id and re.search(r"\bor\b|!", syntax))):
                 raise CheckError(f"{arch}: unexpected designated requirement")
             policy = f'{identifier} and anchor apple generic and certificate leaf[subject.OU] = "{team[1]}"'
         requirements.add((requirement, policy))
@@ -182,8 +207,10 @@ def check_signature(app: Path, archs: tuple) -> None:
         entitlements = run(*display, "--entitlements", ":-", app)
         if not entitlements.strip() or plistlib.dumps(plistlib.loads(entitlements)) != expected_entitlements:
             raise CheckError(f"{arch}: signed entitlements differ from the native entitlement file")
+        signing[arch] = {"team": team[1] if team else None, "timestamp": timestamp or None}
     if len(requirements) != 1:
         raise CheckError("signing team or designated requirement differs between architectures")
+    return signing
 
 
 def nominated_exports(header: str) -> set:
@@ -258,8 +285,8 @@ def check_ledger(path: Path) -> None:
         raise CheckError("ledger must contain contracts 1 through 34 in order")
 
 
-def combine(statuses) -> str:
-    if "fail" in statuses:
+def combine(statuses: list) -> str:
+    if not statuses or any(status not in ("pass", "Not verified") for status in statuses):
         return "fail"
     if "Not verified" in statuses:
         return "Not verified"
@@ -271,7 +298,7 @@ def evidence(folder: Path, gate: str, digest: str) -> tuple:
         return "Not verified", "set ISLANDCAST_RELEASE_EVIDENCE to the private evidence directory"
     filename = f"{gate}.json"
     try:
-        record = json.loads((folder / filename).read_text())
+        record = json.loads((folder / filename).read_text(), object_pairs_hook=unique_object)
     except FileNotFoundError:
         hint = " (use scripts/idle-measure.py for the idle runs)" if gate == "G7" else ""
         return "Not verified", f"missing {filename}{hint}"
@@ -306,20 +333,24 @@ def static_result(check, reason: str) -> dict:
     return {"status": "pass", "reason": reason}
 
 
-def qualify(folder: Path, evidence_folder: Path) -> dict:
+def qualify(folder: Path, evidence_folder: Path, *, allow_untimestamped: bool = False) -> dict:
     app = folder / APP
     binary = app / EXECUTABLE
     manifest = {}
+    signing = {}
 
     def record_manifest():
         manifest.update(check_manifest(folder))
+
+    def record_signature():
+        signing.update(check_signature(app, architectures(binary), allow_untimestamped=allow_untimestamped))
 
     static = {
         "ledger": static_result(
             lambda: check_ledger(ROOT / "docs/cutover/parity.md"), "all 34 rows name owners, fixtures and pass conditions"),
         "archive": static_result(record_manifest, "signed executable, link maps and dependency graphs match archive manifest"),
         "signature": static_result(
-            lambda: check_signature(app, architectures(binary)),
+            record_signature,
             "strict deep verification, designated requirement, Hardened Runtime and exact entitlements"),
         "linkage": static_result(lambda: check_linkage(app, folder), "Mach-O, exports, link maps and dependency graphs"),
         "sqlite": static_result(
@@ -337,7 +368,8 @@ def qualify(folder: Path, evidence_folder: Path) -> dict:
             "status": combine([status] + [check["status"] for check in local]),
             "reason": "\n".join([check["reason"] for check in local] + [reason]),
         }
-    return {"commit": manifest.get("commit"), "candidate_sha256": candidate, "static": static, "gates": gates}
+    return {"commit": manifest.get("commit"), "candidate_sha256": candidate, "signing": signing or None,
+            "static": static, "gates": gates}
 
 
 def exit_code(gates: dict, static: dict, static_only: bool) -> int:
@@ -354,6 +386,7 @@ def main() -> int:
     verify = commands.add_parser("verify")
     verify.add_argument("directory", type=Path)
     verify.add_argument("--static-only", action="store_true", help="use only static checks for the exit status")
+    verify.add_argument("--allow-untimestamped", action="store_true", help="allow signing without a secure timestamp")
     commands.add_parser("evidence-keys", help="print the required evidence checks for each gate")
     args = parser.parse_args()
     try:
@@ -365,7 +398,8 @@ def main() -> int:
             archive(ROOT, folder)
             return 0
         private_dir = os.environ.get("ISLANDCAST_RELEASE_EVIDENCE")
-        report = qualify(folder, external_path(Path(private_dir), ROOT) if private_dir else None)
+        report = qualify(folder, external_path(Path(private_dir), ROOT) if private_dir else None,
+                         allow_untimestamped=args.allow_untimestamped)
         print(json.dumps(report, indent=2))
         return exit_code(report["gates"], report["static"], args.static_only)
     except CheckError as error:

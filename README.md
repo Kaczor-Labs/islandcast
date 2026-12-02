@@ -60,6 +60,7 @@ To run the legacy build, use `cargo run --release -p islandcast`.
 ## Develop
 
 ```sh
+python3 -B scripts/test-release-qualify.py
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
