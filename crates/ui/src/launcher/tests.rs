@@ -744,3 +744,29 @@ fn backspace_in_a_feature_search_edits_text_before_returning(cx: &mut TestAppCon
     assert_eq!(scene.query(cx), "mail");
     assert!(scene.effects.borrow().is_empty());
 }
+
+#[gpui_kit::test]
+fn typing_in_the_compact_bar_grows_the_panel_and_notifies(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.update(cx, |view, window, cx| view.present(window, cx));
+    assert_eq!(
+        cx.update(|cx| scene.view.read(cx).panel_height()),
+        crate::island::COMPACT_HEIGHT
+    );
+    let heights = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let seen = heights.clone();
+        cx.observe(&scene.view, move |view, cx| {
+            seen.borrow_mut().push(view.read(cx).panel_height());
+        })
+        .detach();
+    });
+
+    scene.input(cx, "sa");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| scene.view.read(cx).panel_height()),
+        super::PANEL.1
+    );
+    assert_eq!(heights.borrow().last(), Some(&super::PANEL.1));
+}

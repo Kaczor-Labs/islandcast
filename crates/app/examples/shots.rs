@@ -645,15 +645,22 @@ fn main() {
 
     let scene = launcher(&mut cx, palette());
     let (window, morph, view) = (scene.window, scene.morph, scene.view);
-    // The app's glue keeps the surface as tall as the launcher; these shots do it by hand.
-    let fit = |cx: &mut App| {
-        let height = view.read(cx).panel_height();
-        morph.update(cx, |morph, cx| morph.set_panel_height(height, cx));
-    };
+    // The app's glue keeps the surface as tall as the launcher; these shots mirror it.
+    cx.update(|cx| {
+        let morph = morph.clone();
+        cx.observe(&view, move |view, cx| {
+            let height = view.read(cx).panel_height();
+            morph.update(cx, |morph, cx| morph.set_panel_height(height, cx));
+        })
+        .detach();
+    });
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| view.present(window, cx));
-        fit(cx);
-        morph.update(cx, |morph, cx| morph.open(cx));
+        let height = view.read(cx).panel_height();
+        morph.update(cx, |morph, cx| {
+            morph.set_panel_height(height, cx);
+            morph.open(cx);
+        });
     })
     .expect("the window is open");
 
@@ -682,7 +689,6 @@ fn main() {
             view.update(cx, |view, cx| view.present(window, cx));
             window.render_frame(cx);
             window.input(query, cx);
-            fit(cx);
         })
         .expect("the window is open");
         capture(cx, window, &folder, name);

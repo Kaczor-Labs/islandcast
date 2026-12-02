@@ -446,10 +446,7 @@ impl Render for Island {
         let this = cx.weak_entity();
         let label = "System Monitor";
         let monitor = Row::new(label)
-            .subtitle(
-                "Adds a System page to the launcher and a warning to the island when CPU, \
-                 memory or the startup disk runs hot. Reads only while the page is open.",
-            )
+            .subtitle("Adds a System page and warns when CPU, memory or disk runs hot.")
             .trailing(form::switch(
                 "system-monitor",
                 label,
