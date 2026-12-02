@@ -562,6 +562,16 @@ pub static ENTRIES: &[Entry] = &[
         &["screen recording", "screen sharing", "capture", "hide"],
     ),
     Entry::row(
+        Anchor::ISLAND,
+        "System Monitor",
+        &["cpu", "memory", "disk", "network", "processes", "eject"],
+    ),
+    Entry::row(
+        Anchor::ISLAND,
+        "Music Player in Island",
+        &["now playing", "song", "track", "play pause"],
+    ),
+    Entry::row(
         Anchor::ISLAND_APPEARANCE,
         "Display placement",
         &[
@@ -614,16 +624,6 @@ pub static ENTRIES: &[Entry] = &[
     Entry::pane(
         Tab::AiUsage,
         &["islandcast", "agents", "quota", "limits", "claude", "codex"],
-    ),
-    Entry::row(
-        Anchor::ISLAND,
-        "System Monitor",
-        &["cpu", "memory", "disk", "network", "processes", "eject"],
-    ),
-    Entry::row(
-        Anchor::ISLAND,
-        "Music Player in Island",
-        &["now playing", "song", "track", "play pause"],
     ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
@@ -1185,6 +1185,8 @@ mod tests {
             [
                 "Island",
                 "Show in screenshots and videos",
+                "System Monitor",
+                "Music Player in Island",
                 "Display placement",
                 "Resting pill size",
                 "Resting pill opacity",
@@ -1193,8 +1195,6 @@ mod tests {
                 "Low battery",
                 "Low Bluetooth battery",
                 "AI Usage",
-                "System Monitor",
-                "Music Player in Island",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",
