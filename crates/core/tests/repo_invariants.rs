@@ -73,12 +73,16 @@ const PRIVATE_WORD_HASHES: [[u8; 20]; 3] = [
     ],
 ];
 
-/// Made-up account names that tests and fixtures may put after `/Users/` or `/home/`.
+/// Made-up account names that tests and fixtures may use for a home folder.
 const PLACEHOLDER_USERS: &[&str] = &[
     "example", "sam", "samantha", "sample", "sampler", "test", "user",
 ];
 
 const THIS_FILE: &str = "crates/core/tests/repo_invariants.rs";
+
+/// The upstream app named only inside Tinycast source citations, split so this file does not
+/// name it.
+const UPSTREAM: &str = concat!("Notch", "cast");
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -121,8 +125,10 @@ fn files(root: &Path, dir: &str) -> Vec<(String, String)> {
 fn crates_name_no_private_machine_person_or_project() {
     let root = workspace();
     let accounts = Regex::new(r"/(?:Users|home)/([A-Za-z0-9_.-]+)").expect("account pattern");
-    let cited = Regex::new(r"Tinycast/Features/Notchcast/[^\s)]*").expect("citation pattern");
-    let notchcast = Regex::new(r"(?i)notchcast").expect("name pattern");
+    let cited =
+        Regex::new(&format!(r"Tinycast/Features/{UPSTREAM}/[^\s)]*")).expect("citation pattern");
+    let upstream = Regex::new(&format!("(?i){UPSTREAM}")).expect("name pattern");
+    let upstream_lower = UPSTREAM.to_ascii_lowercase();
     let mut leaks = BTreeSet::new();
     let mut clean: HashSet<Vec<u8>> = HashSet::new();
     for (path, text) in files(&root, "crates") {
@@ -151,9 +157,9 @@ fn crates_name_no_private_machine_person_or_project() {
             }
         }
         // The source's own folder may be cited; the name is not ours to use anywhere else.
-        if lower.contains("notchcast") && notchcast.is_match(&cited.replace_all(&text, "")) {
+        if lower.contains(&upstream_lower) && upstream.is_match(&cited.replace_all(&text, "")) {
             leaks.insert(format!(
-                "{path}: Notchcast outside a Tinycast source citation"
+                "{path}: {UPSTREAM} outside a Tinycast source citation"
             ));
         }
     }

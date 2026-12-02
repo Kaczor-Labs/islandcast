@@ -512,7 +512,7 @@ mod tests {
     struct Env;
     impl Environment for Env {
         fn home(&self) -> &Path {
-            Path::new("/home/test")
+            Path::new("/test-home")
         }
         fn shell(&self) -> Option<&Path> {
             Some(Path::new("relative-shell"))
@@ -529,7 +529,7 @@ mod tests {
     fn a_tilde_path_with_extra_slashes_stays_under_home() {
         assert_eq!(
             expand("~//etc/passwd", Env.home()),
-            Path::new("/home/test/etc/passwd")
+            Path::new("/test-home/etc/passwd")
         );
     }
 
@@ -579,7 +579,7 @@ mod tests {
         let invocation = Invocation::prepare(&row, &Env).unwrap();
         assert_eq!(row.title(), Some("Run"));
         assert_eq!(invocation.shell, Path::new("/bin/zsh"));
-        assert_eq!(invocation.body, "exec '/home/test/A B/it'\\''s.sh'");
+        assert_eq!(invocation.body, "exec '/test-home/A B/it'\\''s.sh'");
         assert_eq!(invocation.timeout, Duration::from_secs(60));
         assert_eq!(invocation.shell_flags(), "-lc");
         let entry = row.entry().expect("a named script has a launcher row");
@@ -597,8 +597,8 @@ mod tests {
         row.draft.folder = "~//Work".into();
         row.draft.script = "~//A B/it's.sh".into();
         let invocation = Invocation::prepare(&row, &Env).unwrap();
-        assert_eq!(invocation.folder, Path::new("/home/test/Work"));
-        assert_eq!(invocation.body, "exec '/home/test/A B/it'\\''s.sh'");
+        assert_eq!(invocation.folder, Path::new("/test-home/Work"));
+        assert_eq!(invocation.body, "exec '/test-home/A B/it'\\''s.sh'");
     }
 
     #[test]

@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn nested_scopes_are_kept_as_settings_but_folded_for_the_crawl() {
-        let home = PathBuf::from("/Users/example");
+        let home = PathBuf::from("/example-home");
         let mut preferences = Preferences::default();
         preferences.add_scope(&home.join("Documents/../Downloads"), &home);
         preferences.add_scope(&home.join("Downloads"), &home);
@@ -314,13 +314,13 @@ mod tests {
 
     #[test]
     fn expand_keeps_extra_leading_slashes_under_home() {
-        let home = PathBuf::from("/Users/example");
+        let home = PathBuf::from("/example-home");
         assert_eq!(expand("~//Documents", &home), home.join("Documents"));
     }
 
     #[test]
     fn exclusion_paths_cover_ignored_library_folders_and_stop_at_eight() {
-        let home = PathBuf::from("/Users/example");
+        let home = PathBuf::from("/example-home");
         let mut preferences = Preferences {
             added_ignores: vec![
                 "~/Library/Caches/com.example".into(),
