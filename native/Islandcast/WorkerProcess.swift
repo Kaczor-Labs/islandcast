@@ -177,7 +177,7 @@ final class WorkerJob: @unchecked Sendable {
            let request = (try? JSONSerialization.jsonObject(with: input.dropFirst(marker.count))) as? [String: Any],
            request["op"] as? String == "extract" {
             // HatchZip may save a checkpoint on SIGINT, then restore or salvage files.
-            return .seconds(30)
+            return .seconds(Int(IC_WORKER_ARCHIVE_CANCEL_SECONDS))
         }
         return .seconds(1)
     }
@@ -230,6 +230,10 @@ final class WorkerJob: @unchecked Sendable {
         DispatchQueue.global().async { [self] in
             _ = ic_worker_send(worker, UInt8(IC_WORKER_CANCEL), 0, nil, 0)
         }
+    }
+
+    func waitForExit(until deadline: DispatchTime) -> Int32? {
+        child.waitForExit(until: deadline)
     }
 
     func terminate() {

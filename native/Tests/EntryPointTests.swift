@@ -111,6 +111,26 @@ final class EntryPointTests: XCTestCase {
             .contains { $0.hasPrefix(".islandcast-compress-") })
     }
 
+    func testCancelKillsAToolThatIgnoresInterrupt() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let input = home.appendingPathComponent("source.txt")
+        try Data("source".utf8).write(to: input)
+        let ready = try SignalPipe(home)
+        let hold = try SignalPipe(home, name: "hold")
+        let tool = try script("""
+            trap '' INT
+            printf ready > '\(ready.path)'
+            read -r line < '\(hold.path)'
+            """, under: home)
+        let job = try start(IC_WORKER_TOOLS, [
+            "op": "compress", "format": "zip", "selection": [input.path], "tools": ["ditto": tool.path]
+        ])
+        try ready.wait()
+        job.cancel()
+        XCTAssertEqual(job.waitForExit(until: .now() + .seconds(2)), SIGKILL)
+    }
+
     func testArchiveCancelWaitsForHatchZipCheckpoint() throws {
         try cancelSlowExtraction(inPlace: false)
     }
@@ -319,6 +339,21 @@ final class EntryPointTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: stage.appendingPathComponent(output)), fixture)
     }
 
+    func testTorrentRejectsSymlinkToAnEmptyStagingDirectory() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let source = home.appendingPathComponent("source.torrent")
+        try Data("d4:infod4:name5:a.txt6:lengthi5eee".utf8).write(to: source)
+        let realStage = home.appendingPathComponent("real-stage")
+        let link = home.appendingPathComponent("linked-stage")
+        try FileManager.default.createDirectory(at: realStage, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: realStage)
+        let job = try start(IC_WORKER_WEB, ["op": "torrent", "input": source.path, "stage": link.path])
+        let error = try reply(job, until: IC_WORKER_ERROR)
+        XCTAssertEqual(String(decoding: error.data, as: UTF8.self), "expected fresh staging directory")
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: realStage.path).isEmpty)
+    }
+
     func testWebWorkerStagesArticleFromTheProvider() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -394,6 +429,26 @@ final class EntryPointTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: old).prefix(8), Data("ICFILES3".utf8))
     }
 
+    func testCancelledFallbackDoesNotWriteTheStagedIndex() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let (old, stage, input) = try indexFixture(in: home)
+        let marker = Data("untouched staging".utf8)
+        try marker.write(to: stage)
+        let request = try featureInput(input)
+        let denied = WorkerJob.Reply(message: UInt8(IC_WORKER_ERROR), sequence: 2,
+                                     data: Data("permission_denied".utf8))
+        let build = WorkerIndexBuild()
+        XCTAssertThrowsError(try build.recover(denied, request: request, to: old, authorized: {
+            build.cancel()
+            return true
+        })) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        XCTAssertEqual(try Data(contentsOf: stage), marker)
+        XCTAssertEqual(try Data(contentsOf: old), Data("ICFILES2".utf8))
+    }
+
     private func indexFixture(in home: URL) throws -> (URL, URL, [String: Any]) {
         let scope = home.appendingPathComponent("scope", isDirectory: true)
         let probe = home.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db")
@@ -451,8 +506,8 @@ final class EntryPointTests: XCTestCase {
         let path: String
         let fd: Int32
 
-        init(_ home: URL) throws {
-            path = home.appendingPathComponent("ready").path
+        init(_ home: URL, name: String = "ready") throws {
+            path = home.appendingPathComponent(name).path
             guard mkfifo(path, 0o600) == 0 else { throw POSIXError(.EIO) }
             fd = open(path, O_RDWR | O_CLOEXEC)
             guard fd >= 0 else { throw POSIXError(.EIO) }

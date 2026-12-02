@@ -696,6 +696,8 @@ mod tests {
         let scope = fixture.path();
         let volume = scope.join("volume");
         let mounted = scope.join("mounted");
+        let volume_project = volume.join("project");
+        let mounted_project = mounted.join("project");
         let policy = Policy::new(&Preferences::default(), scope.to_owned());
         let path = scope.join("index.bin");
         let files = (0..220)
@@ -712,22 +714,32 @@ mod tests {
             modified: 1,
             prior: 2,
         };
+        let project_folder = Child {
+            name: "project".into(),
+            directory: true,
+            modified: 0,
+            prior: 0,
+        };
         for overlay in [false, true] {
-            let mut rows = HashMap::from([(mounted.clone(), vec![remaining.clone()])]);
+            let mut rows = HashMap::from([
+                (mounted.clone(), vec![project_folder.clone()]),
+                (volume.clone(), vec![project_folder.clone()]),
+                (mounted_project.clone(), vec![remaining.clone()]),
+            ]);
             if !overlay {
-                rows.insert(volume.clone(), files.clone());
+                rows.insert(volume_project.clone(), files.clone());
             }
             snapshot::write(&path, &policy, &[mounted.clone(), volume.clone()], rows, 0).unwrap();
             let index = Index::load(&path, policy.clone()).unwrap();
             if overlay {
                 index.0.live.write().unwrap().folders.insert(
-                    volume.clone(),
+                    volume_project.clone(),
                     files.iter().cloned().map(Arc::new).collect(),
                 );
             }
-            for query in ["", "known-file"] {
+            for query in ["", "known-file", "project known-file"] {
                 let search = || index.search(query, Filter::All, &AtomicBool::new(false));
-                let present = mounted.join(&remaining.name);
+                let present = mounted_project.join(&remaining.name);
                 let before = search();
                 assert!(!before.is_empty());
                 assert!(
