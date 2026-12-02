@@ -60,6 +60,10 @@ The first eleven pull requests target `native-cutover`. Position 12 rehearses ro
 
 Row 17 records the epic's private-symbol condition. [Keyboard and Mouse](../features/keyboard-mouse.md) also requires runtime lookup of MultitouchSupport for trackpad gestures. [The owner of row 17](https://github.com/Kaczor-Labs/islandcast/issues/206) needs to reconcile those requirements before marking it passed.
 
+## Native island page fixtures
+
+The #206 pages slice covers rows 1, 2, 9, 20, 28, 29 and 31, plus the Waiting page and push badge from row 23. The host tests exercise a cached account, a delayed monitor read, Calendar denial, independent music permission and timeout results, timer and alarm deadlines, and power and disk events. The C ABI test also rejects weather for a previously selected city. The AI Usage tool job, system adapter contracts, signed consent checks and signed idle measurements remain separate.
+
 ## Baseline data
 
 [Fixtures](../../crates/core/tests/fixtures/cutover) hold synthetic data written in the baseline checkout:

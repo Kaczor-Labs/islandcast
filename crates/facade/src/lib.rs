@@ -30,7 +30,7 @@ const INVALID_ENVELOPE: Status = -6;
 const UNSUPPORTED_VERSION: Status = -7;
 const QUEUE_FULL: Status = -8;
 const INTERNAL: Status = -9;
-const ABI_VERSION: u32 = 4;
+const ABI_VERSION: u32 = 5;
 const MAX_FRAME_BYTES: u32 = 64 * 1024;
 
 #[derive(Default)]
@@ -102,7 +102,18 @@ unsafe fn with_core(
 /// bytes and stay unchanged until the frame is released. The returned borrow may
 /// not outlive the caller's input.
 unsafe fn frame<'call>(data: *const u8, len: u32) -> Result<&'call [u8], Status> {
-    if len > MAX_FRAME_BYTES {
+    // SAFETY: The caller guarantees a readable input within the frame limit.
+    unsafe { frame_with_limit(data, len, MAX_FRAME_BYTES) }
+}
+
+/// # Safety
+/// The same as `frame`, with the given byte limit.
+unsafe fn frame_with_limit<'call>(
+    data: *const u8,
+    len: u32,
+    limit: u32,
+) -> Result<&'call [u8], Status> {
+    if len > limit {
         return Err(FRAME_TOO_LARGE);
     }
     if len == 0 {

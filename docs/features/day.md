@@ -4,6 +4,8 @@ An optional launcher page with the weather where the user is, a few market quote
 
 Code: `crates/core/src/day` (the feeds' URLs and replies, the agenda and when to refresh), `crates/ui/src/day` (the page), `crates/ui/src/settings/island.rs` (its Settings section), `crates/mac/src/day.rs` (HTTPS and EventKit), `crates/app/src/day.rs` (the wiring).
 
+The native host opens EventKit only after checking for full access. Day shows the permission state alongside the feeds, and the explicit Settings action is the only path that can request access. The host holds one minute wake while the page is visible and cancels it when navigation closes the page. Core validates and applies feed results against the current city and symbols.
+
 ## Feeds
 
 - Weather comes from Open-Meteo, which needs no key: the city search on `geocoding-api.open-meteo.com` and the forecast on `api.open-meteo.com`. The page shows the current conditions and the next five hours, in Fahrenheit when Language & Region says so.

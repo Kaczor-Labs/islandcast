@@ -97,6 +97,7 @@ final class Launcher {
     private var quitTargets: [NSRunningApplication] = []
     private let actions = SystemActions()
     var close: () -> Void = {}
+    var runPageCommand: (String, String) -> Void = { _, _ in }
     var showSettings: (Bool) -> Void = { _ in }
     var runSystemAction: ((String, [NSRunningApplication], @escaping @MainActor @Sendable (String?) -> Void) -> Void)?
 
@@ -270,6 +271,8 @@ final class Launcher {
             showSettings(true)
         case ("command", "command:quit"):
             NSApp.terminate(nil)
+        case ("command", let id?):
+            runPageCommand(id, screen.query)
         case ("system", let id?):
             let targets = quitTargets
             let run = { [weak self] in
