@@ -16,11 +16,18 @@ const IDLE_BEFORE_WORK: Duration = Duration::from_secs(2);
 const RETRY_DELAY: i64 = 30_000;
 const MAX_ATTEMPTS: u8 = 3;
 
+#[derive(Debug)]
+struct Pending {
+    entry: EntryId,
+    deadline: i64,
+    capture_ticket: u64,
+}
+
 /// Schedules a single recognition job at a time using caller-provided idle time and clock.
 #[derive(Debug, Default)]
 pub struct OcrQueue {
     generation: u64,
-    in_flight: Option<(EntryId, i64)>,
+    in_flight: Option<Pending>,
     retry: HashMap<EntryId, (u8, i64)>,
     earliest: Option<i64>,
     /// The history's change count when a scan last found nothing to read. Until it moves, the
@@ -40,7 +47,10 @@ impl OcrQueue {
 
     /// Whether recognition may still have something to read, so History's timer keeps ticking.
     pub fn has_work(&self, history: &History) -> bool {
-        if !history.settings.index_text || !history.settings.history_enabled {
+        if !history.settings.index_text
+            || !history.settings.history_enabled
+            || history.capture.secret_prompt_is_open()
+        {
             return false;
         }
         if self.in_flight.is_some() {
@@ -63,12 +73,18 @@ impl OcrQueue {
             self.cancel();
             return Ok(None);
         }
-        if let Some((id, due)) = self.in_flight {
-            if now < due {
+        if history.capture.secret_prompt_is_open() {
+            return Ok(None);
+        }
+        let capture_ticket = history.capture.image_ticket();
+        if let Some(pending) = &self.in_flight {
+            if now < pending.deadline {
                 return Ok(None);
             }
+            if pending.capture_ticket == capture_ticket {
+                self.failed(pending.entry, now);
+            }
             self.in_flight = None;
-            self.failed(id, now);
         }
         if self.earliest.is_some_and(|due| now < due) {
             return Ok(None);
@@ -103,7 +119,11 @@ impl OcrQueue {
             if let Some(source) = OcrSource::from_entry(&entry, &kind) {
                 self.generation = self.generation.wrapping_add(1);
                 let deadline = now.saturating_add(OCR_TIMEOUT_MS);
-                self.in_flight = Some((entry.id, deadline));
+                self.in_flight = Some(Pending {
+                    entry: entry.id,
+                    deadline,
+                    capture_ticket,
+                });
                 return Ok(Some(OcrJob {
                     entry: entry.id,
                     source,
@@ -124,10 +144,20 @@ impl OcrQueue {
         result: OcrResult,
         now: i64,
     ) -> Result<(), HistoryError> {
-        if job.generation != self.generation || self.in_flight != Some((job.entry, job.deadline)) {
+        let Some(pending) = &self.in_flight else {
+            return Ok(());
+        };
+        if job.generation != self.generation
+            || pending.entry != job.entry
+            || pending.deadline != job.deadline
+        {
             return Ok(());
         }
+        let capture_ticket = pending.capture_ticket;
         self.in_flight = None;
+        if capture_ticket != history.capture.image_ticket() {
+            return Ok(());
+        }
         self.earliest = Some(now.saturating_add(BACKGROUND_INTERVAL));
         if !history.settings.index_text || !history.settings.history_enabled {
             self.cancel();

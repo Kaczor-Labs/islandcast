@@ -23,6 +23,12 @@ const OPEN_ENTRY: &str = "alarm:open";
 /// The launcher row a typed `Alarm 07:30 standup` becomes.
 const QUERY_ENTRY: &str = "alarm:query";
 
+#[test]
+fn alarm_commands_keep_their_launcher_ids() {
+    assert_eq!(OPEN_ENTRY, "alarm:open");
+    assert_eq!(QUERY_ENTRY, "alarm:query");
+}
+
 /// Whether a launcher row is one of the alarms' own.
 pub(super) fn owns(id: &str) -> bool {
     id == OPEN_ENTRY || id == QUERY_ENTRY

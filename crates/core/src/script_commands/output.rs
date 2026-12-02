@@ -20,6 +20,22 @@ pub enum Exit {
     Start(String),
 }
 
+/// The retained prefix of one output stream.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct OutputCapture {
+    bytes: Vec<u8>,
+    truncated: bool,
+}
+
+impl OutputCapture {
+    /// Keeps the part of a chunk that fits. The caller can keep draining after the limit.
+    pub fn push(&mut self, bytes: &[u8]) {
+        let kept = bytes.len().min(OUTPUT_LIMIT - self.bytes.len());
+        self.bytes.extend_from_slice(&bytes[..kept]);
+        self.truncated |= kept < bytes.len();
+    }
+}
+
 /// A run's result. Each stream holds at most [`OUTPUT_LIMIT`] bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finished {
@@ -28,6 +44,19 @@ pub struct Finished {
     pub stderr: Vec<u8>,
     /// A stream was longer than the limit and was cut.
     pub truncated: bool,
+}
+
+impl Finished {
+    /// Combines the bounded stdout and stderr captures with the process exit status.
+    #[must_use]
+    pub fn from_captures(exit: Exit, stdout: OutputCapture, stderr: OutputCapture) -> Self {
+        Self {
+            exit,
+            stdout: stdout.bytes,
+            stderr: stderr.bytes,
+            truncated: stdout.truncated || stderr.truncated,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

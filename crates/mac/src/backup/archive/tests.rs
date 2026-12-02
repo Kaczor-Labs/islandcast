@@ -7,6 +7,32 @@ use tempfile::tempdir;
 use super::{open, seal};
 
 #[test]
+fn opens_the_gpui_format_2_archive() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/cutover");
+    let payload = base.join("backup-format-2");
+    let destination = tempdir().unwrap();
+    let names = [
+        "manifest.json",
+        "clipboard.sqlite3",
+        "downloads-extras.sqlite3",
+        "settings.json",
+    ];
+    open(
+        &base.join("backup-format-2.islandcast"),
+        destination.path(),
+        |path, directory| !directory && names.iter().any(|name| path == Path::new(name)),
+    )
+    .unwrap();
+    for name in names {
+        assert_eq!(
+            fs::read(destination.path().join(name)).unwrap(),
+            fs::read(payload.join(name)).unwrap(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn round_trips_binary_unicode_and_empty_files() {
     let source = tempdir().unwrap();
     let output = tempdir().unwrap();

@@ -786,6 +786,23 @@ pub(super) fn sanitize(value: &str, limit: usize) -> String {
 
 /// Publishes staged bytes without replacing an existing name.
 pub fn publish(folder: &Path, stem: &str, suffix: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    publish_from(folder, stem, suffix, |staged| staged.write_all(bytes))
+}
+
+/// Publishes a producer's output after it finishes successfully and the bytes are synced.
+///
+/// The caller owns the staging file. A producer backed by a worker must wait for its exit and
+/// return an error if it failed, even if it received bytes first.
+///
+/// # Errors
+///
+/// Returns an error if the extension is unsupported, the producer fails, or publication fails.
+pub fn publish_from(
+    folder: &Path,
+    stem: &str,
+    suffix: &str,
+    produce: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<PathBuf> {
     if !matches!(suffix, ".txt" | ".md") {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -795,7 +812,7 @@ pub fn publish(folder: &Path, stem: &str, suffix: &str, bytes: &[u8]) -> io::Res
     let stem = sanitize(stem, 200);
     let stem = if stem.is_empty() { "Untitled" } else { &stem };
     let mut staged = NamedTempFile::new_in(folder)?;
-    staged.write_all(bytes)?;
+    produce(staged.as_file_mut())?;
     staged.as_file().sync_all()?;
     persist_download(
         staged.into_temp_path(),
@@ -1154,5 +1171,26 @@ mod tests {
         assert_eq!(second.file_name().unwrap(), "a b (2).md");
         assert_eq!(fs::read(first).unwrap(), b"first");
         assert_eq!(fs::read(second).unwrap(), b"second");
+    }
+
+    #[test]
+    fn worker_exit_during_publish_preserves_existing_output() {
+        let folder = TempDir::new().unwrap();
+        let existing = folder.path().join("Report.md");
+        fs::write(&existing, b"previous report").unwrap();
+        let interrupted = publish_from(folder.path(), "Report", ".md", |staged| {
+            staged.write_all(b"partial worker output")?;
+            assert_eq!(fs::read(&existing).unwrap(), b"previous report");
+            assert!(!folder.path().join("Report (2).md").exists());
+            Err(io::ErrorKind::BrokenPipe.into())
+        });
+        assert_eq!(interrupted.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(fs::read(&existing).unwrap(), b"previous report");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+
+        let retry = publish(folder.path(), "Report", ".md", b"complete report").unwrap();
+        assert_eq!(retry, folder.path().join("Report (2).md"));
+        assert_eq!(fs::read(retry).unwrap(), b"complete report");
+        assert_eq!(fs::read(existing).unwrap(), b"previous report");
     }
 }
