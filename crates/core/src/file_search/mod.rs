@@ -138,7 +138,7 @@ pub fn typed_location(location: &str, home: &Path) -> Option<(PathBuf, bool)> {
     let path = if location == "~" {
         home.to_owned()
     } else if let Some(tail) = location.strip_prefix("~/") {
-        home.join(tail.trim_start_matches('/'))
+        policy::home_join(home, tail)
     } else {
         PathBuf::from(location)
     };
