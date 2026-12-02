@@ -26,12 +26,12 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::searchable_list::{SearchableListDelegate, SearchableListItem};
-use gpui_kit::component::select::{Select, SelectState};
-use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
+use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable};
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, ElementId, Entity,
-    FontWeight, Global, Hsla, MouseButton, Pixels, ScrollHandle, SharedString, Window, canvas, div,
-    point, prelude::*, px,
+    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, ElementId, Entity,
+    EventEmitter, FontWeight, Global, Hsla, MouseButton, Pixels, ScrollHandle, SharedString,
+    Window, canvas, div, point, prelude::*, px,
 };
 
 use crate::images::{Images, Weight};
@@ -588,6 +588,61 @@ impl RenderOnce for Toggle {
                     ),
             )
     }
+}
+
+#[derive(Clone)]
+pub(crate) struct Choice<T> {
+    value: T,
+    label: SharedString,
+}
+
+impl<T> Choice<T> {
+    pub(crate) fn new(value: T, label: impl Into<SharedString>) -> Self {
+        Self {
+            value,
+            label: label.into(),
+        }
+    }
+}
+
+impl<T: Clone + PartialEq> SelectItem for Choice<T> {
+    type Value = T;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &T {
+        &self.value
+    }
+}
+
+pub(crate) type Picker<T> = Entity<SelectState<Vec<Choice<T>>>>;
+
+pub(crate) fn picker<T, V, E>(
+    items: Vec<Choice<T>>,
+    selected: &T,
+    change: fn(T) -> E,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Picker<T>
+where
+    T: Clone + PartialEq + 'static,
+    V: EventEmitter<E> + 'static,
+    E: 'static,
+{
+    let index = items.iter().position(|item| item.value() == selected);
+    let picker = cx.new(|cx| SelectState::new(items, index.map(IndexPath::new), window, cx));
+    cx.subscribe(
+        &picker,
+        move |_, _, event: &SelectEvent<Vec<Choice<T>>>, cx| {
+            if let SelectEvent::Confirm(Some(value)) = event {
+                cx.emit(change(value.clone()));
+            }
+        },
+    )
+    .detach();
+    picker
 }
 
 /// A pop-up button as a grouped form draws it: the chosen value at the row's trailing edge with

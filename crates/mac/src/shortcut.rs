@@ -17,6 +17,7 @@ use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
 
 const KEYBOARD: u32 = u32::from_be_bytes(*b"keyb");
 const HOT_KEY_PRESSED: u32 = 5;
+const HOT_KEY_RELEASED: u32 = 6;
 const DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
 const HOT_KEY_ID_TYPE: u32 = u32::from_be_bytes(*b"hkid");
 const NOT_HANDLED: i32 = -9874;
@@ -26,6 +27,13 @@ const LAUNCHER: HotKeyId = HotKeyId {
 };
 
 type Callback = Rc<dyn Fn()>;
+type KeyCallback = Rc<dyn Fn(ShortcutPhase)>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShortcutPhase {
+    Pressed,
+    Released,
+}
 
 /// What a launcher command's own shortcut runs, and the chord registered for it.
 #[derive(Default)]
@@ -37,7 +45,7 @@ struct CommandBinding {
 
 thread_local! {
     static COMMANDS: RefCell<HashMap<Command, CommandBinding>> = RefCell::new(HashMap::new());
-    static ACTION_CALLBACKS: RefCell<HashMap<u32, Callback>> = RefCell::new(HashMap::new());
+    static ACTION_CALLBACKS: RefCell<HashMap<u32, KeyCallback>> = RefCell::new(HashMap::new());
     static ACTION_ID: Cell<u32> = const { Cell::new(2) };
     static CALLBACK: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
     static HANDLER_INSTALLED: Cell<bool> = const { Cell::new(false) };
@@ -79,6 +87,7 @@ unsafe extern "C" {
         options: u32,
         hot_key: *mut *mut c_void,
     ) -> i32;
+    fn GetEventKind(event: *mut c_void) -> u32;
     fn GetEventParameter(
         event: *mut c_void,
         name: u32,
@@ -123,10 +132,10 @@ fn install_handler() -> Result<(), ShortcutError> {
     if HANDLER_INSTALLED.get() {
         return Ok(());
     }
-    let event = EventType {
+    let events = [HOT_KEY_PRESSED, HOT_KEY_RELEASED].map(|kind| EventType {
         class: KEYBOARD,
-        kind: HOT_KEY_PRESSED,
-    };
+        kind,
+    });
     let mut handler = null_mut();
     // SAFETY: Carbon is called on the main thread. It copies the event spec, and the output
     // slot lives through the call. The handler reads a thread-local callback.
@@ -134,8 +143,8 @@ fn install_handler() -> Result<(), ShortcutError> {
         InstallEventHandler(
             GetApplicationEventTarget(),
             hot_key_pressed,
-            1,
-            &event,
+            events.len() as c_ulong,
+            events.as_ptr(),
             null_mut(),
             &mut handler,
         )
@@ -215,6 +224,18 @@ pub struct ActionShortcut {
 impl ActionShortcut {
     /// Registers a chord on the main thread, returning the Carbon status on failure.
     pub fn register(chord: Chord, callback: impl Fn() + 'static) -> Result<Self, ShortcutError> {
+        Self::register_phases(chord, move |phase| {
+            if phase == ShortcutPhase::Pressed {
+                callback();
+            }
+        })
+    }
+
+    /// Registers a chord that reports both press and release on the main thread.
+    pub fn register_phases(
+        chord: Chord,
+        callback: impl Fn(ShortcutPhase) + 'static,
+    ) -> Result<Self, ShortcutError> {
         crate::main_thread();
         install_handler()?;
         let id = ACTION_ID.get();
@@ -377,15 +398,29 @@ unsafe extern "C" fn hot_key_pressed(_: *mut c_void, event: *mut c_void, _: *mut
     if status != 0 || id.signature != LAUNCHER.signature {
         return NOT_HANDLED;
     }
-    let callback = if id == LAUNCHER {
-        CALLBACK.with(|slot| slot.borrow().clone())
+    // SAFETY: Carbon supplies the event for the duration of this callback.
+    let phase = match unsafe { GetEventKind(event) } {
+        HOT_KEY_PRESSED => ShortcutPhase::Pressed,
+        HOT_KEY_RELEASED => ShortcutPhase::Released,
+        _ => return NOT_HANDLED,
+    };
+    let result = if id == LAUNCHER {
+        if phase == ShortcutPhase::Released {
+            return NOT_HANDLED;
+        }
+        let Some(callback) = CALLBACK.with(|slot| slot.borrow().clone()) else {
+            return NOT_HANDLED;
+        };
+        catch_unwind(AssertUnwindSafe(|| callback()))
     } else {
-        ACTION_CALLBACKS.with(|callbacks| callbacks.borrow().get(&id.id).cloned())
+        let Some(callback) =
+            ACTION_CALLBACKS.with(|callbacks| callbacks.borrow().get(&id.id).cloned())
+        else {
+            return NOT_HANDLED;
+        };
+        catch_unwind(AssertUnwindSafe(|| callback(phase)))
     };
-    let Some(callback) = callback else {
-        return NOT_HANDLED;
-    };
-    if catch_unwind(AssertUnwindSafe(|| callback())).is_err() {
+    if result.is_err() {
         return NOT_HANDLED;
     }
     0
@@ -414,12 +449,12 @@ mod tests {
         fn ReleaseEvent(event: *mut c_void);
     }
 
-    fn handle(id: HotKeyId) -> i32 {
+    fn handle_event(id: HotKeyId, kind: u32) -> i32 {
         let mut event = null_mut();
         // SAFETY: Create and release a local Carbon event without posting it. Carbon copies the ID.
         unsafe {
             assert_eq!(
-                CreateEvent(null_mut(), KEYBOARD, HOT_KEY_PRESSED, 0., 0, &mut event),
+                CreateEvent(null_mut(), KEYBOARD, kind, 0., 0, &mut event),
                 0
             );
             let status = SetEventParameter(
@@ -436,6 +471,10 @@ mod tests {
         }
     }
 
+    fn handle(id: HotKeyId) -> i32 {
+        handle_event(id, HOT_KEY_PRESSED)
+    }
+
     #[test]
     fn only_the_registered_hot_key_dispatches_the_callback() {
         let calls = Rc::new(Cell::new(0));
@@ -444,6 +483,7 @@ mod tests {
         assert_eq!(handle(HotKeyId { id: 2, ..LAUNCHER }), NOT_HANDLED);
         assert_eq!(calls.get(), 0);
         assert_eq!(handle(LAUNCHER), 0);
+        assert_eq!(handle_event(LAUNCHER, HOT_KEY_RELEASED), NOT_HANDLED);
         assert_eq!(calls.get(), 1);
         CALLBACK.with(|slot| slot.take());
     }
@@ -462,7 +502,14 @@ mod tests {
         });
         let emoji = HotKeyId { id: 7, ..LAUNCHER };
         ACTION_CALLBACKS.with_borrow_mut(|callbacks| {
-            callbacks.insert(emoji.id, Rc::new(|| run_command(Command::SearchEmoji)));
+            let log = calls.clone();
+            callbacks.insert(
+                emoji.id,
+                Rc::new(move |phase| match phase {
+                    ShortcutPhase::Pressed => run_command(Command::SearchEmoji),
+                    ShortcutPhase::Released => log.borrow_mut().push("released"),
+                }),
+            );
         });
         assert_eq!(handle(emoji), 0);
         assert_eq!(handle(LAUNCHER), 0);
@@ -473,7 +520,8 @@ mod tests {
             }),
             NOT_HANDLED
         );
-        assert_eq!(*calls.borrow(), ["emoji", "launcher"]);
+        assert_eq!(handle_event(emoji, HOT_KEY_RELEASED), 0);
+        assert_eq!(*calls.borrow(), ["emoji", "launcher", "released"]);
         CALLBACK.with(|callback| callback.take());
         ACTION_CALLBACKS.with_borrow_mut(HashMap::clear);
         COMMANDS.with_borrow_mut(HashMap::clear);

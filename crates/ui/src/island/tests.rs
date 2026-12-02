@@ -389,6 +389,16 @@ fn a_notice_over_the_countdown_takes_it_off_the_top(cx: &mut TestAppContext) {
     pill.update(cx, |pill, cx| pill.set_timer(face, |_| {}, cx));
     assert!(on_top(cx));
 
+    for phase in [
+        islandcast_core::dictation::Phase::Recording,
+        islandcast_core::dictation::Phase::Transcribing,
+    ] {
+        pill.update(cx, |pill, cx| pill.set_dictation(Some(phase), |_| {}, cx));
+        assert!(!on_top(cx), "Dictation covers the countdown");
+    }
+    pill.update(cx, |pill, cx| pill.set_dictation(None, |_| {}, cx));
+    assert!(on_top(cx));
+
     let notice = LowBattery {
         id: "mouse".into(),
         name: "Mouse".into(),

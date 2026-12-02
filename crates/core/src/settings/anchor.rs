@@ -80,6 +80,8 @@ impl Anchor {
     pub const DOWNLOADS_TRANSCRIPTION: Self = Self::new(Tab::Downloads, "Transcription Model");
     pub const DISPLAY_SOUND_DISPLAY: Self = Self::new(Tab::DisplaySound, "Display");
     pub const DISPLAY_SOUND_SOUND: Self = Self::new(Tab::DisplaySound, "Sound");
+    pub const DICTATION: Self = Self::new(Tab::Dictation, "Dictation");
+    pub const DICTATION_OPTIONS: Self = Self::new(Tab::Dictation, "Options");
     pub const CAPTURE: Self = Self::new(Tab::Capture, "Capture");
     pub const CLIPBOARD_FILES_CLIPBOARD: Self = Self::new(Tab::ClipboardFiles, "Clipboard");
     pub const CLIPBOARD_FILES_FINDER: Self = Self::new(Tab::ClipboardFiles, "Finder");

@@ -8,8 +8,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use block2::StackBlock;
+use islandcast_core::dictation::{MAX_SAMPLES, chunk_ranges};
 use islandcast_core::downloads_extras::speech::{DIRECTORY, ModelProgress};
-use islandcast_core::downloads_extras::speech_use::{SpeechLease, SpeechUse};
+use islandcast_core::downloads_extras::speech_use::{SpeechLease, SpeechUse, UserSpeech};
 use islandcast_core::downloads_extras::{Cancellation, media::Error};
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{
@@ -26,7 +27,7 @@ use super::{downloads::Speech, model_download};
 
 const WINDOW: usize = 240_000;
 const MINIMUM: usize = 1_600;
-const MAXIMUM: usize = 16_000 * 60 * 5;
+const MAXIMUM: usize = MAX_SAMPLES;
 const BLANK: i32 = 8192;
 
 /// The selected, offline Parakeet Ultra model backed by Core ML.
@@ -127,42 +128,56 @@ impl Speech for ManagedParakeet {
         let lease = self.lease.as_ref().ok_or(Error::Model)?;
         lease.check(cancellation)?;
         let samples = wave(chunk)?;
-        let mut start = 0;
-        let mut texts = Vec::new();
-        while start < samples.len() {
-            let maximum = (start + WINDOW).min(samples.len());
-            let mut end = maximum;
-            if end < samples.len() {
-                let mut quietest = f32::INFINITY;
-                for offset in (start.max(maximum - 48_000)..=maximum - 3_200).step_by(160) {
-                    let energy: f32 = samples[offset..offset + 3_200]
-                        .iter()
-                        .map(|sample| sample * sample)
-                        .sum();
-                    if energy <= quietest {
-                        quietest = energy;
-                        end = offset + 1600;
-                    }
-                }
-            }
-            if end - start >= MINIMUM {
-                let text = autoreleasepool(|_| {
-                    recognizer.decode(&samples[start..end], || lease.check(cancellation))
-                })?;
-                if !text.is_empty() {
-                    texts.push(text);
-                }
-            }
-            start = end;
-        }
-        lease.check(cancellation)?;
-        Ok(texts.join(" "))
+        decode_samples(recognizer, &samples, || lease.check(cancellation))
     }
 
     fn release(&mut self) {
         self.recognizer = None;
         self.lease = None;
     }
+}
+
+/// Uses the installed model for in-memory user speech after the download worker yields.
+///
+/// # Errors
+/// Returns an error if cancelled or if Core ML cannot load or decode the recording.
+pub fn transcribe_dictation(
+    root: &Path,
+    user: UserSpeech,
+    samples: &[f32],
+    cancellation: &Cancellation,
+) -> Result<String, Error> {
+    let check = || {
+        if cancellation.is_cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
+    if samples.len() < MINIMUM {
+        return Ok(String::new());
+    }
+    user.wait_for_worker();
+    check()?;
+    let recognizer = autoreleasepool(|_| Recognizer::load(&root.join(DIRECTORY)))?;
+    decode_samples(&recognizer, samples, check)
+}
+
+fn decode_samples(
+    recognizer: &Recognizer,
+    samples: &[f32],
+    check: impl Fn() -> Result<(), Error>,
+) -> Result<String, Error> {
+    let mut texts = Vec::new();
+    for range in chunk_ranges(samples, WINDOW).filter(|range| range.len() >= MINIMUM) {
+        let text = autoreleasepool(|_| recognizer.decode(&samples[range], &check))?;
+        if !text.is_empty() {
+            texts.push(text);
+        }
+    }
+    check()?;
+    Ok(texts.join(" "))
 }
 
 struct Recognizer {
