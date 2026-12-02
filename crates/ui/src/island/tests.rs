@@ -378,6 +378,7 @@ fn a_notice_click_may_redraw_the_pill(cx: &mut TestAppContext) {
 fn a_notice_over_the_countdown_takes_it_off_the_top(cx: &mut TestAppContext) {
     use islandcast_core::bluetooth::LowBattery;
 
+    cx.update(gpui_kit::init);
     let window = cx.open_window(size(px(PILL.0), px(PILL.1)), |_, _| {
         Pill::new(|_| {}, |_| {})
     });
