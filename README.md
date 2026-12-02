@@ -61,6 +61,7 @@ To run the legacy build, use `cargo run --release -p islandcast`.
 
 ```sh
 cargo fmt --all --check
+python3 -m unittest scripts/test-rollback-rehearsal.py
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
