@@ -17,7 +17,7 @@ final class WorkerChild: @unchecked Sendable {
         self.pid = pid
         connection = FileHandle(fileDescriptor: socket, closeOnDealloc: true)
         exited.enter()
-        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global())
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .userInteractive))
         exitSource = source
         source.setEventHandler { [weak self] in self?.reap(graceful: false) }
         source.activate()
