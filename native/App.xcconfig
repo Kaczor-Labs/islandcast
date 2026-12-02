@@ -1,0 +1,20 @@
+#include "Build.xcconfig"
+
+PRODUCT_NAME = Islandcast
+EXECUTABLE_NAME = islandcast
+PRODUCT_BUNDLE_IDENTIFIER = com.kaczor-labs.islandcast
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+INFOPLIST_FILE = Islandcast/Info.plist
+CODE_SIGN_ENTITLEMENTS = Islandcast/Islandcast.entitlements
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO
+ENABLE_APP_SANDBOX = NO
+ENABLE_HARDENED_RUNTIME = YES
+// Xcode may omit runtime for ad-hoc signing. Apply it in the codesign invocation too.
+OTHER_CODE_SIGN_FLAGS = $(inherited) --options runtime
+
+ENABLE_DEBUG_DYLIB = NO
+DEAD_CODE_STRIPPING = YES
+LD_GENERATE_MAP_FILE = YES
+LD_MAP_FILE_PATH = $(TARGET_TEMP_DIR)/$(TARGET_NAME)-$(CURRENT_ARCH).txt
+STRIP_INSTALLED_PRODUCT = NO

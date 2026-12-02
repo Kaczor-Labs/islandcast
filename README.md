@@ -1,24 +1,29 @@
 # Islandcast
 
-A Dynamic Island for macOS that grows into a launcher, written in Rust with [GPUI Kit](https://github.com/longbridge/gpui-kit), which builds on [gpui](https://gpui.rs). It shows a frosted pill at the top centre of an external display.
+A Dynamic Island for macOS that grows into a launcher. The native shell uses SwiftUI and AppKit with rules from the Rust core. It shows a pill at the top centre of an external display.
 
-Status: experimental.
+Status: experimental. The native shell currently shows the resting pill. The legacy GPUI build remains available while its launcher, Settings and other features move to the native app.
 
 ## Run
 
-Needs macOS 14 or newer, Apple's Command Line Tools (`xcode-select --install`) and [rustup](https://rustup.rs). Xcode is not needed.
+The native app runs on macOS 14 or newer. Building it requires Xcode with the macOS 26 SDK or newer and [rustup](https://rustup.rs). Build on the current Mac and launch the app through LaunchServices:
 
 ```sh
-cargo run --release
+rustup target add "$(rustc -vV | sed -n 's/^host: //p')"
+xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
+  -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES \
+  -derivedDataPath target/xcode build
+open target/xcode/Build/Products/Debug/Islandcast.app
 ```
 
-The pill sits at the top centre of the first external display, its bottom edge on the menu bar's bottom edge, on every Space. The app has no Dock icon and does not take keyboard focus. With no external display connected the pill is hidden.
+The pill sits at the top centre of the first external display, with its bottom edge on the menu bar's bottom edge. It has no Dock icon and does not take keyboard focus. With no external display connected the pill is hidden.
 
-Click the pill or press Control–Option–Command–Shift–Space to open the launcher. To quit, right-click the pill and choose Quit Islandcast, or run `pkill -x islandcast`.
+To run the legacy build, use `cargo run --release -p islandcast`.
 
 ## Map
 
 - `crates/core`: pure logic with no OS calls, one folder per feature (`island`: where the pill goes).
+- `native`: the Xcode app and hostless Swift tests. The app links the Rust facade.
 - `crates/facade`: [the versioned C interface](docs/features/core-facade.md) and its C and Swift consumers.
 - `crates/core/src/launcher`: the launcher's rules, ported from Tinycast: search, ranking, sections, keys, menus and system actions.
 - `crates/core/src/settings` and `crates/ui/src/settings`: [the Settings window](docs/features/settings.md), its pages and the form they are built from (`crates/ui/src/form.rs`).
@@ -29,9 +34,9 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 - `capture`: command preferences, selection, editing and output in core, with native services in mac.
 - `downloads_extras` in core and mac holds download queues, launcher extras (the calculator among them) and iPhone backup preferences.
 - `ipc` in core, mac and ui, with `crates/app/src/push.rs`: [pushes from local tools](docs/features/push-ipc.md) over a Unix socket, `islandcast push`, and the Waiting page.
-- `crates/ui`: the gpui views, one folder per feature.
+- `crates/ui`: the legacy GPUI views, one folder per feature.
 - `crates/mac`: everything that touches macOS, through objc2.
-- `crates/app`: the `islandcast` binary, which wires the three together.
+- `crates/app`: the legacy `islandcast` binary, which wires the three together.
 - `crates/app/examples/shots.rs`: renders the launcher's states and the Settings pages offscreen, for looking at a visible change.
 - `crates/core/src/url_cleaner`: [the URL cleaner](docs/features/url-cleaner.md), which strips tracking parameters for the Clean URL command.
 - `ai_usage` in core, ui and app: [the island's Agents page](docs/features/ai-usage.md), with each AI account's quota read through its own CLI.
@@ -58,9 +63,18 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
+  -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES \
+  -derivedDataPath target/xcode build
+python3 native/check-bundle.py target/xcode/Build/Products/Debug/Islandcast.app
+bash native/check-linkage.sh target/xcode/Build/Products/Debug/Islandcast.app \
+  target/xcode/Build/Intermediates.noindex/Islandcast.build/Debug/Islandcast.build/Islandcast
+xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
+  -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES \
+  -derivedDataPath target/xcode-tests test
 ```
 
-After a visible change, render the launcher's states and the Settings pages and look at them:
+After a visible change to the legacy app, render the launcher’s states and the Settings pages:
 
 ```sh
 cargo run -p islandcast --example shots -- target/shots

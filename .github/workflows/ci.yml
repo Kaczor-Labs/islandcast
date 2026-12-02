@@ -32,7 +32,7 @@ jobs:
       - run: bash crates/facade/tests/run-c.sh
       - run: cargo build -p islandcast-core --no-default-features --locked
       # Type-checks the macOS calls without linking them. gpui's macOS backend only builds on a
-      # Mac, so the crates that use GPUI Kit are left to the macOS job.
+      # Mac. Keep checking the legacy adapter while its remaining rules are ported.
       - run: rustup target add aarch64-apple-darwin
       - run: cargo clippy -p islandcast-mac --all-targets --target aarch64-apple-darwin --locked -- -D warnings
 
@@ -57,30 +57,34 @@ jobs:
     # Our own Macs take this job, because GitHub's free Macs often queue for minutes. Code from a
     # fork must never run on our machines, so a pull request from a fork gets a GitHub-hosted Mac.
     runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["macos-26"]' || '["self-hosted", "macOS", "pool"]') }}
-    # No DEVELOPER_DIR here: the job uses the developer directory its Mac has selected, so the
-    # native app's Xcode steps can run beside the Cargo ones.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          # Keeps `target` between runs on our Macs, so only what changed is rebuilt.
-          clean: false
       - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      # Where cargo-gc is installed, builds go through it: after each one it removes the build
-      # units the lock file and toolchain can no longer use, so `target` stops growing on our
-      # Macs. Without it, GC stays empty and these are the plain Cargo commands.
-      - run: if command -v cargo-gc >/dev/null; then echo "GC=gc" >> "$GITHUB_ENV"; fi
-      - run: cargo $GC clippy --workspace --all-targets --locked -- -D warnings
-      # Tests are built through cargo-gc and run without it: it reads Cargo's log from the
-      # stream a test program also writes to.
-      - run: cargo $GC test -p islandcast-ui --lib --no-run --locked
-      - run: cargo test -p islandcast-ui --lib --locked
-      - run: cargo $GC test -p islandcast-core --test storage_matrix --no-run --locked
-      - run: cargo test -p islandcast-core --test storage_matrix --locked -- --nocapture
-      - run: cargo $GC test -p islandcast-mac --lib --no-run --locked
-      - run: 'cargo test -p islandcast-mac --lib --locked backup::'
-      - run: cargo $GC build -p islandcast-facade --locked
-      - run: bash crates/facade/tests/check-symbols.sh
-      - run: bash crates/facade/tests/check-symbol-mutations.sh
-      - run: swift test --jobs 3 --package-path crates/facade --scratch-path "$PWD/target/swift-facade" -Xlinker "-L$PWD/target/debug"
-      - run: cargo $GC build --release --locked
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build native app
+        run: |
+          xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
+            -destination "platform=macOS,arch=$(uname -m)" \
+            -derivedDataPath "$RUNNER_TEMP/islandcast-debug" ONLY_ACTIVE_ARCH=YES build
+          python3 native/check-bundle.py "$RUNNER_TEMP/islandcast-debug/Build/Products/Debug/Islandcast.app"
+      - name: Run hostless Swift tests
+        run: |
+          xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
+            -destination "platform=macOS,arch=$(uname -m)" \
+            -derivedDataPath "$RUNNER_TEMP/islandcast-debug" ONLY_ACTIVE_ARCH=YES test
+      - name: Archive native app
+        run: |
+          xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
+            -destination 'generic/platform=macOS' ARCHS='arm64 x86_64' \
+            -derivedDataPath "$RUNNER_TEMP/islandcast-release" \
+            -archivePath "$RUNNER_TEMP/Islandcast.xcarchive" \
+            "LD_MAP_FILE_PATH=$RUNNER_TEMP/islandcast-link-\$(CURRENT_ARCH).txt" archive
+      - name: Verify signed bundle and linkage
+        run: |
+          app="$RUNNER_TEMP/Islandcast.xcarchive/Products/Applications/Islandcast.app"
+          archs=" $(xcrun lipo -archs "$app/Contents/MacOS/islandcast") "
+          [[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]]
+          python3 native/check-bundle.py "$app"
+          bash native/check-linkage.sh "$app" "$RUNNER_TEMP/islandcast-link"

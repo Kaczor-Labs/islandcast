@@ -4,6 +4,8 @@ Local tools tell the island what is going on: a notice, the progress of some wor
 
 Code: `crates/core/src/ipc` (the frame, the command line and the board), `crates/mac/src/ipc` (the socket), `crates/ui/src/ipc` (the Waiting page and the pill's badge), `crates/app/src/push.rs` (the wiring and `islandcast push`).
 
+The native executable dispatches `push` before AppKit, encodes the frame through the C facade and sends it to the same socket. It can talk to the legacy listener. The native listener and Waiting page belong to the native island port.
+
 ## Sending
 
 ```sh
