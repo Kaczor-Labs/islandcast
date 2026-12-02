@@ -1092,6 +1092,8 @@ fn hyper_snapshot(expanded: bool) -> Snapshot {
             active_key: Some(PhysicalKey::CapsLock),
             event_tap_enabled: Some(true),
             run_loop_source_valid: Some(true),
+            accessibility_granted: true,
+            input_monitoring_granted: true,
             remapped_keyboards: vec!["Built-in keyboard".into()],
             conflicting_apps: vec![ConflictingApp {
                 name: "Keyboard Utility".into(),

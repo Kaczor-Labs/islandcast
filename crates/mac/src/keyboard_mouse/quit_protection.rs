@@ -259,14 +259,11 @@ impl QuitProtection {
                         command_character: session.characters.get(&code).cloned(),
                     };
                     let event = match kind {
-                        CGEventType::KeyDown => {
-                            session.key_code = code;
-                            Event::KeyDown {
-                                key,
-                                modifiers,
-                                is_repeat,
-                            }
-                        }
+                        CGEventType::KeyDown => Event::KeyDown {
+                            key,
+                            modifiers,
+                            is_repeat,
+                        },
                         CGEventType::KeyUp => Event::KeyUp(key),
                         CGEventType::FlagsChanged => Event::ModifiersChanged(modifiers),
                         _ => return Verdict::Pass,

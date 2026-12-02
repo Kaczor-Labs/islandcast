@@ -80,6 +80,7 @@ impl ForwardedReleases {
 pub struct Engine {
     route: Option<Route>,
     hyper_flags: u64,
+    quick_press_enabled: bool,
     active: bool,
     down_at: Option<f64>,
     used: bool,
@@ -94,12 +95,17 @@ impl Engine {
         if prefs.includes_shift {
             flags |= SHIFT_FLAG | 0x2;
         }
-        if self.route == route && self.hyper_flags == flags {
+        let quick_press_enabled = prefs.quick_press != super::QuickPress::None;
+        if self.route == route
+            && self.hyper_flags == flags
+            && self.quick_press_enabled == quick_press_enabled
+        {
             return false;
         }
         let release = self.reset();
         self.route = route;
         self.hyper_flags = flags;
+        self.quick_press_enabled = quick_press_enabled;
         release
     }
 
@@ -217,7 +223,9 @@ impl Engine {
         if down {
             if !self.active {
                 self.active = true;
-                self.down_at = Some(event.seconds);
+                if self.quick_press_enabled && route.key == PhysicalKey::CapsLock {
+                    self.down_at = Some(event.seconds);
+                }
                 self.used = event.secure_input;
             }
             return (rewrite(flags | self.hyper_flags), None);
@@ -225,7 +233,7 @@ impl Engine {
         if !self.active && route.modifier.is_none() {
             return (Decision::Suppress, None);
         }
-        let effect = if !self.used && route.key == PhysicalKey::CapsLock {
+        let effect = if !self.used {
             self.down_at.and_then(|start| {
                 let duration = event.seconds - start;
                 match &mut self.forwarded {

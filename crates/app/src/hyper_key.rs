@@ -175,6 +175,7 @@ impl HyperKey {
                 }
             }
             Change::GrantAccess => Runtime::open_accessibility_settings(),
+            Change::OpenInputMonitoring => Runtime::open_input_monitoring_settings(),
             Change::OpenKeyboardSettings => Runtime::open_keyboard_settings(),
         }
         if prefs != old {

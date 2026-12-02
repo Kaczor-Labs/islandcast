@@ -3,14 +3,13 @@
 
 use super::*;
 use serde_json::json;
-use std::time::Duration;
 
 fn engine(key: PhysicalKey, shift: bool, secure: bool) -> (Engine, Route) {
     let prefs = Preferences {
         key,
         includes_shift: shift,
         secure_input_compatibility: secure,
-        ..Preferences::default()
+        quick_press: QuickPress::Escape,
     };
     let route = prefs.route().unwrap();
     let mut engine = Engine::default();
@@ -539,30 +538,25 @@ fn blocker_check_runs_only_when_active_or_blocked() {
 }
 
 #[test]
-fn blocked_status_waits_for_the_app_list_not_a_timer() {
-    for attempt in [0, 1, 7, u32::MAX] {
-        assert_eq!(retry_after(&Status::Blocked("x".into()), attempt), None);
-    }
-    for status in [Status::Off, Status::Active, Status::Paused] {
-        assert_eq!(retry_after(&status, 0), None, "{status:?}");
-    }
-}
-
-#[test]
-fn retries_back_off_to_a_minute() {
-    let want = [1, 2, 4, 8, 16, 32, 60, 60, 60, 60];
-    for status in [
-        Status::NeedsAccessibility,
-        Status::TapRefused,
-        Status::RemapUnavailable,
-    ] {
-        let got: Vec<_> = (0..10)
-            .map(|attempt| retry_after(&status, attempt).map(|delay| delay.as_secs()))
-            .collect();
-        assert_eq!(got, want.map(Some), "{status:?}");
+fn caps_lock_with_quick_press_off_only_rewrites_the_chord() {
+    for compatible in [false, true] {
+        let prefs = Preferences {
+            key: PhysicalKey::CapsLock,
+            secure_input_compatibility: compatible,
+            ..Preferences::default()
+        };
+        let route = prefs.route().unwrap();
+        let mut engine = Engine::default();
+        engine.configure(prefs, Some(route));
+        let (down, up, flags) = if compatible {
+            (EventKind::FlagsChanged, EventKind::FlagsChanged, 0x2000)
+        } else {
+            (EventKind::Down, EventKind::Up, FN_FLAG)
+        };
+        engine.handle(event(down, route.key_code, flags, 0.0));
         assert_eq!(
-            retry_after(&status, u32::MAX),
-            Some(Duration::from_secs(60))
+            engine.handle(event(up, route.key_code, 0, 0.2)),
+            (transition(0), None)
         );
     }
 }

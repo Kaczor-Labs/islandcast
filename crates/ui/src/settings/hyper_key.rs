@@ -36,6 +36,7 @@ pub enum Change {
     Inspect(bool),
     Restart,
     GrantAccess,
+    OpenInputMonitoring,
     OpenKeyboardSettings,
 }
 
@@ -167,7 +168,9 @@ impl Section {
 
     fn status_row(&self, expanded: bool, cx: &mut Context<General>) -> AnyElement {
         let status = &self.snapshot.status;
-        let (title, detail, tone) = if let Some(takeover) = &self.snapshot.takeover {
+        let (title, detail, tone) = if let Some(takeover) = &self.snapshot.takeover
+            && *status == Status::Active
+        {
             let names = joined(&takeover.keyboards, "and");
             let mut detail = format!("Another app now remaps Caps Lock on {names}.");
             if !takeover.likely_apps.is_empty() {
@@ -178,7 +181,21 @@ impl Section {
             }
             ("Taken Over", Some(detail), Tone::Invalid)
         } else {
-            status_text(status)
+            status_text(status, self.snapshot.preferences)
+        };
+        let action = match status {
+            Status::NeedsAccessibility | Status::TapRefused => {
+                Some(("hyper-grant-access", "Grant Access…", Change::GrantAccess))
+            }
+            Status::TapRefusedWithoutInputMonitoring => Some((
+                "hyper-open-input-monitoring",
+                "Input Monitoring…",
+                Change::OpenInputMonitoring,
+            )),
+            Status::TapInactive | Status::RemapUnavailable => {
+                Some(("hyper-retry", "Retry", Change::Restart))
+            }
+            _ => None,
         };
         let controls = div()
             .flex()
@@ -186,16 +203,7 @@ impl Section {
             .gap(px(spacing::SM))
             .child(dot(tone.color(cx)))
             .child(text(title, metrics::TITLE_FONT, theme::text_secondary()))
-            .children(
-                matches!(status, Status::NeedsAccessibility | Status::TapRefused).then(|| {
-                    button(
-                        "hyper-grant-access",
-                        "Grant Access…",
-                        Change::GrantAccess,
-                        cx,
-                    )
-                }),
-            )
+            .children(action.map(|(id, label, change)| button(id, label, change, cx)))
             .child(button(
                 "hyper-diagnostics",
                 if expanded {
@@ -211,15 +219,15 @@ impl Section {
 }
 
 /// The Status row's title, detail line and colour for a runtime status.
-fn status_text(status: &Status) -> (&'static str, Option<String>, Tone) {
+fn status_text(status: &Status, preferences: Preferences) -> (&'static str, Option<String>, Tone) {
     match status {
         Status::Off => ("Off", None, Tone::Invalid),
         Status::Active => ("Active", None, Tone::Valid),
         Status::NeedsAccessibility => (
             "Needs Accessibility",
             Some(
-                "Turn on Islandcast in Accessibility. If it is already on, macOS holds the grant \
-                 for an older copy: remove Islandcast with −, then add this one."
+                "Turn on Islandcast in Accessibility. If it is already on, macOS may hold the grant \
+                 for an older copy. To replace it, remove Islandcast with −, then add this one."
                     .to_owned(),
             ),
             Tone::Warning,
@@ -227,10 +235,33 @@ fn status_text(status: &Status) -> (&'static str, Option<String>, Tone) {
         Status::TapRefused => (
             "Key Tap Refused",
             Some(
-                "Accessibility is on, but macOS refused the keyboard tap: remove Islandcast \
-                 from Accessibility with −, then add it again."
+                "Accessibility is on, but macOS refused the keyboard tap. Try removing Islandcast \
+                 from Accessibility with −, then adding it again."
                     .to_owned(),
             ),
+            Tone::Warning,
+        ),
+        Status::TapRefusedWithoutInputMonitoring => (
+            "Key Tap Refused",
+            Some(
+                "macOS refused the keyboard tap and Input Monitoring is off. Try enabling it, then reopen Islandcast."
+                    .to_owned(),
+            ),
+            Tone::Warning,
+        ),
+        Status::TapInactive => (
+            "Key Tap Inactive",
+            Some("The keyboard tap stopped or could not start. Try restarting it.".to_owned()),
+            Tone::Warning,
+        ),
+        Status::SecureInput if preferences.secure_compatible() => (
+            "Secure Input On",
+            Some("Try Right Control in place of Hyper in the launcher shortcut.".to_owned()),
+            Tone::Warning,
+        ),
+        Status::SecureInput => (
+            "Secure Input On",
+            Some("Close the app using Secure Input to restore Hyper shortcuts.".to_owned()),
             Tone::Warning,
         ),
         Status::Blocked(app) => (
@@ -242,7 +273,7 @@ fn status_text(status: &Status) -> (&'static str, Option<String>, Tone) {
         ),
         Status::RemapUnavailable => (
             "Unavailable",
-            Some("macOS refused to remap the keyboard.".to_owned()),
+            Some("Islandcast could not apply the keyboard remap.".to_owned()),
             Tone::Invalid,
         ),
         Status::Paused => (
@@ -380,6 +411,15 @@ fn diagnostics_section(snapshot: &Diagnostics, cx: &mut Context<General>) -> Any
                 cx,
             ))
             .build(),
+        Row::new("Accessibility")
+            .trailing(yes_no(snapshot.accessibility_granted))
+            .build(),
+        wrapped_row(
+            "Input Monitoring",
+            Some(("Allows Quick Press with Universal Control.".into(), 2)),
+            yes_no(snapshot.input_monitoring_granted),
+            false,
+        ),
         Row::new("Event Tap")
             .trailing(optional(snapshot.event_tap_enabled))
             .build(),
@@ -655,23 +695,76 @@ fn joined(items: &[String], conjunction: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use islandcast_core::hyper_key::Status;
+    use islandcast_core::hyper_key::{PhysicalKey, Preferences, Status};
 
     use super::status_text;
 
     #[test]
     fn a_tap_that_cannot_start_says_what_to_do_when_access_already_looks_granted() {
+        let preferences = Preferences::default();
         for status in [Status::NeedsAccessibility, Status::TapRefused] {
-            let (title, detail, _) = status_text(&status);
+            let (title, detail, _) = status_text(&status, preferences);
             let detail = detail.unwrap_or_default();
             assert!(
-                detail.contains("Accessibility") && detail.contains("remove"),
+                detail.contains("Accessibility")
+                    && (detail.contains("remove") || detail.contains("removing")),
                 "{title}: {detail:?}"
             );
         }
         assert_ne!(
-            status_text(&Status::TapRefused).0,
-            status_text(&Status::NeedsAccessibility).0
+            status_text(&Status::TapRefused, preferences).0,
+            status_text(&Status::NeedsAccessibility, preferences).0
         );
+    }
+
+    #[test]
+    fn status_explains_tap_remap_and_secure_input_failures() {
+        let preferences = Preferences::default();
+        let compatible = Preferences {
+            key: PhysicalKey::CapsLock,
+            secure_input_compatibility: true,
+            ..preferences
+        };
+        for (status, prefs, title, guidance) in [
+            (
+                Status::TapRefusedWithoutInputMonitoring,
+                preferences,
+                "Key Tap Refused",
+                "Input Monitoring is off",
+            ),
+            (
+                Status::TapInactive,
+                preferences,
+                "Key Tap Inactive",
+                "Try restarting it",
+            ),
+            (
+                Status::SecureInput,
+                preferences,
+                "Secure Input On",
+                "Close the app using Secure Input",
+            ),
+            (
+                Status::SecureInput,
+                compatible,
+                "Secure Input On",
+                "Right Control in place of Hyper in the launcher shortcut",
+            ),
+            (
+                Status::RemapUnavailable,
+                preferences,
+                "Unavailable",
+                "could not apply the keyboard remap",
+            ),
+        ] {
+            let (actual_title, detail, _) = status_text(&status, prefs);
+            assert_eq!(actual_title, title, "{status:?}");
+            assert!(
+                detail
+                    .as_deref()
+                    .is_some_and(|detail| detail.contains(guidance)),
+                "{status:?}: {detail:?}"
+            );
+        }
     }
 }

@@ -16,13 +16,12 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use islandcast_core::chord::Chord;
 use islandcast_core::hyper_key::{
     ConflictingApp, Diagnostics, Effect, KeyboardIdentity, KeyboardTap, Mapping, PhysicalKey,
     Preferences, QuickAction, QuickPress, Route, Severity, Status, Takeover, is_karabiner_keyboard,
-    needs_blocker_check, observes, retry_after,
+    needs_blocker_check, observes,
 };
 
 use self::carbon::Carbon;
@@ -30,7 +29,7 @@ use self::forwarding::Forwarding;
 use self::hid::Keyboard;
 use self::platform::{CapsLock, SecureObserver};
 use self::remap::{InstanceLock, Remapper};
-use self::tap::Tap;
+use self::tap::{StartError, Tap};
 
 thread_local! {
     static RUNTIME: RefCell<Weak<RefCell<Inner>>> = const { RefCell::new(Weak::new()) };
@@ -63,21 +62,18 @@ impl Runtime {
             return None;
         }
         let mut inner = Inner {
-            identity: next_runtime_id(),
             prefs,
             launcher: None,
             recording: false,
             status: Status::Off,
             pause: 0,
-            secure_input: platform::secure_input(),
+            secure_input: false,
             tap: None,
             forwarding: None,
             caps_lock: CapsLock::default(),
             carbon: Carbon::default(),
             remapper: Remapper::new(folder.join("hyper-key-recovery.json")),
             lock: InstanceLock::new(std::env::temp_dir().join("com.islandcast.hyper-key.lock")),
-            retry_pending: false,
-            retry_attempt: 0,
             stopped: false,
             changed: Rc::new(changed),
             problem: Rc::new(problem),
@@ -93,18 +89,18 @@ impl Runtime {
     }
 
     pub fn status(&self) -> Status {
-        self.0.borrow().status.clone()
+        self.0.borrow().visible_status()
     }
 
     pub fn route(&self) -> Option<Route> {
         let inner = self.0.borrow();
-        inner.tap.as_ref()?;
+        inner.tap.as_ref().filter(|tap| tap.operational())?;
         inner.prefs.route()
     }
 
     pub fn takeover(&self) -> Option<Takeover> {
         let mut inner = self.0.borrow_mut();
-        if inner.status != Status::Active || inner.remapper.mapping.is_none() {
+        if inner.visible_status() != Status::Active || inner.remapper.mapping.is_none() {
             return None;
         }
         let keyboards = inner.remapper.snapshot();
@@ -157,6 +153,12 @@ impl Runtime {
         );
     }
 
+    pub fn open_input_monitoring_settings() {
+        crate::open_url(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
+        );
+    }
+
     pub fn open_keyboard_settings() {
         crate::open_url("x-apple.systempreferences:com.apple.Keyboard-Settings.extension");
     }
@@ -167,11 +169,11 @@ impl Runtime {
             if inner.stopped {
                 return;
             }
-            let old = inner.status.clone();
+            let old = inner.visible_status();
             operation(&mut inner);
             (
                 old,
-                inner.status.clone(),
+                inner.visible_status(),
                 inner.changed.clone(),
                 inner.problem.clone(),
             )
@@ -183,11 +185,6 @@ impl Runtime {
             changed();
         }
     }
-}
-
-fn next_runtime_id() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 #[derive(Clone, Copy)]
@@ -203,11 +200,11 @@ enum SystemEvent {
     RunningAppsChanged,
     Pause(Pause, bool),
     TapRemoved,
+    TapStopped(u64),
     PermissionChanged,
     SecureInputChanged,
     KeyboardConnected(u64),
     Quit,
-    Retry(u64),
     TapEffect {
         origin: u64,
         route: Route,
@@ -265,7 +262,6 @@ fn system_event(event: SystemEvent) {
 }
 
 struct Inner {
-    identity: u64,
     prefs: Preferences,
     launcher: Option<Chord>,
     recording: bool,
@@ -278,8 +274,6 @@ struct Inner {
     carbon: Carbon,
     remapper: Remapper,
     lock: InstanceLock,
-    retry_pending: bool,
-    retry_attempt: u32,
     stopped: bool,
     changed: Rc<dyn Fn()>,
     problem: Rc<dyn Fn(String)>,
@@ -294,20 +288,27 @@ struct Watch {
 }
 
 impl Inner {
+    fn visible_status(&self) -> Status {
+        if self.status == Status::Active && self.secure_input {
+            Status::SecureInput
+        } else {
+            self.status.clone()
+        }
+    }
+
     fn apply(&mut self) {
         self.sync_watch();
         let Some(route) = self.prefs.route() else {
-            self.retry_attempt = 0;
             return self.stop(Status::Off);
         };
-        if let Some(app) = blocker() {
-            return self.wait(Status::Blocked(app));
-        }
         if self.pause != 0 {
             return self.stop(Status::Paused);
         }
+        if let Some(app) = blocker() {
+            return self.stop(Status::Blocked(app));
+        }
         if !platform::trusted() {
-            return self.wait(Status::NeedsAccessibility);
+            return self.stop(Status::NeedsAccessibility);
         }
         if !self.lock.acquire() {
             let app = self
@@ -316,18 +317,26 @@ impl Inner {
                 .and_then(platform::application)
                 .and_then(|app| app.localizedName())
                 .map_or_else(|| "Islandcast".into(), |name| name.to_string());
-            return self.wait(Status::Blocked(app));
+            return self.stop(Status::Blocked(app));
         }
-        if self.tap.as_ref().is_some_and(|tap| !tap.enabled()) {
+        if self.tap.as_ref().is_some_and(|tap| !tap.operational()) {
             self.tap = None;
         }
         if let Some(tap) = &self.tap {
             tap.configure(self.prefs, route);
         } else {
-            self.tap = Tap::start(self.prefs, route);
-        }
-        if self.tap.is_none() {
-            return self.wait(Status::TapRefused);
+            match Tap::start(self.prefs, route) {
+                Ok(tap) => self.tap = Some(tap),
+                Err(StartError::Refused) => {
+                    let status = if platform::quartz_input_monitoring_granted() {
+                        Status::TapRefused
+                    } else {
+                        Status::TapRefusedWithoutInputMonitoring
+                    };
+                    return self.stop(status);
+                }
+                Err(StartError::Inactive) => return self.stop(Status::TapInactive),
+            }
         }
         if route.key == PhysicalKey::CapsLock && self.remapper.mapping.is_none() {
             self.caps_lock.set(false);
@@ -336,10 +345,9 @@ impl Inner {
             && !self.remapper.apply(route.remap).0
             && route.remap.is_some()
         {
-            return self.wait(Status::RemapUnavailable);
+            return self.stop(Status::RemapUnavailable);
         }
         self.status = Status::Active;
-        self.retry_attempt = 0;
         self.update_forwarding();
         self.sync_carbon();
     }
@@ -355,8 +363,9 @@ impl Inner {
     fn clean_leftovers(&mut self) {
         if self.remapper.has_journal() && self.lock.acquire() {
             self.remapper.apply(None);
+        } else {
+            self.remapper.clear_mapping();
         }
-        self.remapper.mapping = None;
         self.lock.release();
     }
 
@@ -375,18 +384,6 @@ impl Inner {
             self.watch = None;
             // Unpause notifications stop with the observers, so stale pauses must not outlive them.
             self.pause = 0;
-        }
-    }
-
-    fn wait(&mut self, status: Status) {
-        let delay = retry_after(&status, self.retry_attempt);
-        self.stop(status);
-        if let Some(delay) = delay
-            && !self.retry_pending
-        {
-            self.retry_pending = true;
-            self.retry_attempt = self.retry_attempt.saturating_add(1);
-            observers::after(delay, SystemEvent::Retry(self.identity));
         }
     }
 
@@ -412,36 +409,33 @@ impl Inner {
             SystemEvent::PermissionChanged => self.apply(),
             SystemEvent::TapRemoved => {
                 if self.status == Status::Active
-                    && self.tap.as_ref().is_none_or(|tap| !tap.enabled())
+                    && self.tap.as_ref().is_none_or(|tap| !tap.operational())
                 {
                     self.tap = None;
                     self.apply();
                 }
             }
+            SystemEvent::TapStopped(id) => {
+                if self
+                    .tap
+                    .as_ref()
+                    .is_some_and(|tap| tap.id() == id && !tap.operational())
+                {
+                    self.stop(Status::TapInactive);
+                }
+            }
             SystemEvent::SecureInputChanged => {
+                if let Some(tap) = &self.tap {
+                    tap.reset();
+                }
+                if let Some(forwarding) = &mut self.forwarding {
+                    forwarding.press.cancel();
+                }
                 let active = platform::secure_input();
                 if active != self.secure_input {
                     self.secure_input = active;
-                    if let Some(tap) = &self.tap {
-                        tap.reset();
-                    }
-                    if let Some(forwarding) = &mut self.forwarding {
-                        forwarding.press.cancel();
-                    }
                     self.update_forwarding();
                     self.sync_carbon();
-                }
-            }
-            SystemEvent::Retry(identity) if identity == self.identity => {
-                self.retry_pending = false;
-                if matches!(
-                    self.status,
-                    Status::NeedsAccessibility
-                        | Status::TapRefused
-                        | Status::Blocked(_)
-                        | Status::RemapUnavailable
-                ) {
-                    self.apply();
                 }
             }
             SystemEvent::KeyboardConnected(id) => {
@@ -514,7 +508,7 @@ impl Inner {
         }
         let (success, changed) = self.remapper.apply(mapping);
         if !success {
-            self.wait(Status::RemapUnavailable);
+            self.stop(Status::RemapUnavailable);
         } else if changed {
             self.caps_lock.set(false);
         }
@@ -543,11 +537,15 @@ impl Inner {
         if platform::secure_input() {
             return;
         }
-        let action = self.prefs.quick_press.action(
-            duration,
-            self.caps_lock.state(),
-            platform::switches_input_source(),
-        );
+        let action = match self.prefs.quick_press {
+            QuickPress::None => None,
+            QuickPress::Escape => Some(QuickAction::Escape),
+            QuickPress::OriginalKey => self.prefs.quick_press.action(
+                duration,
+                self.caps_lock.state(),
+                platform::switches_input_source(),
+            ),
+        };
         match action {
             Some(QuickAction::Escape) => tap::post_escape(),
             Some(QuickAction::SetCapsLock(on)) => self.caps_lock.set(on),
@@ -585,6 +583,8 @@ impl Inner {
             active_key: active.then_some(self.prefs.key),
             event_tap_enabled: self.tap.as_ref().map(Tap::enabled),
             run_loop_source_valid: self.tap.as_ref().map(Tap::source_valid),
+            accessibility_granted: platform::trusted(),
+            input_monitoring_granted: platform::input_monitoring_granted(),
             remapped_keyboards: keyboards
                 .iter()
                 .filter(|(_, entries)| mapping.is_some_and(|map| entries.contains(&map)))

@@ -17,8 +17,6 @@ pub use mapping::{
 };
 pub use spelling::{Binding, ModifierName, Spelling};
 
-use std::time::Duration;
-
 use serde::{Deserialize, Serialize};
 
 use crate::chord::{Chord, Modifiers};
@@ -338,6 +336,9 @@ pub enum Status {
     NeedsAccessibility,
     /// Accessibility reads as granted, yet macOS refused the keyboard event tap.
     TapRefused,
+    TapRefusedWithoutInputMonitoring,
+    TapInactive,
+    SecureInput,
     Blocked(String),
     RemapUnavailable,
     Paused,
@@ -346,21 +347,6 @@ pub enum Status {
 /// A running-apps change can only matter while the key works or a known app blocks it.
 pub fn needs_blocker_check(status: &Status) -> bool {
     matches!(status, Status::Active | Status::Blocked(_))
-}
-
-/// Seconds before the next health check. A blocked key waits for the running-apps change
-/// instead of a timer. Other failures back off from 1 s to a 60 s cap.
-pub fn retry_after(status: &Status, attempt: u32) -> Option<Duration> {
-    const CAP: u64 = 60;
-    match status {
-        Status::NeedsAccessibility | Status::TapRefused | Status::RemapUnavailable => {
-            Some(Duration::from_secs(
-                1u64.checked_shl(attempt)
-                    .map_or(CAP, |delay| delay.min(CAP)),
-            ))
-        }
-        Status::Off | Status::Active | Status::Blocked(_) | Status::Paused => None,
-    }
 }
 
 /// System observers run only while a Hyper Key route exists.
@@ -424,6 +410,8 @@ pub struct Diagnostics {
     pub active_key: Option<PhysicalKey>,
     pub event_tap_enabled: Option<bool>,
     pub run_loop_source_valid: Option<bool>,
+    pub accessibility_granted: bool,
+    pub input_monitoring_granted: bool,
     pub remapped_keyboards: Vec<String>,
     pub conflicting_apps: Vec<ConflictingApp>,
     pub karabiner_virtual_keyboards: Vec<String>,
