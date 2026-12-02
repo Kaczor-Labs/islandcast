@@ -93,6 +93,36 @@ impl Scene {
 }
 
 #[gpui_kit::test]
+fn the_emoji_picker_renders_a_session_only_storage_warning(cx: &mut TestAppContext) {
+    const WARNING: &str = "Emoji changes are kept until you quit Islandcast.";
+    let scene = Scene::new(cx);
+    scene.open_picker(cx);
+    scene.update(cx, |window, _| {
+        assert!(window.try_find("emoji-storage-warning").is_none());
+    });
+
+    scene.update(cx, |_, cx| {
+        scene.view.update(cx, |view, cx| {
+            view.set_emoji_storage_warning(Some(WARNING), cx);
+        });
+    });
+    scene.update(cx, |window, _| {
+        let banner = window.find("emoji-storage-warning");
+        assert!(banner.visible());
+        assert_eq!(banner.label(), Some(WARNING));
+    });
+
+    scene.update(cx, |_, cx| {
+        scene.view.update(cx, |view, cx| {
+            view.set_emoji_storage_warning(None, cx);
+        });
+    });
+    scene.update(cx, |window, _| {
+        assert!(window.try_find("emoji-storage-warning").is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn command_enters_a_picker_that_restores_the_original_launcher_query(cx: &mut TestAppContext) {
     let scene = Scene::new(cx);
     scene.update(cx, |window, cx| {

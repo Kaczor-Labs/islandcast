@@ -75,6 +75,16 @@ impl Launcher {
         cx.notify();
     }
 
+    /// Shows a persistent notice while emoji changes cannot be saved to disk.
+    pub fn set_emoji_storage_warning(
+        &mut self,
+        warning: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.emoji.storage_warning = warning;
+        cx.notify();
+    }
+
     /// Refreshes the section affected by a copy, paste, or pin change.
     pub fn update_emoji_library(
         &mut self,

@@ -384,6 +384,15 @@ impl TextItems {
             if browser.actions_open() {
                 return;
             }
+            if stroke.key == "tab"
+                && !stroke.modifiers.platform
+                && !stroke.modifiers.control
+                && !stroke.modifiers.alt
+                && browser.cycle_argument_focus(stroke.modifiers.shift, window, cx)
+            {
+                cx.stop_propagation();
+                return;
+            }
         }
         if stroke.key == "escape" {
             cx.stop_propagation();
@@ -393,6 +402,15 @@ impl TextItems {
                 return;
             }
             (self.dispatch)(Request::Back, cx);
+            return;
+        }
+        if matches!(stroke.key.as_str(), "enter" | "space")
+            && match &self.page {
+                Page::Browse(browser) => browser.argument_option_focused(window),
+                Page::Arguments(_, fields, _) => editor::option_focused(fields, window),
+                _ => false,
+            }
+        {
             return;
         }
         let request = match &mut self.page {

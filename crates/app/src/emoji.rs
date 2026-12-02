@@ -51,6 +51,14 @@ pub(super) fn start(island: &Rc<Island>, cx: &mut App) {
         }
     });
     let store = stored.or_else(|| Store::in_memory().ok());
+    let storage_warning = match &store {
+        Some(store) if store.is_persistent() => None,
+        Some(_) => Some("Emoji changes are kept until you quit Islandcast."),
+        None => Some("Emoji storage is unavailable. Changes can’t be saved."),
+    };
+    island.view.update(cx, |view, cx| {
+        view.set_emoji_storage_warning(storage_warning, cx)
+    });
     if let Some(mut store) = store {
         let preferences = read_store(store.preferences()).unwrap_or_default();
         let library = read_store(store.library()).unwrap_or_default();
