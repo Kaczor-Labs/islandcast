@@ -23,6 +23,18 @@ thread_local! {
     static DISCONNECTS: RefCell<Vec<Retained<AnyObject>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The single scalar type an encoding names, past any leading qualifiers; `None` for anything
+/// else, such as a pointer.
+fn scalar(encoding: &[u8]) -> Option<u8> {
+    let start = encoding
+        .iter()
+        .position(|byte| !b"rnNoORV".contains(byte))?;
+    match encoding[start..] {
+        [kind] => Some(kind),
+        _ => None,
+    }
+}
+
 /// The device class, once IOBluetooth is loaded; the framework stays loaded for the app's life.
 fn device_class() -> Option<&'static AnyClass> {
     static LOADED: OnceLock<bool> = OnceLock::new();
@@ -45,7 +57,7 @@ fn device_class() -> Option<&'static AnyClass> {
 /// declares; `None` when it has no such method or answers below zero.
 fn integer(device: &AnyObject, selector: Sel) -> Option<u64> {
     let method = device.class().instance_method(selector)?;
-    let kind = *method.return_type().to_bytes().last()?;
+    let kind = scalar(method.return_type().to_bytes())?;
     // SAFETY: the selector takes no argument, and each arm reads the type its encoding names.
     unsafe {
         match kind {
@@ -167,25 +179,55 @@ pub fn set_noise_control(mode: NoiseControl) -> Result<Switch, Refusal> {
         return Ok(switch);
     };
     let selector = sel!(setListeningMode:);
-    let kind = device
+    let unsupported = Refusal::Unsupported(mode);
+    let method = device
         .class()
         .instance_method(selector)
-        .and_then(|method| method.argument_type(2))
-        .and_then(|kind| kind.to_bytes().last().copied());
-    let code = u8::try_from(mode.code()).map_err(|_| Refusal::Unsupported(mode))?;
-    // SAFETY: the setter takes one integer; each arm passes the type its encoding names.
-    unsafe {
-        match kind {
-            Some(b'C') => device.send_message::<_, ()>(selector, (code,)),
-            Some(b'c') => device.send_message::<_, ()>(selector, (code.cast_signed(),)),
-            Some(b'I') => device.send_message::<_, ()>(selector, (u32::from(code),)),
-            Some(b'i') => device.send_message::<_, ()>(selector, (i32::from(code),)),
-            Some(b'Q') => device.send_message::<_, ()>(selector, (u64::from(code),)),
-            Some(b'q') => device.send_message::<_, ()>(selector, (i64::from(code),)),
-            _ => return Err(Refusal::Unsupported(mode)),
+        .ok_or(unsupported)?;
+    let kind = method
+        .argument_type(2)
+        .and_then(|kind| scalar(kind.to_bytes()));
+    let answers = scalar(method.return_type().to_bytes());
+    let code = u8::try_from(mode.code()).map_err(|_| unsupported)?;
+    match answers {
+        Some(b'v') => send::<()>(&device, selector, kind, code).ok_or(unsupported)?,
+        Some(b'B') => {
+            let taken = send::<Bool>(&device, selector, kind, code).ok_or(unsupported)?;
+            if !taken.as_bool() {
+                return Err(unsupported);
+            }
         }
+        Some(b'c') => {
+            if send::<i8>(&device, selector, kind, code).ok_or(unsupported)? == 0 {
+                return Err(unsupported);
+            }
+        }
+        _ => return Err(unsupported),
     }
     Ok(switch)
+}
+
+/// Sends the setter `code` as the integer type `kind` names, reading back an `R`; `None` for a
+/// type it does not take.
+fn send<R: objc2::encode::EncodeReturn>(
+    device: &AnyObject,
+    selector: Sel,
+    kind: Option<u8>,
+    code: u8,
+) -> Option<R> {
+    // SAFETY: the setter takes one integer; each arm passes the type its encoding names, and the
+    // caller picked `R` from the method's return encoding.
+    unsafe {
+        Some(match kind {
+            Some(b'C') => device.send_message(selector, (code,)),
+            Some(b'c') => device.send_message(selector, (code.cast_signed(),)),
+            Some(b'I') => device.send_message(selector, (u32::from(code),)),
+            Some(b'i') => device.send_message(selector, (i32::from(code),)),
+            Some(b'Q') => device.send_message(selector, (u64::from(code),)),
+            Some(b'q') => device.send_message(selector, (i64::from(code),)),
+            _ => return None,
+        })
+    }
 }
 
 define_class!(
@@ -258,5 +300,20 @@ pub fn on_accessories_changed(callback: impl Fn() + 'static) {
     };
     if let Some(registration) = registration {
         WATCH.set(Some((observer, registration)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scalar;
+
+    #[test]
+    fn only_a_single_scalar_type_reads_past_its_qualifiers() {
+        assert_eq!(scalar(b"C"), Some(b'C'));
+        assert_eq!(scalar(b"rnQ"), Some(b'Q'));
+        assert_eq!(scalar(b"^i"), None);
+        assert_eq!(scalar(b"r^c"), None);
+        assert_eq!(scalar(b"{CGPoint=dd}"), None);
+        assert_eq!(scalar(b""), None);
     }
 }

@@ -38,6 +38,8 @@ struct Runtime {
     shown: Option<LowBattery>,
     started: Instant,
     wake: Option<Task<()>>,
+    /// A read is under way; `Some(true)` when another was asked for meanwhile.
+    reading: Option<bool>,
 }
 
 thread_local! {
@@ -58,6 +60,7 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         shown: None,
         started: Instant::now(),
         wake: None,
+        reading: None,
     }));
     island.view.update(cx, |launcher, cx| {
         let owned = |id: &str| COMMANDS.iter().any(|(command, _)| command.id() == id);
@@ -100,7 +103,20 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
 
 /// Reads every accessory's levels again, then updates the notice.
 pub(super) fn refresh(cx: &mut App) {
-    if RUNTIME.with_borrow(Option::is_none) {
+    let start = RUNTIME.with_borrow_mut(|runtime| {
+        let runtime = runtime.as_mut()?;
+        match &mut runtime.reading {
+            Some(again) => {
+                *again = true;
+                None
+            }
+            None => {
+                runtime.reading = Some(false);
+                Some(())
+            }
+        }
+    });
+    if start.is_none() {
         return;
     }
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -111,12 +127,15 @@ pub(super) fn refresh(cx: &mut App) {
         };
         cx.update(|cx| {
             let accessories = mac::accessories(&hid);
-            RUNTIME.with_borrow_mut(|runtime| {
-                if let Some(runtime) = runtime {
-                    runtime.accessories = accessories;
-                }
+            let again = RUNTIME.with_borrow_mut(|runtime| {
+                let runtime = runtime.as_mut()?;
+                runtime.accessories = accessories;
+                runtime.reading.take()
             });
             apply(cx);
+            if again == Some(true) {
+                refresh(cx);
+            }
         });
     })
     .detach();

@@ -35,6 +35,13 @@ impl Watch {
         settings: &Settings,
         now: Duration,
     ) -> Option<LowBattery> {
+        // A due snooze ends here, even for an accessory that reports no level or has left, so
+        // its timer is not due again.
+        for state in self.0.values_mut() {
+            if matches!(state, State::Snoozed(until) if now >= *until) {
+                *state = State::Low;
+            }
+        }
         let threshold = settings.threshold();
         let mut shown: Option<LowBattery> = None;
         for accessory in accessories {
@@ -89,7 +96,7 @@ impl Watch {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Levels;
+    use super::super::{Levels, SNOOZE};
     use super::*;
 
     const HOUR: Duration = Duration::from_secs(3600);
@@ -203,6 +210,31 @@ mod tests {
         );
         settings.bluetooth_battery_notice_enabled = false;
         assert_eq!(watch.update(&[buds], &settings, HOUR), None);
+    }
+
+    #[test]
+    fn a_snooze_ends_on_time_for_an_accessory_that_reports_no_level_or_left() {
+        let (mut watch, settings) = (Watch::default(), Settings::default());
+        assert!(watch.update(&[mouse(15, true)], &settings, HOUR).is_some());
+        watch.dismiss("aa:bb:cc:dd:ee:01", HOUR);
+        let away = Accessory {
+            levels: Levels::default(),
+            ..mouse(0, false)
+        };
+        assert_eq!(watch.update(&[away], &settings, HOUR + SNOOZE), None);
+        assert_eq!(watch.next_wake(), None, "a fired timer is not due again");
+        watch.dismiss("aa:bb:cc:dd:ee:01", HOUR + SNOOZE);
+        assert_eq!(watch.update(&[], &settings, HOUR + SNOOZE * 2), None);
+        assert_eq!(
+            watch.next_wake(),
+            None,
+            "an unpaired accessory's timer ends too"
+        );
+        // Still low when it comes back, so the notice returns.
+        assert_eq!(
+            level(watch.update(&[mouse(15, true)], &settings, HOUR + SNOOZE * 2)),
+            Some(15)
+        );
     }
 
     #[test]
