@@ -13,7 +13,9 @@ The Island settings page stores `islandAppearance` in settings.json. Unknown or 
 
 On a built-in display the pill hangs just below the menu bar, clear of the camera housing. Activity can widen the pill but never narrow it below the chosen size. A change moves the pill at once, from a task of its own.
 
-Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (the pill and the surface that grows out of it), the panels in `crates/mac`.
+The native shell uses the default placement and size from core and responds to AppKit display changes. Its resting pill uses system glass on macOS 26 and a solid surface on older systems. Display preferences, interaction and the other island roles still live in the legacy app until the native island port.
+
+Code: `native/Islandcast/Island.swift` (native resting pill), `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (the pill and the surface that grows out of it), the panels in `crates/mac`.
 
 ## Invariants
 

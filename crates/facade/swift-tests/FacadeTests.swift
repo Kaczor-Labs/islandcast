@@ -13,7 +13,7 @@ private func check(_ status: Int32) throws {
 }
 
 private struct Request: Encodable {
-    let version = IC_ABI_VERSION
+    let version = 1
     let request_id: UInt64
     let generation_id: UInt64
     let kind = "store_health"
@@ -96,7 +96,7 @@ func applyOrderedEffectsOnTheMainActor() async throws {
     try check(ic_abi_version(&version))
     #expect(version == IC_ABI_VERSION)
     let reply = try await Palette().roundTrip()
-    #expect(reply.version == version)
+    #expect(reply.version == 1)
     #expect(reply.effects.map(\.revision) == [1, 2])
     #expect(reply.effects.map(\.request_id) == [1, 2])
     let effect = try #require(reply.effects.last)

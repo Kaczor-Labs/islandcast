@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define IC_ABI_VERSION 1
+#define IC_ABI_VERSION 2
 #define IC_MAX_FRAME_BYTES 65536
 #define IC_MAX_PENDING_EFFECTS 32
 
@@ -90,6 +90,28 @@ int32_t ic_chord_decide(ic_core *core, uint16_t key_code, uint8_t modifiers, uin
  */
 int32_t ic_gesture_decide(ic_core *core, uint8_t three_down, double frame_age, double settled_for,
                          uint8_t has_last_middle, double since_last_middle, uint8_t *out_decision);
+
+typedef struct ic_rect {
+    double x, y, width, height;
+} ic_rect;
+
+typedef struct ic_display {
+    ic_rect frame;
+    double menu_bar_height;
+    uint8_t built_in;
+} ic_display;
+
+/* Calculate the default resting pill. On success out_visible is 0 or 1.
+ * out_frame is zeroed if there is no eligible display. Display geometry must
+ * be finite and built_in must be 0 or 1. */
+int32_t ic_pill_frame(const ic_display *displays, uint32_t count, ic_rect *out_frame,
+                      uint8_t *out_visible);
+
+/* Encode the UTF-8 argument bytes after "push", each followed by a NUL. The
+ * result is the separate one-line v1 socket frame. IC_INVALID_UTF8,
+ * IC_INVALID_ENVELOPE and IC_INTERNAL may return a UTF-8 diagnostic instead.
+ * out_buf must hold no live buffer. Release either output with ic_buf_free. */
+int32_t ic_push_frame(const uint8_t *args, uint32_t len, ic_buf *out_buf);
 
 #ifdef __cplusplus
 }

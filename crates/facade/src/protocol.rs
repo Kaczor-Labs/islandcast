@@ -4,9 +4,10 @@ use core_rules::storage::{self, StoreHealth};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ABI_VERSION, INTERNAL, INVALID_ENVELOPE, INVALID_UTF8, IcBuf, QUEUE_FULL, Status,
-    UNSUPPORTED_VERSION,
+    INTERNAL, INVALID_ENVELOPE, INVALID_UTF8, IcBuf, QUEUE_FULL, Status, UNSUPPORTED_VERSION,
 };
+
+const ENVELOPE_VERSION: u32 = 1;
 
 pub(super) const MAX_EFFECTS: usize = 32;
 
@@ -37,7 +38,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Request, Status> {
         return Err(INVALID_ENVELOPE);
     }
     let version: Version = serde_json::from_str(text).map_err(|_| INVALID_ENVELOPE)?;
-    if version.version != ABI_VERSION {
+    if version.version != ENVELOPE_VERSION {
         return Err(UNSUPPORTED_VERSION);
     }
     serde_json::from_str(text).map_err(|_| INVALID_ENVELOPE)
@@ -90,7 +91,7 @@ impl Palette {
             return Ok(IcBuf::default());
         }
         let bytes = serde_json::to_vec(&Effects {
-            version: ABI_VERSION,
+            version: ENVELOPE_VERSION,
             effects: &self.effects,
         })
         .map_err(|_| INTERNAL)?;

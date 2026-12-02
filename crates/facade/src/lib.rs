@@ -5,6 +5,7 @@ compile_error!("the C facade requires panic unwinding");
 
 mod decision;
 mod protocol;
+mod shell;
 
 #[cfg(test)]
 mod tests;
@@ -28,7 +29,7 @@ const INVALID_ENVELOPE: Status = -6;
 const UNSUPPORTED_VERSION: Status = -7;
 const QUEUE_FULL: Status = -8;
 const INTERNAL: Status = -9;
-const ABI_VERSION: u32 = 1;
+const ABI_VERSION: u32 = 2;
 const MAX_FRAME_BYTES: u32 = 64 * 1024;
 
 #[derive(Default)]

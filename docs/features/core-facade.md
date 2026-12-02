@@ -4,15 +4,17 @@ Cargo builds `libislandcast_core.a` from `crates/facade`. The [C header](../../c
 
 ## Invariants
 
-- The ABI and JSON envelope both start at version 1. An ABI change raises the version in the Rust facade and C header and updates the checked header and module map hashes.
+- The ABI is at version 2. The palette JSON envelope and the separate push socket frame both use version 1. An ABI change raises the version in the Rust facade and C header and updates the checked header and module map hashes.
 - Each palette has one serial owner. Submit a storage request on the host's serial storage executor. Schedule a drain when the wake flag is 1, then apply effects on the main actor. A full queue rejects the next call without advancing the revision. The boundary has no callbacks, timers or polling.
 - Discard effects for a palette generation that has closed or been replaced. Revisions increase for the lifetime of a handle. Request and generation IDs come from the caller.
 - Inputs are borrowed byte ranges. JSON is UTF-8. Directory paths use Unix filesystem bytes. The buffer returned by a drain belongs to the caller until it uses `ic_buf_free`. Close a poisoned handle and open a fresh one.
 - The scalar chord and gesture calls share the core's rules. Device identity stays with the host. A future audio or pixel operation uses a binary path.
 
+The Xcode app builds the facade for each requested architecture and links the resulting archive into its executable. The native shell uses `ic_pill_frame` for the default resting pill geometry and `ic_push_frame` to encode the CLI's socket frame using core's argument and frame rules.
+
 ## Store health request
 
-Send one object with the ABI `version`, unsigned 64-bit `request_id` and `generation_id`, and `kind: "store_health"`. Each drain returns an object with the ABI `version` and effects in revision order. Each effect contains the request and generation IDs, an unsigned 64-bit `revision`, the effect `kind` and `storage`.
+Send one object with envelope `version` 1, unsigned 64-bit `request_id` and `generation_id`, and `kind: "store_health"`. Each drain returns an object with envelope `version` 1 and effects in revision order. Each effect contains the request and generation IDs, an unsigned 64-bit `revision`, the effect `kind` and `storage`.
 
 The `storage` payload reports `clipboard` and `downloads` separately. Each state is `ready`, `missing`, `busy` or `unavailable`. The `indexed` flag is true when both Clipboard History FTS tables accept a search. The host can show unavailable indexing while the base store remains readable. A health read leaves repair, migration and writes to the store owner.
 

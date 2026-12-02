@@ -16,6 +16,8 @@ ic_core_close
 ic_core_open
 ic_drain
 ic_gesture_decide
+ic_pill_frame
+ic_push_frame
 SYMBOLS
 )
 if [[ $(uname -s) == Darwin ]]; then
