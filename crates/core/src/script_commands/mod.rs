@@ -15,7 +15,7 @@ use std::time::Duration;
 pub use card::{Action, Card, Tone};
 pub use catalog::{Catalog, ENTRY_PREFIX, Plan, PlanError, ScriptCommand, Skip, SkipReason, scan};
 pub use header::{ArgumentKind, ArgumentSpec, Header, HeaderError, Mode};
-pub use output::{Exit, Finished, Presentation, presentation};
+pub use output::{Exit, Finished, OutputCapture, Presentation, presentation};
 
 /// The folder, relative to the home folder, read when nothing else is chosen.
 pub const DEFAULT_DIRECTORY: &str = ".config/islandcast/commands";

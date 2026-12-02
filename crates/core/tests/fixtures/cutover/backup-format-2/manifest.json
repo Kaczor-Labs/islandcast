@@ -1,0 +1,11 @@
+{
+  "format": 2,
+  "payload": "islandcast",
+  "appVersion": "0.1.0",
+  "createdAt": "2026-12-02T20:24:10.961283Z",
+  "counts": {
+    "clipboard.sqlite3": 1,
+    "downloads-extras.sqlite3": 1,
+    "settings.json": 1
+  }
+}
