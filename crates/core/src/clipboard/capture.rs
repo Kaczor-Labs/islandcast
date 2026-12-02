@@ -284,6 +284,7 @@ pub struct ImageCapture {
 #[derive(Clone, Debug, Default)]
 pub struct Capture {
     last_version: Option<i64>,
+    suspended: bool,
     borrowed: bool,
     secret_prompt: bool,
     epoch: u64,
@@ -298,7 +299,21 @@ impl Capture {
     /// Stops checks and invalidates outstanding image work.
     pub fn stop(&mut self) {
         self.last_version = None;
-        self.epoch = self.epoch.wrapping_add(1);
+        self.suspended = false;
+        self.invalidate_images();
+    }
+
+    /// Pauses capture in an inactive GUI session while keeping its last observed version.
+    pub fn suspend(&mut self) {
+        self.suspended = true;
+        self.invalidate_images();
+    }
+
+    /// Resumes capture and returns the version observed before suspension.
+    #[must_use]
+    pub fn resume(&mut self) -> Option<i64> {
+        self.suspended = false;
+        self.last_version
     }
 
     /// Acknowledges an internal write without hiding any newer clipboard change.
@@ -347,7 +362,10 @@ impl Capture {
 
     /// Checks an image ticket immediately before committing asynchronously decoded bytes.
     pub fn accepts_image(&self, ticket: u64) -> bool {
-        self.last_version.is_some() && !self.secret_prompt && self.epoch == ticket
+        self.last_version.is_some()
+            && !self.suspended
+            && !self.secret_prompt
+            && self.epoch == ticket
     }
 
     /// Reads a changed, eligible clipboard and optionally rewrites a lone tracking URL.
@@ -358,7 +376,7 @@ impl Capture {
         settings: &super::Settings,
     ) -> Option<Copy> {
         let old_version = self.last_version?;
-        if !settings.history_enabled || self.borrowed || self.secret_prompt {
+        if !settings.history_enabled || self.suspended || self.borrowed || self.secret_prompt {
             return None;
         }
         let version = board.version();

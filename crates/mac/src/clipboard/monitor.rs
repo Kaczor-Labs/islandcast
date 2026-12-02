@@ -4,11 +4,13 @@
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
+pub use islandcast_core::clipboard::Session;
 use islandcast_core::clipboard::{
-    Backlog, HISTORY_INTERVAL, HISTORY_TOLERANCE, Pace, history_pace,
+    Backlog, HISTORY_INTERVAL, HISTORY_TOLERANCE, HistoryPollAction, HistoryPollEvent,
+    HistoryPolling,
 };
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
@@ -23,7 +25,7 @@ use objc2_foundation::{
     NSString, NSTimer,
 };
 
-use super::idle_duration;
+use super::{accessibility_granted, idle_duration};
 
 /// An event delivered to the owner of the History store on its main thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,11 +33,13 @@ pub enum CaptureEvent {
     Baseline,
     Poll,
     Stop,
+    Suspend,
+    Resume,
 }
 
 /// The native poll timer and session observers, installed only by an opted-in caller.
 ///
-/// After [`history_pace`] says rest, the timer stops and one-shot event monitors wait for the
+/// When the polling policy says to rest, the timer stops and one-shot event monitors wait for the
 /// next input; that input, a wake or an app activation reads the clipboard once and restarts it.
 pub struct HistoryMonitor {
     state: Rc<State>,
@@ -49,17 +53,15 @@ struct State {
     timer: RefCell<Option<Retained<NSTimer>>>,
     /// Input monitors while the timer rests; empty while it runs.
     resting: RefCell<Vec<EventMonitor>>,
-    enabled: Cell<bool>,
-    active: Cell<bool>,
+    polling: Cell<HistoryPolling>,
+    started_at: Instant,
 }
 
 impl std::fmt::Debug for HistoryMonitor {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("HistoryMonitor")
-            .field("enabled", &self.state.enabled.get())
-            .field("active", &self.state.active.get())
-            .field("resting", &!self.state.resting.borrow().is_empty())
+            .field("polling", &self.state.polling.get())
             .finish_non_exhaustive()
     }
 }
@@ -78,8 +80,8 @@ impl HistoryMonitor {
             backlog: Box::new(backlog),
             timer: RefCell::new(None),
             resting: RefCell::new(Vec::new()),
-            enabled: Cell::new(false),
-            active: Cell::new(session == Session::Active),
+            polling: Cell::new(HistoryPolling::new(session)),
+            started_at: Instant::now(),
         });
         let center = NSWorkspace::sharedWorkspace().notificationCenter();
         // SAFETY: the notification names are immutable AppKit constants.
@@ -87,15 +89,21 @@ impl HistoryMonitor {
             [
                 (
                     NSWorkspaceSessionDidBecomeActiveNotification,
-                    Signal::Session(true),
+                    HistoryPollEvent::SessionWake,
                 ),
                 (
                     NSWorkspaceSessionDidResignActiveNotification,
-                    Signal::Session(false),
+                    HistoryPollEvent::SessionResigned,
                 ),
-                (NSWorkspaceDidWakeNotification, Signal::Back),
-                (NSWorkspaceScreensDidWakeNotification, Signal::Back),
-                (NSWorkspaceDidActivateApplicationNotification, Signal::Back),
+                (NSWorkspaceDidWakeNotification, HistoryPollEvent::ScreenWake),
+                (
+                    NSWorkspaceScreensDidWakeNotification,
+                    HistoryPollEvent::ScreenWake,
+                ),
+                (
+                    NSWorkspaceDidActivateApplicationNotification,
+                    HistoryPollEvent::Activity,
+                ),
             ]
         };
         Some(register(state, center, names))
@@ -103,28 +111,27 @@ impl HistoryMonitor {
 
     /// Starts or stops polling and emits a fresh baseline on enable.
     pub fn set_enabled(&self, session: Polling) {
-        self.state.enabled.set(session == Polling::Enabled);
-        self.state.refresh();
+        self.state.dispatch(match session {
+            Polling::Enabled => HistoryPollEvent::Enable,
+            Polling::Disabled => HistoryPollEvent::Disable,
+        });
+    }
+
+    /// Checks and resumes capture when the launcher opens while the timer is resting.
+    pub fn launcher_opened(&self) {
+        self.state.dispatch(HistoryPollEvent::LauncherOpened);
     }
 }
 
 impl Drop for HistoryMonitor {
     fn drop(&mut self) {
-        self.state.enabled.set(false);
-        self.state.refresh();
+        self.state.dispatch(HistoryPollEvent::Disable);
         for observer in &self.observers {
             let observer: &AnyObject = (**observer).as_ref();
             // SAFETY: these are the observer tokens created by the same notification center.
             unsafe { self.center.removeObserver(observer) };
         }
     }
-}
-
-/// Initially observed GUI session state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Session {
-    Active,
-    Inactive,
 }
 
 /// Whether the caller has enabled the history capture timer.
@@ -134,18 +141,10 @@ pub enum Polling {
     Disabled,
 }
 
-#[derive(Clone, Copy)]
-enum Signal {
-    /// The GUI session became active (`true`) or inactive.
-    Session(bool),
-    /// Someone may be back at the Mac.
-    Back,
-}
-
 fn register(
     state: Rc<State>,
     center: Retained<NSNotificationCenter>,
-    names: [(&NSString, Signal); 5],
+    names: [(&NSString, HistoryPollEvent); 5],
 ) -> HistoryMonitor {
     let queue = NSOperationQueue::mainQueue();
     let mut observers = Vec::new();
@@ -153,13 +152,7 @@ fn register(
         let state = Rc::downgrade(&state);
         let block = RcBlock::new(move |_: NonNull<NSNotification>| {
             if let Some(state) = state.upgrade() {
-                match signal {
-                    Signal::Session(active) => {
-                        state.active.set(active);
-                        state.refresh();
-                    }
-                    Signal::Back => state.wake(),
-                }
+                state.dispatch(signal);
             }
         });
         // SAFETY: the notification center delivers on the main queue, where the state was created.
@@ -180,64 +173,70 @@ fn register(
 }
 
 impl State {
-    /// Runs capture while enabled in the active session, and stops it otherwise.
-    fn refresh(self: &Rc<Self>) {
-        let running = self.timer.borrow().is_some() || !self.resting.borrow().is_empty();
-        if !(self.active.get() && self.enabled.get()) {
-            if running {
+    fn dispatch(self: &Rc<Self>, event: HistoryPollEvent) {
+        use HistoryPollAction as Action;
+
+        let mut polling = self.polling.get();
+        let action = polling.advance(event, self.started_at.elapsed());
+        self.polling.set(polling);
+        match action {
+            Some(Action::Baseline) => {
+                (self.callback)(CaptureEvent::Baseline);
+                self.start_timer();
+            }
+            Some(Action::Stop | Action::Suspend) => {
                 self.stop_timer();
                 self.resting.take();
-                (self.callback)(CaptureEvent::Stop);
+                let capture = if action == Some(Action::Stop) {
+                    CaptureEvent::Stop
+                } else {
+                    CaptureEvent::Suspend
+                };
+                (self.callback)(capture);
             }
-            return;
-        }
-        if !running {
-            self.start_timer();
-            (self.callback)(CaptureEvent::Baseline);
-        }
-    }
-
-    fn tick(self: &Rc<Self>) {
-        (self.callback)(CaptureEvent::Poll);
-        if history_pace(idle_duration(), (self.backlog)()) == Pace::Rest {
-            self.rest();
+            Some(Action::ResumeSession) => {
+                (self.callback)(CaptureEvent::Resume);
+                self.start_timer();
+            }
+            Some(Action::Wake) => {
+                self.resting.take();
+                (self.callback)(CaptureEvent::Poll);
+                self.start_timer();
+            }
+            Some(Action::Check) => (self.callback)(CaptureEvent::Poll),
+            Some(Action::CheckAndRest) => {
+                (self.callback)(CaptureEvent::Poll);
+                self.rest();
+            }
+            None => {}
         }
     }
 
     /// Stops the timer, keeping the baseline, until the next input or wake.
     fn rest(self: &Rc<Self>) {
-        if self.timer.borrow().is_none() {
-            return;
-        }
         let state = Rc::downgrade(self);
         let back = move || {
             if let Some(state) = state.upgrade() {
-                state.wake();
+                state.dispatch(HistoryPollEvent::Activity);
             }
         };
         let watchers = EventMonitor::input(back);
-        // Nothing would start the timer again, so keep polling.
         if watchers.is_empty() {
+            self.dispatch(HistoryPollEvent::InputMonitorsUnavailable);
             return;
         }
         self.stop_timer();
         self.resting.replace(watchers);
     }
 
-    /// Reads the clipboard once for whatever arrived while resting, then polls again.
-    fn wake(self: &Rc<Self>) {
-        if self.resting.take().is_empty() {
-            return;
-        }
-        (self.callback)(CaptureEvent::Poll);
-        self.start_timer();
-    }
-
     fn start_timer(self: &Rc<Self>) {
         let state = Rc::downgrade(self);
         let block = RcBlock::new(move |_: NonNull<NSTimer>| {
             if let Some(state) = state.upgrade() {
-                state.tick();
+                state.dispatch(HistoryPollEvent::Tick {
+                    since_input: idle_duration(),
+                    backlog: (state.backlog)(),
+                });
             }
         });
         // SAFETY: the timer is installed in the main run loop only, and the block runs there.
@@ -272,9 +271,16 @@ impl EventMonitor {
             | NSEventMask::LeftMouseDown
             | NSEventMask::RightMouseDown
             | NSEventMask::OtherMouseDown
-            | NSEventMask::ScrollWheel
-            | NSEventMask::KeyDown
-            | NSEventMask::FlagsChanged;
+            | NSEventMask::LeftMouseDragged
+            | NSEventMask::RightMouseDragged
+            | NSEventMask::OtherMouseDragged
+            | NSEventMask::ScrollWheel;
+        let keys = NSEventMask::KeyDown | NSEventMask::FlagsChanged;
+        let global_mask = if accessibility_granted() {
+            mask | keys
+        } else {
+            mask
+        };
         let global = {
             let back = back.clone();
             RcBlock::new(move |_: NonNull<NSEvent>| back())
@@ -283,9 +289,10 @@ impl EventMonitor {
             back();
             event.as_ptr()
         });
-        let global = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global);
+        let global = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(global_mask, &global);
         // SAFETY: the handler returns the event it was given, unchanged.
-        let local = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local) };
+        let local =
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask | keys, &local) };
         global.into_iter().chain(local).map(Self).collect()
     }
 }
