@@ -38,6 +38,15 @@ facade_symbols() {
 raw=$(facade_symbols)
 demangled=$(facade_symbols --demangle)
 actual=$(LC_ALL=C comm -12 <(printf '%s\n' "$raw") <(printf '%s\n' "$demangled") |
-    awk -v macho="$macho" 'NF >= 4 { if (macho) sub(/^_/, "", $2); print $2 }' |
-    LC_ALL=C sort)
+    awk -v macho="$macho" '
+        NF < 4 { next }
+        !macho && ($2 == "DW.ref.rust_eh_personality" ||
+                   $2 == "__rustc_debug_gdb_scripts_section__") {
+            if (!reported[$2]++)
+                printf "Ignoring rustc ELF metadata %s (nm type %s)\n", $2, $3 > "/dev/stderr"
+            next
+        }
+        { if (macho) sub(/^_/, "", $2); print $2 }
+    ' | LC_ALL=C sort -u)
 diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
+printf 'Archive exports match the C ABI\n'
