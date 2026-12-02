@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Include microphone audio in screen recordings when you turn it on.</string>
+  <string>Record your voice for on-device Dictation or include microphone audio in screen recordings when you turn it on.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>Islandcast reads your Finder selection for archive commands, AirDrop, and Taildrop, and reads the active browser link for Shorten Link. It also uses Automation to show and control what Music or Spotify plays, for system actions, and to resume Spotify when you enable play-key resume.</string>
   <key>NSCalendarsFullAccessUsageDescription</key>

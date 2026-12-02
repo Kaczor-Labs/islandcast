@@ -12,7 +12,7 @@
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariant};
-use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{Disableable, IndexPath, Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, MouseButton, ScrollHandle, SharedString,
@@ -27,7 +27,7 @@ use islandcast_core::settings::general::{
     CalcNumberStyle, EscapeKeyBehavior, PopToRootTimeout, Preferences,
 };
 
-use crate::form::{self, Row, metrics, text};
+use crate::form::{self, Choice, Picker, Row, metrics, picker, text};
 use crate::images::{Images, Weight};
 use crate::theme::{self, font};
 
@@ -492,56 +492,6 @@ impl Render for General {
                 .collect(),
             ))
     }
-}
-
-#[derive(Clone)]
-struct Choice<T> {
-    value: T,
-    label: SharedString,
-}
-
-impl<T> Choice<T> {
-    fn new(value: T, label: impl Into<SharedString>) -> Self {
-        Self {
-            value,
-            label: label.into(),
-        }
-    }
-}
-
-impl<T: Clone + PartialEq> SelectItem for Choice<T> {
-    type Value = T;
-
-    fn title(&self) -> SharedString {
-        self.label.clone()
-    }
-
-    fn value(&self) -> &T {
-        &self.value
-    }
-}
-
-type Picker<T> = Entity<SelectState<Vec<Choice<T>>>>;
-
-fn picker<T: Clone + PartialEq + 'static>(
-    items: Vec<Choice<T>>,
-    selected: &T,
-    change: fn(T) -> Change,
-    window: &mut Window,
-    cx: &mut Context<General>,
-) -> Picker<T> {
-    let index = items.iter().position(|item| item.value() == selected);
-    let picker = cx.new(|cx| SelectState::new(items, index.map(IndexPath::new), window, cx));
-    cx.subscribe(
-        &picker,
-        move |_, _, event: &SelectEvent<Vec<Choice<T>>>, cx| {
-            if let SelectEvent::Confirm(Some(value)) = event {
-                cx.emit(change(value.clone()));
-            }
-        },
-    )
-    .detach();
-    picker
 }
 
 fn calculator_choices(system_format: NumberFormat) -> Vec<Choice<CalcNumberStyle>> {

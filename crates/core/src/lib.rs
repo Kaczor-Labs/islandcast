@@ -14,6 +14,7 @@ pub mod capture;
 pub mod chord;
 pub mod clipboard;
 pub mod day;
+pub mod dictation;
 pub mod downloads_extras;
 pub mod emoji;
 pub mod file_search;

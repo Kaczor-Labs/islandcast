@@ -6,6 +6,7 @@ pub mod archives;
 pub mod bluetooth;
 pub mod capture;
 pub mod day;
+pub mod dictation;
 pub mod form;
 pub mod images;
 pub mod ipc;

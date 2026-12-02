@@ -126,6 +126,21 @@ struct Runtime {
 struct Feature(Rc<Runtime>);
 impl Global for Feature {}
 
+pub(super) async fn deliver_text(
+    target: &islandcast_mac::text_items::TextTarget,
+    expansion: &islandcast_core::text_items::placeholders::Expansion,
+    insertion: islandcast_core::text_items::snippets::Insertion<'_>,
+    current: impl Fn() -> bool,
+    executor: &gpui_kit::BackgroundExecutor,
+) -> Result<(), islandcast_core::text_items::snippets::DeliveryError> {
+    target
+        .deliver(expansion, insertion, &current, async |delay| {
+            executor.timer(delay).await;
+            current()
+        })
+        .await
+}
+
 /// Own the libraries, launcher's routes, global shortcuts, folder watch and keyword tap.
 pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
     let Some(data) = data_folder() else { return };

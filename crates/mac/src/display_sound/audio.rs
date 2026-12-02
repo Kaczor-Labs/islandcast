@@ -13,14 +13,15 @@ use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use islandcast_core::display_sound::{AudioOutput, Fraction, OutputId, Switch, VolumeControl};
 use objc2_core_audio::{
-    AudioObjectAddPropertyListenerBlock, AudioObjectGetPropertyData, AudioObjectHasProperty,
-    AudioObjectIsPropertySettable, AudioObjectPropertyAddress,
-    AudioObjectRemovePropertyListenerBlock, AudioObjectSetPropertyData, kAudioDevicePropertyMute,
+    AudioObjectAddPropertyListenerBlock, AudioObjectGetPropertyData,
+    AudioObjectGetPropertyDataSize, AudioObjectHasProperty, AudioObjectIsPropertySettable,
+    AudioObjectPropertyAddress, AudioObjectRemovePropertyListenerBlock, AudioObjectSetPropertyData,
+    kAudioDevicePropertyDeviceUID, kAudioDevicePropertyMute,
     kAudioDevicePropertyPreferredChannelsForStereo, kAudioDevicePropertyTransportType,
     kAudioDevicePropertyVolumeScalar, kAudioDeviceTransportTypeDisplayPort,
     kAudioDeviceTransportTypeHDMI, kAudioHardwarePropertyDefaultOutputDevice,
-    kAudioObjectPropertyElementWildcard, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
-    kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
+    kAudioHardwarePropertyDevices, kAudioObjectPropertyElementWildcard, kAudioObjectPropertyName,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
 };
 use objc2_core_foundation::{CFRetained, CFString};
 
@@ -102,6 +103,66 @@ fn write<T>(device: u32, mut property: AudioObjectPropertyAddress, value: T) -> 
 /// CoreAudio access for the current default output. Run level writes on a worker.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CoreAudio;
+
+impl CoreAudio {
+    pub(crate) fn output_uid(output: OutputId) -> Option<String> {
+        let property = AudioObjectPropertyAddress {
+            mSelector: kAudioDevicePropertyDeviceUID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: 0,
+        };
+        let uid = read::<Option<NonNull<CFString>>>(output.0, property)??;
+        // SAFETY: CoreAudio transfers ownership of the returned device UID string.
+        Some(unsafe { CFRetained::from_raw(uid) }.to_string())
+    }
+
+    pub(crate) fn output_for_uid(uid: &str) -> Option<OutputId> {
+        let mut property = AudioObjectPropertyAddress {
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: 0,
+        };
+        let mut bytes = 0;
+        // SAFETY: The system object's devices property returns the byte count of AudioObjectIDs.
+        if unsafe {
+            AudioObjectGetPropertyDataSize(
+                SYSTEM,
+                NonNull::from(&mut property),
+                0,
+                ptr::null(),
+                NonNull::from(&mut bytes),
+            )
+        } != 0
+            || bytes == 0
+        {
+            return None;
+        }
+        let mut devices = vec![0u32; bytes as usize / size_of::<u32>()];
+        if devices.len() * size_of::<u32>() != bytes as usize {
+            return None;
+        }
+        // SAFETY: The vector holds the full byte count supplied to CoreAudio.
+        let buffer = NonNull::new(devices.as_mut_ptr().cast())?;
+        if unsafe {
+            AudioObjectGetPropertyData(
+                SYSTEM,
+                NonNull::from(&mut property),
+                0,
+                ptr::null(),
+                NonNull::from(&mut bytes),
+                buffer,
+            )
+        } != 0
+        {
+            return None;
+        }
+        devices.truncate(bytes as usize / size_of::<u32>());
+        devices
+            .into_iter()
+            .map(OutputId)
+            .find(|&output| Self::output_uid(output).is_some_and(|candidate| candidate == uid))
+    }
+}
 
 impl AudioOutput for CoreAudio {
     fn display_audio_name(&self) -> Option<String> {

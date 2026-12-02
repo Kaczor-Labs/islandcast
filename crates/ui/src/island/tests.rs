@@ -378,6 +378,7 @@ fn a_notice_click_may_redraw_the_pill(cx: &mut TestAppContext) {
 fn a_notice_over_the_countdown_takes_it_off_the_top(cx: &mut TestAppContext) {
     use islandcast_core::bluetooth::LowBattery;
 
+    cx.update(gpui_kit::init);
     let window = cx.open_window(size(px(PILL.0), px(PILL.1)), |_, _| {
         Pill::new(|_| {}, |_| {})
     });
@@ -387,6 +388,16 @@ fn a_notice_over_the_countdown_takes_it_off_the_top(cx: &mut TestAppContext) {
     timer.start("5m".parse().expect("a valid timer"), Duration::ZERO);
     let face = Face::new(&timer, Duration::ZERO);
     pill.update(cx, |pill, cx| pill.set_timer(face, |_| {}, cx));
+    assert!(on_top(cx));
+
+    for phase in [
+        islandcast_core::dictation::Phase::Recording,
+        islandcast_core::dictation::Phase::Transcribing,
+    ] {
+        pill.update(cx, |pill, cx| pill.set_dictation(Some(phase), |_| {}, cx));
+        assert!(!on_top(cx), "Dictation covers the countdown");
+    }
+    pill.update(cx, |pill, cx| pill.set_dictation(None, |_| {}, cx));
     assert!(on_top(cx));
 
     let notice = LowBattery {
