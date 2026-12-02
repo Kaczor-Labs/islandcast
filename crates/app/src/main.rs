@@ -18,12 +18,12 @@ use gpui_kit::{
     TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
     WindowingRequest, point, px, size,
 };
-use islandcast::{images, now, scan};
+use islandcast::{command_index, images, now, scan};
 use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
 use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
 use islandcast_core::launcher::command::Command;
-use islandcast_core::launcher::index::{Index, Kind};
+use islandcast_core::launcher::index::Kind;
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::launcher::ranking::{self, RankingStore};
 use islandcast_core::launcher::search_text::SearchSensitivity;
@@ -197,10 +197,8 @@ fn start(cx: &mut App) {
         .expect("the island window stays open");
     let pill = pill.expect("the island window is an AppKit panel");
 
-    // The stored settings say where to look for applications, so they are read before the scan.
-    let mut palette = Palette::new(Index::default());
+    let mut palette = Palette::new(command_index());
     let shortcut = load(&mut palette);
-    palette.index = scan(&palette.search_scopes);
     let file_home = islandcast_mac::file_search::home();
     palette.set_file_search(palette.file_preferences.enabled.then_some(&file_home));
     let window_management =
@@ -452,6 +450,7 @@ fn start(cx: &mut App) {
         eprintln!("Islandcast cannot hear the launcher shortcut: {error}");
     }
     bound.register_shortcut();
+    Island::rescan(&bound, cx);
     app_hotkeys::start(&bound, cx);
     watch_search_scopes(&bound, cx);
     emoji::start(&bound, cx);
@@ -478,13 +477,9 @@ fn watch_search_scopes(island: &Rc<Island>, cx: &mut App) {
                 });
             }
             ScopesChange::Changed => {
-                let weak = weak.clone();
-                cx.spawn(async move |cx| {
-                    if let Some(island) = weak.upgrade() {
-                        Island::rescan(&island, cx);
-                    }
-                })
-                .detach();
+                if let Some(island) = weak.upgrade() {
+                    Island::rescan(&island, cx);
+                }
             }
         },
     )
@@ -1156,15 +1151,13 @@ impl Island {
         clipboard::place_notice(cx);
         cx.update(text_items::launcher_closed);
         // The next summon lists what is installed now.
-        Self::rescan(island, cx);
+        cx.update(|cx| Self::rescan(island, cx));
     }
 
-    /// Reads the applications again, from the search scopes now in force.
-    fn rescan(island: &Rc<Self>, cx: &mut AsyncApp) {
+    /// Reads the applications from the search scopes now in force.
+    fn rescan(island: &Rc<Self>, cx: &mut App) {
         let weak = Rc::downgrade(island);
-        let scopes = island
-            .view
-            .update(cx, |view, _| view.palette().search_scopes.clone());
+        let scopes = island.view.read(cx).palette().search_scopes.clone();
         let pending = cx.spawn(async move |cx| {
             // Only the applications are taken from the scan, so every feature's rows stay.
             let index = cx.background_spawn(async move { scan(&scopes) }).await;
