@@ -49,6 +49,7 @@ mod downloads_extras;
 mod emoji;
 mod file_search;
 mod keyboard_mouse;
+mod processes;
 mod window_management;
 use std::time::Instant;
 
@@ -748,6 +749,11 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             Some(Command::SearchEmoji) => {
                 let island = island.clone();
                 cx.spawn(async move |cx| emoji::show(&island, cx)).detach();
+            }
+            Some(Command::KillProcess) => {
+                let island = island.clone();
+                cx.spawn(async move |cx| processes::show(&island, cx))
+                    .detach();
             }
             Some(
                 command @ (Command::ClipboardHistory

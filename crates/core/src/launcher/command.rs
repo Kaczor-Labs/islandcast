@@ -3,7 +3,8 @@
 // Tinycast/Features/Launcher/Model/CommandID.swift and CommandCatalog.swift.
 // AGPL-3.0-or-later.
 //
-// Changed in the port: only the commands Islandcast has are kept, under Islandcast's name.
+// Changed in the port: only the commands Islandcast has are kept, under Islandcast's name. Kill
+// Process is Islandcast's own.
 
 //! The launcher's own commands: the rows that open Settings and quit the app.
 
@@ -28,10 +29,11 @@ pub enum Command {
     PastePlainText,
     CopyPath,
     RenameInFinder,
+    KillProcess,
 }
 
 impl Command {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Settings,
         Self::About,
         Self::Quit,
@@ -48,6 +50,7 @@ impl Command {
         Self::PastePlainText,
         Self::CopyPath,
         Self::RenameInFinder,
+        Self::KillProcess,
     ];
 
     /// The entry's id, and the value stored for it.
@@ -69,6 +72,7 @@ impl Command {
             Self::PastePlainText => "command:paste-plain-text",
             Self::CopyPath => "command:copy-path",
             Self::RenameInFinder => "command:finder-rename",
+            Self::KillProcess => "command:kill-process",
         }
     }
 
@@ -96,6 +100,7 @@ impl Command {
             Self::PastePlainText => "Paste Plain Text",
             Self::CopyPath => "Copy Path",
             Self::RenameInFinder => "Rename in Finder",
+            Self::KillProcess => "Kill Process",
         }
     }
 
@@ -117,13 +122,14 @@ impl Command {
             Self::PastePlainText => "doc.plaintext",
             Self::CopyPath => "doc.on.clipboard",
             Self::RenameInFinder => "pencil",
+            Self::KillProcess => "xmark.octagon.fill",
         }
     }
 
     pub fn tint(self) -> IconTint {
         match self {
             Self::Settings | Self::About => IconTint::Gray,
-            Self::Quit => IconTint::Red,
+            Self::Quit | Self::KillProcess => IconTint::Red,
             Self::SearchEmoji => IconTint::Orange,
             Self::SearchFiles => IconTint::Blue,
             Self::CreateQuicklink => IconTint::Blue,
@@ -157,6 +163,13 @@ impl Command {
             Self::PastePlainText => &["unformatted", "clipboard", "rich text"],
             Self::CopyPath => &["finder", "file", "folder", "url", "link", "document"],
             Self::RenameInFinder => &["rename", "file"],
+            Self::KillProcess => &[
+                "kill a process",
+                "force quit",
+                "terminate",
+                "end task",
+                "pid",
+            ],
             _ => &[],
         }
     }
@@ -201,6 +214,7 @@ mod tests {
                 "Export Quicklinks",
                 "Import Quicklinks",
                 "Islandcast Settings",
+                "Kill Process",
                 "Paste Plain Text",
                 "Paste Sequentially",
                 "Quit Islandcast",

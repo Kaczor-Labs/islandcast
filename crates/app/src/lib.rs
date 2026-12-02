@@ -31,6 +31,7 @@ pub fn scan(scopes: &[String]) -> Index {
                     | command::Command::About
                     | command::Command::Quit
                     | command::Command::SearchEmoji
+                    | command::Command::KillProcess
             )
         )
     });
