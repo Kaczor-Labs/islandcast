@@ -1,5 +1,6 @@
-// Behavior reference: Tinycast/Features/Dictation/Model/{DictationMode,DictationDestination,
-// DictationAudioChunks,DictationTextFormatter,DictationVolumeSnapshot}.swift and
+// Ported from Tinycast c2690533874e22df6bef89e8288b2e4e246bc258 (AGPL-3.0-or-later):
+// Tinycast/Features/Dictation/Model/{DictationMode,DictationDestination,DictationAudioChunks,
+// DictationTextFormatter,DictationVolumeSnapshot}.swift and
 // Tinycast/Features/Dictation/Service/DictationCoordinator.swift.
 use std::ops::Range;
 
@@ -66,6 +67,13 @@ pub enum Phase {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Press {
+    Start,
+    Finish,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Token(u64);
 
 #[derive(Debug, Default)]
@@ -75,6 +83,16 @@ pub struct Session {
 }
 
 impl Session {
+    /// No key-down latch: a release lost to a prompt, Secure Input or sleep must not block the next
+    /// press. Carbon hot keys do not repeat, and Hold ignores presses while recording.
+    pub fn press(&self, mode: Mode) -> Option<Press> {
+        match self.phase {
+            None => Some(Press::Start),
+            Some(Phase::Recording) => (mode == Mode::Toggle).then_some(Press::Finish),
+            Some(Phase::Transcribing) => Some(Press::Cancel),
+        }
+    }
+
     pub fn start(&mut self) -> Option<Token> {
         self.phase.is_none().then(|| {
             self.generation = self.generation.wrapping_add(1);
@@ -203,6 +221,7 @@ pub fn format_text(transcript: &str, caret: Option<(&str, &str)>) -> String {
 pub struct VolumeSnapshot {
     pub device_uid: String,
     pub original: f32,
+    /// What the output reported after the write: a quantized output settles away from the request.
     pub ducked: f32,
 }
 

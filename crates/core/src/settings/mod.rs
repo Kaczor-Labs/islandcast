@@ -27,7 +27,7 @@ pub fn from_json_by_key<T: serde::de::DeserializeOwned + Default>(text: &str) ->
 /// not JSON, such as the Script Commands folder's path, holds plain text and always passes.
 pub fn valid_json_file(file: &str, bytes: &[u8]) -> bool {
     use crate::{
-        archives, bluetooth, hyper_key,
+        archives, bluetooth, dictation, hyper_key,
         launcher::{ranking, stored},
     };
 
@@ -45,6 +45,9 @@ pub fn valid_json_file(file: &str, bytes: &[u8]) -> bool {
         archives::SETTINGS_FILE_NAME => serde_json::from_slice::<archives::Settings>(bytes).is_ok(),
         bluetooth::SETTINGS_FILE_NAME => {
             serde_json::from_slice::<bluetooth::Settings>(bytes).is_ok()
+        }
+        dictation::PREFERENCES_FILE => {
+            serde_json::from_slice::<dictation::Preferences>(bytes).is_ok()
         }
         ranking::FILE_NAME => serde_json::from_slice::<
             std::collections::BTreeMap<String, ranking::LauncherVisit>,
@@ -64,7 +67,17 @@ pub const SIDEBAR_WIDTH: f64 = 232.0;
 #[cfg(test)]
 mod tests {
     use super::valid_json_file;
-    use crate::bluetooth;
+    use crate::{bluetooth, dictation};
+
+    #[test]
+    fn a_dictation_file_is_checked_against_its_fields() {
+        let file = dictation::PREFERENCES_FILE;
+        assert!(valid_json_file(
+            file,
+            br#"{"enabled": true, "mode": "hold"}"#
+        ));
+        assert!(!valid_json_file(file, br#"{"enabled": "yes"}"#));
+    }
 
     #[test]
     fn a_bluetooth_settings_file_is_checked_against_its_fields() {

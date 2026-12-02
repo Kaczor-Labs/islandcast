@@ -160,8 +160,11 @@ pub fn transcribe_dictation(
     }
     user.wait_for_worker();
     check()?;
-    let recognizer = autoreleasepool(|_| Recognizer::load(&root.join(DIRECTORY)))?;
-    decode_samples(&recognizer, samples, check)
+    // One pool for load, decode and drop, so `-[MLModel dealloc]` autoreleases drain here.
+    autoreleasepool(|_| {
+        let recognizer = Recognizer::load(&root.join(DIRECTORY))?;
+        decode_samples(&recognizer, samples, check)
+    })
 }
 
 fn decode_samples(

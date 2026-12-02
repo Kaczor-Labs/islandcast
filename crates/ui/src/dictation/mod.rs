@@ -1,5 +1,6 @@
-// Behavior reference: Tinycast/Features/Dictation/Settings/DictationSettingsView.swift
-// and DictationIslandScenes.swift.
+// Ported from Tinycast c2690533874e22df6bef89e8288b2e4e246bc258 (AGPL-3.0-or-later):
+// Tinycast/Features/Dictation/Settings/DictationSettingsView.swift and
+// Tinycast/Features/Dictation/UI/DictationPanel.swift.
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::{
@@ -72,8 +73,16 @@ impl Settings {
         preferences: Preferences,
         listening: bool,
         note: Option<String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Always, so a refused change puts the menu back on the value the app holds.
+        self.mode.update(cx, |state, cx| {
+            state.set_selected_value(&preferences.mode, window, cx);
+        });
+        self.destination.update(cx, |state, cx| {
+            state.set_selected_value(&preferences.destination, window, cx);
+        });
         self.preferences = preferences;
         self.listening = listening;
         self.note = note;
@@ -193,4 +202,54 @@ pub fn badge(phase: Phase, cx: &App) -> impl IntoElement {
             metrics::TITLE_FONT,
             theme::text_primary(),
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{TestAppContext, WindowOptions};
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn a_refused_choice_shows_the_held_value_again(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let held = Preferences {
+            enabled: true,
+            ..Preferences::default()
+        };
+        let (window, page) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                    let page = cx.new(|cx| Settings::new(held, window, cx));
+                    // The app refuses every change and shows back what it holds.
+                    window
+                        .subscribe(&page, cx, move |page, _: &Change, window, cx| {
+                            page.update(cx, |page, cx| {
+                                page.set_state(held, false, None, window, cx);
+                            });
+                        })
+                        .detach();
+                    page
+                })
+            })
+            .expect("the window opens");
+        for id in ["dictation-mode", "dictation-destination"] {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+                window.press("down", cx);
+                window.press("enter", cx);
+            })
+            .expect("the window is open");
+        }
+        cx.update(|cx| {
+            let page = page.read(cx);
+            assert_eq!(page.mode.read(cx).selected_value(), Some(&Mode::Toggle));
+            assert_eq!(
+                page.destination.read(cx).selected_value(),
+                Some(&Destination::Paste)
+            );
+        });
+    }
 }

@@ -1,4 +1,5 @@
-// Behavior reference: Tinycast/Features/Dictation/Service/DictationCapture.swift.
+// Ported from Tinycast c2690533874e22df6bef89e8288b2e4e246bc258 (AGPL-3.0-or-later):
+// Tinycast/Features/Dictation/Service/DictationCapture.swift.
 mod volume;
 
 use std::mem::size_of;

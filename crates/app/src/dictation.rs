@@ -1,5 +1,6 @@
-// Behavior reference: Tinycast/Features/Dictation/Service/DictationCoordinator.swift and
-// DictationIslandCoordinator.swift.
+// Ported from Tinycast c2690533874e22df6bef89e8288b2e4e246bc258 (AGPL-3.0-or-later):
+// Tinycast/Features/Dictation/Service/DictationCoordinator.swift and
+// Tinycast/Features/Dictation/UI/DictationPanel.swift.
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -8,7 +9,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use gpui_kit::{App, AppContext, ClipboardItem, Global};
 use islandcast_core::chord::{self, Capture, Chord};
 use islandcast_core::dictation::{
-    Destination, Mode, PREFERENCES_FILE, Phase, Preferences, Session, Token, format_text,
+    Destination, PREFERENCES_FILE, Phase, Preferences, Press, Session, Token, format_text,
 };
 use islandcast_core::downloads_extras::Cancellation;
 use islandcast_core::downloads_extras::speech_use::{SpeechUse, UserSpeech};
@@ -46,7 +47,6 @@ struct Runtime {
     preferences: Cell<Preferences>,
     recorder: RefCell<Option<KeyCapture>>,
     shortcut: RefCell<Option<(ActionShortcut, Rc<()>)>>,
-    key_down: Cell<bool>,
     session: RefCell<Session>,
     run: RefCell<Option<Run>>,
 }
@@ -69,7 +69,6 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         preferences: Cell::new(preferences()),
         recorder: RefCell::default(),
         shortcut: RefCell::default(),
-        key_down: Cell::default(),
         session: RefCell::default(),
         run: RefCell::default(),
     });
@@ -121,14 +120,16 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
 impl Runtime {
     fn publish_settings(&self, note: Option<String>, cx: &mut App) {
         let listening = self.recorder.borrow().is_some();
-        self.island.settings.dictation_page.update(cx, |page, cx| {
-            page.set_state(self.preferences.get(), listening, note, cx);
+        let page = &self.island.settings.dictation_page;
+        let _ = self.island.settings.window.update(cx, |_, window, cx| {
+            page.update(cx, |page, cx| {
+                page.set_state(self.preferences.get(), listening, note, window, cx);
+            });
         });
     }
 
     fn bind(self: &Rc<Self>, preferences: Preferences, cx: &App) -> Result<(), String> {
         self.shortcut.borrow_mut().take();
-        self.key_down.set(false);
         let Some(chord) = preferences
             .shortcut
             .filter(|chord| preferences.enabled && chord.is_valid())
@@ -204,7 +205,6 @@ impl Runtime {
         self.cancel();
         self.publish_pill(cx);
         self.shortcut.borrow_mut().take();
-        self.key_down.set(false);
         let weak = Rc::downgrade(self);
         let executor = cx.foreground_executor().clone();
         let app = cx.to_async();
@@ -255,25 +255,22 @@ impl Runtime {
             return;
         }
         match phase {
-            ShortcutPhase::Pressed if !self.key_down.replace(true) => {
-                let phase = self.session.borrow().phase();
-                match phase {
-                    None => self.start(preferences.destination, cx),
-                    Some(Phase::Recording) if preferences.mode == Mode::Toggle => self.finish(cx),
-                    Some(Phase::Transcribing) => {
+            ShortcutPhase::Pressed => {
+                let press = self.session.borrow().press(preferences.mode);
+                match press {
+                    Some(Press::Start) => self.start(preferences.destination, cx),
+                    Some(Press::Finish) => self.finish(cx),
+                    Some(Press::Cancel) => {
                         self.cancel();
                         self.publish_pill(cx);
                     }
-                    _ => {}
+                    None => {}
                 }
             }
-            ShortcutPhase::Released
-                if self.key_down.replace(false)
-                    && self.session.borrow_mut().release(preferences.mode) =>
-            {
+            ShortcutPhase::Released if self.session.borrow_mut().release(preferences.mode) => {
                 self.stop_capture(cx);
             }
-            _ => {}
+            ShortcutPhase::Released => {}
         }
     }
 

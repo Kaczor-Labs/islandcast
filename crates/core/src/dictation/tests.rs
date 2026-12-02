@@ -19,6 +19,21 @@ fn toggle_and_hold_have_distinct_release_behavior() {
 }
 
 #[test]
+fn a_missed_release_does_not_block_the_next_press() {
+    let mut session = Session::default();
+    assert_eq!(session.press(Mode::Hold), Some(Press::Start));
+    let token = session.start().unwrap();
+    assert_eq!(session.press(Mode::Hold), None);
+    // The release never arrives, as when the microphone prompt takes the keyboard. The pill finishes.
+    assert!(session.finish());
+    assert_eq!(session.press(Mode::Toggle), Some(Press::Cancel));
+    assert!(session.complete(token));
+    assert_eq!(session.press(Mode::Hold), Some(Press::Start));
+    session.start().unwrap();
+    assert_eq!(session.press(Mode::Toggle), Some(Press::Finish));
+}
+
+#[test]
 fn cancelled_result_cannot_complete_a_replacement_session() {
     let mut session = Session::default();
     let old = session.start().unwrap();
