@@ -42,7 +42,10 @@ pub use screen::{
 };
 pub use settings::{Command, CommandSettings, Retention, Settings, Shortcut, Storage, Switch};
 #[cfg(feature = "storage")]
-pub use store::{History, HistoryError, OcrQueue, SearchResults};
+pub use store::{
+    ClearHistory, History, HistoryError, ImageStager, IndexedSearch, OcrQueue, SearchResults,
+    StagedImage,
+};
 
 #[cfg(all(test, feature = "storage"))]
 mod tests;

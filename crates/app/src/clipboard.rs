@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, AppContext, AsyncApp, Entity, ForegroundExecutor, Image,
-    ImageFormat, PathPromptOptions, Window,
+    ImageFormat, PathPromptOptions, Task, Window,
 };
 use islandcast::{images, now};
 use islandcast_core::clipboard::{
@@ -32,7 +32,7 @@ use islandcast_core::clipboard::{
     HistoryAction, HistoryDelivery, HistoryEffect, HistoryError, HistoryTarget, ImageCapture,
     ImageKeyRoute, ImageSaveError, ImageSaves, MAX_TEXT_LENGTH, OcrQueue, PREVIEW_PIXELS,
     PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS,
-    RenameFront, Settings, Switch, TypeFilter, notice,
+    RenameFront, SearchResults, Settings, Switch, TypeFilter, notice,
 };
 use islandcast_core::island::notice::{self as island_notice, Notice as IslandNotice, Stack};
 use islandcast_core::launcher::command::{self, Command as LauncherCommand};
@@ -103,6 +103,9 @@ struct Clipboard {
     history: RefCell<History>,
     environment: CaptureEnvironment,
     screen: Entity<Screen>,
+    file_preview_task: RefCell<Option<(EntryId, Task<()>)>>,
+    indexed_search: RefCell<Option<(String, TypeFilter, Task<()>)>>,
+    clearing: Cell<bool>,
     pages: [Entity<Page>; 2],
     notice: Option<NoticePanel>,
     taildrop: RefCell<taildrop::Taildrop>,
@@ -116,9 +119,11 @@ struct Clipboard {
     capture: RefCell<Option<KeyCapture>>,
     tap: RefCell<Option<KeyTap>>,
     finder: RefCell<FinderKeys>,
+    finder_task: RefCell<Option<Task<()>>>,
     saves: RefCell<ImageSaves>,
     plain: RefCell<PlainPaste>,
     sequence: RefCell<Option<PasteSequence>>,
+    sequence_capture: Cell<Option<i64>>,
     plain_menu: RefCell<PlainPasteMenu>,
     copy_path: RefCell<CopyPath>,
     copy_text: RefCell<CopyText>,
@@ -162,13 +167,14 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
     let (Some(pages), Some(folder)) = (PAGES.with(|slot| slot.take()), data_folder()) else {
         return;
     };
-    let history = match History::open(&folder.join("Clipboard"), now_ms()) {
+    let mut history = match History::open(&folder.join("Clipboard"), now_ms()) {
         Ok(history) => history,
         Err(error) => {
             eprintln!("Islandcast could not open clipboard history: {error}");
             return;
         }
     };
+    history.defer_command_images(queue_capture);
     let screen = island.window.update(cx, |_, window, cx| {
         cx.new(|cx| Screen::new(images(), mac::file_kind, window, cx))
     });
@@ -178,6 +184,9 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         history: RefCell::new(history),
         environment: mac::capture_environment(),
         screen: screen.clone(),
+        file_preview_task: RefCell::default(),
+        indexed_search: RefCell::default(),
+        clearing: Cell::new(false),
         pages,
         notice: open_notice(cx),
         taildrop: RefCell::default(),
@@ -188,9 +197,11 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         capture: RefCell::new(None),
         tap: RefCell::new(None),
         finder: RefCell::new(FinderKeys::default()),
+        finder_task: RefCell::default(),
         saves: RefCell::new(ImageSaves::default()),
         plain: RefCell::new(PlainPaste::default()),
         sequence: RefCell::new(None),
+        sequence_capture: Cell::new(None),
         plain_menu: RefCell::new(PlainPasteMenu::default()),
         copy_path: RefCell::new(CopyPath::default()),
         copy_text: RefCell::new(CopyText::default()),
@@ -215,6 +226,27 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         move |_, request: &Request, _| {
             let request = request.clone();
             clipboard.later(move |clipboard, cx| clipboard.handle(request, cx));
+        }
+    })
+    .detach();
+    cx.observe(&screen, {
+        let clipboard = Rc::downgrade(&clipboard);
+        move |screen, cx| {
+            let Some(clipboard) = clipboard.upgrade() else {
+                return;
+            };
+            let screen = screen.read(cx);
+            if !screen.is_shown() {
+                clipboard.indexed_search.take();
+            }
+            if clipboard
+                .file_preview_task
+                .borrow()
+                .as_ref()
+                .is_some_and(|(id, _)| !screen.is_shown() || screen.selected() != Some(*id))
+            {
+                clipboard.file_preview_task.take();
+            }
         }
     })
     .detach();
@@ -724,15 +756,7 @@ impl Clipboard {
                 settings.excluded_apps.remove(&bundle_id);
             }),
             Change::Exclude => self.exclude(cx),
-            Change::Clear => {
-                if let Err(error) = self.history.borrow_mut().clear_all() {
-                    self.report(&error, cx);
-                }
-                self.sequence.take();
-                if self.screen_is_open(cx) {
-                    self.refresh(cx);
-                }
-            }
+            Change::Clear => self.clear_history(cx),
             Change::Switch(switch, is_on) => {
                 if is_on && switch.needs_accessibility() {
                     // The system asks once; the page then offers its own way to the setting.
@@ -889,6 +913,14 @@ pub(crate) fn end_secret_prompt(secret: Option<&str>, cx: &mut App) {
     });
 }
 
+fn queue_capture(image: ImageCapture) {
+    CLIPBOARD.with_borrow(|slot| {
+        if let Some(clipboard) = slot {
+            clipboard.later(move |clipboard, cx| clipboard.capture_image(image, cx));
+        }
+    });
+}
+
 /// Capture: what the monitor's timer finds on the clipboard.
 impl Clipboard {
     fn captured(self: &Rc<Self>, event: CaptureEvent) {
@@ -966,20 +998,47 @@ impl Clipboard {
         }
     }
 
-    fn capture_image(self: &Rc<Self>, mut image: ImageCapture, cx: &mut App) {
+    fn capture_image(self: &Rc<Self>, image: ImageCapture, cx: &mut App) {
+        self.stage_capture(image, cx, |_, result, _| {
+            if let Err(error) = result {
+                eprintln!("Islandcast could not record an image: {error}");
+            }
+        });
+    }
+
+    fn stage_capture(
+        self: &Rc<Self>,
+        mut image: ImageCapture,
+        cx: &mut App,
+        then: impl FnOnce(&Rc<Self>, Result<Option<EntryId>, HistoryError>, &mut App) + 'static,
+    ) {
+        let stager = self.history.borrow().image_stager();
+        let stager = match stager {
+            Ok(stager) => stager,
+            Err(error) => {
+                then(self, Err(error), cx);
+                return;
+            }
+        };
         let (format, bytes) = (image.format, std::mem::take(&mut image.bytes));
         self.offload(
             cx,
-            move || mac::encode_capture(format, bytes),
-            move |clipboard, png, cx| {
-                let Some(png) = png else { return };
-                let saved = clipboard
-                    .history
-                    .borrow_mut()
-                    .finish_image(image, png, now_ms());
+            move || mac::encode_capture(format, bytes).map(|png| stager.stage_image(&png)),
+            move |clipboard, staged, cx| {
+                let saved = staged.transpose().and_then(|staged| {
+                    let Some(staged) = staged else {
+                        return Ok(None);
+                    };
+
+                    clipboard
+                        .history
+                        .borrow_mut()
+                        .commit_staged_image(image, staged, now_ms())
+                });
                 if matches!(saved, Ok(Some(_))) && clipboard.screen_is_open(cx) {
                     clipboard.refresh(cx);
                 }
+                then(clipboard, saved, cx);
             },
         );
     }
@@ -1067,12 +1126,51 @@ impl Clipboard {
         });
     }
 
-    fn search(&self, query: &str, filter: TypeFilter, cx: &mut App) {
-        let results = self
-            .history
-            .borrow()
-            .search(query, filter)
-            .unwrap_or_default();
+    fn search(self: &Rc<Self>, query: &str, filter: TypeFilter, cx: &mut App) {
+        let screen = self.screen.read(cx);
+        if !screen.is_shown() || screen.query(cx) != query || screen.filter() != filter {
+            return;
+        }
+        self.indexed_search.take();
+        let indexed = self.history.borrow().indexed_search(query, filter);
+        if let Ok(Some(indexed)) = indexed {
+            let task = cx.background_spawn(async move { indexed.run() });
+            let clipboard = Rc::downgrade(self);
+            let query = query.to_owned();
+            let requested = query.clone();
+            let task = cx.spawn(async move |cx| {
+                let results = task.await;
+                cx.update(|cx| {
+                    let Some(clipboard) = clipboard.upgrade() else {
+                        return;
+                    };
+                    let screen = clipboard.screen.read(cx);
+                    if !screen.is_shown() || screen.query(cx) != query || screen.filter() != filter
+                    {
+                        return;
+                    }
+                    let results = results.unwrap_or_else(|_| {
+                        clipboard
+                            .history
+                            .borrow()
+                            .search_ordinary(&query, filter)
+                            .unwrap_or_default()
+                    });
+                    clipboard.show_results(results, cx);
+                });
+            });
+            self.indexed_search.replace(Some((requested, filter, task)));
+        } else {
+            let results = self
+                .history
+                .borrow()
+                .search_ordinary(query, filter)
+                .unwrap_or_default();
+            self.show_results(results, cx);
+        }
+    }
+
+    fn show_results(&self, results: SearchResults, cx: &mut App) {
         let calendar = mac::calendar(now_ms());
         self.screen.update(cx, |screen, cx| {
             screen.set_results(results.entries, results.landing, calendar, cx);
@@ -1080,12 +1178,40 @@ impl Clipboard {
     }
 
     /// Runs the screen's own search again, after the history changed under it.
-    fn refresh(&self, cx: &mut App) {
+    fn refresh(self: &Rc<Self>, cx: &mut App) {
         let (query, filter) = {
             let screen = self.screen.read(cx);
             (screen.query(cx), screen.filter())
         };
         self.search(&query, filter, cx);
+    }
+
+    fn clear_history(self: &Rc<Self>, cx: &mut App) {
+        if self.clearing.replace(true) {
+            return;
+        }
+        let job = self.history.borrow_mut().prepare_clear();
+        self.sequence.take();
+        self.sequence_capture.set(None);
+        let task = cx.background_spawn(async move { job.and_then(|job| job.run()) });
+        let clipboard = Rc::downgrade(self);
+        cx.spawn(async move |cx| {
+            let result = task.await;
+            cx.update(|cx| {
+                let Some(clipboard) = clipboard.upgrade() else {
+                    return;
+                };
+                clipboard.clearing.set(false);
+                let resident = clipboard.history.borrow_mut().finish_clear();
+                if let Err(error) = result.and(resident) {
+                    clipboard.report(&error, cx);
+                }
+                if clipboard.screen_is_open(cx) {
+                    clipboard.refresh(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn entry(&self, id: EntryId) -> Option<Entry> {
@@ -1094,7 +1220,16 @@ impl Clipboard {
 
     fn handle(self: &Rc<Self>, request: Request, cx: &mut App) {
         match request {
-            Request::Search { query, filter } => self.search(&query, filter, cx),
+            Request::Search { query, filter } => {
+                let already_requested = self
+                    .indexed_search
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(requested, kind, _)| requested == &query && *kind == filter);
+                if !already_requested {
+                    self.search(&query, filter, cx);
+                }
+            }
             Request::Inspect(id) => self.inspect(id, cx),
             Request::Thumbnails(ids) => {
                 for id in ids {
@@ -1104,12 +1239,7 @@ impl Clipboard {
                 }
             }
             Request::Run { id, action } => self.act(id, action, cx),
-            Request::DeleteAll => {
-                if let Err(error) = self.history.borrow_mut().clear() {
-                    self.report(&error, cx);
-                }
-                self.refresh(cx);
-            }
+            Request::DeleteAll => self.clear_history(cx),
             Request::Edit { id, text } => self.edit(id, &text, cx),
             Request::Leave => self.close_screen(cx),
         }
@@ -1117,10 +1247,19 @@ impl Clipboard {
 
     /// Gathers what the preview says about an entry; the disk is read off the main thread.
     fn inspect(self: &Rc<Self>, id: EntryId, cx: &mut App) {
+        let screen = self.screen.read(cx);
+        if !screen.is_shown() || screen.selected() != Some(id) {
+            return;
+        }
+        let requested = self.file_preview_task.borrow().as_ref().map(|(id, _)| *id);
+        if requested != Some(id) {
+            self.file_preview_task.take();
+        }
         let Some(entry) = self.entry(id) else { return };
         match &entry.content {
             Content::Image(path) => self.picture(id, path, Picture::Preview, cx),
-            Content::File(path) => self.file_preview(id, path, cx),
+            Content::File(path) if requested != Some(id) => self.file_preview(id, path, cx),
+            Content::File(_) => {}
             Content::Text(_) => {}
         }
         let home = mac::home_directory().to_string_lossy().into_owned();
@@ -1145,6 +1284,7 @@ impl Clipboard {
         let Ok(Some((cache, edge))) = self.history.borrow().thumbnail(id, side) else {
             return;
         };
+        let stager = self.history.borrow().image_stager().ok();
         let path = path.to_owned();
         let renderer = cx.svg_renderer();
         self.offload(
@@ -1162,15 +1302,18 @@ impl Clipboard {
                     return Some((image, None));
                 }
                 let png = mac::owned_thumbnail(&path, edge)?;
-                Some((shown(png.clone())?, Some(png)))
+                let staged = stager.and_then(|stager| stager.stage_image(&png).ok());
+                Some((shown(png)?, staged))
             },
             move |clipboard, drawn, cx| {
                 let Some((image, drawing)) = drawn else {
                     return;
                 };
-                if let Some(png) = drawing {
-                    // The cache only saves the drawing next time.
-                    let _ = clipboard.history.borrow().save_thumbnail(id, side, &png);
+                if let Some(staged) = drawing {
+                    let _ = clipboard
+                        .history
+                        .borrow()
+                        .commit_staged_thumbnail(id, side, staged);
                 }
                 clipboard.screen.update(cx, |screen, cx| match picture {
                     Picture::Row => screen.set_thumbnail(id, image, cx),
@@ -1182,28 +1325,36 @@ impl Clipboard {
 
     /// Asks Quick Look for a referenced file's picture.
     fn file_preview(self: &Rc<Self>, id: EntryId, path: &Path, cx: &mut App) {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let asked = mac::file_thumbnail(path, PREVIEW_PIXELS, move |png| {
-            let _ = sender.send(png);
-        });
-        if !asked {
+        let (sender, receiver) = async_channel::bounded(1);
+        let Some(request) = mac::file_thumbnail(path, PREVIEW_PIXELS, move |png| {
+            let _ = sender.try_send(png);
+        }) else {
             return;
-        }
+        };
+        let timeout = receiver.clone();
+        let expiry = cx.spawn(async move |cx| {
+            cx.background_executor().timer(PREVIEW_WAIT).await;
+            timeout.close();
+        });
         let renderer = cx.svg_renderer();
-        self.offload(
-            cx,
-            move || {
-                let png = receiver.recv_timeout(PREVIEW_WAIT).ok().flatten()?;
-                decode(png, renderer)
-            },
-            move |clipboard, image, cx| {
-                if let Some(image) = image {
+        let clipboard = Rc::downgrade(self);
+        let task = cx.spawn(async move |cx| {
+            let result = receiver.recv().await;
+            drop(expiry);
+            drop(request);
+            let Ok(Some(png)) = result else { return };
+            let image = cx
+                .background_spawn(async move { decode(png, renderer) })
+                .await;
+            cx.update(|cx| {
+                if let (Some(clipboard), Some(image)) = (clipboard.upgrade(), image) {
                     clipboard
                         .screen
                         .update(cx, |screen, cx| screen.set_preview(id, image, cx));
                 }
-            },
-        );
+            });
+        });
+        self.file_preview_task.replace(Some((id, task)));
     }
 
     /// Carries out an action on an entry.
@@ -1454,11 +1605,11 @@ impl Clipboard {
                     let weak = Rc::downgrade(self);
                     mac::after(FOCUS_RETURN, move || {
                         if let Some(clipboard) = weak.upgrade() {
-                            clipboard.rename();
+                            clipboard.later(|clipboard, cx| clipboard.rename(cx));
                         }
                     });
                 } else {
-                    self.rename();
+                    self.rename(cx);
                 }
             }
         }
@@ -1483,7 +1634,34 @@ impl Clipboard {
             return Ok(());
         };
         let mut history = self.history.borrow_mut();
-        history.prepare_write(&mut board, &self.environment, now)?;
+        let version = board.version();
+        if self.sequence_capture.get() == Some(version) {
+            return Ok(());
+        }
+        if let Some(image) = history.poll(&mut board, &self.environment, now)? {
+            drop(history);
+            drop(sequence);
+            self.sequence_capture.set(Some(version));
+            self.stage_capture(image, cx, move |clipboard, result, cx| {
+                if clipboard.sequence_capture.get() != Some(version) {
+                    return;
+                }
+                clipboard.sequence_capture.set(None);
+                if let Err(error) = result {
+                    clipboard.report(&error, cx);
+                } else if matches!(result, Ok(Some(_)))
+                    && clipboard
+                        .settings()
+                        .command_enabled(Command::PasteSequentially)
+                    && MacBoard::main_thread().is_some_and(|board| board.version() == version)
+                    && mac::front_app().is_some_and(|front| front.pid == target.pid)
+                    && let Err(error) = clipboard.paste_next(cx)
+                {
+                    clipboard.report(&error, cx);
+                }
+            });
+            return Ok(());
+        }
         let version = board.version();
         if !sequence
             .as_ref()
@@ -1674,26 +1852,45 @@ impl Clipboard {
     }
 
     /// Starts renaming Finder's selection, when Finder is in front.
-    fn rename(&self) {
+    fn rename(self: &Rc<Self>, cx: &mut App) {
         let front = mac::front_finder().map_or(RenameFront::Other, RenameFront::Finder);
         let route = self.finder.borrow_mut().rename(front);
-        self.route_finder(route, None);
+        self.route_finder(route, None, cx);
     }
 
-    /// Carries out what the Finder rules decided about a key or a rename.
-    fn route_finder(&self, route: FinderRoute, original: Option<KeyInput>) {
+    /// Reads focus away from the main thread, preserving intercepted key order.
+    fn route_finder(self: &Rc<Self>, route: FinderRoute, original: Option<KeyInput>, cx: &mut App) {
         let FinderRoute::Check(request) = route else {
             return;
         };
-        let Some(board) = MacBoard::main_thread() else {
-            return;
-        };
-        let focus = mac::finder_focus(request.pid);
-        let route = self
-            .finder
-            .borrow_mut()
-            .resolve(request, Some(focus), board.version());
-        mac::deliver_finder_key(route, request, original);
+        let previous = self.finder_task.take();
+        let clipboard = Rc::downgrade(self);
+        self.finder_task.replace(Some(cx.spawn(async move |cx| {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            let focus = cx
+                .background_spawn(async move { mac::finder_focus(request.pid) })
+                .await;
+            cx.update(|_| {
+                let (Some(clipboard), Some(board)) = (clipboard.upgrade(), MacBoard::main_thread())
+                else {
+                    return;
+                };
+                let switch = if original.is_some() {
+                    Switch::FinderCutPaste
+                } else {
+                    Switch::FinderRename
+                };
+                let focus = (clipboard.is_on(switch) && mac::front_finder() == Some(request.pid))
+                    .then_some(focus);
+                let route = clipboard
+                    .finder
+                    .borrow_mut()
+                    .resolve(request, focus, board.version());
+                mac::deliver_finder_key(route, request, original);
+            });
+        })));
     }
 
     /// A key seen by the tap. Returns whether the key is kept from the application in front.
@@ -1714,12 +1911,7 @@ impl Clipboard {
                 FinderRoute::Swallow => return true,
                 FinderRoute::Check(_) => {
                     // The focus is read after the tap has answered, so typing never waits on it.
-                    let weak = Rc::downgrade(self);
-                    mac::after(Duration::ZERO, move || {
-                        if let Some(clipboard) = weak.upgrade() {
-                            clipboard.route_finder(route, Some(input));
-                        }
-                    });
+                    self.later(move |clipboard, cx| clipboard.route_finder(route, Some(input), cx));
                     return true;
                 }
                 _ => {}
@@ -1736,11 +1928,9 @@ impl Clipboard {
             ImageKeyRoute::Pass => false,
             ImageKeyRoute::Swallow => true,
             ImageKeyRoute::Save(token) => {
-                let weak = Rc::downgrade(self);
-                mac::after(Duration::ZERO, move || {
-                    if let Some(clipboard) = weak.upgrade() {
-                        clipboard.save_image(token, input);
-                    }
+                let captured_at = now_ms();
+                self.later(move |clipboard, cx| {
+                    clipboard.save_image(token, input, captured_at, cx)
                 });
                 true
             }
@@ -1752,42 +1942,55 @@ impl Clipboard {
         self: &Rc<Self>,
         token: islandcast_core::clipboard::ImageSaveToken,
         input: KeyInput,
+        captured_at: i64,
+        cx: &mut App,
     ) {
-        let Some(board) = MacBoard::main_thread() else {
-            return;
-        };
-        if !self.saves.borrow().accepts(&token) {
-            return;
-        }
-        match mac::read_finder_image(&board, &token) {
-            Ok(FinderImageRead::Ready(image)) => {
-                let stamp = mac::finder_image_timestamp(now_ms());
-                let turn = self.epoch.load(Ordering::Relaxed);
-                let epoch = self.epoch.clone();
-                self.later(move |clipboard, cx| {
-                    clipboard.offload(
-                        cx,
-                        move || {
-                            mac::save_finder_image(image, &stamp, move || {
-                                epoch.load(Ordering::Relaxed) == turn
-                            })
-                        },
-                        move |clipboard, saved, cx| {
-                            clipboard.saves.borrow_mut().finish(&token);
-                            clipboard.report_save(saved.err(), cx);
-                        },
-                    );
-                });
-            }
-            Ok(FinderImageRead::Replay) => {
-                mac::replay_key(input);
-                self.saves.borrow_mut().finish(&token);
-            }
-            Err(error) => {
-                self.saves.borrow_mut().finish(&token);
-                self.later(move |clipboard, cx| clipboard.report_save(Some(error), cx));
-            }
-        }
+        let pid = token.pid;
+        self.offload(
+            cx,
+            move || mac::finder_accepts_image(pid),
+            move |clipboard, accepts, cx| {
+                let Some(board) = MacBoard::main_thread() else {
+                    return;
+                };
+                if !clipboard.saves.borrow().accepts(&token) {
+                    mac::replay_key(input);
+                    return;
+                }
+                let image = if accepts {
+                    mac::read_finder_image(&board, &token)
+                } else {
+                    Ok(FinderImageRead::Replay)
+                };
+                match image {
+                    Ok(FinderImageRead::Ready(image)) => {
+                        let stamp = mac::finder_image_timestamp(captured_at);
+                        let turn = clipboard.epoch.load(Ordering::Relaxed);
+                        let epoch = clipboard.epoch.clone();
+                        clipboard.offload(
+                            cx,
+                            move || {
+                                mac::save_finder_image(image, &stamp, move || {
+                                    epoch.load(Ordering::Relaxed) == turn
+                                })
+                            },
+                            move |clipboard, saved, cx| {
+                                clipboard.saves.borrow_mut().finish(&token);
+                                clipboard.report_save(saved.err(), cx);
+                            },
+                        );
+                    }
+                    Ok(FinderImageRead::Replay) => {
+                        mac::replay_key(input);
+                        clipboard.saves.borrow_mut().finish(&token);
+                    }
+                    Err(error) => {
+                        clipboard.saves.borrow_mut().finish(&token);
+                        clipboard.report_save(Some(error), cx);
+                    }
+                }
+            },
+        );
     }
 
     fn report_save(&self, error: Option<ImageSaveError>, cx: &mut App) {

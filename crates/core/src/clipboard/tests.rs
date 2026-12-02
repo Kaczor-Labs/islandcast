@@ -347,7 +347,11 @@ fn clearing_in_settings_keeps_pins_even_while_history_is_off() -> Result<(), His
         ..Settings::default()
     };
     store.set_settings(disabled, 4)?;
-    store.clear_all()?;
+    let job = store.prepare_clear()?;
+    std::thread::spawn(|| job.run())
+        .join()
+        .expect("clear worker")?;
+    store.finish_clear()?;
     assert_eq!(store.storage(), Storage::Disabled);
     store.set_settings(Settings::default(), 5)?;
     assert_eq!(store.entry(pin)?.and_then(|entry| entry.pinned_at), Some(2));
@@ -1135,3 +1139,131 @@ fn ocr_runs_only_when_idle_and_keeps_recognition_out_of_the_payload() -> Result<
 }
 
 mod commands;
+
+#[test]
+fn matching_pins_do_not_take_the_unpinned_search_budget() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir()?;
+    let mut history = History::open(dir.path(), 0)?;
+    let older = add(&mut history, "search token unpinned", 1);
+    for position in 0..200 {
+        let pin = add(&mut history, &format!("search token pin {position}"), 2);
+        history.toggle_pin(pin, 2)?;
+    }
+    let results = history.search("search token", TypeFilter::All)?;
+    assert_eq!(results.entries.last().map(|entry| entry.id), Some(older));
+    assert_eq!(results.entries.len(), 201);
+    Ok(())
+}
+
+#[test]
+fn background_clear_removes_owned_files_but_keeps_pins_and_new_copies() -> Result<(), HistoryError>
+{
+    let dir = tempfile::tempdir()?;
+    for folder in [dir.path().join("disk"), dir.path().join("session")] {
+        if folder.ends_with("session") {
+            fs::write(&folder, b"unavailable")?;
+        }
+        let mut history = History::open(&folder, 0)?;
+        let pin = add(&mut history, "pinned", 1);
+        history.toggle_pin(pin, 1)?;
+        let image = history.create(
+            captured(Captured::Image {
+                bytes: b"old image".to_vec(),
+                format: Format::Png,
+            }),
+            2,
+        )?[0];
+        let Content::Image(path) = history.entry(image)?.expect("image exists").content else {
+            panic!("expected an owned image");
+        };
+        history.save_thumbnail(image, 64, b"thumbnail")?;
+        let cache = history.thumbnail(image, 64)?.expect("cache path exists").0;
+        let clear = history.prepare_clear()?;
+        let new = add(&mut history, "new copy", 3);
+        std::thread::spawn(|| clear.run())
+            .join()
+            .expect("clear worker")?;
+        history.finish_clear()?;
+        assert!(!path.exists());
+        assert!(!cache.exists());
+        let remaining: Vec<_> = history
+            .list()?
+            .entries
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(remaining, [pin, new]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_staged_image_cannot_join_history_after_a_clear() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir()?;
+    let mut history = History::open(dir.path(), 0)?;
+    let mut board = FakeBoard::default();
+    history.capture().start(&board);
+    board.copy(&[(Format::Png, "PNG")]);
+    let environment = CaptureEnvironment::default();
+    let mut capture = history
+        .poll(&mut board, &environment, 1)?
+        .expect("new image");
+    let bytes = std::mem::take(&mut capture.bytes);
+    let stager = history.image_stager()?;
+    let staged = std::thread::spawn(move || stager.stage_image(&bytes))
+        .join()
+        .expect("staging worker")?;
+    let clear = history.prepare_clear()?;
+    assert_eq!(history.commit_staged_image(capture, staged, 2)?, None);
+    clear.run()?;
+    history.finish_clear()?;
+    assert!(history.list()?.entries.is_empty());
+    assert_eq!(fs::read_dir(dir.path().join("images"))?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn worker_search_matches_recognized_text_in_disk_and_session_history() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir()?;
+    for folder in [dir.path().join("disk"), dir.path().join("session")] {
+        if folder.ends_with("session") {
+            fs::write(&folder, b"unavailable")?;
+        }
+        let mut history = History::open(&folder, 0)?;
+        let mut settings = history.settings().clone();
+        settings.index_text = true;
+        if history.storage() == Storage::Session {
+            // Let the session save its preference without replacing the active in-memory store.
+            fs::remove_file(&folder)?;
+        }
+        history.set_settings(settings, 0)?;
+        let id = history.create(
+            captured(Captured::Image {
+                bytes: b"image".to_vec(),
+                format: Format::Png,
+            }),
+            1,
+        )?[0];
+        let mut ocr = OcrQueue::default();
+        let job = ocr
+            .next(&history, 2, Duration::from_secs(3), |_| FileKind::Image)?
+            .expect("image eligible for recognition");
+        ocr.finish(
+            &mut history,
+            job,
+            OcrResult::Text("fuzzy receipt".into()),
+            3,
+        )?;
+        for query in ["fu", "receipt"] {
+            let search = history
+                .indexed_search(query, TypeFilter::Image)?
+                .expect("indexed query");
+            let result = std::thread::spawn(|| search.run())
+                .join()
+                .expect("search worker")?;
+            assert_eq!(result.landing, Some(id));
+            assert_eq!(result.entries.len(), 1);
+        }
+    }
+    Ok(())
+}

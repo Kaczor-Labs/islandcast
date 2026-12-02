@@ -654,3 +654,43 @@ fn a_picture_that_arrives_after_the_screen_is_put_away_is_not_kept(cx: &mut Test
     });
     assert_eq!(Arc::strong_count(&late), 1);
 }
+
+#[gpui_kit::test]
+fn preview_text_can_be_selected(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.act(cx, |window, cx| {
+        let start = gpui_kit::point(
+            gpui_kit::px(super::LIST_WIDTH as f32 + super::PREVIEW_PADDING + 2.),
+            gpui_kit::px(super::HEADER_ZONE + 8.),
+        );
+        let end = start + gpui_kit::point(gpui_kit::px(155.), gpui_kit::px(0.));
+        window.drag(start, end, cx);
+        assert_eq!(
+            gpui_kit::base::TextSelection::selected_text(window, cx),
+            "The quick brown fox"
+        );
+        window.press("cmd-c", cx);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("The quick brown fox")
+        );
+    });
+    assert!(scene.take().is_empty());
+}
+
+#[gpui_kit::test]
+fn return_does_not_use_a_result_from_the_previous_query(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.act(cx, |window, cx| window.input("r", cx));
+    assert_eq!(
+        scene.take(),
+        [Request::Search {
+            query: "r".into(),
+            filter: TypeFilter::All
+        }]
+    );
+    scene.press(cx, "enter");
+    assert!(scene.take().is_empty(), "old results must not run");
+}

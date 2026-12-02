@@ -2,9 +2,11 @@
 // Tinycast/Platform/Images/{FilePreviewThumbnail,ImageDerivative}.swift.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use block2::RcBlock;
-use objc2::AnyThread;
+use objc2::{AnyThread, rc::Retained};
 use objc2_app_kit::NSWorkspace;
 use objc2_core_foundation::CFData;
 use objc2_foundation::{NSBundle, NSError, NSFileManager, NSString};
@@ -74,18 +76,37 @@ pub fn png_thumbnail(png: &[u8], max_side: u32) -> Option<Vec<u8>> {
     png_bytes(thumbnail(&source, max_side as usize)?.as_ref())
 }
 
+/// Cancels a pending native thumbnail request when it is dropped.
+#[derive(Debug)]
+pub struct FileThumbnail {
+    request: Retained<QLThumbnailGenerationRequest>,
+    finished: Arc<AtomicBool>,
+}
+
+impl Drop for FileThumbnail {
+    fn drop(&mut self) {
+        if !self.finished.swap(true, Ordering::AcqRel) {
+            // SAFETY: this is the retained request submitted to the shared generator.
+            unsafe { QLThumbnailGenerator::sharedGenerator().cancelRequest(&self.request) };
+        }
+    }
+}
+
 /// Requests a native file thumbnail and returns its PNG through a worker-safe callback.
 pub fn file_thumbnail(
     path: &Path,
     max_side: u32,
     done: impl Fn(Option<Vec<u8>>) + Send + Sync + 'static,
-) -> bool {
-    let Some(url) = file_url(path) else {
-        return false;
-    };
+) -> Option<FileThumbnail> {
+    let url = file_url(path)?;
     let length = f64::from(max_side);
+    let finished = Arc::new(AtomicBool::new(false));
+    let callback_finished = Arc::clone(&finished);
     let block = RcBlock::new(
         move |representation: *mut QLThumbnailRepresentation, _: *mut NSError| {
+            if callback_finished.swap(true, Ordering::AcqRel) {
+                return;
+            }
             // SAFETY: Quick Look retains the representation through the completion block call.
             let result = unsafe { representation.as_ref() }.and_then(|representation| {
                 // SAFETY: the CGImage is used only while this callback's representation is alive.
@@ -96,7 +117,7 @@ pub fn file_thumbnail(
         },
     );
     // SAFETY: Quick Look keeps the request and its completion block alive until it replies.
-    unsafe {
+    let request = unsafe {
         let generator = QLThumbnailGenerator::sharedGenerator();
         let request =
             QLThumbnailGenerationRequest::initWithFileAtURL_size_scale_representationTypes(
@@ -107,6 +128,7 @@ pub fn file_thumbnail(
                 Representations::All,
             );
         generator.generateBestRepresentationForRequest_completionHandler(&request, &block);
-    }
-    true
+        request
+    };
+    Some(FileThumbnail { request, finished })
 }
