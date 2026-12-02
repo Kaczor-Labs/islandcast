@@ -7,26 +7,41 @@ use super::{ArgumentValue, DateField, DateOffset, DatePart, DateRequest, Modifie
 
 // A token runs from `{` to the first `}`, as in the source: a malformed one leaves its `{` as text
 // and parsing resumes right after it, so `{"a":"{date}"}` still expands the inner date.
-pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (&str, Option<Token>)> {
+pub(super) fn tokens(text: &str) -> impl Iterator<Item = (&str, Option<Token>)> {
+    let mut start = 0;
+    // The first `}` at or after `start`, found once for a whole run of `{`.
+    let mut close = None;
     std::iter::from_fn(move || {
-        if text.is_empty() {
+        let rest = &text[start..];
+        if rest.is_empty() {
             return None;
         }
-        let Some(start) = text.find('{') else {
-            return Some((std::mem::take(&mut text), None));
+        let end = match rest.find('{') {
+            Some(0) => {
+                if close.is_none_or(|close| close < start) {
+                    close = rest.find('}').map(|index| start + index);
+                }
+                match close {
+                    Some(close) => {
+                        let token = parse(&text[start + 1..close]);
+                        let end = if token.is_some() {
+                            close + 1
+                        } else {
+                            start + 1
+                        };
+                        let source = &text[start..end];
+                        start = end;
+                        return Some((source, token));
+                    }
+                    None => text.len(),
+                }
+            }
+            Some(open) => start + open,
+            None => text.len(),
         };
-        if start > 0 {
-            let (literal, rest) = text.split_at(start);
-            text = rest;
-            return Some((literal, None));
-        }
-        let Some(close) = text.find('}') else {
-            return Some((std::mem::take(&mut text), None));
-        };
-        let token = parse(&text[1..close]);
-        let (source, rest) = text.split_at(if token.is_some() { close + 1 } else { 1 });
-        text = rest;
-        Some((source, token))
+        let literal = &text[start..end];
+        start = end;
+        Some((literal, None))
     })
 }
 
@@ -78,7 +93,39 @@ fn split_on_pipes(body: &str) -> Option<Vec<&str>> {
     parts.iter().all(|part| !part.is_empty()).then_some(parts)
 }
 
+// Every token starts with one of these words and a delimiter. A body that doesn't is rejected
+// without a scan, which keeps nested or unmatched `{` linear.
+fn starts_like_token(body: &str) -> bool {
+    const COMMANDS: [&str; 12] = [
+        "argument",
+        "clipboard",
+        "cursor",
+        "date",
+        "datetime",
+        "day",
+        "query",
+        "selectedtext",
+        "selection",
+        "snippet",
+        "time",
+        "uuid",
+    ];
+    let head = body.trim_start();
+    COMMANDS.iter().any(|command| {
+        head.as_bytes()
+            .get(..command.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(command.as_bytes()))
+            && head[command.len()..]
+                .chars()
+                .next()
+                .is_none_or(|ch| ch.is_whitespace() || matches!(ch, '|' | ':'))
+    })
+}
+
 fn parse(body: &str) -> Option<Token> {
+    if !starts_like_token(body) {
+        return None;
+    }
     let parts = split_on_pipes(body)?;
     let (head, pipes) = parts.split_first()?;
     let modifiers: Vec<_> = pipes
@@ -269,4 +316,49 @@ fn quoted(text: &str, end: char) -> Option<(String, &str)> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[test]
+    fn nested_braces_stay_linear() {
+        let depth = 50_000;
+        let text = format!("{}cursor{}", "{".repeat(depth), "}".repeat(depth));
+        let start = Instant::now();
+        let parts: Vec<_> = tokens(&text).collect();
+        assert!(
+            start.elapsed() < Duration::from_millis(50),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(parts.len(), depth + 1);
+        assert!(matches!(
+            parts[depth - 1],
+            ("{cursor}", Some(Token::Cursor))
+        ));
+        assert!(matches!(parts[depth], (rest, None) if rest == &text[depth + 7..]));
+    }
+
+    #[test]
+    fn token_start_check_keeps_valid_tokens() {
+        for body in [
+            "cursor",
+            " cursor ",
+            "Date",
+            "date\u{2003}format=x",
+            "datetime",
+            "day|uppercase",
+            "snippet:a{b",
+            "argument name=\"{\"",
+        ] {
+            assert!(parse(body).is_some(), "{body}");
+        }
+        for body in ["{cursor", "date{date", "dates", "\"date\""] {
+            assert!(parse(body).is_none(), "{body}");
+        }
+    }
 }
