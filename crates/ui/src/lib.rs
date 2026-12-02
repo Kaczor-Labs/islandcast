@@ -4,6 +4,7 @@ pub mod ai_usage;
 pub mod archives;
 pub mod bluetooth;
 pub mod capture;
+pub mod day;
 pub mod form;
 pub mod images;
 pub mod ipc;

@@ -49,6 +49,7 @@ use islandcast_ui::settings::{Close, EndRecording, Settings};
 
 mod capture;
 mod clipboard;
+mod day;
 mod downloads_extras;
 mod emoji;
 mod file_search;
@@ -533,6 +534,7 @@ fn start(cx: &mut App) {
     script_commands::setup(&bound, cx);
     system_notices::setup(&bound, cx);
     bluetooth::setup(&bound, cx);
+    day::setup(&bound, cx);
 }
 
 /// Does what the Applications page's Search Scopes ask: opens the panel that adds some, and
@@ -596,6 +598,7 @@ fn open_settings(
                     values.preferences.island_shows_in_captures,
                     values.preferences.island_appearance,
                     bluetooth::settings(),
+                    day::values(),
                     window,
                     cx,
                 )

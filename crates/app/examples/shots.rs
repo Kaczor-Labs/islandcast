@@ -403,6 +403,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                         true,
                         Default::default(),
                         Default::default(),
+                        Default::default(),
                         window,
                         cx,
                     )

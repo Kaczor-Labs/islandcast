@@ -7,6 +7,7 @@ pub mod backup;
 pub mod bluetooth;
 pub mod capture;
 pub mod clipboard;
+pub mod day;
 pub mod downloads_extras;
 mod memory;
 pub mod script_commands;
