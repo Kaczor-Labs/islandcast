@@ -4,14 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::{App, AppContext, Entity};
 use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
 use islandcast_core::island::notice::{self as island_notice, Notice as IslandNotice};
 use islandcast_core::taildrop::{self, Device, Failure, Message, Preferences, Progress};
-use islandcast_mac::taildrop::Live;
+use islandcast_mac::taildrop::{Cancellation, Live};
 use islandcast_mac::{ActionShortcut, Panel};
 use islandcast_ui::taildrop::{Cancel, Notice, SIZE, notice_height};
 
@@ -26,7 +25,7 @@ struct NoticePanel {
 }
 
 struct Send {
-    cancel: Arc<AtomicBool>,
+    cancel: Arc<Cancellation>,
     quiet: bool,
     done: async_channel::Receiver<()>,
 }
@@ -35,7 +34,7 @@ struct Send {
 pub(super) struct Taildrop {
     enabled: bool,
     listing: Option<Listing>,
-    listing_job: Option<Arc<AtomicBool>>,
+    listing_job: Option<Arc<Cancellation>>,
     send: Option<Send>,
     hotkeys: BTreeMap<String, (Chord, ActionShortcut)>,
     notice: Option<NoticePanel>,
@@ -48,11 +47,11 @@ impl Taildrop {
         self.enabled = false;
         self.listing = None;
         if let Some(job) = self.listing_job.take() {
-            job.store(true, Ordering::Release);
+            job.cancel();
         }
         if let Some(send) = &mut self.send {
             send.quiet = true;
-            send.cancel.store(true, Ordering::Release);
+            send.cancel.cancel();
         }
         self.hotkeys.clear();
     }
@@ -67,7 +66,7 @@ impl Taildrop {
 
     fn cancel(&self) {
         if let Some(send) = &self.send {
-            send.cancel.store(true, Ordering::Release);
+            send.cancel.cancel();
         }
     }
 
@@ -190,14 +189,14 @@ impl Clipboard {
     }
 
     fn refresh_taildrop(self: &Rc<Self>, reporting: bool, cx: &mut App) {
-        let job = Arc::new(AtomicBool::new(false));
+        let job = Arc::new(Cancellation::default());
         {
             let mut feature = self.taildrop.borrow_mut();
             if !feature.enabled {
                 return;
             }
             if let Some(old) = feature.listing_job.replace(job.clone()) {
-                old.store(true, Ordering::Release);
+                old.cancel();
             }
         }
         let worker = job.clone();
@@ -257,7 +256,7 @@ impl Clipboard {
         else {
             return;
         };
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(Cancellation::default());
         let (finished, done) = async_channel::bounded(1);
         feature.send = Some(Send {
             cancel: cancel.clone(),
@@ -291,7 +290,7 @@ impl Clipboard {
                         .borrow()
                         .send
                         .as_ref()
-                        .is_some_and(|send| !send.quiet && !send.cancel.load(Ordering::Acquire));
+                        .is_some_and(|send| !send.quiet && !send.cancel.is_cancelled());
                     if show {
                         clipboard.taildrop_notice(Some(Message::Sending(progress)), cx);
                     }
