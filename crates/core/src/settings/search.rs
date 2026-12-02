@@ -557,12 +557,12 @@ pub static ENTRIES: &[Entry] = &[
         &["screen recording", "screen sharing", "capture", "hide"],
     ),
     Entry::row(
-        Anchor::ISLAND,
+        Anchor::ISLAND_NOTICES,
         "Low disk space",
         &["storage", "free space", "notice", "alert"],
     ),
     Entry::row(
-        Anchor::ISLAND,
+        Anchor::ISLAND_NOTICES,
         "Low battery",
         &["power", "charge", "notice", "alert"],
     ),

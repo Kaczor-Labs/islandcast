@@ -96,7 +96,8 @@ pub fn on_power_changed(callback: impl Fn() + 'static) {
         // SAFETY: the context is the closure leaked below, and the source fires on the main run
         // loop, the thread the closure was made on.
         let callback = unsafe { &*context.cast::<Box<dyn Fn()>>() };
-        callback();
+        // A panic must not unwind into IOKit's C frames.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback));
     }
     let callback: Box<Box<dyn Fn()>> = Box::new(Box::new(callback));
     let context = Box::into_raw(callback);
@@ -110,10 +111,14 @@ pub fn on_power_changed(callback: impl Fn() + 'static) {
     // SAFETY: Create returns an owned run loop source.
     let source = unsafe { CFRetained::from_raw(source) };
     // SAFETY: this is the exported process-wide common-mode token.
-    if let (Some(run_loop), Some(mode)) = (CFRunLoop::main(), unsafe { kCFRunLoopCommonModes }) {
-        // The run loop keeps the source for as long as the app runs.
-        run_loop.add_source(Some(&source), Some(mode));
-    }
+    let (Some(run_loop), Some(mode)) = (CFRunLoop::main(), unsafe { kCFRunLoopCommonModes }) else {
+        drop(source);
+        // SAFETY: the source was never scheduled and is released, so nothing else uses the context.
+        drop(unsafe { Box::from_raw(context) });
+        return;
+    };
+    // The run loop keeps the source for as long as the app runs.
+    run_loop.add_source(Some(&source), Some(mode));
 }
 
 /// Calls `callback` on the main thread each time the Mac wakes from sleep.

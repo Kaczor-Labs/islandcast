@@ -135,6 +135,11 @@ pub fn card_fill() -> Hsla {
     white(0.05)
 }
 
+/// The system orange in the dark appearance.
+pub fn warning() -> Hsla {
+    gpui_kit::rgb(0x00FF_9F0A).into()
+}
+
 /// The system red in the dark appearance.
 pub fn destructive() -> Hsla {
     gpui_kit::rgb(0x00FF_453A).into()

@@ -9,7 +9,7 @@ Code: `crates/core/src/system_notices` (thresholds, hysteresis, dismissal), `cra
 - Idle CPU stays 0.0%. Readings arrive only on events: an IOKit power source notification (`IOPSNotificationCreateRunLoopSource`), the system waking (`NSWorkspaceDidWakeNotification`), app start and the launcher opening. Add no timer and no polling loop.
 - Free space is read with `statvfs` on `/`, which needs no privacy permission. It counts the space available to the user and leaves out purgeable space, so it can read lower than Finder.
 - The battery notice shows only while the Mac runs on its battery and is not charging. Plugging in clears it at once. A Mac with no battery never shows it.
-- Each notice shows at or below its threshold and clears only once the reading climbs past a margin above it: 5 points for the battery, 2 GB for the disk. A reading inside the margin keeps the notice as it was, so it does not flicker.
+- The disk notice shows when free space is below its floor (`<`) and clears once it reaches the floor plus 2 GB. The battery notice shows when the charge is at or below its threshold (`<=`) and clears once it reaches the threshold plus 5 points. A reading inside the margin keeps the notice as it was, so it does not flicker.
 - A dismissed notice stays away for 4 hours while its condition holds, or until the condition clears; a later drop shows it again. The 4 hours are checked when the next reading arrives, not by a timer.
 - Turning a notice off hides it at once. A changed threshold is applied to the last reading at once.
 - The battery notice comes before the disk notice. A level being shown and an archive notice both come before either; a download comes after.

@@ -15,7 +15,7 @@ use crate::theme;
 pub(crate) fn activity(notice: Notice, images: &mut crate::images::Images) -> gpui_kit::Div {
     let tint = match notice {
         Notice::LowBattery { .. } => theme::destructive(),
-        Notice::LowDisk { .. } => theme::text_primary(),
+        Notice::LowDisk { .. } => theme::warning(),
     };
     let icon = images.symbol(
         notice.symbol(),

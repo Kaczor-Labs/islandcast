@@ -184,6 +184,7 @@ impl Render for Pill {
                     {
                         dismiss(cx);
                     } else if pill.archive.is_none()
+                        && pill.system_notice.is_none()
                         && pill
                             .level_indicator
                             .as_ref()
