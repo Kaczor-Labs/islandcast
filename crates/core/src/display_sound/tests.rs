@@ -334,6 +334,7 @@ pub(super) struct FakeAudio {
     round_below: Option<Fraction>,
     swap_on_readback: bool,
     change_uid_on_readback: bool,
+    change_uid_on_read: Cell<bool>,
     writes: Vec<(VolumeControl, Fraction)>,
     waits: Cell<u32>,
 }
@@ -353,6 +354,7 @@ impl Default for FakeAudio {
             round_below: None,
             swap_on_readback: false,
             change_uid_on_readback: false,
+            change_uid_on_read: Cell::new(false),
             writes: Vec::new(),
             waits: Cell::new(0),
         }
@@ -405,6 +407,9 @@ impl AudioOutput for FakeAudio {
     }
 
     fn muted(&self, _: OutputId) -> Option<bool> {
+        if self.change_uid_on_read.replace(false) {
+            self.uid.set("reconnected");
+        }
         self.muted
     }
 
@@ -640,6 +645,23 @@ fn audio_observation_stays_quiet_on_first_read_same_value_or_device_change() {
     audio.controls[0].1 = fraction(0.3);
     assert_eq!(levels.observe(&audio, Switch::Off), None);
     assert_eq!(levels.observe(&audio, Switch::On), None);
+}
+
+#[test]
+fn audio_observation_ignores_a_reused_output_id() {
+    let mut levels = AudioLevels::default();
+    let mut audio = FakeAudio::default();
+    assert_eq!(levels.observe(&audio, Switch::On), None);
+
+    audio.uid.set("replacement");
+    audio.controls[0].1 = fraction(0.25);
+    assert_eq!(levels.observe(&audio, Switch::On), None);
+
+    audio.controls[0].1 = fraction(0.75);
+    assert_eq!(levels.observe(&audio, Switch::On), Some(sound(0.75, false)));
+
+    audio.change_uid_on_read.set(true);
+    assert_eq!(AudioLevels::read(&audio), None);
 }
 
 #[test]

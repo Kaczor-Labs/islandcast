@@ -73,6 +73,7 @@ pub trait AudioOutput {
     fn wait_for_readback(&self, interval: Duration);
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct OutputTarget {
     id: OutputId,
     uid: Option<String>,
@@ -121,26 +122,30 @@ impl std::error::Error for AudioError {}
 /// Audio observations and the level parked by an explicit mute action.
 #[derive(Debug, Default)]
 pub struct AudioLevels {
-    observed: Option<AudioReading>,
+    observed: Option<(OutputTarget, AudioReading)>,
     parked: Option<Fraction>,
 }
 
 impl AudioLevels {
     /// Samples the default output, preferring virtual main, main, then readable stereo channels.
     pub fn read(platform: &impl AudioOutput) -> Option<AudioReading> {
-        let output = platform.default_output()?;
-        let controls = Controls::new(platform, output, ChannelSelection::Explicit);
-        let reading = controls.reading(platform, output)?;
-        (platform.default_output() == Some(output)).then_some(reading)
+        Self::sample(platform).map(|(_, reading)| reading)
+    }
+
+    fn sample(platform: &impl AudioOutput) -> Option<(OutputTarget, AudioReading)> {
+        let target = OutputTarget::current(platform)?;
+        let controls = Controls::new(platform, target.id, ChannelSelection::Explicit);
+        let reading = controls.reading(platform, target.id)?;
+        target.is_current(platform).then_some((target, reading))
     }
 
     /// Returns a level only for a changed readable value on the same default output.
     pub fn observe(&mut self, platform: &impl AudioOutput, enabled: Switch) -> Option<Level> {
-        let current = Self::read(platform);
-        let previous = std::mem::replace(&mut self.observed, current);
-        let (previous, current) = (previous?, current?);
+        let sample = Self::sample(platform);
+        let (previous_target, previous) = std::mem::replace(&mut self.observed, sample)?;
+        let (current_target, current) = self.observed.as_ref()?;
         (enabled.enabled()
-            && previous.output == current.output
+            && &previous_target == current_target
             && (changed(previous.volume, current.volume) || changed(previous.muted, current.muted)))
         .then(|| current.level())
     }
@@ -238,7 +243,7 @@ impl AudioLevels {
             }
         };
         check(platform)?;
-        self.observed = Some(reading);
+        self.observed = Some((target.clone(), reading));
         Ok(reading.level())
     }
 }

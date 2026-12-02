@@ -43,6 +43,7 @@ pub enum KeyDecision {
 }
 
 /// Consumes a matching key even when the Dock entry point is missing.
+#[must_use]
 pub fn key_down(
     key_code: i64,
     flags: EventFlags,

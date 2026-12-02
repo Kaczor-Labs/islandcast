@@ -21,7 +21,7 @@ pub enum Exit {
 }
 
 /// The retained prefix of one output stream.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct OutputCapture {
     bytes: Vec<u8>,
     truncated: bool,
@@ -48,6 +48,7 @@ pub struct Finished {
 
 impl Finished {
     /// Combines the bounded stdout and stderr captures with the process exit status.
+    #[must_use]
     pub fn from_captures(exit: Exit, stdout: OutputCapture, stderr: OutputCapture) -> Self {
         Self {
             exit,

@@ -24,6 +24,7 @@ pub enum RuntimeSupport {
 
 impl RuntimeSupport {
     /// Decides support from the host's lookup results for one feature.
+    #[must_use]
     pub fn from_symbols<T>(symbols: impl IntoIterator<Item = Option<T>>) -> Self {
         if symbols.into_iter().all(|symbol| symbol.is_some()) {
             Self::Available

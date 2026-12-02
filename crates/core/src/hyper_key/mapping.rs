@@ -92,6 +92,7 @@ impl SavedMapping {
     ///
     /// An already-installed route needs no write. When replacing an owned route, the
     /// record preserves the original mapping and recognizes both sides of the write.
+    #[must_use]
     pub fn before_write(
         mapping: Mapping,
         existing: &[Mapping],
@@ -122,6 +123,7 @@ impl SavedMapping {
     }
 
     /// Returns a restoration write only while the keyboard still has an owned route.
+    #[must_use]
     pub fn restoration(&self, existing: &[Mapping]) -> Option<Vec<Mapping>> {
         let owned = self.owned(existing)?;
         Some(owned.restoring(&self.original, existing))
