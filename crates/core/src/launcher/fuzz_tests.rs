@@ -927,3 +927,19 @@ fn properties() {
         }
     }
 }
+
+#[test]
+fn long_query_ranks_quickly() {
+    let names: Vec<&'static str> = (0..200)
+        .map(|n| &*Box::leak(format!("Entry ({n})").into_boxed_str()))
+        .collect();
+    let items: Vec<Item> = names.iter().map(|&name| item(name)).collect();
+    let query = "(".repeat(100_000);
+    let start = std::time::Instant::now();
+    rank(&query, &items);
+    assert!(
+        start.elapsed() < std::time::Duration::from_millis(50),
+        "{:?}",
+        start.elapsed()
+    );
+}

@@ -28,8 +28,15 @@ pub struct Query {
 }
 
 impl Query {
+    /// Longer pasted text is cut here, since ranking cost grows with the query.
+    pub const MAX_LENGTH: usize = 256;
+
     pub fn new(raw: &str) -> Self {
         let trimmed = raw.trim();
+        let trimmed = trimmed
+            .char_indices()
+            .nth(Self::MAX_LENGTH)
+            .map_or(trimmed, |(end, _)| trimmed[..end].trim_end());
         let typed = SearchText::folded(trimmed);
         Self {
             latin: SearchText::transliterated(trimmed),
