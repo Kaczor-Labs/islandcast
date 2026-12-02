@@ -259,14 +259,18 @@ fn island_pages_apply_deadlines_and_visibility_through_the_abi() {
             json!({"place": second["weather_job"]["name"], "body": forecast}),
         );
         assert_eq!(reply["weather"][0]["condition"], "Clear");
-        day("close", json!({}));
-        assert!(
-            day(
-                "calendar",
-                json!({"authorized": false, "events": [], "force": true})
-            )["weather_job"]
-                .is_null()
+        let closed = day("close", json!({}));
+        let late_calendar = day(
+            "calendar",
+            json!({
+                "authorized": true, "force": true,
+                "events": [{
+                    "id": "late", "title": "Late event", "start_unix": 1200,
+                    "end_unix": 1800, "is_all_day": false
+                }]
+            }),
         );
+        assert_eq!(late_calendar, closed);
 
         day("open", json!({}));
         let agenda = |force| json!({"authorized": false, "events": [], "force": force});
@@ -280,7 +284,7 @@ fn island_pages_apply_deadlines_and_visibility_through_the_abi() {
             json!({"place": pending["weather_job"]["name"], "body": null}),
         );
         assert_eq!(late["weather_stale"], false);
-        day("open", json!({}));
+        assert_eq!(day("open", json!({}))["weather_failed"], false);
         assert!(day("calendar", agenda(true))["weather_job"].is_object());
 
         let usage = |event| update("usage", json!({"event": event, "now": 200}));
