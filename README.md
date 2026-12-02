@@ -41,6 +41,7 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 - `crates/core/src/window_management` and `crates/mac/src/window_management`: [window placement and shortcuts](docs/features/window-management.md).
 - `processes` in core, mac and ui: [Kill Process](docs/features/processes.md), the launcher command that ends a running process.
 - `script_commands` in `crates/core`, `crates/mac`, `crates/ui` and `crates/app`: [Raycast-compatible script commands](docs/features/script-commands.md) read from `~/.config/islandcast/commands/`.
+- `music` in core, mac and ui: [the Now Playing page and the closed island's playing line](docs/features/music-player.md).
 - `docs/not-planned.md`: what this project has decided not to build.
 - `.agents/skills`: guidance that coding agents load, with its sources and licences.
 - `.github/workflows/ci.yml`: the checks.

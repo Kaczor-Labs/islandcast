@@ -125,6 +125,8 @@ pub struct Preferences {
     pub system_notices: crate::system_notices::Settings,
     /// The System page and the closed pill's warning; off until the user turns it on.
     pub system_monitor_enabled: bool,
+    /// Shows the playing track on the closed island and offers the Now Playing page.
+    pub music_player_enabled: bool,
 }
 
 impl Default for Preferences {
@@ -138,6 +140,7 @@ impl Default for Preferences {
             island_appearance: crate::island::Appearance::default(),
             system_notices: crate::system_notices::Settings::default(),
             system_monitor_enabled: false,
+            music_player_enabled: false,
         }
     }
 }
@@ -167,6 +170,7 @@ mod tests {
     fn absent_and_unknown_settings_keep_the_defaults() {
         let absent: Preferences = serde_json::from_str("{}").unwrap();
         assert_eq!(absent, Preferences::default());
+        assert!(!absent.music_player_enabled, "the music player starts off");
         let newer: Preferences = serde_json::from_str(
             r#"{"popToRootTimeout":10,"calculatorNumberStyle":"future","escapeKeyBehavior":"future","animationsEnabled":false,"islandAppearance":"future"}"#,
         )

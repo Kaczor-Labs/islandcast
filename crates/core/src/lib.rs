@@ -23,6 +23,7 @@ pub mod launcher;
 pub mod mac_tools;
 pub mod processes;
 pub mod script_commands;
+pub mod music;
 pub mod settings;
 pub mod system_monitor;
 pub mod system_notices;

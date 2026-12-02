@@ -1,4 +1,5 @@
-//! The island's capture-sharing and appearance preferences, and the notices it shows.
+//! The island's capture-sharing, appearance and music player preferences, and the notices it
+//! shows.
 
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::select::{SelectEvent, SelectState};
@@ -22,12 +23,16 @@ pub struct BluetoothNotice(pub bluetooth::Settings);
 /// Whether the System Monitor page and its pill warning are on.
 pub struct SystemMonitorEnabled(pub bool);
 
+/// Whether the closed island shows the playing track and the Now Playing page is offered.
+pub struct MusicPlayerInIsland(pub bool);
+
 type Picker = Entity<SelectState<Vec<SharedString>>>;
 
 /// Shows the island's preferences and reports the requested values.
 pub struct Island {
     shows: bool,
     system_monitor: bool,
+    music_player: bool,
     appearance: Appearance,
     displays: Picker,
     size: Picker,
@@ -57,6 +62,7 @@ fn threshold_index(settings: &bluetooth::Settings) -> IndexPath {
     )
 }
 impl EventEmitter<SystemMonitorEnabled> for Island {}
+impl EventEmitter<MusicPlayerInIsland> for Island {}
 
 impl Island {
     pub fn new(
@@ -92,6 +98,7 @@ impl Island {
         Self {
             shows,
             system_monitor: false,
+            music_player: false,
             appearance,
             displays: picker(
                 DisplayPolicy::ALL,
@@ -147,6 +154,16 @@ impl Island {
     pub fn with_system_monitor(mut self, enabled: bool) -> Self {
         self.system_monitor = enabled;
         self
+    }
+
+    pub fn with_music_player(mut self, enabled: bool) -> Self {
+        self.music_player = enabled;
+        self
+    }
+
+    pub fn set_music_player(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.music_player = enabled;
+        cx.notify();
     }
 
     pub fn set_system_monitor(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -265,6 +282,19 @@ impl Render for Island {
                         .ok();
                 },
             ));
+        let this = cx.weak_entity();
+        let label = "Music Player in Island";
+        let music = Row::new(label)
+            .subtitle("Shows the track Music or Spotify is playing, with playback controls.")
+            .trailing(form::switch(
+                "music-player-in-island",
+                label,
+                self.music_player,
+                move |enabled, _, cx| {
+                    this.update(cx, |_, cx| cx.emit(MusicPlayerInIsland(enabled)))
+                        .ok();
+                },
+            ));
         let popup = |picker: &Picker, id: &'static str, title: &'static str| {
             form::popup(picker, id, title, metrics::FIELD_WIDTH * 2.0, true)
         };
@@ -318,7 +348,7 @@ impl Render for Island {
             notices,
         ));
         let mut sections = vec![
-            form::section(Some("Island"), vec![sharing.build(), monitor.build()]),
+            form::section(Some("Island"), vec![sharing.build(), monitor.build(), music.build()]),
             form::section(
                 Some("Appearance"),
                 vec![displays.build(), size.build(), opacity.build(), reset],
@@ -495,6 +525,33 @@ mod tests {
         });
         cx.update_window(window, |_, window, cx| {
             window.click("system-monitor", cx);
+        })
+        .expect("the window is open");
+        assert_eq!(requested.take(), Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn the_music_switch_starts_off_and_reports_an_intent(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (window, page) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| {
+                        Island::new(true, Appearance::default(), Default::default(), window, cx)
+                    })
+                })
+            })
+            .expect("the window opens");
+        let requested = Rc::new(Cell::new(None));
+        cx.update(|cx| {
+            let requested = requested.clone();
+            cx.subscribe(&page, move |_, change: &MusicPlayerInIsland, _| {
+                requested.set(Some(change.0));
+            })
+            .detach();
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("music-player-in-island", cx);
         })
         .expect("the window is open");
         assert_eq!(requested.take(), Some(true));

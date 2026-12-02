@@ -220,6 +220,7 @@ mod tests {
                 ..Default::default()
             },
             system_monitor_enabled: true,
+            music_player_enabled: true,
         };
         palette.preferences = preferences.clone();
         let json = Stored::of(&palette, Some(DEFAULT_SHORTCUT)).to_json();

@@ -620,6 +620,11 @@ pub static ENTRIES: &[Entry] = &[
         "System Monitor",
         &["cpu", "memory", "disk", "network", "processes", "eject"],
     ),
+    Entry::row(
+        Anchor::ISLAND,
+        "Music Player in Island",
+        &["now playing", "song", "track", "play pause"],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -1184,6 +1189,7 @@ mod tests {
                 "Low Bluetooth battery",
                 "AI Usage",
                 "System Monitor",
+                "Music Player in Island",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",
@@ -1256,6 +1262,7 @@ mod tests {
             "Stop Apple Music opening on media keys"
         ));
         assert!(finds("accessibility", "Trackpad middle click"));
+        assert!(finds("now playing", "Music Player in Island"));
         let media_keys = Target::Row(
             Anchor::DISPLAY_SOUND_SOUND,
             "Stop Apple Music opening on media keys",

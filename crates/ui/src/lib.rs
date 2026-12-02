@@ -8,6 +8,7 @@ pub mod form;
 pub mod images;
 pub mod island;
 pub mod launcher;
+pub mod music;
 pub mod processes;
 pub mod script_commands;
 pub mod settings;

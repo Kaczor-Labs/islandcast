@@ -38,6 +38,7 @@ pub fn open_clear_window<V: Render>(
 
 /// Hides the pill's system notice.
 pub type Dismiss = Rc<dyn Fn(&mut App)>;
+type PillAction = dyn Fn(&mut App);
 
 /// The resting island: a dark tint and a thin light edge over the window's blur.
 pub struct Pill {
@@ -61,6 +62,9 @@ pub struct Pill {
     bluetooth_dismiss: Option<fn(&mut App)>,
     monitor: Option<islandcast_core::system_monitor::Hot>,
     monitor_images: Option<crate::images::Images>,
+    music: Option<islandcast_core::music::Summary>,
+    music_images: Option<crate::images::Images>,
+    on_music: Option<Box<PillAction>>,
 }
 
 impl Pill {
@@ -89,6 +93,9 @@ impl Pill {
             bluetooth_dismiss: None,
             monitor: None,
             monitor_images: None,
+            music: None,
+            music_images: None,
+            on_music: None,
         }
     }
 
@@ -202,6 +209,23 @@ impl Pill {
         }
     }
 
+    /// Shows the playing track's line while no other activity holds the pill. A click on it
+    /// runs `open`.
+    pub fn set_music(
+        &mut self,
+        summary: Option<islandcast_core::music::Summary>,
+        images: crate::images::Images,
+        open: impl Fn(&mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.on_music.get_or_insert_with(|| Box::new(open));
+        if self.music != summary {
+            self.music_images.get_or_insert(images);
+            self.music = summary;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -247,6 +271,18 @@ impl Render for Pill {
             .as_ref()
             .filter(|_| level.is_none() && archive.is_none() && !notice && script.is_none())
             .map(crate::downloads_extras::island_activity);
+        let music = self
+            .music
+            .as_ref()
+            .filter(|_| {
+                level.is_none()
+                    && archive.is_none()
+                    && !notice
+                    && script.is_none()
+                    && download.is_none()
+            })
+            .zip(self.music_images.as_mut())
+            .map(|(summary, images)| crate::music::island_line(summary, images));
         let monitor = self
             .monitor
             .filter(|_| {
@@ -255,6 +291,7 @@ impl Render for Pill {
                     && !notice
                     && script.is_none()
                     && download.is_none()
+                    && music.is_none()
             })
             .zip(self.monitor_images.as_mut())
             .map(|(hot, images)| crate::system_monitor::badge(hot, images, cx));
@@ -320,6 +357,19 @@ impl Render for Pill {
                         && let Some(reveal) = &pill.reveal_download
                     {
                         reveal(path);
+                    } else if pill.music.is_some()
+                        && pill.archive.is_none()
+                        && pill.system_notice.is_none()
+                        && pill.bluetooth.is_none()
+                        && pill.script_card.is_none()
+                        && pill.download_activity.is_none()
+                        && pill
+                            .level_indicator
+                            .as_ref()
+                            .is_none_or(|level| !level.read(cx).is_showing(cx))
+                        && let Some(open) = &pill.on_music
+                    {
+                        open(cx);
                     } else {
                         (pill.on_click)(cx);
                     }
@@ -336,6 +386,7 @@ impl Render for Pill {
             .children(bluetooth)
             .children(script)
             .children(download)
+            .children(music)
             .children(monitor)
     }
 }

@@ -10,6 +10,8 @@ pub mod clipboard;
 pub mod downloads_extras;
 mod memory;
 pub mod script_commands;
+pub mod music;
+mod notifications;
 mod settings_window;
 mod shortcut;
 mod symbols;
