@@ -41,15 +41,16 @@ impl FeedClock {
             (self.succeeded_at, interval)
         };
         since.is_none_or(|since| {
-            let age = now - since;
+            let age = now.saturating_sub(since);
             age < 0 || age >= wait
         })
     }
 
     /// An answer is held but the last refresh failed or it is well past its interval.
     pub fn is_stale(&self, now: i64, interval: i64) -> bool {
-        self.succeeded_at
-            .is_some_and(|done| self.last_failed() || now - done >= interval + STALE_GRACE)
+        self.succeeded_at.is_some_and(|done| {
+            self.last_failed() || now.saturating_sub(done) >= interval + STALE_GRACE
+        })
     }
 }
 

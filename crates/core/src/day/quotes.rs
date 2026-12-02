@@ -11,17 +11,13 @@ const SYMBOL_LENGTH: usize = 16;
 const PATH: &AsciiSet = &NON_ALPHANUMERIC.remove(b'.').remove(b'-');
 
 /// The symbols typed in Settings: split on commas, semicolons and spaces, upper-cased, each
-/// once, and at most eight. A symbol with other characters than `A-Z 0-9 . - = ^` is skipped.
+/// once, and at most eight. A symbol with other characters than `A-Z 0-9 . - = ^`, or with no
+/// letter or digit, is skipped.
 pub fn symbols_from_text(text: &str) -> Vec<String> {
     let mut symbols: Vec<String> = Vec::new();
     for word in text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
         let symbol = word.to_ascii_uppercase();
-        let valid = !symbol.is_empty()
-            && symbol.len() <= SYMBOL_LENGTH
-            && symbol
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b".-=^".contains(&b));
-        if valid && !symbols.contains(&symbol) {
+        if is_symbol(&symbol) && !symbols.contains(&symbol) {
             symbols.push(symbol);
             if symbols.len() == SYMBOL_LIMIT {
                 break;
@@ -31,11 +27,23 @@ pub fn symbols_from_text(text: &str) -> Vec<String> {
     symbols
 }
 
-pub fn quote_url(symbol: &str) -> String {
-    format!(
-        "https://query1.finance.yahoo.com/v8/finance/chart/{}?interval=1d&range=1d",
-        utf8_percent_encode(symbol, PATH)
-    )
+/// Needs a letter or digit, so `.` and `..` can never climb out of the chart path.
+fn is_symbol(symbol: &str) -> bool {
+    symbol.len() <= SYMBOL_LENGTH
+        && symbol.bytes().any(|b| b.is_ascii_alphanumeric())
+        && symbol
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-=^".contains(&b))
+}
+
+/// `None` for anything [`symbols_from_text`] would skip.
+pub fn quote_url(symbol: &str) -> Option<String> {
+    is_symbol(&symbol.to_ascii_uppercase()).then(|| {
+        format!(
+            "https://query1.finance.yahoo.com/v8/finance/chart/{}?interval=1d&range=1d",
+            utf8_percent_encode(symbol, PATH)
+        )
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,7 +71,9 @@ pub fn change_str(percent: Option<f64>) -> String {
         return "–".into();
     };
     let rounded = (percent * 100.0).round() / 100.0;
-    if rounded > 0.0 {
+    if !rounded.is_finite() {
+        "–".into()
+    } else if rounded > 0.0 {
         format!("▲ {rounded:.2}%")
     } else if rounded < 0.0 {
         format!("▼ {:.2}%", -rounded)
@@ -120,6 +130,7 @@ pub fn parse_quote(body: &[u8], expected: &str) -> Result<Quote, Error> {
             meta.chart_previous_close
                 .filter(|close| close.is_finite() && *close > 0.0)
                 .map(|close| (price - close) / close * 100.0)
+                .filter(|percent| percent.is_finite())
         });
     Ok(Quote {
         symbol: expected.to_ascii_uppercase(),

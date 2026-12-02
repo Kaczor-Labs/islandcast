@@ -180,11 +180,11 @@ fn symbols_are_split_upper_cased_unique_valid_and_at_most_eight() {
 #[test]
 fn a_quote_url_escapes_the_symbol() {
     assert_eq!(
-        quotes::quote_url("^GSPC"),
+        quotes::quote_url("^GSPC").unwrap(),
         "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?interval=1d&range=1d"
     );
     assert_eq!(
-        quotes::quote_url("BRK.B"),
+        quotes::quote_url("BRK.B").unwrap(),
         "https://query1.finance.yahoo.com/v8/finance/chart/BRK.B?interval=1d&range=1d"
     );
 }
@@ -415,4 +415,66 @@ fn settings_default_off_and_a_damaged_key_keeps_the_rest() {
         }
     );
     assert_eq!(DaySettings::from_json("nonsense"), DaySettings::default());
+}
+
+#[test]
+fn dot_segments_and_symbols_without_letters_never_reach_the_chart_path() {
+    assert!(quotes::symbols_from_text(". .. --- === ^ .-=^").is_empty());
+    assert_eq!(
+        quotes::symbols_from_text("^GSPC .. BRK.B"),
+        ["^GSPC", "BRK.B"]
+    );
+    for symbol in [".", "..", "", "%2E%2E", ".%2e"] {
+        let path =
+            quotes::quote_url(symbol).map(|url| url::Url::parse(&url).unwrap().path().to_owned());
+        assert!(
+            path.as_deref()
+                .is_none_or(|path| path.starts_with("/v8/finance/chart/") && path.len() > 18),
+            "{symbol:?} -> {path:?}"
+        );
+    }
+    assert!(quotes::quote_url("..").is_none() && quotes::quote_url(".").is_none());
+}
+
+#[test]
+fn an_extreme_change_is_unknown_not_infinite() {
+    let body = br#"{"chart":{"result":[{"meta":{"symbol":"X","regularMarketPrice":1e308,"chartPreviousClose":1e-308}}]}}"#;
+    assert_eq!(quotes::parse_quote(body, "X").unwrap().change_percent, None);
+    for percent in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, f64::MAX] {
+        assert_eq!(quotes::change_str(Some(percent)), "–");
+    }
+}
+
+#[test]
+fn a_long_city_is_bounded_before_the_search() {
+    let url = weather::search_url(&format!("  {}  ", "ż".repeat(250))).unwrap();
+    let url = url::Url::parse(&url).unwrap();
+    let name = url.query_pairs().find(|(key, _)| key == "name").unwrap().1;
+    assert_eq!(name.chars().count(), 80);
+}
+
+#[test]
+fn countdowns_switch_to_the_clock_before_sixty_minutes_and_never_overflow() {
+    let clock = LocalClock::new("UTC", false);
+    let at = |start_unix, now| {
+        agenda::countdown(
+            &DayEvent {
+                id: "e".into(),
+                title: "e".into(),
+                start_unix,
+                end_unix: start_unix,
+                is_all_day: false,
+            },
+            now,
+            &clock,
+        )
+    };
+    assert_eq!(at(1000 + 3540, 1000), "in 59 min");
+    for wait in 3541..=3600 {
+        assert!(!at(1000 + wait, 1000).contains("min"), "{wait}");
+    }
+    assert_eq!(at(i64::MIN, i64::MAX), "Now");
+    let mut feed = FeedClock::default();
+    feed.succeeded(i64::MIN);
+    assert!(feed.is_due(i64::MAX, WEATHER_INTERVAL) && feed.is_stale(i64::MAX, WEATHER_INTERVAL));
 }

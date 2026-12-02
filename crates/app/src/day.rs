@@ -30,6 +30,9 @@ struct Day {
     fahrenheit: bool,
     /// The minute tick, held only while the page is on screen; dropping it stops it.
     ticker: Option<Task<()>>,
+    /// Bumped by every city lookup and by turning the page off; a lookup that answers after a
+    /// newer one is dropped.
+    lookup: u64,
 }
 
 fn load() -> DaySettings {
@@ -64,6 +67,7 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         clock: LocalClock::new("UTC", false),
         fahrenheit: false,
         ticker: None,
+        lookup: 0,
         settings,
     });
     day.update(cx, |day, cx| {
@@ -165,8 +169,11 @@ impl Day {
     }
 
     fn follow_visibility(&mut self, cx: &mut Context<Self>) {
+        let view = self.island.view.read(cx);
+        // The emoji picker drawn over the page hides it too.
         let visible = self.settings.enabled
-            && self.island.view.read(cx).shows_page(self.page.entity_id())
+            && view.shows_page(self.page.entity_id())
+            && view.page_on_top()
             && self.island.morph.read(cx).is_opening_or_open();
         if visible == self.board.is_visible() {
             return;
@@ -174,6 +181,8 @@ impl Day {
         self.board.set_visible(visible);
         if !visible {
             self.ticker = None;
+            // The page hears ⌘R only while its snapshot says it is shown.
+            self.publish(cx);
             return;
         }
         let environment = calculator::environment(None);
@@ -238,6 +247,9 @@ impl Day {
 
     /// Asks for what is due, or for everything with `force`; nothing while the page is hidden.
     fn refresh(&mut self, force: bool, cx: &mut Context<Self>) {
+        if !self.board.is_visible() {
+            return;
+        }
         let now = now();
         if force {
             self.read_calendar(cx);
@@ -306,6 +318,10 @@ impl Day {
                 self.settings.enabled = enabled;
                 self.save(cx);
                 self.update_command(cx);
+                if !enabled {
+                    self.lookup += 1;
+                }
+                self.follow_visibility(cx);
                 if !enabled && self.island.view.read(cx).shows_page(self.page.entity_id()) {
                     self.close_page(cx);
                 }
@@ -322,6 +338,8 @@ impl Day {
 
     /// A typed city is saved only once Open-Meteo knows it; an empty field clears it.
     fn look_up(&mut self, city: String, cx: &mut Context<Self>) {
+        self.lookup += 1;
+        let lookup = self.lookup;
         let Some(address) = weather::search_url(&city) else {
             self.settings.place = None;
             self.save(cx);
@@ -335,6 +353,7 @@ impl Day {
                 })
                 .await;
             day.update(cx, |day, cx| match found {
+                _ if day.lookup != lookup => {}
                 Ok(place) => {
                     day.settings.place = Some(place);
                     day.save(cx);
@@ -376,6 +395,7 @@ impl Day {
 }
 
 fn quote(symbol: &str) -> Result<quotes::Quote, Error> {
-    let body = feeds::fetch(&quotes::quote_url(symbol)).map_err(|_| Error::Unavailable)?;
+    let body = feeds::fetch(&quotes::quote_url(symbol).ok_or(Error::NotFound)?)
+        .map_err(|_| Error::Unavailable)?;
     quotes::parse_quote(&body, symbol)
 }

@@ -54,14 +54,14 @@ pub fn shown(events: &[DayEvent]) -> (&[DayEvent], usize) {
     (&events[..count], events.len() - count)
 }
 
-/// `All day`, `Now`, `in 12 min`, or the start time when an hour or more away.
+/// `All day`, `Now`, `in 12 min` up to 59, or the start time when later.
 pub fn countdown(event: &DayEvent, now_unix: i64, clock: &LocalClock) -> String {
-    let wait = event.start_unix - now_unix;
+    let wait = event.start_unix.saturating_sub(now_unix);
     if event.is_all_day {
         "All day".into()
     } else if wait <= 0 {
         "Now".into()
-    } else if wait < 3600 {
+    } else if wait <= 59 * 60 {
         format!("in {} min", (wait + 59) / 60)
     } else {
         clock.time(event.start_unix)

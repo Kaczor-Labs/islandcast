@@ -51,16 +51,16 @@ impl DayPlace {
     }
 }
 
-/// The search for a typed city; `None` when nothing was typed.
+/// The search for a typed city, cut to a place name's length; `None` when nothing was typed.
 pub fn search_url(city: &str) -> Option<String> {
-    let city = city.trim();
+    let city: String = city.trim().chars().take(NAME_LIMIT).collect();
     if city.is_empty() {
         return None;
     }
     url::Url::parse_with_params(
         "https://geocoding-api.open-meteo.com/v1/search",
         [
-            ("name", city),
+            ("name", city.as_str()),
             ("count", "1"),
             ("language", "en"),
             ("format", "json"),
