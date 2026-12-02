@@ -61,6 +61,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 pub mod display_sound;
 pub mod hyper_key;
 pub mod keyboard_mouse;
+pub mod processes;
 pub mod text_items;
 pub mod window_management;
 

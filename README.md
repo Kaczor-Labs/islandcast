@@ -34,6 +34,7 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 - `scripts/idle-measure.py`: measures idle CPU, wake-ups and memory of a release build ([how](docs/features/island.md#measuring-idle-cost)).
 - `docs/features`: one document per feature, with the rules that must not break.
 - `crates/core/src/window_management` and `crates/mac/src/window_management`: [window placement and shortcuts](docs/features/window-management.md).
+- `processes` in core, mac and ui: [Kill Process](docs/features/processes.md), the launcher command that ends a running process.
 - `docs/not-planned.md`: what this project has decided not to build.
 - `.agents/skills`: guidance that coding agents load, with its sources and licences.
 - `.github/workflows/ci.yml`: the checks.
