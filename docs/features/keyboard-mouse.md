@@ -10,6 +10,7 @@ The backend is a port: the four features and the shared event tap follow Tinycas
 
 ## Invariants
 
+- The [C interface](core-facade.md) calls the core shortcut recorder and three-finger press rules with scalar inputs. The host keeps event delivery and device identity.
 - Store only preferences in `keyboard-mouse.sqlite3` under the caller's data directory. Each saved field is independent. A missing switch or quit gate uses its default, and an unknown confirmation mode falls back to hold. The triggers are fixed and have no launcher commands, aliases or shortcut recorders.
 - A feature's module exists only while its switch is on. Switching it off unsubscribes its tap, drops its observers and clears its transient state. Work a handler queued for the main queue before the switch went off is discarded.
 - Intercept Command-M on key-down only, using the first lowercase `m` in the current ASCII-capable layout's Command table or virtual key 46. Shift, Option, Control and Fn pass through. Consume repeats without hiding again. Hide only a regular frontmost app other than Islandcast. A windowless Finder or a refused hide gets a tagged Command-M replay addressed to the same process. If another app came forward before the queued hide runs, the consumed press is dropped.

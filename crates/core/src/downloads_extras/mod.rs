@@ -29,6 +29,8 @@ mod zones;
 
 #[cfg(feature = "storage")]
 mod storage;
+#[cfg(feature = "storage")]
+pub(crate) use storage::DATABASE;
 
 #[cfg(feature = "storage")]
 pub use storage::{Store, StoreError};

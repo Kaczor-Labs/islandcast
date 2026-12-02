@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  LIBSQLITE3_SYS_USE_PKG_CONFIG: "0"
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -20,13 +23,35 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo fmt --all --check
-      - run: cargo clippy -p islandcast-core --all-targets --locked -- -D warnings
-      - run: cargo test -p islandcast-core --locked
+      - run: bash crates/facade/tests/check-contract.sh
+      - run: cargo clippy -p islandcast-core -p islandcast-facade --all-targets --locked -- -D warnings
+      - run: cargo test -p islandcast-core -p islandcast-facade --locked -- --show-output
+      - run: cargo build -p islandcast-facade --locked
+      - run: bash crates/facade/tests/check-symbols.sh
+      - run: bash crates/facade/tests/check-symbol-mutations.sh
+      - run: bash crates/facade/tests/run-c.sh
       - run: cargo build -p islandcast-core --no-default-features --locked
       # Type-checks the macOS calls without linking them. gpui's macOS backend only builds on a
       # Mac, so the crates that use GPUI Kit are left to the macOS job.
       - run: rustup target add aarch64-apple-darwin
       - run: cargo clippy -p islandcast-mac --all-targets --target aarch64-apple-darwin --locked -- -D warnings
+
+  facade-address-sanitizer:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_DIR: target/asan
+      CC: clang
+      CFLAGS: -fsanitize=address -fno-omit-frame-pointer
+      RUSTFLAGS: -Zsanitizer=address
+      IC_ASAN: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly-2026-12-02 --profile minimal
+      - run: cargo +nightly-2026-12-02 test -p islandcast-facade --target x86_64-unknown-linux-gnu --locked
+      - run: cargo +nightly-2026-12-02 build -p islandcast-facade --target x86_64-unknown-linux-gnu --locked
+      - run: bash crates/facade/tests/run-c.sh target/asan/x86_64-unknown-linux-gnu/debug/libislandcast_core.a target/asan/facade-c-test
 
   macos:
     # Our own Macs take this job, because GitHub's free Macs often queue for minutes. Code from a
@@ -50,4 +75,12 @@ jobs:
       # stream a test program also writes to.
       - run: cargo $GC test -p islandcast-ui --lib --no-run --locked
       - run: cargo test -p islandcast-ui --lib --locked
+      - run: cargo $GC test -p islandcast-core --test storage_matrix --no-run --locked
+      - run: cargo test -p islandcast-core --test storage_matrix --locked -- --nocapture
+      - run: cargo $GC test -p islandcast-mac --lib --no-run --locked
+      - run: 'cargo test -p islandcast-mac --lib --locked backup::'
+      - run: cargo $GC build -p islandcast-facade --locked
+      - run: bash crates/facade/tests/check-symbols.sh
+      - run: bash crates/facade/tests/check-symbol-mutations.sh
+      - run: swift test --jobs 3 --package-path crates/facade --scratch-path "$PWD/target/swift-facade" -Xlinker "-L$PWD/target/debug"
       - run: cargo $GC build --release --locked

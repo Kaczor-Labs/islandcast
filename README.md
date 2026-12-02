@@ -19,6 +19,7 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 ## Map
 
 - `crates/core`: pure logic with no OS calls, one folder per feature (`island`: where the pill goes).
+- `crates/facade`: [the versioned C interface](docs/features/core-facade.md) and its C and Swift consumers.
 - `crates/core/src/launcher`: the launcher's rules, ported from Tinycast: search, ranking, sections, keys, menus and system actions.
 - `crates/core/src/settings` and `crates/ui/src/settings`: [the Settings window](docs/features/settings.md), its pages and the form they are built from (`crates/ui/src/form.rs`).
 - `keyboard_mouse` in `crates/core` and `crates/mac`: input rules, preferences and macOS event delivery.

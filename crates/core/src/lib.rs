@@ -29,6 +29,8 @@ pub mod music;
 pub mod processes;
 pub mod script_commands;
 pub mod settings;
+#[cfg(feature = "storage")]
+pub mod storage;
 pub mod system_monitor;
 pub mod system_notices;
 pub mod taildrop;

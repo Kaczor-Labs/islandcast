@@ -1,0 +1,37 @@
+# C interface to the core
+
+Cargo builds `libislandcast_core.a` from `crates/facade`. The [C header](../../crates/facade/include/islandcast_core.h) is the calling contract. The module map imports it as `CIslandcast` in Swift.
+
+## Invariants
+
+- The ABI and JSON envelope both start at version 1. An ABI change raises the version in the Rust facade and C header and updates the checked header and module map hashes.
+- Each palette has one serial owner. Submit a storage request on the host's serial storage executor. Schedule a drain when the wake flag is 1, then apply effects on the main actor. A full queue rejects the next call without advancing the revision. The boundary has no callbacks, timers or polling.
+- Discard effects for a palette generation that has closed or been replaced. Revisions increase for the lifetime of a handle. Request and generation IDs come from the caller.
+- Inputs are borrowed byte ranges. JSON is UTF-8. Directory paths use Unix filesystem bytes. The buffer returned by a drain belongs to the caller until it uses `ic_buf_free`. Close a poisoned handle and open a fresh one.
+- The scalar chord and gesture calls share the core's rules. Device identity stays with the host. A future audio or pixel operation uses a binary path.
+
+## Store health request
+
+Send one object with the ABI `version`, unsigned 64-bit `request_id` and `generation_id`, and `kind: "store_health"`. Each drain returns an object with the ABI `version` and effects in revision order. Each effect contains the request and generation IDs, an unsigned 64-bit `revision`, the effect `kind` and `storage`.
+
+The `storage` payload reports `clipboard` and `downloads` separately. Each state is `ready`, `missing`, `busy` or `unavailable`. The `indexed` flag is true when both Clipboard History FTS tables accept a search. The host can show unavailable indexing while the base store remains readable. A health read leaves repair, migration and writes to the store owner.
+
+## Storage and backup matrix
+
+The core test runs on rusqlite 0.43.0, libsqlite3-sys 0.40.0 and bundled SQLite 3.54.1. It checks read-only health, a locked writer, broken data, indexed search past the resident window, format 2 snapshot and restore with a live WAL, settings and download records. The existing clipboard tests cover secret purge and WAL retry. The macOS archive tests cover the AppleArchive container.
+
+The baseline rows are **pending #199**. Set `IC_BASELINE_FIXTURES` to a fixture root or place it at `crates/core/tests/fixtures/native-cutover`. Put the baseline clipboard database and pending WAL, downloads database and legacy settings under `data/`, in their app data layout. Put the extracted format 2 archive under `backup-payload/`. The matrix copies both trees to scratch before opening them. The signed-process rows use the signed app and reference release.
+
+## Run the consumers
+
+From the repository root:
+
+```sh
+cargo build -p islandcast-facade --locked
+bash crates/facade/tests/check-contract.sh
+bash crates/facade/tests/check-symbols.sh
+bash crates/facade/tests/check-symbol-mutations.sh
+bash crates/facade/tests/run-c.sh
+swift test --package-path crates/facade --scratch-path "$PWD/target/swift-facade" -Xlinker "-L$PWD/target/debug"
+cargo test -p islandcast-core --test storage_matrix --locked -- --nocapture
+```
