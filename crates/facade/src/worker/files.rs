@@ -31,17 +31,27 @@ unsafe extern "C" fn ic_worker_publish_file(
         if !file.metadata().map_err(|_| INTERNAL)?.is_file() {
             return Err(INVALID_ARGUMENT);
         }
+        let parent = destination.parent().ok_or(INVALID_ARGUMENT)?;
+        let parent = fs::File::open(parent).map_err(|_| INTERNAL)?;
         file.sync_all().map_err(|_| INTERNAL)?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         renameat_with(CWD, stage, CWD, destination, RenameFlags::NOREPLACE)
-            .map_err(|_| INTERNAL)?;
+            .map_err(|error| publish_status(error.into()))?;
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
-            fs::hard_link(stage, destination).map_err(|_| INTERNAL)?;
+            fs::hard_link(stage, destination).map_err(publish_status)?;
             let _ = fs::remove_file(stage);
         }
-        Ok(())
+        parent.sync_all().map_err(|_| INTERNAL)
     })
+}
+
+fn publish_status(error: std::io::Error) -> Status {
+    if error.kind() == std::io::ErrorKind::AlreadyExists {
+        super::DESTINATION_EXISTS
+    } else {
+        INTERNAL
+    }
 }
 
 fn index_request(request: &[u8]) -> Result<&[u8], Status> {
@@ -134,7 +144,7 @@ mod tests {
                 )
             }
         };
-        assert_eq!(publish(), INTERNAL);
+        assert_eq!(publish(), super::super::DESTINATION_EXISTS);
         assert_eq!(fs::read(&destination).unwrap(), b"old");
         fs::remove_file(&destination).unwrap();
         assert_eq!(publish(), crate::OK);

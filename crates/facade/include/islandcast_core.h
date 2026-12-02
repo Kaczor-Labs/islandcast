@@ -22,7 +22,8 @@ extern "C" {
 #define IC_QUEUE_FULL (-8)
 #define IC_INTERNAL (-9)
 #define IC_WORKER_CLOSED (-10)
-#define IC_WORKER_ACCESS_DENIED (-11)
+#define IC_WORKER_DESTINATION_EXISTS (-11)
+#define IC_WORKER_ACCESS_DENIED (-12)
 
 #define IC_MOD_COMMAND 1
 #define IC_MOD_OPTION 2
@@ -134,6 +135,7 @@ int32_t ic_push_frame(const uint8_t *args, uint32_t len, ic_buf *out_buf);
  * Open duplicates a connected private Unix stream socket and sends Start.
  * The caller still owns fd and can close it when open returns. The nonzero job
  * ID identifies the conversation. Start data is smaller than IC_MAX_FRAME_BYTES.
+ * Run open off the main thread. The Start write can wait for the worker.
  * Open clears out_worker on failure.
  *
  * One reader and one sender may overlap on a live handle. Answer names the
@@ -157,12 +159,15 @@ int32_t ic_worker_close(ic_worker *worker);
 int32_t ic_worker_run(int32_t fd, uint8_t *out_tool_group);
 
 /* Stage a bounded completed result beside the absolute destination and publish
- * it atomically under an unused name. A failure leaves any existing file intact. */
+ * it atomically at that path. IC_WORKER_DESTINATION_EXISTS leaves an existing
+ * file intact. A directory sync error can occur after the completed file is visible. */
 int32_t ic_worker_publish(const uint8_t *path, uint32_t path_len,
                           const uint8_t *data, uint32_t len);
 
 /* After a successful, reaped job, publish a synchronized regular file from
- * a host-owned staging directory on the destination volume. Never overwrite. */
+ * a host-owned staging directory on the destination volume. Returns
+ * IC_WORKER_DESTINATION_EXISTS without overwriting an existing file.
+ * A directory sync error can occur after the completed file is visible. */
 int32_t ic_worker_publish_file(const uint8_t *stage, uint32_t stage_len,
                               const uint8_t *destination, uint32_t destination_len);
 

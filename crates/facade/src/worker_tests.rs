@@ -1,14 +1,15 @@
-use std::io;
+use std::io::{self, ErrorKind, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 use std::{path::Path, ptr, slice, thread};
 
 use core_rules::worker::{Frame, Kind, Message};
 
 use crate::worker::{
-    CLOSED, IcWorker, ic_worker_close, ic_worker_open, ic_worker_publish, ic_worker_read,
-    ic_worker_run, ic_worker_send, serve,
+    CLOSED, DESTINATION_EXISTS, IcWorker, ic_worker_close, ic_worker_open, ic_worker_publish,
+    ic_worker_read, ic_worker_run, ic_worker_send, serve, serve_with_writer, write_with_timeout,
 };
 use crate::{IcBuf, OK, ic_buf_free};
 
@@ -52,10 +53,18 @@ fn sockets() -> (UnixStream, UnixStream) {
     (host, worker)
 }
 
+fn run_worker<T: Send + 'static>(worker: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+    let (result, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = result.send(worker());
+    });
+    receive
+}
+
 #[test]
 fn abi_worker_routes_a_job_and_emits_only_one_terminal_frame() {
     let (host, worker) = sockets();
-    let runner = thread::spawn(move || {
+    let runner = run_worker(move || {
         // SAFETY: The inherited socket is live until this synchronous call ends.
         unsafe { ic_worker_run(worker.as_raw_fd(), &mut 0) }
     });
@@ -73,13 +82,18 @@ fn abi_worker_routes_a_job_and_emits_only_one_terminal_frame() {
     assert_eq!(next(job).0, CLOSED);
     // SAFETY: The job has no overlapping calls and is closed exactly once.
     assert_eq!(unsafe { ic_worker_close(job) }, OK);
-    assert_eq!(runner.join().unwrap(), OK);
+    assert_eq!(
+        runner
+            .recv_timeout(Duration::from_secs(5))
+            .expect("worker did not finish"),
+        OK
+    );
 }
 
 #[test]
 fn abi_question_answer_and_cancel_use_the_same_running_job() {
     let (host, worker) = sockets();
-    let runner = thread::spawn(move || {
+    let runner = run_worker(move || {
         serve(&worker, |_, _, control| {
             assert_eq!(control.ask(b"next".to_vec())?, b"block");
             assert!(control.ask(b"finish".to_vec()).is_err());
@@ -113,13 +127,16 @@ fn abi_question_answer_and_cancel_use_the_same_running_job() {
     );
     // SAFETY: The job has no overlapping calls and is closed exactly once.
     assert_eq!(unsafe { ic_worker_close(job) }, OK);
-    runner.join().unwrap().unwrap();
+    runner
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker did not finish")
+        .unwrap();
 }
 
 #[test]
 fn host_death_unblocks_a_worker_waiting_for_an_answer() {
     let (host, worker) = sockets();
-    let runner = thread::spawn(move || {
+    let runner = run_worker(move || {
         serve(&worker, |_, _, control| {
             assert!(control.ask(b"next".to_vec()).is_err());
             assert!(control.cancelled());
@@ -132,7 +149,12 @@ fn host_death_unblocks_a_worker_waiting_for_an_answer() {
     // SAFETY: The job has no overlapping calls and is closed exactly once.
     assert_eq!(unsafe { ic_worker_close(job) }, OK);
     drop(host);
-    assert!(runner.join().unwrap().is_err());
+    assert!(
+        runner
+            .recv_timeout(Duration::from_secs(5))
+            .expect("worker did not finish")
+            .is_err()
+    );
 }
 
 #[test]
@@ -145,16 +167,52 @@ fn a_stalled_writer_cancels_the_job_and_discards_later_progress() {
         payload: vec![Kind::Media as u8],
     };
     start.write(&mut host).unwrap();
-    let runner = thread::spawn(move || {
-        serve(&worker, |_, _, control| {
-            while !control.cancelled() {
-                control.progress(vec![0; core_rules::worker::MAX_PAYLOAD]);
-                thread::sleep(Duration::from_millis(5));
-            }
-            Err(io::Error::other("cancelled"))
-        })
+    let runner = run_worker(move || {
+        serve_with_writer(
+            &worker,
+            |mut socket, frame| {
+                if frame.message == Message::Progress {
+                    let filler = [0; 8192];
+                    loop {
+                        match socket.write(&filler) {
+                            Ok(0) => panic!("worker socket closed before the stall"),
+                            Ok(_) => {}
+                            Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    return write_with_timeout(socket, frame, Duration::ZERO);
+                }
+                frame.write(&mut socket)
+            },
+            |_, _, control| {
+                control.progress(vec![0]);
+                control.wait_until_cancelled();
+                Err(io::Error::other("cancelled"))
+            },
+        )
     });
-    assert!(runner.join().unwrap().is_err());
+    let error = runner
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker did not finish")
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::TimedOut);
+}
+
+#[test]
+fn failed_cancel_write_does_not_turn_premature_eof_into_a_clean_end() {
+    let (host, peer) = sockets();
+    let job = open(&host, Kind::Web, b"");
+    drop(peer);
+    // SAFETY: The job is live, and Cancel's payload is empty.
+    let send = unsafe { ic_worker_send(job, Message::Cancel as u8, 0, ptr::null(), 0) };
+    let first_read = next(job).0;
+    let second_read = next(job).0;
+    // SAFETY: The job is closed exactly once and has no overlapping calls.
+    assert_eq!(unsafe { ic_worker_close(job) }, OK);
+    assert_eq!(send, crate::INTERNAL);
+    assert_eq!(first_read, crate::INVALID_ENVELOPE);
+    assert_eq!(second_read, crate::INVALID_ENVELOPE);
 }
 
 #[test]
@@ -174,7 +232,7 @@ fn abi_publication_never_replaces_an_existing_destination() {
         }
     };
     assert_eq!(publish(&destination, b"first"), OK);
-    assert_ne!(publish(&destination, b"second"), OK);
+    assert_eq!(publish(&destination, b"second"), DESTINATION_EXISTS);
     assert_eq!(std::fs::read(destination).unwrap(), b"first");
 }
 
@@ -195,7 +253,7 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
     .to_string()
     .replace('/', "\\/");
     let (host, worker) = sockets();
-    let runner = thread::spawn(move || {
+    let runner = run_worker(move || {
         let mut group = 0;
         // SAFETY: The inherited socket and output stay live for the call.
         let status = unsafe { ic_worker_run(worker.as_raw_fd(), &mut group) };
@@ -221,7 +279,9 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
     // SAFETY: The job has no overlapping calls and is closed exactly once.
     assert_eq!(unsafe { ic_worker_close(job) }, OK);
     drop(host);
-    runner.join().unwrap();
+    runner
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker did not finish");
     let pid = pid.expect("worker did not launch its tool");
     assert_eq!(
         waitpid(Some(pid), WaitOptions::NOHANG).unwrap_err(),

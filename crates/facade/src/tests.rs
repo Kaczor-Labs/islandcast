@@ -183,6 +183,10 @@ fn header_constants_match_rust_values() {
         ("INTERNAL", i64::from(INTERNAL)),
         ("WORKER_CLOSED", i64::from(worker::CLOSED)),
         ("WORKER_ACCESS_DENIED", i64::from(worker::ACCESS_DENIED)),
+        (
+            "WORKER_DESTINATION_EXISTS",
+            i64::from(worker::DESTINATION_EXISTS),
+        ),
         ("WORKER_INDEX", i64::from(Kind::Index as u8)),
         ("WORKER_SPEECH", i64::from(Kind::Speech as u8)),
         ("WORKER_WEB", i64::from(Kind::Web as u8)),
