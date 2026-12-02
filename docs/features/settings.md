@@ -2,7 +2,7 @@
 
 Choose "Islandcast Settings" or "About Islandcast" in the launcher, or press Command–comma while the launcher is open. The launcher returns to the pill and Settings opens as a regular window. Close it with the red button or Command–W.
 
-Settings opens at 900 by 700 points and can grow from that size. The sidebar is 232 points wide and groups pages below a search field. The toolbar places Back and Forward beside the page title. The forms stay centred at wide window sizes. The sidebar has Tinycast's four sections in its order: General (General, Island), Launcher (Applications, System Actions, Script Commands, Quicklinks), Features (Clipboard, Clipboard & Files, Snippets, File Search, Window Management, Keyboard & Mouse, Display & Sound, Emoji & Symbols, Capture, Downloads, Small Tools, Mac Tools) and Advanced (Backup, About).
+Settings opens at 900 by 700 points and can grow from that size. The sidebar is 232 points wide and groups pages below a search field. The toolbar places Back and Forward beside the page title. The forms stay centred at wide window sizes. The sidebar has Tinycast's four sections in its order: General (General, Island, AI Usage), Launcher (Applications, System Actions, Script Commands, Quicklinks), Features (Clipboard, Clipboard & Files, Snippets, File Search, Window Management, Keyboard & Mouse, Display & Sound, Emoji & Symbols, Capture, Downloads, Small Tools, Mac Tools) and Advanced (Backup, About).
 
 Search: type in the field at the top of the sidebar, or press Command–F to put the caret there. The pages give way to a list of results, each a page, a section or a single setting, with the page and section under its name. Click a result, or walk the list with the Down and Up arrows from the field: the result's page opens, the setting scrolls to the middle and its name is lit for two seconds. Escape in the field clears the query and brings the pages back. Reopening Settings starts with an empty query.
 
@@ -13,6 +13,7 @@ Pages:
 - **Backup**: export settings and local feature data, or validate and restore an Islandcast backup. See [Backup](backup.md).
 - **Small Tools**: the Small Tools switch and its commands: Generate Password, Shorten Link, AirDrop Selected Files and [Clean URL](url-cleaner.md). Copied links are cleaned by Clean Copied Links on the Clipboard & Files page.
 - **Island**: choose whether Islandcast makes its windows available to capture tools, the resting pill's display placement, size and opacity, and the [low disk space and low battery notices](system-notices.md). See [Island](island.md#appearance).
+- **AI Usage**: the accounts the island's Agents page shows. See [AI Usage](ai-usage.md).
 - **About**: the application name, version and links to the source and to Tinycast.
 
 Code: `crates/core/src/settings` (pages, groups, back and forward, the window's frame, and what the search finds: `search.rs` and `anchor.rs`), `crates/core/src/chord.rs` (what a recorder takes), `crates/ui/src/settings` (the window, General and About), `crates/ui/src/launcher/settings.rs` (the two item pages, which belong to the launcher), `crates/ui/src/form.rs` (the grouped form every page is built from), `crates/mac/src/shortcut.rs` (the hot key and the recorder's key monitor), `crates/app` (the Settings window, the wiring and what is stored).

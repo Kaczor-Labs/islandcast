@@ -32,6 +32,7 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 - `crates/app`: the `islandcast` binary, which wires the three together.
 - `crates/app/examples/shots.rs`: renders the launcher's states and the Settings pages offscreen, for looking at a visible change.
 - `crates/core/src/url_cleaner`: [the URL cleaner](docs/features/url-cleaner.md), which strips tracking parameters for the Clean URL command.
+- `ai_usage` in core, ui and app: [the island's Agents page](docs/features/ai-usage.md), with each AI account's quota read through its own CLI.
 - `crates/core/src/clipboard` and `crates/mac/src/clipboard`: [clipboard history and file commands](docs/features/clipboard.md).
 - `system_notices` in `core`, `mac` and `ui`: [low disk space and low battery notices](docs/features/system-notices.md) in the pill.
 - `scripts/idle-measure.py`: measures idle CPU, wake-ups and memory of a release build ([how](docs/features/island.md#measuring-idle-cost)).

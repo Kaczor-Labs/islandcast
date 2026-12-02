@@ -36,10 +36,11 @@ pub enum Command {
     NoiseControlTransparency,
     NoiseControlAdaptive,
     NoiseControlOff,
+    AiUsage,
 }
 
 impl Command {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Settings,
         Self::About,
         Self::Quit,
@@ -63,6 +64,7 @@ impl Command {
         Self::NoiseControlTransparency,
         Self::NoiseControlAdaptive,
         Self::NoiseControlOff,
+        Self::AiUsage,
     ];
 
     /// The entry's id, and the value stored for it.
@@ -91,6 +93,7 @@ impl Command {
             Self::NoiseControlTransparency => "command:noise-control-transparency",
             Self::NoiseControlAdaptive => "command:noise-control-adaptive",
             Self::NoiseControlOff => "command:noise-control-off",
+            Self::AiUsage => "command:ai-usage",
         }
     }
 
@@ -125,6 +128,7 @@ impl Command {
             Self::NoiseControlTransparency => "Noise Control: Transparency",
             Self::NoiseControlAdaptive => "Noise Control: Adaptive",
             Self::NoiseControlOff => "Noise Control: Off",
+            Self::AiUsage => "AI Usage",
         }
     }
 
@@ -153,6 +157,7 @@ impl Command {
             | Self::NoiseControlTransparency
             | Self::NoiseControlAdaptive
             | Self::NoiseControlOff => "airpodspro",
+            Self::AiUsage => "chart.bar.fill",
         }
     }
 
@@ -178,6 +183,7 @@ impl Command {
             | Self::NoiseControlTransparency
             | Self::NoiseControlAdaptive
             | Self::NoiseControlOff => IconTint::Gray,
+            Self::AiUsage => IconTint::Purple,
         }
     }
 
@@ -218,6 +224,7 @@ impl Command {
                 "listening mode",
                 "bluetooth",
             ],
+            Self::AiUsage => &["agents", "quota", "limits", "claude", "codex"],
             _ => &[],
         }
     }
@@ -255,6 +262,7 @@ mod tests {
             names,
             [
                 "About Islandcast",
+                "AI Usage",
                 "Clipboard History",
                 "Copy Path",
                 "Create Quicklink",

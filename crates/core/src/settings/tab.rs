@@ -13,6 +13,7 @@ use crate::IconTint;
 pub enum Tab {
     General,
     Island,
+    AiUsage,
     Applications,
     SystemActions,
     ScriptCommands,
@@ -34,9 +35,10 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::General,
         Self::Island,
+        Self::AiUsage,
         Self::Applications,
         Self::SystemActions,
         Self::ScriptCommands,
@@ -87,6 +89,7 @@ impl Tab {
             Self::MacTools => "mac-tools",
             Self::ScriptCommands => "script-commands",
             Self::Island => "island",
+            Self::AiUsage => "ai-usage",
         }
     }
 
@@ -112,6 +115,7 @@ impl Tab {
             Self::MacTools => "Mac Tools",
             Self::ScriptCommands => "Script Commands",
             Self::Island => "Island",
+            Self::AiUsage => "AI Usage",
         }
     }
 
@@ -137,6 +141,7 @@ impl Tab {
             Self::MacTools => "hammer.fill",
             Self::ScriptCommands => "terminal.fill",
             Self::Island => "capsule.fill",
+            Self::AiUsage => "chart.bar.fill",
         }
     }
 
@@ -157,6 +162,7 @@ impl Tab {
             Self::SmallTools | Self::MacTools => IconTint::Gray,
             Self::ScriptCommands => IconTint::Graphite,
             Self::Island => IconTint::Gray,
+            Self::AiUsage => IconTint::Purple,
         }
     }
 }
@@ -190,7 +196,7 @@ impl Section {
     pub fn tabs(self) -> &'static [Tab] {
         match self {
             // The app's own surface, as General and Permissions are.
-            Self::General => &[Tab::General, Tab::Island],
+            Self::General => &[Tab::General, Tab::Island, Tab::AiUsage],
             // Script Commands is the source's Commands page, where the source puts it.
             Self::Launcher => &[
                 Tab::Applications,
