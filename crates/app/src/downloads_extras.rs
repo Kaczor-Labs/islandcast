@@ -1085,6 +1085,7 @@ impl Island {
             self.system_pill_width.get(),
             self.bluetooth_pill_width.get(),
             self.script_pill_width.get(),
+            super::push::pill_width(),
             self.download_pill_width.get(),
             self.music.pill_width(),
         ]

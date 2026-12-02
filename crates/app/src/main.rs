@@ -5,6 +5,7 @@ mod backup;
 mod bluetooth;
 mod display_sound;
 mod hyper_key;
+mod push;
 mod text_items;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -67,6 +68,10 @@ use islandcast_ui::settings::island::{
 };
 
 fn main() {
+    // A push is a client of the running island: it opens no window and no Dock icon.
+    if let Some(code) = push::command(&std::env::args_os().collect::<Vec<_>>()) {
+        std::process::exit(code);
+    }
     if let Some(result) = islandcast_mac::file_search::helper(std::env::args_os()) {
         if let Err(error) = result {
             eprintln!("Could not build the file index: {error}");
@@ -346,6 +351,7 @@ fn start(cx: &mut App) {
     .detach();
     text_items::launcher_ready(cx);
     clipboard::setup(&bound, cx);
+    push::setup(&bound, cx);
     file_search::start(&bound, cx);
     music::start(&bound, cx);
     bound.pill_view.update(cx, |pill, _| {

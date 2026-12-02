@@ -27,6 +27,7 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 - `crates/core/src/emoji`: the offline emoji and symbols catalog, picker rules, and storage.
 - `capture`: command preferences, selection, editing and output in core, with native services in mac.
 - `downloads_extras` in core and mac holds download queues, launcher extras (the calculator among them) and iPhone backup preferences.
+- `ipc` in core, mac and ui, with `crates/app/src/push.rs`: [pushes from local tools](docs/features/push-ipc.md) over a Unix socket, `islandcast push`, and the Waiting page.
 - `crates/ui`: the gpui views, one folder per feature.
 - `crates/mac`: everything that touches macOS, through objc2.
 - `crates/app`: the `islandcast` binary, which wires the three together.

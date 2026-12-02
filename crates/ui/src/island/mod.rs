@@ -62,6 +62,8 @@ pub struct Pill {
     bluetooth_dismiss: Option<fn(&mut App)>,
     monitor: Option<islandcast_core::system_monitor::Hot>,
     monitor_images: Option<crate::images::Images>,
+    push_badge: Option<islandcast_core::ipc::Badge>,
+    push_action: Option<fn(&mut App)>,
     music: Option<islandcast_core::music::Summary>,
     music_images: Option<crate::images::Images>,
     on_music: Option<Box<PillAction>>,
@@ -93,6 +95,8 @@ impl Pill {
             bluetooth_dismiss: None,
             monitor: None,
             monitor_images: None,
+            push_badge: None,
+            push_action: None,
             music: None,
             music_images: None,
             on_music: None,
@@ -226,6 +230,21 @@ impl Pill {
         }
     }
 
+    /// Shows what local tools pushed while no notice or script card takes the pill. A click on
+    /// an alert count runs `action`, which opens the Waiting page.
+    pub fn set_push_badge(
+        &mut self,
+        badge: Option<islandcast_core::ipc::Badge>,
+        action: fn(&mut App),
+        cx: &mut Context<Self>,
+    ) {
+        self.push_action = Some(action);
+        if self.push_badge != badge {
+            self.push_badge = badge;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -242,57 +261,57 @@ impl Render for Pill {
             .level_indicator
             .clone()
             .filter(|indicator| indicator.read(cx).is_showing(cx));
+        // Each activity takes the pill only when nothing drawn before it holds it.
+        let mut free = level.is_none();
         let archive = self
             .archive
             .as_ref()
-            .filter(|_| level.is_none())
+            .filter(|_| free)
             .zip(self.archive_images.as_mut())
             .map(|(notice, images)| crate::archives::activity(notice, images));
+        free &= archive.is_none();
         let system = self
             .system_notice
-            .filter(|_| level.is_none() && archive.is_none())
+            .filter(|_| free)
             .zip(self.system_images.as_mut())
             .map(|(notice, images)| crate::system_notices::activity(notice, images));
+        free &= system.is_none();
         let bluetooth = self
             .bluetooth
             .as_ref()
-            .filter(|_| level.is_none() && archive.is_none() && system.is_none())
+            .filter(|_| free)
             .zip(self.bluetooth_images.as_mut())
             .map(|(notice, images)| crate::bluetooth::activity(notice, images));
-        let notice = system.is_some() || bluetooth.is_some();
+        free &= bluetooth.is_none();
         let script = self
             .script_card
             .as_ref()
-            .filter(|_| level.is_none() && archive.is_none() && !notice)
+            .filter(|_| free)
             .zip(self.script_card_images.as_mut())
             .map(|(card, images)| crate::script_commands::island_card(card, images, cx));
+        free &= script.is_none();
+        let push = self
+            .push_badge
+            .as_ref()
+            .filter(|_| free)
+            .map(crate::ipc::island_badge);
+        free &= push.is_none();
         let download = self
             .download_activity
             .as_ref()
-            .filter(|_| level.is_none() && archive.is_none() && !notice && script.is_none())
+            .filter(|_| free)
             .map(crate::downloads_extras::island_activity);
+        free &= download.is_none();
         let music = self
             .music
             .as_ref()
-            .filter(|_| {
-                level.is_none()
-                    && archive.is_none()
-                    && !notice
-                    && script.is_none()
-                    && download.is_none()
-            })
+            .filter(|_| free)
             .zip(self.music_images.as_mut())
             .map(|(summary, images)| crate::music::island_line(summary, images));
+        free &= music.is_none();
         let monitor = self
             .monitor
-            .filter(|_| {
-                level.is_none()
-                    && archive.is_none()
-                    && !notice
-                    && script.is_none()
-                    && download.is_none()
-                    && music.is_none()
-            })
+            .filter(|_| free)
             .zip(self.monitor_images.as_mut())
             .map(|(hot, images)| crate::system_monitor::badge(hot, images, cx));
         div()
@@ -346,6 +365,22 @@ impl Render for Pill {
                         && pill.system_notice.is_none()
                         && pill.bluetooth.is_none()
                         && pill.script_card.is_none()
+                        && matches!(
+                            pill.push_badge,
+                            Some(islandcast_core::ipc::Badge::Alerts(_))
+                        )
+                        && let Some(action) = pill.push_action
+                        && pill
+                            .level_indicator
+                            .as_ref()
+                            .is_none_or(|level| !level.read(cx).is_showing(cx))
+                    {
+                        action(cx);
+                    } else if pill.archive.is_none()
+                        && pill.system_notice.is_none()
+                        && pill.bluetooth.is_none()
+                        && pill.script_card.is_none()
+                        && pill.push_badge.is_none()
                         && pill
                             .level_indicator
                             .as_ref()
@@ -362,6 +397,7 @@ impl Render for Pill {
                         && pill.system_notice.is_none()
                         && pill.bluetooth.is_none()
                         && pill.script_card.is_none()
+                        && pill.push_badge.is_none()
                         && pill.download_activity.is_none()
                         && pill
                             .level_indicator
@@ -385,6 +421,7 @@ impl Render for Pill {
             .children(system)
             .children(bluetooth)
             .children(script)
+            .children(push)
             .children(download)
             .children(music)
             .children(monitor)
