@@ -58,7 +58,7 @@ impl MacTools {
     pub fn new(values: Values, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let activation = cx.observe_window_activation(window, |page, window, cx| {
             if window.is_window_active() && page.requested && !page.values.busy {
-                cx.emit(Change::Refresh);
+                page.request(Change::Refresh, cx);
             }
         });
         Self {
@@ -201,7 +201,7 @@ mod tests {
     use std::rc::Rc;
 
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AppContext, TestAppContext, WindowOptions};
+    use gpui_kit::{AppContext, TestAppContext, VisualTestContext, WindowOptions};
 
     use super::*;
 
@@ -314,5 +314,41 @@ mod tests {
         });
         assert_eq!(*asked.borrow(), [Change::Refresh, Change::UndoAll]);
         cx.update(|cx| assert!(page.read(cx).values.busy));
+    }
+
+    #[gpui_kit::test]
+    fn undo_all_right_after_activation_waits_for_its_refresh(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let seen = asked.clone();
+        let (handle, page) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    let page = cx.new(|cx| MacTools::new(Values::default(), window, cx));
+                    window
+                        .subscribe(&page, cx, move |_, change, _, _| {
+                            seen.borrow_mut().push(*change);
+                        })
+                        .detach();
+                    page
+                })
+            })
+            .expect("the test page opens");
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .expect("the test page is open");
+        cx.run_until_parked();
+        cx.update(|cx| page.update(cx, |page, cx| page.set_values(Values::default(), cx)));
+        VisualTestContext::from_window(handle, cx).deactivate_window();
+        cx.update_window(handle, |_, window, _| window.activate_window())
+            .expect("the test page is open");
+        cx.run_until_parked();
+        assert_eq!(*asked.borrow(), [Change::Refresh, Change::Refresh]);
+        cx.update(|cx| page.update(cx, |page, cx| page.request(Change::UndoAll, cx)));
+        assert_eq!(*asked.borrow(), [Change::Refresh, Change::Refresh]);
+        cx.update(|cx| page.update(cx, |page, cx| page.set_values(Values::default(), cx)));
+        assert_eq!(
+            *asked.borrow(),
+            [Change::Refresh, Change::Refresh, Change::UndoAll]
+        );
     }
 }

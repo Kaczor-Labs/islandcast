@@ -420,3 +420,12 @@ fn touch_id_asks_for_rights_only_to_change_the_file() {
     };
     assert_eq!(set_touch_id(&cancelled, true), Err(Error::Cancelled));
 }
+
+#[test]
+fn a_commented_touch_id_line_with_trailing_text_is_not_uncommented() {
+    let noted = "# auth sufficient pam_tid.so # enable touch id\n";
+    assert_eq!(
+        rendered(Some(noted), true),
+        format!("{noted}auth       sufficient     pam_tid.so\n")
+    );
+}

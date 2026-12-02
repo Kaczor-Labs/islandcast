@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use serde::{Deserialize, Serialize};
 
@@ -98,7 +98,11 @@ impl<B: PreferenceBackend> FinderTweaks<B> {
     }
 
     pub(crate) fn lock(&self) -> Result<MutexGuard<'_, ()>, Error> {
-        self.busy.try_lock().map_err(|_| Error::Busy)
+        match self.busy.try_lock() {
+            Ok(guard) => Ok(guard),
+            Err(TryLockError::WouldBlock) => Err(Error::Busy),
+            Err(TryLockError::Poisoned(_)) => panic!("mac tools lock poisoned"),
+        }
     }
 
     /// The journal, under canonical domain names, first entry per place kept.

@@ -85,7 +85,7 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<String> {
 }
 
 fn stop(child: &mut Child) {
-    let Ok(group) = i32::try_from(child.id()) else {
+    let Some(group) = i32::try_from(child.id()).ok().filter(|&pid| pid > 0) else {
         let _ = child.kill();
         let _ = child.wait();
         return;

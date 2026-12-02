@@ -38,6 +38,7 @@ fn enables(line: &str) -> bool {
                 .next()
                 .is_some_and(|name| name.starts_with("pam_tid.so"))
         })
+        && words.next().is_none()
 }
 
 /// A commented-out Touch ID line, without its comment marks.
