@@ -20,13 +20,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::base::Disableable;
-use gpui_kit::base::{Switch, SwitchThumb, SwitchTrack, TestSupportExt, spring};
+use gpui_kit::base::{Disableable, TestSupportExt};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::searchable_list::{SearchableListDelegate, SearchableListItem};
 use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable};
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, ElementId, Entity,
@@ -53,11 +53,6 @@ pub mod metrics {
     pub const ROW_MIN_HEIGHT: f32 = 36.0;
     /// The card draws its own border, so the content inset is separate from row padding.
     pub const CARD_BUTTON_ROW_HEIGHT: f32 = 44.0;
-    /// A switch's track, and the capsule that travels in it.
-    pub const SWITCH_WIDTH: f32 = 36.0;
-    pub const SWITCH_HEIGHT: f32 = 16.0;
-    pub const SWITCH_THUMB_WIDTH: f32 = 21.0;
-    pub const SWITCH_THUMB_HEIGHT: f32 = 12.0;
     /// The round control at a pop-up's trailing edge.
     pub const POPUP_CONTROL: f32 = 20.0;
     /// From the value to the control, and from the control to the row's trailing edge.
@@ -372,13 +367,13 @@ pub fn gated(on: bool, part: AnyElement) -> AnyElement {
     if on {
         return part;
     }
-    div()
-        .id(GATED_OFF)
+    block_gated(div().opacity(metrics::DISABLED_OPACITY).child(part)).into_any_element()
+}
+
+fn block_gated(part: gpui_kit::Div) -> gpui_kit::Stateful<gpui_kit::Div> {
+    part.id(GATED_OFF)
         .relative()
-        .opacity(metrics::DISABLED_OPACITY)
-        .child(part)
         .child(div().absolute().inset_0().block_mouse_except_scroll())
-        .into_any_element()
 }
 
 /// A row: an icon, a title over an optional subtitle, and a control at the trailing edge.
@@ -388,6 +383,7 @@ pub struct Row {
     subtitle: Option<SharedString>,
     icon: Option<AnyElement>,
     trailing: Vec<AnyElement>,
+    gated_switch: Option<usize>,
     title_weight: Option<FontWeight>,
     padding: f32,
     label_opacity: f32,
@@ -418,6 +414,15 @@ impl Row {
     pub fn trailing(mut self, control: impl IntoElement) -> Self {
         self.trailing.push(control.into_any_element());
         self
+    }
+
+    /// Gates the row while leaving the switch's disabled appearance to GPUI Kit.
+    pub(crate) fn gated_switch(mut self, on: bool, switch: Switch) -> Self {
+        if !on {
+            self.gated_switch = Some(self.trailing.len());
+            self.label_opacity *= metrics::DISABLED_OPACITY;
+        }
+        self.trailing(switch.disabled(!on))
     }
 
     /// A feature switch's label: a semibold title, in a row as tall as the source's.
@@ -463,7 +468,7 @@ impl Row {
                     .overflow_hidden()
                     .text_ellipsis()
             }));
-        div()
+        let row = div()
             .flex()
             .items_center()
             .gap(px(spacing::LG))
@@ -484,9 +489,27 @@ impl Row {
                     .flex_none()
                     .items_center()
                     .gap(px(spacing::LG))
-                    .children(self.trailing),
-            )
-            .into_any_element()
+                    .children(
+                        self.trailing
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, control)| {
+                                if self.gated_switch.is_some_and(|switch| switch != index) {
+                                    div()
+                                        .opacity(metrics::DISABLED_OPACITY)
+                                        .child(control)
+                                        .into_any_element()
+                                } else {
+                                    control
+                                }
+                            }),
+                    ),
+            );
+        if self.gated_switch.is_some() {
+            block_gated(row).into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 }
 
@@ -496,98 +519,12 @@ pub fn switch(
     label: impl Into<SharedString>,
     checked: bool,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
-) -> Toggle {
-    Toggle {
-        id: id.into(),
-        label: label.into(),
-        checked,
-        disabled: false,
-        on_change: Rc::new(on_change),
-    }
-}
-
-type ToggleHandler = dyn Fn(bool, &mut Window, &mut App);
-
-/// A switch in the system's shape: a short track with a capsule for a thumb. GPUI Kit's own
-/// switch has a round thumb in a narrower track, so this draws one on the Kit's switch behaviour
-/// and in the Kit's colours.
-#[derive(IntoElement)]
-pub struct Toggle {
-    id: ElementId,
-    label: SharedString,
-    checked: bool,
-    disabled: bool,
-    on_change: Rc<ToggleHandler>,
-}
-
-impl Toggle {
-    /// Off for the pointer and the keyboard, as a control a switch that is off governs is.
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-}
-
-impl RenderOnce for Toggle {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let inset = (metrics::SWITCH_HEIGHT - metrics::SWITCH_THUMB_HEIGHT) / 2.0;
-        let travel = metrics::SWITCH_WIDTH - metrics::SWITCH_THUMB_WIDTH - 2.0 * inset;
-        let focus = window
-            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
-        let offset = spring(
-            (self.id.clone(), "thumb"),
-            px(if self.checked { travel } else { 0.0 }),
-            cx.theme().motion_tokens().spring_move,
-            window,
-            cx,
-        );
-        let tokens = &cx.theme().tokens;
-        let track = if self.checked {
-            tokens.primary
-        } else {
-            tokens.switch
-        };
-        let thumb = tokens.switch_thumb;
-        // Always a border, so the focus ring tints it and moves nothing.
-        let ring = if focus.is_focused(window) {
-            cx.theme().ring
-        } else {
-            cx.theme().transparent
-        };
-        let on_change = self.on_change;
-        Switch::new(self.id.clone())
-            .checked(self.checked)
-            .disabled(self.disabled)
-            .accessibility_label(self.label)
-            .on_change(move |next, _, window, cx| on_change(next, window, cx))
-            .track_focus(&focus)
-            .flex_none()
-            .child(
-                SwitchTrack::new((self.id, "track"))
-                    .checked(self.checked)
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .w(px(metrics::SWITCH_WIDTH))
-                    .h(px(metrics::SWITCH_HEIGHT))
-                    .px(px(inset - 1.0))
-                    .rounded_full()
-                    .bg(track)
-                    .border_1()
-                    .border_color(ring)
-                    .child(
-                        SwitchThumb::new(self.checked)
-                            .relative()
-                            .left(offset)
-                            .w(px(metrics::SWITCH_THUMB_WIDTH))
-                            .h(px(metrics::SWITCH_THUMB_HEIGHT))
-                            .rounded_full()
-                            .bg(thumb),
-                    ),
-            )
-    }
+) -> Switch {
+    Switch::new(id)
+        .checked(checked)
+        .accessibility_label(label)
+        .on_change(move |next, window, cx| on_change(*next, window, cx))
+        .flex_none()
 }
 
 #[derive(Clone)]
@@ -970,6 +907,52 @@ mod tests {
                 .collect();
             page("host-page", &self.scroll, sections)
         }
+    }
+
+    #[gpui_kit::test]
+    fn stock_switch_keeps_the_off_state_live(cx: &mut TestAppContext) {
+        struct Switches(Rc<Cell<Option<bool>>>);
+
+        impl Render for Switches {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let asked = self.0.clone();
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .child(switch(
+                        "setting",
+                        "Enable feature",
+                        false,
+                        move |on, _, _| {
+                            asked.set(Some(on));
+                        },
+                    ))
+                    .child(gpui_kit::component::switch::Switch::new("stock"))
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let asked = Rc::new(Cell::new(None));
+        let (handle, _) = cx
+            .update(|cx| {
+                let asked = asked.clone();
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|_| Switches(asked))
+                })
+            })
+            .expect("the window opens");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let setting = window.find("setting");
+            assert_eq!(setting.bounds().size, window.find("stock").bounds().size);
+            assert_eq!(setting.label(), Some("Enable feature"));
+            assert_eq!(setting.checked(), Some(false));
+            assert_ne!(setting.disabled(), Some(true));
+            window.click("setting", cx);
+        })
+        .expect("the window is open");
+        assert_eq!(asked.get(), Some(true));
     }
 
     #[gpui_kit::test]

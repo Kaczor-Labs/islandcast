@@ -137,21 +137,20 @@ impl Section {
             );
         }
         // Flipping it re-points recorded chords, so it needs a chord to mean.
-        rows.push(form::gated(
-            configured,
+        rows.push(
             Row::new("Include Shift (⇧)")
-                .trailing(
+                .gated_switch(
+                    configured,
                     toggle(
                         "hyper-include-shift",
                         "Include Shift (⇧)",
                         prefs.includes_shift,
                         Change::IncludeShift,
                         cx,
-                    )
-                    .disabled(!configured),
+                    ),
                 )
                 .build(),
-        ));
+        );
         if prefs.key == PhysicalKey::CapsLock {
             rows.push(wrapped_row(
                 "Secure Input Compatibility",
@@ -339,7 +338,7 @@ fn toggle(
     checked: bool,
     change: fn(bool) -> Change,
     cx: &mut Context<General>,
-) -> form::Toggle {
+) -> gpui_kit::component::switch::Switch {
     let this = cx.weak_entity();
     form::switch(id, label, checked, move |checked, _, cx| {
         this.update(cx, |_, cx| {

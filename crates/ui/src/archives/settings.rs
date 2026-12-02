@@ -67,11 +67,11 @@ impl SettingsSection {
         Row::new(title)
             .subtitle(subtitle)
             .feature()
-            .trailing(
+            .gated_switch(
+                on,
                 form::switch(title, title, checked, move |value, _, cx| {
                     let _ = this.update(cx, |_, cx| cx.emit(change(value)));
-                })
-                .disabled(!on),
+                }),
             )
             .build()
     }
@@ -195,11 +195,21 @@ impl Render for SettingsSection {
             cx,
         )];
         rows.extend([
-            self.setting("Make Islandcast the default app for archives",
-                "Off gives the archive types back to Archive Utility.", (settings.default_app, settings.enabled), Change::DefaultApp, cx),
-            self.setting("Extract in place",
-                "Remove the archive as its files come out, so it needs space for the files only.", (settings.in_place, settings.enabled), Change::InPlace, cx),
-        ].map(|row| form::gated(settings.enabled, row)));
+            self.setting(
+                "Make Islandcast the default app for archives",
+                "Off gives the archive types back to Archive Utility.",
+                (settings.default_app, settings.enabled),
+                Change::DefaultApp,
+                cx,
+            ),
+            self.setting(
+                "Extract in place",
+                "Remove the archive as its files come out, so it needs space for the files only.",
+                (settings.in_place, settings.enabled),
+                Change::InPlace,
+                cx,
+            ),
+        ]);
         div()
             .flex()
             .flex_col()

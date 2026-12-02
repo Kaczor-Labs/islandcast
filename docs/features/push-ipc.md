@@ -1,6 +1,6 @@
 # Push
 
-Local tools tell the island what is going on: a notice, the progress of some work, or an alert that waits for the user. They write one line of JSON to a Unix socket, or run `islandcast push`. The closed pill shows how many alerts wait, or else the newest progress or notice. A click on an alert count opens the Waiting page in the launcher, which lists everything pushed, newest first, with Open for a web link and Dismiss.
+Local tools tell the island what is going on: a notice, the progress of some work, or an alert that waits for the user. They write one line of JSON to a Unix socket, or run `islandcast push`. The closed pill shows how many alerts wait, or else the newest progress or notice. A click on an alert count opens the Waiting page in the launcher, which lists everything pushed, newest first, with Open for a web link and Dismiss. The shared Island header has a back arrow with a Back tooltip and no divider.
 
 Code: `crates/core/src/ipc` (the frame, the command line and the board), `crates/mac/src/ipc` (the socket), `crates/ui/src/ipc` (the Waiting page and the pill's badge), `crates/app/src/push.rs` (the wiring and `islandcast push`).
 

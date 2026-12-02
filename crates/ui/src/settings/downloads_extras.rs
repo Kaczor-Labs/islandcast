@@ -225,12 +225,12 @@ impl Page {
         if !detail.is_empty() {
             row = row.subtitle(detail);
         }
-        row.trailing(
+        row.gated_switch(
+            on,
             form::switch(label, label, enabled, move |value, _, cx| {
                 this.update(cx, |_, cx| cx.emit(Intent::Toggle(toggle, value)))
                     .ok();
-            })
-            .disabled(!on),
+            }),
         )
         .build()
     }
@@ -244,15 +244,12 @@ impl Page {
             (settings.downloads, true),
             cx,
         )];
-        regular.push(form::gated(
-            settings.downloads,
-            self.switch(
-                "Fast Downloads with aria2c",
-                "Media downloads only, when aria2c is installed.",
-                Toggle::Fast,
-                (settings.fast_downloads, settings.downloads),
-                cx,
-            ),
+        regular.push(self.switch(
+            "Fast Downloads with aria2c",
+            "Media downloads only, when aria2c is installed.",
+            Toggle::Fast,
+            (settings.fast_downloads, settings.downloads),
+            cx,
         ));
         regular.extend(state.downloads.iter().map(|job| {
             form::gated(
@@ -260,14 +257,14 @@ impl Page {
                 self.job(QueueKind::Downloads, job, settings.downloads, cx),
             )
         }));
-        let mut distill = Vec::new();
-        distill.push(self.switch(
+        let timestamps = self.switch(
             "Distill Timestamps",
             "Approximate, one per chunk.",
             Toggle::Timestamps,
             (settings.timestamps, settings.distill),
             cx,
-        ));
+        );
+        let mut distill = Vec::new();
         let distills = settings.distill;
         let folder = settings.markdown_folder.as_ref();
         let mut row = Row::new("Markdown folder").subtitle(folder.map(|path| path.display().to_string())
@@ -339,13 +336,16 @@ impl Page {
                 .iter()
                 .map(|job| self.job(QueueKind::Distill, job, settings.distill, cx)),
         );
-        let distill: Vec<_> = [self.switch(
-            "Distill",
-            "Save links and transcribe media into ~/Downloads/Distill/Raw.",
-            Toggle::Distill,
-            (settings.distill, true),
-            cx,
-        )]
+        let distill: Vec<_> = [
+            self.switch(
+                "Distill",
+                "Save links and transcribe media into ~/Downloads/Distill/Raw.",
+                Toggle::Distill,
+                (settings.distill, true),
+                cx,
+            ),
+            timestamps,
+        ]
         .into_iter()
         .chain(
             distill
@@ -645,7 +645,8 @@ impl Page {
                     on,
                     cx,
                 )
-                .trailing(
+                .gated_switch(
+                    on,
                     form::switch(
                         format!("{id:?}-enabled"),
                         "Enable command",
@@ -654,8 +655,7 @@ impl Page {
                             this.update(cx, |_, cx| cx.emit(Intent::EnableScript(id, enabled)))
                                 .ok();
                         },
-                    )
-                    .disabled(!on),
+                    ),
                 )
                 .trailing(
                     self.button(format!("{id:?}-edit"), "Edit", Intent::EditScript(id), cx)
@@ -674,22 +674,19 @@ impl Page {
                 .build(),
             );
         }
-        scripts.push(
+        scripts.push(form::gated(
+            on,
             Row::new("Add Custom Command")
                 .trailing(
                     self.button("new-script", "Add", Intent::NewScript, cx)
                         .disabled(!on),
                 )
                 .build(),
-        );
+        ));
         if let Some(error) = &state.shortcut_error {
-            scripts.push(Row::new(error.clone()).build());
+            scripts.push(form::gated(on, Row::new(error.clone()).build()));
         }
-        rows.extend(
-            scripts
-                .into_iter()
-                .map(|row| form::gated(state.settings.scripts, row)),
-        );
+        rows.extend(scripts);
         vec![form::section(None, rows)]
     }
 

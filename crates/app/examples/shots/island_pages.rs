@@ -113,7 +113,7 @@ pub fn take(cx: &mut HeadlessAppContext, folder: &Path) {
     });
     show(cx, "45-waiting-page.png", &|_, cx| {
         cx.new(|cx| {
-            let mut page = islandcast_ui::ipc::Waiting::new();
+            let mut page = islandcast_ui::ipc::Waiting::new(images());
             page.set_entries(waiting(), cx);
             page
         })

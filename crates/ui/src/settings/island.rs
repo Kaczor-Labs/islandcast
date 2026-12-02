@@ -487,12 +487,12 @@ impl Render for Island {
         let label = "Play a sound";
         let sound = Row::new(label)
             .subtitle("Plays the system's Glass sound once when an alarm rings.")
-            .trailing(
+            .gated_switch(
+                self.alarms,
                 form::switch("alarm-sound", label, self.alarm_sound, move |on, _, cx| {
                     this.update(cx, |_, cx| cx.emit(AlarmsChange::Sound(on)))
                         .ok();
-                })
-                .disabled(!self.alarms),
+                }),
             );
         let popup = |picker: &Picker, id: &'static str, title: &'static str| {
             form::popup(picker, id, title, metrics::FIELD_WIDTH * 2.0, true)
@@ -567,7 +567,7 @@ impl Render for Island {
         sections.push(form::section(Some("Day"), self.day_rows(cx)));
         sections.push(form::section(
             Some("Alarms"),
-            vec![alarms.build(), form::gated(self.alarms, sound.build())],
+            vec![alarms.build(), sound.build()],
         ));
         form::page("settings-island", &self.scroll, sections)
     }

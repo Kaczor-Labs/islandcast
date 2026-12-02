@@ -80,10 +80,9 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
             return;
         }
     };
-    let Ok(page) = island
-        .window
-        .update(cx, |_, _, cx| cx.new(|_| Waiting::new()))
-    else {
+    let Ok(page) = island.window.update(cx, |_, _, cx| {
+        cx.new(|_| Waiting::new(islandcast::images()))
+    }) else {
         return;
     };
     let push = Rc::new(Push {

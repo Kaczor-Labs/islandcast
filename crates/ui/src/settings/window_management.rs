@@ -626,13 +626,17 @@ impl WindowManagement {
         form::section(
             Some("Options"),
             vec![
-                Row::new("Gap between windows")
-                    .subtitle("Between tiled windows and screen edges.")
-                    .trailing(stepper)
-                    .build(),
+                form::gated(
+                    on,
+                    Row::new("Gap between windows")
+                        .subtitle("Between tiled windows and screen edges.")
+                        .trailing(stepper)
+                        .build(),
+                ),
                 Row::new("Wrap around displays")
                     .subtitle("Moving past the last display returns to the first.")
-                    .trailing(
+                    .gated_switch(
+                        on,
                         form::switch(
                             "wrap-window-displays",
                             "Wrap around displays",
@@ -646,13 +650,13 @@ impl WindowManagement {
                                     .ok();
                                 }
                             },
-                        )
-                        .disabled(!on),
+                        ),
                     )
                     .build(),
                 Row::new("Keep aspect ratio")
                     .subtitle("Off keeps a window's size when it moves to another display.")
-                    .trailing(
+                    .gated_switch(
+                        on,
                         form::switch(
                             "keep-window-proportions",
                             "Keep aspect ratio",
@@ -666,8 +670,7 @@ impl WindowManagement {
                                     .ok();
                                 }
                             },
-                        )
-                        .disabled(!on),
+                        ),
                     )
                     .build(),
             ],
@@ -703,7 +706,8 @@ impl Render for WindowManagement {
                 },
             ));
         let launcher = self.launcher.downgrade();
-        let show = Row::new("Show in launcher").trailing(
+        let show = Row::new("Show in launcher").gated_switch(
+            enabled,
             form::switch(
                 "show-window-management",
                 "Show in launcher",
@@ -720,15 +724,14 @@ impl Render for WindowManagement {
                         })
                         .ok();
                 },
-            )
-            .disabled(!enabled),
+            ),
         );
-        let mut rows = vec![enable.build(), form::gated(enabled, show.build())];
+        let mut rows = vec![enable.build(), show.build()];
         if let Some(error) = self.error.clone() {
             rows.push(Row::new(error).build());
         }
-        let mut sections = vec![form::section(None, rows)];
-        let mut governed = vec![self.options(cx)];
+        let mut sections = vec![form::section(None, rows), self.options(cx)];
+        let mut governed = Vec::new();
         let mut rows = Vec::new();
         for size in self.values.sizes.clone() {
             let name = size.draft.name.clone();

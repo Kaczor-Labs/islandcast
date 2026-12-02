@@ -135,7 +135,7 @@ impl SettingsSection {
         checked: bool,
         apply: fn(Settings, bool) -> Settings,
         cx: &Context<Self>,
-    ) -> form::Toggle {
+    ) -> gpui_kit::component::switch::Switch {
         let this = cx.weak_entity();
         form::switch(id, label, checked, move |value, _, cx| {
             this.update(cx, |section, cx| {

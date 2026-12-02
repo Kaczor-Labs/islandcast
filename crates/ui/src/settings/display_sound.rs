@@ -219,12 +219,12 @@ impl DisplaySound {
         let label = toggle.label();
         let controls = self.controls.clone();
         let enabled = options.get(toggle).enabled();
-        let mut row = Row::new(label).feature().trailing(
+        let mut row = Row::new(label).feature().gated_switch(
+            on,
             form::switch(label, label, enabled, move |on, _, cx| {
                 let switch = if on { Switch::On } else { Switch::Off };
                 controls.update(cx, |_, cx| cx.emit(Change::Toggle(toggle, switch)));
-            })
-            .disabled(!on),
+            }),
         );
         let subtitle = match toggle {
             Toggle::DisplayBrightness => {
@@ -317,23 +317,24 @@ impl Render for DisplaySound {
         let mut brightness = vec![self.toggle(Toggle::ExtraDimming, &options, brightens)];
         if let Some(rows) = rows {
             if rows.is_empty() {
-                brightness.push(Row::new("No display can be controlled.").build());
+                brightness.push(form::gated(
+                    brightens,
+                    Row::new("No display can be controlled.").build(),
+                ));
             }
             brightness.extend(
                 rows.iter()
-                    .filter_map(|row| self.display(row, brightens, cx)),
+                    .filter_map(|row| self.display(row, brightens, cx))
+                    .map(|row| form::gated(brightens, row)),
             );
         }
-        sections.push(form::gated(
-            brightens,
-            form::section(Some(Toggle::DisplayBrightness.label()), brightness),
+        sections.push(form::section(
+            Some(Toggle::DisplayBrightness.label()),
+            brightness,
         ));
         let mut sound = vec![self.toggle(Toggle::StopMusicOpening, &options, true)];
         let stops = options.get(Toggle::StopMusicOpening).enabled();
-        sound.push(form::gated(
-            stops,
-            self.toggle(Toggle::ResumeLastPlayer, &options, stops),
-        ));
+        sound.push(self.toggle(Toggle::ResumeLastPlayer, &options, stops));
         sound.push(self.toggle(Toggle::VolumeInIsland, &options, true));
         sections.push(form::section(Some("Sound"), sound));
         form::page("display-sound-settings", &self.scroll, sections)

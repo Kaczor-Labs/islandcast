@@ -9,6 +9,8 @@ use gpui_kit::{
 use islandcast_core::ipc::{Badge, Entry, Item, Tone, openable_url};
 
 use crate::form::text;
+use crate::images::Images;
+use crate::launcher::{back_button, page_header};
 use crate::theme::{self, font, radius, size, spacing};
 
 /// What the Waiting page asks the app to do.
@@ -25,21 +27,17 @@ pub enum Request {
 pub struct Waiting {
     entries: Vec<Entry>,
     scroll: ScrollHandle,
+    images: Images,
 }
 
 impl EventEmitter<Request> for Waiting {}
 
-impl Default for Waiting {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Waiting {
-    pub fn new() -> Self {
+    pub fn new(images: Images) -> Self {
         Self {
             entries: Vec::new(),
             scroll: ScrollHandle::new(),
+            images,
         }
     }
 
@@ -54,20 +52,10 @@ impl Waiting {
         &self.entries
     }
 
-    fn header(&self, cx: &Context<Self>) -> AnyElement {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(spacing::MD))
-            .p(px(spacing::XL))
-            .border_b_1()
-            .border_color(theme::separator())
+    fn header(&mut self, cx: &Context<Self>) -> AnyElement {
+        page_header()
             .child(
-                Button::new("waiting-back")
-                    .label("Back")
-                    .small()
-                    .outline()
+                back_button(&mut self.images, "waiting-back")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Request::Close))),
             )
             .child(
@@ -279,7 +267,11 @@ pub fn badge_width(badge: Option<&Badge>, pill: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::Duration,
+    };
 
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowOptions};
@@ -288,7 +280,7 @@ mod tests {
     use super::*;
 
     #[gpui_kit::test]
-    fn the_page_lists_entries_and_asks_to_open_only_web_links(cx: &mut TestAppContext) {
+    fn stock_waiting_header_and_entry_actions(cx: &mut TestAppContext) {
         let mut board = Board::default();
         let alert = |id: &str, url: &str| PushEvent::Alert {
             id: id.into(),
@@ -303,11 +295,19 @@ mod tests {
         board.apply(alert("file", "file:///etc/hosts"), Duration::ZERO);
         let entries: Vec<_> = board.entries().cloned().collect();
         cx.update(gpui_kit::init);
+        let chevron = Rc::new(Cell::new(false));
         let (window, page) = cx
             .update(|cx| {
+                let chevron = chevron.clone();
+                let images = Images::new(move |request| {
+                    if matches!(request, crate::images::Request::Symbol { name, .. } if name == "chevron.left") {
+                        chevron.set(true);
+                    }
+                    None
+                });
                 gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
                     cx.new(|cx| {
-                        let mut page = Waiting::new();
+                        let mut page = Waiting::new(images);
                         page.set_entries(entries, cx);
                         page
                     })
@@ -324,6 +324,17 @@ mod tests {
         });
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
+            assert!(chevron.get());
+            let back = window.find("waiting-back");
+            assert_eq!(back.label(), Some("Back"));
+            assert_eq!(
+                back.bounds().size,
+                gpui_kit::size(px(size::HEADER_ICON_SLOT), px(size::HEADER_HEIGHT))
+            );
+            assert_eq!(back.bounds().origin.x, px(size::HEADER_GUTTER));
+            assert_eq!(back.bounds().origin.y, px(size::HEADER_PADDING));
+            window.click("waiting-back", cx);
+            window.click("waiting-dismiss-all", cx);
             assert!(window.try_find("waiting-open-file").is_none());
             window.click("waiting-open-web", cx);
             window.click("waiting-dismiss-file", cx);
@@ -332,6 +343,8 @@ mod tests {
         assert_eq!(
             *requests.borrow(),
             [
+                Request::Close,
+                Request::DismissAll,
                 Request::Open("https://example.com/web".into()),
                 Request::Dismiss("file".into())
             ]

@@ -286,7 +286,7 @@ impl CapturePage {
         checked: bool,
         change: impl Fn(bool) -> Change + 'static,
         cx: &mut Context<Self>,
-    ) -> form::Toggle {
+    ) -> gpui_kit::component::switch::Switch {
         let view = cx.weak_entity();
         form::switch(id, label, checked, move |checked, _, cx| {
             view.update(cx, |_, cx| cx.emit(change(checked))).ok();
@@ -299,33 +299,37 @@ impl CapturePage {
         let mut rows = vec![
             Row::new("Edit after capture")
                 .subtitle("Open each new screenshot in the editor before it is copied or saved.")
-                .trailing(
+                .gated_switch(
+                    on,
                     self.switch(
                         "edit-after-capture",
                         "Edit after capture",
                         preferences.edit_after_capture,
                         Change::EditAfterCapture,
                         cx,
-                    )
-                    .disabled(!on),
+                    ),
                 )
                 .build(),
-            Row::new("Screenshot destination")
-                .trailing(form::popup(
-                    &self.destination,
-                    "screenshot-destination",
-                    "Screenshot destination",
-                    metrics::FIELD_WIDTH + size::MENU_BUTTON,
-                    on,
-                ))
-                .build(),
+            form::gated(
+                on,
+                Row::new("Screenshot destination")
+                    .trailing(form::popup(
+                        &self.destination,
+                        "screenshot-destination",
+                        "Screenshot destination",
+                        metrics::FIELD_WIDTH + size::MENU_BUTTON,
+                        on,
+                    ))
+                    .build(),
+            ),
         ];
         if preferences.destination != Destination::Clipboard || preferences.edit_after_capture {
             let path = preferences
                 .screenshot_folder
                 .as_deref()
                 .map_or_else(|| "Downloads".to_owned(), |path| path.display().to_string());
-            rows.push(
+            rows.push(form::gated(
+                on,
                 Row::new("Screenshot folder")
                     .subtitle(path)
                     .trailing(
@@ -336,7 +340,7 @@ impl CapturePage {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Change::Folder))),
                     )
                     .build(),
-            );
+            ));
         }
         form::section(Some("Screenshots"), rows)
     }
@@ -353,59 +357,70 @@ impl CapturePage {
             vec![
                 Row::new("Record system audio")
                     .subtitle("Sound from other apps.")
-                    .trailing(
+                    .gated_switch(
+                        on,
                         self.switch(
                             "record-system-audio",
                             "Record system audio",
                             options.system_audio,
                             Change::RecordingAudio,
                             cx,
-                        )
-                        .disabled(!on),
+                        ),
                     )
                     .build(),
                 Row::new("Record microphone")
                     .subtitle("Asks for Microphone access the first time.")
-                    .trailing(
+                    .gated_switch(
+                        on,
                         self.switch(
                             "record-microphone",
                             "Record microphone",
                             options.microphone,
                             Change::RecordingMicrophone,
                             cx,
+                        ),
+                    )
+                    .build(),
+                form::gated(
+                    on,
+                    Row::new("Video codec")
+                        .subtitle("HEVC files are smaller; H.264 plays everywhere.")
+                        .trailing(form::popup(
+                            &self.codec,
+                            "recording-codec",
+                            "Video codec",
+                            metrics::FIELD_WIDTH,
+                            on,
+                        ))
+                        .build(),
+                ),
+                form::gated(
+                    on,
+                    Row::new("File format")
+                        .trailing(form::popup(
+                            &self.container,
+                            "recording-format",
+                            "File format",
+                            metrics::FIELD_WIDTH,
+                            on,
+                        ))
+                        .build(),
+                ),
+                form::gated(
+                    on,
+                    Row::new("Recording folder")
+                        .subtitle(path)
+                        .trailing(
+                            Button::new("recording-folder")
+                                .label("Choose…")
+                                .small()
+                                .disabled(!on)
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(Change::RecordingFolder)),
+                                ),
                         )
-                        .disabled(!on),
-                    )
-                    .build(),
-                Row::new("Video codec")
-                    .subtitle("HEVC files are smaller; H.264 plays everywhere.")
-                    .trailing(form::popup(
-                        &self.codec,
-                        "recording-codec",
-                        "Video codec",
-                        metrics::FIELD_WIDTH,
-                        on,
-                    ))
-                    .build(),
-                Row::new("File format")
-                    .trailing(form::popup(
-                        &self.container,
-                        "recording-format",
-                        "File format",
-                        metrics::FIELD_WIDTH,
-                        on,
-                    ))
-                    .build(),
-                Row::new("Recording folder")
-                    .subtitle(path)
-                    .trailing(
-                        Button::new("recording-folder")
-                            .label("Choose…")
-                            .small()
-                            .disabled(!on)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Change::RecordingFolder))),
-                    )
-                    .build(),
+                        .build(),
+                ),
             ],
         )
     }
@@ -594,8 +609,8 @@ impl Render for CapturePage {
         );
         let mut sections = vec![form::section(None, rows)];
         sections.extend([
-            form::gated(preferences.screenshots, self.screenshots(cx)),
-            form::gated(preferences.recording.enabled, self.recording_options(cx)),
+            self.screenshots(cx),
+            self.recording_options(cx),
             form::gated(preferences.color_picker, self.colors(cx)),
         ]);
         if !self.values.commands.is_empty() {

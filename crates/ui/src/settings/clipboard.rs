@@ -746,14 +746,14 @@ impl Page {
         ));
         let index_text = Row::new("Search text in images and PDFs")
             .subtitle("Recognized on this Mac while idle.")
-            .trailing(
+            .gated_switch(
+                settings.history_enabled,
                 form::switch(
                     "clipboard-index-text",
                     "Search text in images and PDFs",
                     settings.index_text,
                     Self::emitting(cx, Change::IndexText),
-                )
-                .disabled(!settings.history_enabled),
+                ),
             );
         let default_action = Row::new("Default action")
             .subtitle("↵ does this, and Paste takes its shortcut.")
@@ -802,9 +802,9 @@ impl Page {
         let history = form::section(
             Some("History"),
             vec![
-                retention.build(),
+                form::gated(settings.history_enabled, retention.build()),
                 index_text.build(),
-                default_action.build(),
+                form::gated(settings.history_enabled, default_action.build()),
             ],
         );
         let mut sections = Vec::new();
@@ -833,9 +833,11 @@ impl Page {
             sections.push(form::section(None, vec![notice.build()]));
         }
         sections.push(form::section(None, vec![enable.build()]));
-        sections.extend(
-            [commands, history, excluded].map(|part| form::gated(settings.history_enabled, part)),
-        );
+        sections.extend([
+            form::gated(settings.history_enabled, commands),
+            history,
+            form::gated(settings.history_enabled, excluded),
+        ]);
         sections.push(form::section(None, vec![clear.build()]));
         sections
     }

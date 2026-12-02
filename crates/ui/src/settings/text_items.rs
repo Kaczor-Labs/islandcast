@@ -141,11 +141,11 @@ impl TextItemsSettings {
         let dispatch = self.dispatch.clone();
         Row::new(title)
             .subtitle(description)
-            .trailing(
+            .gated_switch(
+                on,
                 form::switch(id, title, checked, move |value, _, cx| {
                     dispatch(request(value), cx);
-                })
-                .disabled(!on),
+                }),
             )
             .build()
     }
@@ -172,16 +172,13 @@ impl TextItemsSettings {
             }));
         let (id, shown, request) = in_launcher;
         let dispatch = self.dispatch.clone();
-        let listed = Row::new("Show in launcher").trailing(
+        let listed = Row::new("Show in launcher").gated_switch(
+            enabled,
             form::switch(id, "Show in launcher", shown, move |value, _, cx| {
                 dispatch(request(value), cx)
-            })
-            .disabled(!enabled),
+            }),
         );
-        form::section(
-            None,
-            vec![feature.build(), form::gated(enabled, listed.build())],
-        )
+        form::section(None, vec![feature.build(), listed.build()])
     }
 
     /// A plain mark a row's item is edited or deleted with.
@@ -517,7 +514,12 @@ impl Render for TextItemsSettings {
                     move |_, cx| dispatch(Request::Create(LibraryKind::Quicklinks), cx),
                 ));
                 governed.push(form::section(None, rows));
-                governed.push(form::section(
+                sections.extend(
+                    governed
+                        .into_iter()
+                        .map(|part| form::gated(preferences.enabled, part)),
+                );
+                sections.push(form::section(
                     Some("Behaviour"),
                     vec![
                         self.switch(
@@ -543,34 +545,38 @@ impl Render for TextItemsSettings {
                         ),
                     ],
                 ));
-                governed.push(form::section(
-                    Some("Import & Export"),
-                    vec![
-                        Row::new("Import quicklinks")
-                            .subtitle("From a JSON file; duplicates are skipped.")
-                            .trailing(
-                                button("import-quicklinks", "Import…", &self.dispatch, || {
-                                    Request::Import
-                                })
-                                .disabled(!preferences.enabled),
-                            )
-                            .build(),
-                        Row::new("Export quicklinks")
-                            .subtitle("To a JSON file.")
-                            .trailing(
-                                button("export-quicklinks", "Export…", &self.dispatch, || {
-                                    Request::Export
-                                })
-                                .disabled(library.links.is_empty() || !preferences.enabled),
-                            )
-                            .build(),
-                    ],
+                sections.push(form::gated(
+                    preferences.enabled,
+                    form::section(
+                        Some("Import & Export"),
+                        vec![
+                            Row::new("Import quicklinks")
+                                .subtitle("From a JSON file; duplicates are skipped.")
+                                .trailing(
+                                    button(
+                                        "import-quicklinks",
+                                        "Import…",
+                                        &self.dispatch,
+                                        || Request::Import,
+                                    )
+                                    .disabled(!preferences.enabled),
+                                )
+                                .build(),
+                            Row::new("Export quicklinks")
+                                .subtitle("To a JSON file.")
+                                .trailing(
+                                    button(
+                                        "export-quicklinks",
+                                        "Export…",
+                                        &self.dispatch,
+                                        || Request::Export,
+                                    )
+                                    .disabled(library.links.is_empty() || !preferences.enabled),
+                                )
+                                .build(),
+                        ],
+                    ),
                 ));
-                sections.extend(
-                    governed
-                        .into_iter()
-                        .map(|part| form::gated(preferences.enabled, part)),
-                );
             }
             LibraryKind::Snippets => {
                 sections.push(self.feature_switches(
