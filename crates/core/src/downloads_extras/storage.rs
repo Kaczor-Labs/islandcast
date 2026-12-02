@@ -7,6 +7,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
 
+pub(crate) const DATABASE: &str = "downloads-extras.sqlite3";
+
 /// Local storage failures that Settings can display.
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -28,9 +30,7 @@ impl Store {
     /// Opens or creates the feature database and its tables.
     pub fn open(directory: &Path) -> Result<Self, StoreError> {
         fs::create_dir_all(directory)?;
-        Self::from_connection(Connection::open(
-            directory.join("downloads-extras.sqlite3"),
-        )?)
+        Self::from_connection(Connection::open(directory.join(DATABASE))?)
     }
 
     fn from_connection(connection: Connection) -> Result<Self, StoreError> {

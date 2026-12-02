@@ -6,6 +6,7 @@ The Not Included rows separate external files, rebuildable caches and macOS perm
 
 ## Invariants
 
+- The [storage and backup matrix](core-facade.md#storage-and-backup-matrix) checks the format 2 payload and WAL snapshots on the pinned bundled SQLite engine.
 - The file is an AppleArchive with LZFSE compression. `manifest.json` names the Islandcast payload, format version, app version, creation date and file counts. The reader accepts exactly format 2 and checks the manifest against the staged files. App version is informational.
 - The backup owns `settings.json`, `launcher-ranking.json`, `hyper-key.json`, `archive-settings.json`, `bluetooth-settings.json` and the SQLite stores for Capture, Clipboard, Display & Sound, Downloads & Extras, Emoji, Keyboard & Mouse, Quicklinks and Window Management. It also carries local snippet Markdown and clipboard image blobs. When adding a store, update the backup inventory and round-trip test.
 - Each database is copied through SQLite's online backup API. Committed WAL data is included in the standalone snapshot. WAL, shared memory and rollback journals stay out of the archive and are cleared from the paths being replaced. The stores are snapshotted independently.

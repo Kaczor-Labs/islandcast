@@ -11,6 +11,8 @@ mod screen;
 mod settings;
 #[cfg(feature = "storage")]
 mod store;
+#[cfg(feature = "storage")]
+pub(crate) use store::DATABASE;
 
 pub use capture::{
     Backlog, Board, BoardError, BoardItem, BoardWrite, Capture, CaptureEnvironment, Captured, Copy,

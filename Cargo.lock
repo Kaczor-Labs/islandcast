@@ -4028,6 +4028,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "islandcast-facade"
+version = "0.1.0"
+dependencies = [
+ "islandcast-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "islandcast-mac"
 version = "0.1.0"
 dependencies = [

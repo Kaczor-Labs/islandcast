@@ -1,0 +1,5 @@
+module CIslandcast [system] {
+    header "islandcast_core.h"
+    link "islandcast_core"
+    export *
+}

@@ -20,7 +20,7 @@ use super::{
 mod ocr;
 pub use ocr::OcrQueue;
 
-const DATABASE: &str = "clipboard.sqlite3";
+pub(crate) const DATABASE: &str = "clipboard.sqlite3";
 const SECRET_WAIT: Duration = Duration::from_millis(250);
 const WRITE_WAIT: Duration = Duration::from_millis(30);
 const WORKER_WAIT: Duration = Duration::from_secs(5);
