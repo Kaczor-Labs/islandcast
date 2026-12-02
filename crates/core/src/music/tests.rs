@@ -293,3 +293,22 @@ fn launcher_rows_read_back_by_id() {
     }
     assert_eq!(Command::from_id("command:settings"), None);
 }
+
+#[test]
+fn a_new_position_on_the_same_track_is_a_change() {
+    let mut player = enabled();
+    player.apply(
+        report(Source::AppleMusic, PlaybackState::Playing, None),
+        SEC,
+    );
+    assert!(player.apply(
+        report(Source::AppleMusic, PlaybackState::Playing, Some(30)),
+        SEC
+    ));
+    assert_eq!(player.now_playing().unwrap().elapsed(SEC), 30 * SEC);
+    // The same position again, as interpolation predicts it, changes nothing.
+    assert!(!player.apply(
+        report(Source::AppleMusic, PlaybackState::Playing, Some(32)),
+        3 * SEC
+    ));
+}

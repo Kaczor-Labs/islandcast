@@ -26,7 +26,6 @@ fn clock() -> Duration {
     START.get_or_init(Instant::now).elapsed()
 }
 
-#[derive(Default)]
 pub(crate) struct Music {
     player: RefCell<Player>,
     announcements: RefCell<Option<(Announcements, Task<()>)>>,
@@ -35,10 +34,22 @@ pub(crate) struct Music {
     pill_width: Cell<f64>,
 }
 
+impl Default for Music {
+    fn default() -> Self {
+        Self {
+            player: RefCell::default(),
+            announcements: RefCell::default(),
+            page: OnceCell::new(),
+            ticker: RefCell::default(),
+            pill_width: Cell::new(PILL_WIDTH),
+        }
+    }
+}
+
 impl Music {
     /// The closed pill's width for the playing line, or the resting width.
     pub(crate) fn pill_width(&self) -> f64 {
-        self.pill_width.get().max(PILL_WIDTH)
+        self.pill_width.get()
     }
 }
 
@@ -135,7 +146,14 @@ fn tick(island: &Rc<Island>, cx: &mut App) {
     let Some(page) = island.music.page.get().cloned() else {
         return;
     };
-    if !page.read(cx).is_playing() || island.music.ticker.borrow().is_some() {
+    let visible = island.launcher.is_visible()
+        && island.view.read(cx).shows_page(page.entity_id())
+        && page.read(cx).is_playing();
+    if !visible {
+        island.music.ticker.replace(None);
+        return;
+    }
+    if island.music.ticker.borrow().is_some() {
         return;
     }
     let weak = Rc::downgrade(island);

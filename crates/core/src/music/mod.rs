@@ -214,7 +214,9 @@ impl NowPlaying {
     /// while playing, and never past the track's end.
     pub fn elapsed(&self, now: Duration) -> Duration {
         let elapsed = match self.state {
-            PlaybackState::Playing => self.position + now.saturating_sub(self.sampled_at),
+            PlaybackState::Playing => self
+                .position
+                .saturating_add(now.saturating_sub(self.sampled_at)),
             PlaybackState::Paused | PlaybackState::Stopped => self.position,
         };
         self.track
@@ -304,6 +306,7 @@ impl Player {
             current.source != next.source
                 || current.state != next.state
                 || current.track != next.track
+                || (report.position.is_some() && current.elapsed(now) != next.position)
         });
         self.current = Some(next);
         changed
