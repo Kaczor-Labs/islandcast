@@ -1,5 +1,6 @@
 //! Versioned C entry points for an inherited worker socket.
 
+mod ai_usage;
 #[cfg(target_os = "macos")]
 mod archives;
 #[cfg(target_os = "macos")]
@@ -8,6 +9,7 @@ mod downloads;
 mod file_search;
 mod files;
 mod jobs;
+mod script_commands;
 mod serve;
 mod socket;
 #[cfg(target_os = "macos")]
