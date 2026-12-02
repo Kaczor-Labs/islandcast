@@ -93,6 +93,7 @@ final class Launcher {
     private var resetNextOpen = false
     private(set) var scopes: [String] = []
     private var scan: Task<Void, Never>?
+    private var catalogueRevision = 0
     private var quitTargets: [NSRunningApplication] = []
     private let actions = SystemActions()
     var close: () -> Void = {}
@@ -114,6 +115,7 @@ final class Launcher {
             if alreadyConfigured { refreshApplications() }
         }
         _ = update("refresh")
+        catalogueRevision &+= 1
     }
 
     func opened() {
@@ -160,11 +162,14 @@ final class Launcher {
             }
             _ = self.core.response(self.request("catalogue", ["bundles": batch, "reset": reset, "complete": true]))
             _ = self.update("refresh")
+            self.catalogueRevision &+= 1
         }
     }
 
     func items(_ category: String, query: String) -> Items {
-        core.update(request("items", ["category": category, "query": query])) ?? Items(enabled: true, items: [])
+        // The native view needs to observe changes to the Rust-owned catalogue.
+        _ = catalogueRevision
+        return core.update(request("items", ["category": category, "query": query])) ?? Items(enabled: true, items: [])
     }
 
     func query(_ text: String) {
@@ -200,6 +205,9 @@ final class Launcher {
         let arguments = raw?["effects"] as? [[String: Any]] ?? []
         for (index, effect) in reply.effects.enumerated() {
             apply(effect, raw: arguments.indices.contains(index) ? arguments[index] : [:])
+        }
+        if event == "category" || event == "alias" || event == "visible" || reply.effects.contains(where: { $0.kind == "save" }) {
+            catalogueRevision &+= 1
         }
         onScreenChange()
         return reply.handled
