@@ -22,6 +22,7 @@ use islandcast_core::chord::Chord;
 use islandcast_core::hyper_key::{
     ConflictingApp, Diagnostics, Effect, KeyboardIdentity, KeyboardTap, Mapping, PhysicalKey,
     Preferences, QuickAction, QuickPress, Route, Severity, Status, Takeover, is_karabiner_keyboard,
+    needs_blocker_check, observes, retry_after,
 };
 
 use self::carbon::Carbon;
@@ -76,12 +77,12 @@ impl Runtime {
             remapper: Remapper::new(folder.join("hyper-key-recovery.json")),
             lock: InstanceLock::new(std::env::temp_dir().join("com.islandcast.hyper-key.lock")),
             retry_pending: false,
+            retry_attempt: 0,
             stopped: false,
             changed: Rc::new(changed),
             problem: Rc::new(problem),
             summon: Rc::new(summon),
-            _secure: SecureObserver::start(),
-            _observers: observers::Observers::start(),
+            watch: None,
         };
         inner.clean_leftovers();
         let runtime = Rc::new(RefCell::new(inner));
@@ -278,17 +279,25 @@ struct Inner {
     remapper: Remapper,
     lock: InstanceLock,
     retry_pending: bool,
+    retry_attempt: u32,
     stopped: bool,
     changed: Rc<dyn Fn()>,
     problem: Rc<dyn Fn(String)>,
     summon: Rc<dyn Fn()>,
+    watch: Option<Watch>,
+}
+
+/// System observers, held only while a route exists so an unused key wakes nothing.
+struct Watch {
     _secure: Option<SecureObserver>,
     _observers: observers::Observers,
 }
 
 impl Inner {
     fn apply(&mut self) {
+        self.sync_watch();
         let Some(route) = self.prefs.route() else {
+            self.retry_attempt = 0;
             return self.stop(Status::Off);
         };
         if let Some(app) = blocker() {
@@ -330,6 +339,7 @@ impl Inner {
             return self.wait(Status::RemapUnavailable);
         }
         self.status = Status::Active;
+        self.retry_attempt = 0;
         self.update_forwarding();
         self.sync_carbon();
     }
@@ -350,18 +360,40 @@ impl Inner {
         self.lock.release();
     }
 
+    fn sync_watch(&mut self) {
+        let wanted = observes(self.prefs.route());
+        if wanted == self.watch.is_some() {
+            return;
+        }
+        if wanted {
+            self.secure_input = platform::secure_input();
+            self.watch = Some(Watch {
+                _secure: SecureObserver::start(),
+                _observers: observers::Observers::start(),
+            });
+        } else {
+            self.watch = None;
+            // Unpause notifications stop with the observers, so stale pauses must not outlive them.
+            self.pause = 0;
+        }
+    }
+
     fn wait(&mut self, status: Status) {
+        let delay = retry_after(&status, self.retry_attempt);
         self.stop(status);
-        if !self.retry_pending {
+        if let Some(delay) = delay
+            && !self.retry_pending
+        {
             self.retry_pending = true;
-            observers::after_second(SystemEvent::Retry(self.identity));
+            self.retry_attempt = self.retry_attempt.saturating_add(1);
+            observers::after(delay, SystemEvent::Retry(self.identity));
         }
     }
 
     fn receive(&mut self, event: SystemEvent) {
         match event {
             SystemEvent::AppActivated => self.update_forwarding(),
-            SystemEvent::RunningAppsChanged => {
+            SystemEvent::RunningAppsChanged if needs_blocker_check(&self.status) => {
                 let known_blocker = blocker();
                 if (known_blocker.is_some() && self.status == Status::Active)
                     || matches!(&self.status, Status::Blocked(name) if known_blocker.as_ref() != Some(name))

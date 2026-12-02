@@ -131,6 +131,7 @@ impl Index {
         let index = self.clone();
         Watcher::start(
             &self.0.roots,
+            &self.0.policy.exclusion_paths(),
             self.0.snapshot.event,
             Box::new(move |events| {
                 if let Some(change) = index.apply(events) {

@@ -17,6 +17,8 @@ pub use mapping::{
 };
 pub use spelling::{Binding, ModifierName, Spelling};
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::chord::{Chord, Modifiers};
@@ -339,6 +341,31 @@ pub enum Status {
     Blocked(String),
     RemapUnavailable,
     Paused,
+}
+
+/// A running-apps change can only matter while the key works or a known app blocks it.
+pub fn needs_blocker_check(status: &Status) -> bool {
+    matches!(status, Status::Active | Status::Blocked(_))
+}
+
+/// Seconds before the next health check. A blocked key waits for the running-apps change
+/// instead of a timer. Other failures back off from 1 s to a 60 s cap.
+pub fn retry_after(status: &Status, attempt: u32) -> Option<Duration> {
+    const CAP: u64 = 60;
+    match status {
+        Status::NeedsAccessibility | Status::TapRefused | Status::RemapUnavailable => {
+            Some(Duration::from_secs(
+                1u64.checked_shl(attempt)
+                    .map_or(CAP, |delay| delay.min(CAP)),
+            ))
+        }
+        Status::Off | Status::Active | Status::Blocked(_) | Status::Paused => None,
+    }
+}
+
+/// System observers run only while a Hyper Key route exists.
+pub fn observes(route: Option<Route>) -> bool {
+    route.is_some()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
