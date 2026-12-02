@@ -74,6 +74,34 @@ final class WorkerTests: XCTestCase {
         let lease = try XCTUnwrap(granted)
         let reply = try await leases.sendFinderEvent(lease, for: 41, eventClass: 0, eventID: 0, parameters: [:])
         XCTAssertEqual(reply.stringValue, "reply")
+        do {
+            _ = try await leases.sendFinderEvent(lease, for: 41, eventClass: 0, eventID: 0, parameters: [:])
+            XCTFail("Finder lease was reused")
+        } catch PrivacyLeases.Failure.invalidLease {
+        } catch {
+            XCTFail("Expected invalidLease, got \(error)")
+        }
+    }
+
+    @MainActor
+    func testFinderPermissionLossPreventsSending() async throws {
+        let authorized = OSAllocatedUnfairLock(initialState: true)
+        let leases = PrivacyLeases(finder: .init(access: { _ in
+            authorized.withLock { $0 }
+        }, send: { _ in
+            XCTFail("Sent a Finder event after permission was lost")
+            return NSAppleEventDescriptor(string: "unexpected reply")
+        }))
+        let granted = await leases.request(.finder, for: 41)
+        let lease = try XCTUnwrap(granted)
+        authorized.withLock { $0 = false }
+        do {
+            _ = try await leases.sendFinderEvent(lease, for: 41, eventClass: 0, eventID: 0, parameters: [:])
+            XCTFail("Finder permission loss was ignored")
+        } catch PrivacyLeases.Failure.accessLost {
+        } catch {
+            XCTFail("Expected accessLost, got \(error)")
+        }
     }
 
     @MainActor
