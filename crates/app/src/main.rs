@@ -1,4 +1,5 @@
 mod ai_usage;
+mod alarm;
 mod app_hotkeys;
 mod archives;
 mod backup;
@@ -556,6 +557,7 @@ fn start(cx: &mut App) {
     system_notices::setup(&bound, cx);
     bluetooth::setup(&bound, cx);
     day::setup(&bound, cx);
+    alarm::setup(&bound, cx);
 }
 
 /// Does what the Applications page's Search Scopes ask: opens the panel that adds some, and
@@ -904,6 +906,7 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             None if islandcast_core::music::Command::from_id(&id).is_some() => {
                 music::run(island, &id, cx)
             }
+            None if alarm::owns(&id) => alarm::run(&id, cx),
             None if islandcast_core::taildrop::owns_command(&id) => {
                 clipboard::run_taildrop(&id, cx)
             }

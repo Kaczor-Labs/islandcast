@@ -637,6 +637,11 @@ pub static ENTRIES: &[Entry] = &[
         "Calendar Access",
         &["events", "agenda", "permission", "Grant Access…"],
     ),
+    Entry::row(
+        Anchor::ISLAND_ALARMS,
+        "Island Alarms",
+        &["alarm", "alarms", "snooze", "wake up", "clock", "ring"],
+    ),
     Entry::pane(
         Tab::AiUsage,
         &["islandcast", "agents", "quota", "limits", "claude", "codex"],
@@ -1213,6 +1218,13 @@ mod tests {
     }
 
     #[test]
+    fn alarms_are_found_on_the_island_page() {
+        for query in ["alarm", "snooze", "wake up"] {
+            assert!(finds(query, "Island Alarms"), "{query}");
+        }
+    }
+
+    #[test]
     fn the_own_pages_list_a_page_row_then_their_main_switches() {
         let titles: Vec<&str> = own_rows().iter().map(|entry| entry.title()).collect();
         assert_eq!(
@@ -1233,6 +1245,7 @@ mod tests {
                 "City",
                 "Symbols",
                 "Calendar Access",
+                "Island Alarms",
                 "AI Usage",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",

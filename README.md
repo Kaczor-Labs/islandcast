@@ -39,6 +39,7 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 - `bluetooth` in core, mac, ui and app: [Bluetooth accessories](docs/features/bluetooth.md), the low-battery notice and headphone noise control.
 - `system_monitor` in core, mac, ui and app: [the System page and the pill's warning](docs/features/system-monitor.md).
 - `timer` in core, ui and mac, wired in `crates/app/src/timer.rs`: [the island's countdown timer](docs/features/timer.md).
+- `alarm` in core, ui and mac, wired in `crates/app/src/alarm.rs`: [alarms on the island](docs/features/alarms.md).
 - `scripts/idle-measure.py`: measures idle CPU, wake-ups and memory of a release build ([how](docs/features/island.md#measuring-idle-cost)).
 - `docs/features`: one document per feature, with the rules that must not break.
 - `crates/core/src/window_management` and `crates/mac/src/window_management`: [window placement and shortcuts](docs/features/window-management.md).

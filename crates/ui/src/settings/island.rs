@@ -1,5 +1,5 @@
-//! The island's settings: capture sharing, appearance, the music player, the notices it shows
-//! and the Day page.
+//! The island's settings: capture sharing, appearance, the music player, the notices it shows,
+//! the Day page and the Alarms switches.
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::ActiveTheme;
@@ -53,6 +53,13 @@ pub struct SystemMonitorEnabled(pub bool);
 /// Whether the closed island shows the playing track and the Now Playing page is offered.
 pub struct MusicPlayerInIsland(pub bool);
 
+/// A change asked for on the Alarms switches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlarmsChange {
+    Enabled(bool),
+    Sound(bool),
+}
+
 type Picker = Entity<SelectState<Vec<SharedString>>>;
 
 /// Shows the island's preferences and reports the requested values.
@@ -60,6 +67,8 @@ pub struct Island {
     shows: bool,
     system_monitor: bool,
     music_player: bool,
+    alarms: bool,
+    alarm_sound: bool,
     appearance: Appearance,
     displays: Picker,
     size: Picker,
@@ -96,6 +105,7 @@ fn threshold_index(settings: &bluetooth::Settings) -> IndexPath {
 impl EventEmitter<SystemMonitorEnabled> for Island {}
 impl EventEmitter<MusicPlayerInIsland> for Island {}
 impl EventEmitter<DayChange> for Island {}
+impl EventEmitter<AlarmsChange> for Island {}
 
 impl Island {
     pub fn new(
@@ -172,6 +182,8 @@ impl Island {
             shows,
             system_monitor: false,
             music_player: false,
+            alarms: true,
+            alarm_sound: true,
             appearance,
             displays: picker(
                 DisplayPolicy::ALL,
@@ -329,6 +341,12 @@ impl Island {
         cx.notify();
     }
 
+    pub fn set_alarms(&mut self, enabled: bool, sound: bool, cx: &mut Context<Self>) {
+        self.alarms = enabled;
+        self.alarm_sound = sound;
+        cx.notify();
+    }
+
     /// Shows the appearance the app now holds.
     pub fn set_appearance(
         &mut self,
@@ -448,6 +466,31 @@ impl Render for Island {
                         .ok();
                 },
             ));
+        let this = cx.weak_entity();
+        let label = "Island Alarms";
+        let alarms = Row::new(label)
+            .subtitle("Alarms you set from the launcher ring on the island.")
+            .feature()
+            .trailing(form::switch(
+                "alarms-enabled",
+                label,
+                self.alarms,
+                move |on, _, cx| {
+                    this.update(cx, |_, cx| cx.emit(AlarmsChange::Enabled(on)))
+                        .ok();
+                },
+            ));
+        let this = cx.weak_entity();
+        let label = "Play a sound";
+        let sound = Row::new(label)
+            .subtitle("Plays the system's Glass sound once when an alarm rings.")
+            .trailing(
+                form::switch("alarm-sound", label, self.alarm_sound, move |on, _, cx| {
+                    this.update(cx, |_, cx| cx.emit(AlarmsChange::Sound(on)))
+                        .ok();
+                })
+                .disabled(!self.alarms),
+            );
         let popup = |picker: &Picker, id: &'static str, title: &'static str| {
             form::popup(picker, id, title, metrics::FIELD_WIDTH * 2.0, true)
         };
@@ -519,6 +562,10 @@ impl Render for Island {
                 .collect(),
         ));
         sections.push(form::section(Some("Day"), self.day_rows(cx)));
+        sections.push(form::section(
+            Some("Alarms"),
+            vec![alarms.build(), form::gated(self.alarms, sound.build())],
+        ));
         form::page("settings-island", &self.scroll, sections)
     }
 }
@@ -846,5 +893,43 @@ mod tests {
             assert!(window.try_find("day-calendar-access").is_none());
             assert!(window.try_find("day-city-error").is_none());
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_alarm_switches_report_intents(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (window, page) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| {
+                        Island::new(
+                            true,
+                            Appearance::default(),
+                            Default::default(),
+                            Default::default(),
+                            window,
+                            cx,
+                        )
+                    })
+                })
+            })
+            .expect("the window opens");
+        let requested = Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|cx| {
+            let requested = requested.clone();
+            cx.subscribe(&page, move |_, change: &AlarmsChange, _| {
+                requested.borrow_mut().push(*change);
+            })
+            .detach();
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("alarm-sound", cx);
+            window.click("alarms-enabled", cx);
+        })
+        .expect("the window is open");
+        assert_eq!(
+            *requested.borrow(),
+            [AlarmsChange::Sound(false), AlarmsChange::Enabled(false)]
+        );
     }
 }

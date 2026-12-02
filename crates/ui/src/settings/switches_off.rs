@@ -15,7 +15,7 @@ use islandcast_core::launcher::index::{Entry, Index, Kind, system_action_entries
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::settings::tab::Tab;
 
-use super::{capture, clipboard, display_sound, downloads_extras, general, keyboard_mouse};
+use super::{capture, clipboard, display_sound, downloads_extras, general, island, keyboard_mouse};
 use super::{text_items::TextItemsSettings, window_management};
 use crate::form;
 use crate::images::Images;
@@ -333,6 +333,29 @@ fn clipboard_pages(cx: &mut TestAppContext) -> Vec<Off> {
 fn islandcast_pages(cx: &mut TestAppContext) -> Vec<Off> {
     use islandcast_core::display_sound::{Switch, Toggle};
     let mut pages = Vec::new();
+
+    let asked = Rc::new(Cell::new(0));
+    let (window, page) = open(cx, |window, cx| {
+        cx.new(|cx| {
+            island::Island::new(
+                true,
+                Default::default(),
+                Default::default(),
+                Default::default(),
+                window,
+                cx,
+            )
+        })
+    });
+    cx.update(|cx| page.update(cx, |page, cx| page.set_alarms(false, true, cx)));
+    count::<_, island::AlarmsChange>(cx, &page, &asked);
+    pages.push(Off {
+        page: "Island",
+        window,
+        asked,
+        switch: "alarms-enabled".into(),
+        governed: ids(&["alarm-sound"]),
+    });
 
     let asked = Rc::new(Cell::new(0));
     let (window, page) = open(cx, |window, cx| {

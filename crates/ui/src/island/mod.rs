@@ -69,6 +69,8 @@ pub struct Pill {
     music: Option<islandcast_core::music::Summary>,
     music_images: Option<crate::images::Images>,
     on_music: Option<Box<PillAction>>,
+    alarm: Option<islandcast_core::alarm::Ringing>,
+    alarm_action: Option<fn(&mut App)>,
 }
 
 impl Pill {
@@ -104,6 +106,8 @@ impl Pill {
             music: None,
             music_images: None,
             on_music: None,
+            alarm: None,
+            alarm_action: None,
         }
     }
 
@@ -264,6 +268,21 @@ impl Pill {
         }
     }
 
+    /// Shows a ringing alarm over everything but a level being shown. `action` runs when it is
+    /// clicked.
+    pub fn set_alarm(
+        &mut self,
+        ringing: Option<islandcast_core::alarm::Ringing>,
+        action: fn(&mut App),
+        cx: &mut Context<Self>,
+    ) {
+        self.alarm_action = Some(action);
+        if self.alarm != ringing {
+            self.alarm = ringing;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -282,6 +301,12 @@ impl Render for Pill {
             .filter(|indicator| indicator.read(cx).is_showing(cx));
         // Each activity takes the pill only when nothing drawn before it holds it.
         let mut free = level.is_none();
+        let alarm = self
+            .alarm
+            .as_ref()
+            .filter(|_| free)
+            .map(crate::alarm::pill_badge);
+        free &= alarm.is_none();
         let archive = self
             .archive
             .as_ref()
@@ -354,6 +379,10 @@ impl Render for Pill {
                         .is_some_and(|level| level.read(cx).is_showing(cx));
                     // The click goes to what the pill shows, in the order it shows them.
                     if level {
+                    } else if pill.alarm.is_some() {
+                        if let Some(action) = pill.alarm_action {
+                            return action(cx);
+                        }
                     } else if pill.archive.is_some() {
                         if let Some(action) = pill.archive_action {
                             return action(cx);
@@ -400,6 +429,7 @@ impl Render for Pill {
             )
             // A level being shown takes the pill for as long as it shows.
             .children(level)
+            .children(alarm)
             .children(archive)
             .children(system)
             .children(bluetooth)

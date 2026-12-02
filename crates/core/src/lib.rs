@@ -4,6 +4,7 @@
 //! bottom-left corner is the origin.
 
 pub mod ai_usage;
+pub mod alarm;
 pub mod archives;
 #[cfg(feature = "storage")]
 pub mod backup;
