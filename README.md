@@ -60,6 +60,7 @@ To run the legacy build, use `cargo run --release -p islandcast`.
 ## Develop
 
 ```sh
+python3 -B scripts/test-release-qualify.py
 cargo fmt --all --check
 python3 -m unittest scripts/test-rollback-rehearsal.py
 cargo clippy --workspace --all-targets -- -D warnings
@@ -74,6 +75,8 @@ xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
   -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES \
   -derivedDataPath target/xcode-tests test
 ```
+
+For signed archives and the G1–G9 report, see [release qualification](docs/cutover/qualification.md).
 
 After a visible change to the legacy app, render the launcher’s states and the Settings pages:
 
