@@ -99,6 +99,11 @@ impl LevelPresentation {
         deadline
     }
 
+    /// Returns the current one-shot expiry deadline, if a level is visible.
+    pub fn deadline(&self) -> Option<Duration> {
+        self.0.map(|(_, deadline)| deadline)
+    }
+
     /// Returns the current level and clears it when its deadline has elapsed.
     pub fn current(&mut self, now: Duration) -> Option<Level> {
         if self.0.is_some_and(|(_, expires)| now >= expires) {

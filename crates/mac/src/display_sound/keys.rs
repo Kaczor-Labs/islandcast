@@ -9,9 +9,12 @@ use islandcast_core::display_sound::{
 use objc2::AnyThread;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSWorkspace};
-use objc2_application_services::AXIsProcessTrusted;
+use objc2_application_services::{
+    AXIsProcessTrusted, AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt,
+};
 use objc2_core_foundation::{
-    CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes,
+    CFBoolean, CFDictionary, CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource,
+    kCFRunLoopCommonModes,
 };
 use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventTapOptions,
@@ -74,6 +77,7 @@ pub fn function_keys_adjust_brightness() -> Switch {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TapMode {
     Observe,
+    OwnMedia,
     OwnLevels,
 }
 
@@ -131,6 +135,7 @@ impl KeyTap {
         });
         let (options, mask) = match mode {
             TapMode::Observe => (CGEventTapOptions::ListenOnly, 1_u64 << SYSTEM_DEFINED.0),
+            TapMode::OwnMedia => (CGEventTapOptions::Default, 1_u64 << SYSTEM_DEFINED.0),
             TapMode::OwnLevels => (
                 CGEventTapOptions::Default,
                 (1_u64 << SYSTEM_DEFINED.0)
@@ -215,7 +220,7 @@ unsafe extern "C-unwind" fn handle_event(
     }
     if let Some((decoded, replay)) = decode(kind, raw)
         && (context.callback)(TapEvent::Key(decoded, replay)) == Disposition::Consume
-        && context.mode == TapMode::OwnLevels
+        && context.mode != TapMode::Observe
     {
         return std::ptr::null_mut();
     }
@@ -315,7 +320,13 @@ pub fn post_transport_key(key: Key) -> bool {
         Key::Previous => 18,
         _ => return false,
     };
-    accessibility().enabled() && post_media_key(ReplayKey { code, flags: 0 }, None)
+    // SAFETY: The Accessibility check takes the documented CFString and CFBoolean pair.
+    let trusted = unsafe {
+        let options =
+            CFDictionary::from_slices(&[kAXTrustedCheckOptionPrompt], &[CFBoolean::new(true)]);
+        AXIsProcessTrustedWithOptions(Some(options.as_opaque()))
+    };
+    trusted && post_media_key(ReplayKey { code, flags: 0 }, None)
 }
 
 /// Posts a tagged down/up pair with the original modifiers so macOS can handle a failed owned key.

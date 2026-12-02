@@ -329,6 +329,7 @@ pub(super) struct FakeAudio {
     pub(super) refuse_writes: bool,
     pub(super) display_name: Option<String>,
     refuse_mute: bool,
+    reject_channel: Option<VolumeControl>,
     round_below: Option<Fraction>,
     swap_on_readback: bool,
     writes: Vec<(VolumeControl, Fraction)>,
@@ -345,6 +346,7 @@ impl Default for FakeAudio {
             refuse_writes: false,
             display_name: None,
             refuse_mute: false,
+            reject_channel: None,
             round_below: None,
             swap_on_readback: false,
             writes: Vec::new(),
@@ -383,6 +385,9 @@ impl AudioOutput for FakeAudio {
 
     fn set_volume(&mut self, _: OutputId, control: VolumeControl, level: Fraction) -> bool {
         self.writes.push((control, level));
+        if self.reject_channel == Some(control) {
+            return false;
+        }
         if let Some((_, stored)) = self.controls.iter_mut().find(|row| row.0 == control)
             && self.round_below.is_none_or(|floor| level >= floor)
         {
@@ -670,4 +675,60 @@ fn the_blocked_launch_returns_the_latest_eligible_transport_key_once() {
     music.observe(event(Key::PlayPause, KeyPhase::Down), &players);
     music.configure(Switch::Off, TapAvailability::Live);
     assert_eq!(music.claim_launch(player(3), seconds(100)), None);
+}
+
+#[test]
+fn absolute_stereo_volume_rejects_partial_writes_and_preserves_balance() {
+    use VolumeControl::Channel;
+    let original = vec![(Channel(1), fraction(0.3)), (Channel(2), fraction(0.7))];
+    let mut audio = FakeAudio {
+        controls: original.clone(),
+        channels: vec![1, 2],
+        reject_channel: Some(Channel(2)),
+        ..FakeAudio::default()
+    };
+    let mut levels = AudioLevels::default();
+    let action = AudioAction::SetVolume(fraction(0.8));
+    assert_eq!(
+        levels.run(action, &mut audio, || false),
+        Err(AudioError::Unavailable)
+    );
+    assert_eq!(audio.controls, original);
+    audio.reject_channel = None;
+    assert_eq!(
+        levels.run(AudioAction::SetVolume(Fraction::HALF), &mut audio, || false),
+        Ok(sound(0.5, false))
+    );
+    assert_eq!(
+        audio.controls,
+        [(Channel(1), Fraction::HALF), (Channel(2), Fraction::HALF)]
+    );
+}
+
+#[test]
+fn explicit_volume_uses_stereo_channels_without_preferred_properties() {
+    let mut audio = FakeAudio {
+        controls: vec![
+            (VolumeControl::Channel(1), Fraction::HALF),
+            (VolumeControl::Channel(2), Fraction::HALF),
+        ],
+        ..FakeAudio::default()
+    };
+    let mut levels = AudioLevels::default();
+    assert_eq!(
+        levels.run(AudioAction::SetVolume(fraction(0.8)), &mut audio, || false),
+        Ok(sound(0.8, false))
+    );
+    assert_eq!(
+        AudioLevels::read(&audio).unwrap().volume,
+        Some(fraction(0.8))
+    );
+    assert_eq!(
+        levels.run(
+            AudioAction::Step(Direction::Down, Step::Normal),
+            &mut audio,
+            || false
+        ),
+        Err(AudioError::Unavailable)
+    );
 }

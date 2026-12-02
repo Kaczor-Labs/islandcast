@@ -2,7 +2,7 @@
 // IslandPresenter.swift, fa0347111, AGPL-3.0-or-later.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     rc::Rc,
     sync::{
@@ -37,7 +37,10 @@ use islandcast_ui::{
     display_sound::{
         Feedback, Indicator, MessageTone, MusicNotice, NOTICE_WIDTH, OpenAutomationSettings,
     },
-    settings::display_sound::{Change, Controls, DisplayRow, Options},
+    settings::{
+        Close, EndRecording,
+        display_sound::{Change, Controls, DisplayRow, Options},
+    },
     theme,
 };
 
@@ -52,12 +55,13 @@ enum Request {
     AudioChanged,
     MusicFailed,
     PlayerPlaying(LastPlayer),
-    MusicStopped(Key),
-    ResumeFailed(MusicNotice),
+    MusicStopped(Key, u64),
+    ResumeFailed(MusicNotice, u64),
     Keys,
     TapLost,
     Toggle(Toggle, Switch),
-    Slider(DisplayId),
+    Slider(DisplayId, u64),
+    SyncSliders,
     Recover(Duration),
     Audio(AudioAction, Sender<Result<Level, AudioError>>),
     ReadVolume(Sender<Option<Fraction>>),
@@ -73,6 +77,35 @@ struct RoutedKey {
 struct Cancellation {
     brightness: AtomicU64,
     volume: AtomicU64,
+    volume_enabled: AtomicBool,
+    slider: AtomicU64,
+    resume: AtomicU64,
+}
+
+#[derive(Clone, Copy)]
+enum WorkInput {
+    Brightness,
+    Volume,
+    Slider,
+}
+
+impl Cancellation {
+    fn generation(&self, input: WorkInput) -> &AtomicU64 {
+        match input {
+            WorkInput::Brightness => &self.brightness,
+            WorkInput::Volume => &self.volume,
+            WorkInput::Slider => &self.slider,
+        }
+    }
+}
+
+impl From<KeyAction> for WorkInput {
+    fn from(action: KeyAction) -> Self {
+        match action {
+            KeyAction::Brightness(..) => Self::Brightness,
+            KeyAction::Volume(..) | KeyAction::Mute => Self::Volume,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -82,7 +115,8 @@ struct Input {
     key_wake: Cell<bool>,
     audio_wake: Arc<AtomicBool>,
     cancellation: Arc<Cancellation>,
-    sliders: RefCell<HashMap<DisplayId, f64>>,
+    sliders: RefCell<HashMap<DisplayId, (f64, u64)>>,
+    slider_write_active: Cell<bool>,
 }
 
 impl Input {
@@ -91,6 +125,14 @@ impl Input {
             .lock()
             .expect("music launch policy lock poisoned")
             .configure(enabled, availability);
+    }
+
+    fn cancel_sliders(&self) -> bool {
+        self.cancellation.slider.fetch_add(1, Ordering::AcqRel);
+        let mut sliders = self.sliders.borrow_mut();
+        let pending = !sliders.is_empty() || self.slider_write_active.get();
+        sliders.clear();
+        pending
     }
 
     fn reset_tap(&self) {
@@ -120,7 +162,9 @@ struct Runtime {
     music_watch: Option<WorkspaceEvents>,
     last_player: Option<LastPlayer>,
     resume: Option<Task<()>>,
-    _display_watch: WorkspaceEvents,
+    display_watch: Option<WorkspaceEvents>,
+    restore_debt: bool,
+    speaker_screens: Option<Vec<Screen>>,
     sender: Sender<Request>,
     recovery: Option<(Duration, Task<()>)>,
     level: Rc<RefCell<LevelPresentation>>,
@@ -132,9 +176,11 @@ pub(crate) struct Feature {
     pub(crate) controls: Entity<Controls>,
     pub(crate) feedback: Entity<Feedback>,
     bindings: shortcuts::Bindings,
+    input: Rc<Input>,
     presentation: Cell<(Option<f32>, bool)>,
     message_expiry: RefCell<Option<Task<()>>>,
-    band: Option<Panel>,
+    band: OnceCell<Option<Panel>>,
+    shows_in_captures: Cell<bool>,
     sender: Sender<Request>,
 }
 
@@ -180,35 +226,13 @@ impl Feature {
             cx.spawn(async move |_| open_automation_settings()).detach();
         })
         .detach();
-        let band = {
-            let feedback = feedback.clone();
-            let window = cx.open_window(
-                panel_options(f64::from(NOTICE_WIDTH), PILL_HEIGHT),
-                move |_, cx| {
-                    let indicator = cx.new(|_| Indicator::new(feedback, images()));
-                    cx.new(|_| Report(indicator))
-                },
-            );
-            match window {
-                Ok(window) => match window.update(cx, |_, window, _| Panel::adopt_level(window)) {
-                    Ok(Some(panel)) => Some(panel),
-                    _ => {
-                        let _ = window.update(cx, |_, window, _| window.remove_window());
-                        eprintln!("Islandcast could not adopt its display and sound report window");
-                        None
-                    }
-                },
-                Err(error) => {
-                    eprintln!(
-                        "Islandcast could not open its display and sound report window: {error}"
-                    );
-                    None
-                }
-            }
-        };
 
         let (sender, receiver) = unbounded();
         let input = Rc::new(Input::default());
+        input.cancellation.volume_enabled.store(
+            options.get(Toggle::VolumeInIsland).enabled(),
+            Ordering::Release,
+        );
         cx.subscribe(&controls, {
             let (sender, input) = (sender.clone(), input.clone());
             move |_, change: &Change, _| match change {
@@ -216,24 +240,32 @@ impl Feature {
                     match toggle {
                         Toggle::DisplayBrightness | Toggle::ExtraDimming => {
                             input.cancellation.brightness.fetch_add(1, Ordering::AcqRel);
+                            input.cancel_sliders();
                         }
                         Toggle::VolumeInIsland => {
+                            input
+                                .cancellation
+                                .volume_enabled
+                                .store(enabled.enabled(), Ordering::Release);
                             input.cancellation.volume.fetch_add(1, Ordering::AcqRel);
                         }
-                        Toggle::StopMusicOpening if !enabled.enabled() => {
-                            input.configure_music(Switch::Off, TapAvailability::Unavailable);
+                        Toggle::StopMusicOpening | Toggle::ResumeLastPlayer => {
+                            input.cancellation.resume.fetch_add(1, Ordering::AcqRel);
+                            if *toggle == Toggle::StopMusicOpening && !enabled.enabled() {
+                                input.configure_music(Switch::Off, TapAvailability::Unavailable);
+                            }
                         }
-                        Toggle::StopMusicOpening | Toggle::ResumeLastPlayer => {}
-                    }
-                    if *toggle == Toggle::DisplayBrightness && !enabled.enabled() {
-                        input.sliders.borrow_mut().clear();
                     }
                     let _ = sender.try_send(Request::Toggle(*toggle, *enabled));
                 }
                 Change::Brightness(id, value) => {
                     let mut sliders = input.sliders.borrow_mut();
-                    if sliders.insert(id.clone(), *value).is_none() {
-                        let _ = sender.try_send(Request::Slider(id.clone()));
+                    let generation = input.cancellation.slider.load(Ordering::Acquire);
+                    if sliders
+                        .insert(id.clone(), (*value, generation))
+                        .is_none_or(|(_, previous)| previous != generation)
+                    {
+                        let _ = sender.try_send(Request::Slider(id.clone(), generation));
                     }
                 }
                 Change::OpenAccessibility => {
@@ -246,16 +278,6 @@ impl Feature {
         })
         .detach();
 
-        let display_watch = WorkspaceEvents::watch_displays({
-            let (sender, cancellation) = (sender.clone(), input.cancellation.clone());
-            move |event| {
-                if event == WorkspaceEvent::DisplaysSleeping {
-                    cancellation.brightness.fetch_add(1, Ordering::AcqRel);
-                    cancellation.volume.fetch_add(1, Ordering::AcqRel);
-                }
-                let _ = sender.try_send(Request::Display(event));
-            }
-        });
         let displays = Arc::new(MacDisplays::default());
         cx.on_app_quit({
             let displays = displays.clone();
@@ -274,21 +296,20 @@ impl Feature {
             options,
             controls: controls.clone(),
             feedback: feedback.clone(),
-            input,
+            input: input.clone(),
             displays,
             audio: Arc::new(Mutex::new(Audio {
                 levels: AudioLevels::default(),
-                speakers: DisplaySpeakers::new(
-                    speaker_levels,
-                    online_external_displays().unwrap_or_default(),
-                ),
+                speakers: DisplaySpeakers::new(speaker_levels, Default::default()),
             })),
             key_tap: None,
             audio_changes: None,
             music_watch: None,
             last_player,
             resume: None,
-            _display_watch: display_watch,
+            display_watch: None,
+            restore_debt: false,
+            speaker_screens: None,
             sender: sender.clone(),
             recovery: None,
             level: Rc::new(RefCell::new(LevelPresentation::default())),
@@ -303,9 +324,11 @@ impl Feature {
             controls,
             feedback,
             bindings,
+            input,
             presentation: Cell::default(),
             message_expiry: RefCell::new(None),
-            band,
+            band: OnceCell::new(),
+            shows_in_captures: Cell::new(true),
             sender,
         }
     }
@@ -336,14 +359,65 @@ impl Feature {
         let _ = self.sender.try_send(Request::RecheckTap);
     }
 
-    pub(crate) fn place(&self, pill: &Panel, resting: Option<Rect>, open_panel: Option<Rect>) {
+    fn set_report_sharing(&self, shows: bool) {
+        if self.shows_in_captures.replace(shows) != shows
+            && let Some(Some(panel)) = self.band.get()
+        {
+            panel.set_shows_in_captures(shows);
+        }
+    }
+
+    fn open_report(&self, cx: &mut App) -> Option<Panel> {
+        let feedback = self.feedback.clone();
+        let window = cx.open_window(
+            panel_options(f64::from(NOTICE_WIDTH), PILL_HEIGHT),
+            move |_, cx| {
+                let indicator = cx.new(|_| Indicator::new(feedback, images()));
+                cx.new(|_| Report(indicator))
+            },
+        );
+        match window {
+            Ok(window) => match window.update(cx, |_, window, _| Panel::adopt_level(window)) {
+                Ok(Some(panel)) => {
+                    let shows = self.shows_in_captures.get();
+                    panel.set_shows_in_captures(shows);
+                    Some(panel)
+                }
+                _ => {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                    eprintln!("Islandcast could not adopt its display and sound report window");
+                    None
+                }
+            },
+            Err(error) => {
+                eprintln!("Islandcast could not open its display and sound report window: {error}");
+                None
+            }
+        }
+    }
+
+    pub(crate) fn place(
+        &self,
+        pill: &Panel,
+        resting: Option<Rect>,
+        open_panel: Option<Rect>,
+        cx: &AsyncApp,
+    ) {
         let (width, interactive) = self.presentation.get();
         let width = width.map(f64::from);
-        if let Some(band) = &self.band {
+        let band = if width.is_some() && (open_panel.is_some() || resting.is_none()) {
+            self.band
+                .get_or_init(|| cx.update(|cx| self.open_report(cx)))
+        } else if let Some(band) = self.band.get() {
+            band
+        } else {
+            &None
+        };
+        if let Some(band) = band {
             band.set_level_interactive(interactive);
         }
         if let Some(panel) = open_panel {
-            if let Some(band) = &self.band {
+            if let Some(band) = band {
                 band.place(width.map(|width| Rect {
                     x: panel.x + ((panel.width - width) / 2.0).floor(),
                     y: panel.y - PILL_HEIGHT - f64::from(theme::spacing::XS),
@@ -352,7 +426,7 @@ impl Feature {
                 }));
             }
         } else {
-            if let Some(band) = &self.band {
+            if let Some(band) = band {
                 band.place(if resting.is_none() {
                     width.and_then(built_in_feedback_frame)
                 } else {
@@ -401,10 +475,12 @@ impl Render for Report {
 
 enum DisplayJob {
     Configure(Switch, Switch, Option<Vec<Screen>>),
+    Speakers(Switch),
     Event(WorkspaceEvent),
     Recover(Option<Vec<Screen>>),
     Key(Press<RoutedKey>, Option<Vec<Screen>>),
-    Slider(DisplayId, f64),
+    Slider(DisplayId, f64, u64),
+    SyncSliders,
 }
 
 impl Runtime {
@@ -417,14 +493,23 @@ impl Runtime {
                 Request::Initialize => {
                     self.configure(cx);
                     self.refresh_brightness(cx).await;
+                    if self.options.get(Toggle::VolumeInIsland).enabled() {
+                        self.configure_speakers(Switch::On, cx).await;
+                    }
                     self.observe_audio(Switch::Off, cx).await;
                 }
                 Request::RecheckTap => self.configure(cx),
                 Request::Display(event) => {
                     self.configure(cx);
                     if event == WorkspaceEvent::DisplaysSleeping {
-                        self.input.sliders.borrow_mut().clear();
                         self.input.keys.borrow_mut().reset();
+                    }
+                    if self.options.get(Toggle::VolumeInIsland).enabled() {
+                        self.speaker_screens = if event == WorkspaceEvent::DisplaysSleeping {
+                            None
+                        } else {
+                            screens()
+                        };
                     }
                     self.display(DisplayJob::Event(event), cx).await;
                 }
@@ -435,9 +520,9 @@ impl Runtime {
                 }
                 Request::MusicFailed => self.show_music_notice(MusicNotice::BlockFailed, cx),
                 Request::PlayerPlaying(player) => self.remember_player(player),
-                Request::MusicStopped(key) => self.resume_player(key, cx),
-                Request::ResumeFailed(notice) => {
-                    if self.options.get(Toggle::StopMusicOpening).enabled() {
+                Request::MusicStopped(key, generation) => self.resume_player(key, generation, cx),
+                Request::ResumeFailed(notice, generation) => {
+                    if self.input.cancellation.resume.load(Ordering::Acquire) == generation {
                         self.show_music_notice(notice, cx);
                     }
                 }
@@ -457,16 +542,33 @@ impl Runtime {
                         Toggle::DisplayBrightness | Toggle::ExtraDimming => {
                             self.refresh_brightness(cx).await;
                         }
-                        Toggle::VolumeInIsland => self.observe_audio(Switch::Off, cx).await,
+                        Toggle::VolumeInIsland => {
+                            self.configure_speakers(enabled, cx).await;
+                            self.observe_audio(Switch::Off, cx).await;
+                        }
                         Toggle::StopMusicOpening | Toggle::ResumeLastPlayer => {}
                     }
                 }
-                Request::Slider(id) => {
-                    let value = self.input.sliders.borrow_mut().remove(&id);
+                Request::Slider(id, generation) => {
+                    let value = {
+                        let mut sliders = self.input.sliders.borrow_mut();
+                        if sliders
+                            .get(&id)
+                            .is_some_and(|(_, current)| *current == generation)
+                        {
+                            sliders.remove(&id).map(|(value, _)| value)
+                        } else {
+                            None
+                        }
+                    };
                     if let Some(value) = value {
-                        self.display(DisplayJob::Slider(id, value), cx).await;
+                        self.input.slider_write_active.set(true);
+                        self.display(DisplayJob::Slider(id, value, generation), cx)
+                            .await;
+                        self.input.slider_write_active.set(false);
                     }
                 }
+                Request::SyncSliders => self.display(DisplayJob::SyncSliders, cx).await,
                 Request::Recover(deadline) => {
                     if self
                         .recovery
@@ -506,8 +608,10 @@ impl Runtime {
         let brightness = self.options.get(Toggle::DisplayBrightness);
         let volume = self.options.get(Toggle::VolumeInIsland);
         let music = self.options.get(Toggle::StopMusicOpening);
-        let mode = if brightness.enabled() || volume.enabled() {
+        let mode = if brightness.enabled() {
             Some(TapMode::OwnLevels)
+        } else if volume.enabled() {
+            Some(TapMode::OwnMedia)
         } else {
             music.enabled().then_some(TapMode::Observe)
         };
@@ -580,6 +684,7 @@ impl Runtime {
         if music.enabled() && self.music_watch.is_none() {
             let (sender, policy) = (self.sender.clone(), self.input.music.clone());
             let playback = self.sender.clone();
+            let cancellation = self.input.cancellation.clone();
             self.music_watch = Some(WorkspaceEvents::watch_music(
                 move |event, platform| match event {
                     MusicEvent::Launched {
@@ -598,7 +703,10 @@ impl Runtime {
                         if let Some(key) = trigger {
                             let request = if platform.force_quit(process) || platform.quit(process)
                             {
-                                Request::MusicStopped(key)
+                                Request::MusicStopped(
+                                    key,
+                                    cancellation.resume.load(Ordering::Acquire),
+                                )
                             } else {
                                 Request::MusicFailed
                             };
@@ -628,9 +736,34 @@ impl Runtime {
         } else if !volume.enabled() {
             self.audio_changes = None;
         }
+        self.watch_displays();
         let options = self.options.clone();
         self.controls
             .update(cx, |controls, cx| controls.set_options(options, cx));
+    }
+
+    fn watch_displays(&mut self) {
+        let needed = self.restore_debt
+            || self.options.get(Toggle::DisplayBrightness).enabled()
+            || self.options.get(Toggle::VolumeInIsland).enabled();
+        if needed && self.display_watch.is_none() {
+            let (sender, cancellation) = (self.sender.clone(), self.input.cancellation.clone());
+            self.display_watch = Some(WorkspaceEvents::watch_displays(move |event| {
+                cancellation.slider.fetch_add(1, Ordering::AcqRel);
+                cancellation.volume.fetch_add(1, Ordering::AcqRel);
+                if event == WorkspaceEvent::DisplaysSleeping {
+                    cancellation.brightness.fetch_add(1, Ordering::AcqRel);
+                }
+                let _ = sender.try_send(Request::Display(event));
+            }));
+        } else if !needed {
+            self.display_watch = None;
+        }
+    }
+
+    async fn configure_speakers(&mut self, enabled: Switch, cx: &mut AsyncApp) {
+        self.speaker_screens = if enabled.enabled() { screens() } else { None };
+        self.display(DisplayJob::Speakers(enabled), cx).await;
     }
 
     async fn refresh_brightness(&mut self, cx: &mut AsyncApp) {
@@ -638,7 +771,11 @@ impl Runtime {
             DisplayJob::Configure(
                 self.options.get(Toggle::DisplayBrightness),
                 self.options.get(Toggle::ExtraDimming),
-                screens(),
+                self.options
+                    .get(Toggle::DisplayBrightness)
+                    .enabled()
+                    .then(screens)
+                    .flatten(),
             ),
             cx,
         )
@@ -648,7 +785,12 @@ impl Runtime {
     async fn next_key(&mut self, cx: &mut AsyncApp) {
         let press = self.input.keys.borrow_mut().next_press();
         if let Some(press) = press {
-            self.display(DisplayJob::Key(press, screens()), cx).await;
+            let screens = if matches!(press.action, KeyAction::Brightness(..)) {
+                screens()
+            } else {
+                self.speaker_screens.clone()
+            };
+            self.display(DisplayJob::Key(press, screens), cx).await;
             let _ = self.sender.try_send(Request::Keys);
         } else {
             self.input.key_wake.set(false);
@@ -660,6 +802,7 @@ impl Runtime {
             changes.refresh();
         }
         let audio = self.audio.clone();
+        let generation = self.input.cancellation.volume.load(Ordering::Acquire);
         let level = cx
             .background_spawn(async move {
                 audio
@@ -669,7 +812,14 @@ impl Runtime {
                     .observe(&CoreAudio, enabled)
             })
             .await;
-        if let Some(level) = level {
+        if let Some(level) = level
+            && self
+                .input
+                .cancellation
+                .volume_enabled
+                .load(Ordering::Acquire)
+            && self.input.cancellation.volume.load(Ordering::Acquire) == generation
+        {
             self.show(level, cx);
         }
     }
@@ -678,8 +828,15 @@ impl Runtime {
         let displays = self.displays.clone();
         let audio = self.audio.clone();
         let cancellation = self.input.cancellation.clone();
-        let slider_generation = cancellation.brightness.load(Ordering::Acquire);
+        let input_generation = match &job {
+            DisplayJob::Key(press, _) => Some((press.action.into(), press.replay.generation)),
+            DisplayJob::Slider(_, _, generation) => Some((WorkInput::Slider, *generation)),
+            _ => None,
+        };
+        let publish_rows = !matches!(input_generation, Some((WorkInput::Volume, _)))
+            && !matches!(&job, DisplayJob::Speakers(_));
         let volume = self.options.get(Toggle::VolumeInIsland);
+        let volume_generation = cancellation.volume.load(Ordering::Acquire);
         let result = cx
             .background_spawn(async move {
                 displays.transact(|brightness, hardware| {
@@ -688,6 +845,9 @@ impl Runtime {
                     let mut feedback = None;
                     match job {
                         DisplayJob::Configure(enabled, extra, screens) => {
+                            if !enabled.enabled() {
+                                hardware.invalidate();
+                            }
                             brightness.set_switches(enabled, extra, now, hardware);
                             if brightness.rows().is_none()
                                 && let Some(screens) = screens
@@ -695,31 +855,47 @@ impl Runtime {
                                 brightness.refresh(screens, now, hardware);
                             }
                         }
-                        DisplayJob::Event(WorkspaceEvent::DisplaysSleeping) => {
-                            brightness.sleep(now, hardware)
+                        DisplayJob::Speakers(enabled) => {
+                            if !enabled.enabled() {
+                                hardware.invalidate();
+                            }
+                            let online = enabled.enabled().then(online_external_displays).flatten();
+                            audio.speakers.reset_tracking(online.unwrap_or_default());
                         }
                         DisplayJob::Event(event) => {
-                            brightness.schedule_refresh(now, event == WorkspaceEvent::DisplaysWoke);
-                            if volume.enabled()
-                                && let Some(online) = online_external_displays()
-                            {
-                                audio.speakers.displays_changed(now, online);
+                            hardware.invalidate();
+                            if event == WorkspaceEvent::DisplaysSleeping {
+                                brightness.sleep(now, hardware);
+                            } else {
+                                brightness
+                                    .schedule_refresh(now, event == WorkspaceEvent::DisplaysWoke);
+                                if volume.enabled()
+                                    && let Some(online) = online_external_displays()
+                                {
+                                    audio.speakers.displays_changed(now, online);
+                                }
                             }
                         }
                         DisplayJob::Recover(screens) => {
                             brightness.recover(now, screens, hardware);
                             if volume.enabled() {
-                                audio.speakers.recover(now, hardware);
+                                audio.speakers.recover_while_active(now, hardware, &|| {
+                                    !cancellation.volume_enabled.load(Ordering::Acquire)
+                                        || cancellation.volume.load(Ordering::Acquire)
+                                            != volume_generation
+                                });
                             }
                         }
                         DisplayJob::Key(press, screens) => {
-                            let generation = match press.action {
-                                KeyAction::Brightness(..) => &cancellation.brightness,
-                                _ => &cancellation.volume,
-                            };
+                            let generation = cancellation.generation(press.action.into());
                             let queued_generation = press.replay.generation;
-                            let cancelled =
-                                || generation.load(Ordering::Acquire) != queued_generation;
+                            let is_volume =
+                                matches!(WorkInput::from(press.action), WorkInput::Volume);
+                            let cancelled = || {
+                                generation.load(Ordering::Acquire) != queued_generation
+                                    || (is_volume
+                                        && !cancellation.volume_enabled.load(Ordering::Acquire))
+                            };
                             let Audio { levels, speakers } = &mut *audio;
                             feedback = Some(press.apply(
                                 KeyState {
@@ -733,16 +909,20 @@ impl Runtime {
                                 cancelled,
                             ));
                         }
-                        DisplayJob::Slider(id, value) => {
-                            if cancellation.brightness.load(Ordering::Acquire) == slider_generation
+                        DisplayJob::Slider(id, value, generation) => {
+                            let cancelled =
+                                || cancellation.slider.load(Ordering::Acquire) != generation;
+                            if !cancelled()
                                 && let Ok(Some(write)) = brightness.request_slider(&id, value)
                             {
                                 let mut next = Some(write);
                                 while let Some(write) = next {
-                                    next = brightness.apply_slider(write, hardware);
+                                    next = brightness
+                                        .apply_slider_while_active(write, hardware, &cancelled);
                                 }
                             }
                         }
+                        DisplayJob::SyncSliders => {}
                     }
                     let deadline = brightness
                         .next_deadline()
@@ -754,28 +934,45 @@ impl Runtime {
                                 .flatten(),
                         )
                         .min();
-                    let rows = brightness
-                        .rows()
-                        .map(|rows| rows.iter().map(DisplayRow::from).collect::<Vec<_>>());
-                    (feedback, rows, deadline)
+                    let rows = publish_rows.then(|| {
+                        brightness
+                            .rows()
+                            .map(|rows| rows.iter().map(DisplayRow::from).collect::<Vec<_>>())
+                    });
+                    (feedback, rows, deadline, brightness.has_restore_debt())
                 })
             })
             .await;
-        let Some((feedback, rows, deadline)) = result else {
+        let Some((feedback, rows, deadline, restore_debt)) = result else {
             return;
         };
-        let rows = rows.map(|mut rows| {
-            let pending = self.input.sliders.borrow();
-            for row in &mut rows {
-                if let Some(value) = pending.get(row.id()) {
-                    row.set_requested_value(*value);
-                }
-            }
-            rows
+        let result_is_current = input_generation.is_none_or(|(input, generation)| {
+            self.input
+                .cancellation
+                .generation(input)
+                .load(Ordering::Acquire)
+                == generation
         });
-        self.controls
-            .update(cx, |controls, cx| controls.set_rows(rows, cx));
-        if let Some(feedback) = feedback {
+        if let Some(rows) = rows
+            && result_is_current
+        {
+            let rows = rows.map(|mut rows| {
+                let pending = self.input.sliders.borrow();
+                for row in &mut rows {
+                    if let Some((value, generation)) = pending.get(row.id())
+                        && self.input.cancellation.slider.load(Ordering::Acquire) == *generation
+                    {
+                        row.set_requested_value(*value);
+                    }
+                }
+                rows
+            });
+            self.controls
+                .update(cx, |controls, cx| controls.set_rows(rows, cx));
+        }
+        if let Some(feedback) = feedback
+            && result_is_current
+        {
             match feedback {
                 KeyFeedback::Level(level) => self.show(level, cx),
                 KeyFeedback::Speaker(change) => {
@@ -793,6 +990,10 @@ impl Runtime {
             }
         }
         self.schedule_recovery(deadline, cx);
+        if self.restore_debt != restore_debt {
+            self.restore_debt = restore_debt;
+            self.watch_displays();
+        }
     }
 
     fn schedule_recovery(&mut self, deadline: Option<Duration>, cx: &mut AsyncApp) {
@@ -816,16 +1017,25 @@ impl Runtime {
 
     fn show(&mut self, level: Level, cx: &mut AsyncApp) {
         let latest = self.level.clone();
-        let deadline = latest.borrow_mut().show(level, uptime());
+        let already_waiting = latest.borrow().deadline().is_some();
+        latest.borrow_mut().show(level, uptime());
         let feedback = self.feedback.clone();
         feedback.update(cx, |view, cx| view.level(Some(level), cx));
-        let wait = cx
-            .background_executor()
-            .timer(deadline.saturating_sub(uptime()));
+        if already_waiting {
+            return;
+        }
         self.expiry = Some(cx.spawn(async move |cx| {
-            wait.await;
-            let level = latest.borrow_mut().current(deadline);
-            feedback.update(cx, |view, cx| view.level(level, cx));
+            let mut deadline = latest.borrow().deadline();
+            while let Some(due) = deadline {
+                cx.background_executor()
+                    .timer(due.saturating_sub(uptime()))
+                    .await;
+                if latest.borrow_mut().current(uptime()).is_none() {
+                    feedback.update(cx, |view, cx| view.level(None, cx));
+                    break;
+                }
+                deadline = latest.borrow().deadline();
+            }
         }));
     }
 
@@ -838,8 +1048,9 @@ impl Runtime {
         }
     }
 
-    fn resume_player(&mut self, key: Key, cx: &mut AsyncApp) {
-        if !self.options.get(Toggle::StopMusicOpening).enabled()
+    fn resume_player(&mut self, key: Key, generation: u64, cx: &mut AsyncApp) {
+        if self.input.cancellation.resume.load(Ordering::Acquire) != generation
+            || !self.options.get(Toggle::StopMusicOpening).enabled()
             || !LastPlayer::should_resume(
                 self.last_player,
                 key,
@@ -853,19 +1064,20 @@ impl Runtime {
         };
 
         let sender = self.sender.clone();
+        let cancellation = self.input.cancellation.clone();
         self.resume = Some(cx.spawn(async move |cx| {
-            let play = cx
-                .background_executor()
-                .spawn(async move { spotify.resume() });
+            let play = cx.background_executor().spawn(async move {
+                spotify.resume(|| cancellation.resume.load(Ordering::Acquire) != generation)
+            });
             let notice = match play.await {
-                Ok(()) => return,
+                Ok(()) | Err(ResumeError::Cancelled) => return,
                 Err(ResumeError::AutomationRefused) => MusicNotice::AutomationRefused,
                 Err(error) => {
                     eprintln!("{error}");
                     MusicNotice::ResumeFailed
                 }
             };
-            let _ = sender.try_send(Request::ResumeFailed(notice));
+            let _ = sender.try_send(Request::ResumeFailed(notice, generation));
         }));
     }
 
@@ -882,6 +1094,56 @@ impl Runtime {
 
 pub(crate) fn observe_feedback(island: &Rc<crate::Island>, cx: &mut App) {
     shortcuts::Bindings::start(island, cx);
+    let weak = Rc::downgrade(island);
+    cx.subscribe(&island.settings.view, move |_, _: &EndRecording, _| {
+        if let Some(island) = weak.upgrade()
+            && island.display_sound.input.cancel_sliders()
+        {
+            let _ = island.display_sound.sender.try_send(Request::SyncSliders);
+        }
+    })
+    .detach();
+    let weak = Rc::downgrade(island);
+    cx.subscribe(&island.settings.view, move |_, _: &Close, _| {
+        if let Some(island) = weak.upgrade()
+            && island.display_sound.input.cancel_sliders()
+        {
+            let _ = island.display_sound.sender.try_send(Request::SyncSliders);
+        }
+    })
+    .detach();
+    island.display_sound.set_report_sharing(
+        island
+            .view
+            .read(cx)
+            .palette()
+            .preferences
+            .island_shows_in_captures,
+    );
+    let weak = Rc::downgrade(island);
+    cx.observe(&island.view, move |view, cx| {
+        if let Some(island) = weak.upgrade() {
+            island
+                .display_sound
+                .set_report_sharing(view.read(cx).palette().preferences.island_shows_in_captures);
+        }
+    })
+    .detach();
+    let weak = Rc::downgrade(island);
+    let _ = island.settings.window.update(cx, |_, window, cx| {
+        island.settings.view.update(cx, |_, cx| {
+            cx.observe_window_bounds(window, move |_, _, cx| {
+                let weak = weak.clone();
+                cx.spawn(async move |_, cx| {
+                    if let Some(island) = weak.upgrade() {
+                        place_feedback(&island, cx);
+                    }
+                })
+                .detach();
+            })
+            .detach();
+        });
+    });
     let weak = Rc::downgrade(island);
     cx.observe(&island.display_sound.feedback, move |feedback, cx| {
         if let Some(island) = weak.upgrade() {
@@ -902,10 +1164,11 @@ pub(crate) fn place_feedback(island: &crate::Island, cx: &AsyncApp) {
         resting.map(|pill| island.launcher_frame(pill, cx))
     } else {
         None
-    };
+    }
+    .or_else(|| island.settings.native.visible_frame());
     // The resting pill is as wide as the download it shows; a level being shown narrows it again.
     let pill = resting.map(|frame| island.download_pill_frame(frame));
-    island.display_sound.place(&island.pill, pill, open);
+    island.display_sound.place(&island.pill, pill, open, cx);
     cx.update(crate::downloads_extras::update_notice_clock);
 }
 

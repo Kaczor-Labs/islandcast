@@ -157,6 +157,15 @@ impl DisplaySpeakers {
         }
     }
 
+    /// Starts a fresh tracking session, keeping only saved levels.
+    pub fn reset_tracking(&mut self, online: BTreeSet<String>) {
+        self.online = online;
+        self.returning.clear();
+        self.answered.clear();
+        self.silent.clear();
+        self.deadline = None;
+    }
+
     /// Arms a wake-settled restore for external displays with saved levels.
     pub fn displays_changed(&mut self, now: Duration, online: BTreeSet<String>) {
         self.returning.extend(
@@ -166,10 +175,16 @@ impl DisplaySpeakers {
                 .cloned(),
         );
         self.returning.retain(|uuid| online.contains(uuid));
+        self.answered.retain(|uuid| online.contains(uuid));
         self.online = online;
         self.silent.clear();
         self.deadline =
             (!self.returning.is_empty()).then(|| now.saturating_add(Brightness::WAKE_SETTLE));
+    }
+
+    /// Pauses an armed speaker restore until the next display wake.
+    pub fn pause_restore(&mut self) {
+        self.deadline = None;
     }
 
     /// Returns the next speaker restore deadline, if any.
@@ -179,26 +194,48 @@ impl DisplaySpeakers {
 
     /// Restores returning monitors on the scale each one currently reports.
     pub fn recover(&mut self, now: Duration, bus: &mut impl Ddc) {
+        self.recover_while_active(now, bus, &|| false);
+    }
+
+    /// Restores saved levels while speaker tracking still owns the operation.
+    pub fn recover_while_active(
+        &mut self,
+        now: Duration,
+        bus: &mut impl Ddc,
+        cancelled: &impl Fn() -> bool,
+    ) {
         if self.deadline.is_none_or(|deadline| deadline > now) {
             return;
         }
         self.deadline = None;
+        if cancelled() {
+            return;
+        }
         bus.discover();
         for uuid in std::mem::take(&mut self.returning) {
+            if cancelled() {
+                break;
+            }
             let Some(level) = self.levels.get(&uuid) else {
                 continue;
             };
-            let Some((_, maximum)) = ddc::read(bus, &uuid, Vcp::Volume, 3).1 else {
+            let Some((_, maximum)) = ddc::read_while(bus, &uuid, Vcp::Volume, 3, cancelled).1
+            else {
                 continue;
             };
-            let has_mute = ddc::read(bus, &uuid, Vcp::Mute, 1).1.is_some();
-            if bus.send(
-                &uuid,
-                &ddc_write(
-                    Vcp::Volume,
-                    ddc_value(f64::from(level.volume.get()), maximum),
-                ),
-            ) && has_mute
+            let has_mute = ddc::read_while(bus, &uuid, Vcp::Mute, 1, cancelled)
+                .1
+                .is_some();
+            if !cancelled()
+                && bus.send(
+                    &uuid,
+                    &ddc_write(
+                        Vcp::Volume,
+                        ddc_value(f64::from(level.volume.get()), maximum),
+                    ),
+                )
+                && has_mute
+                && !cancelled()
             {
                 bus.send(&uuid, &ddc_write(Vcp::Mute, mute_value(level.muted)));
             }
@@ -238,6 +275,9 @@ impl DisplaySpeakers {
             bus.discover();
         }
         if !bus.has_link(uuid) {
+            if !cancelled() {
+                self.silent.insert(uuid.to_owned());
+            }
             return None;
         }
         let Some(volume) = ddc::read_while(bus, uuid, Vcp::Volume, 3, cancelled).1 else {
@@ -257,32 +297,57 @@ impl DisplaySpeakers {
             return None;
         }
         let plan = plan(action, volume, mute, self.levels.get(uuid).copied())?;
-        let sent = plan.packets.iter().all(|packet| bus.send(uuid, packet));
+        let wrote = |code: Vcp| plan.packets.iter().any(|packet| packet[2] == code as u8);
+        if cancelled() {
+            return None;
+        }
+        let mut did_write = false;
+        let sent = plan.packets.iter().all(|packet| {
+            let sent = !cancelled() && bus.send(uuid, packet);
+            did_write |= sent;
+            sent
+        });
+        let mut applied = plan.level;
         if let Some(landing) = plan.landing {
             let landed = sent && {
-                let volume = ddc::read(bus, uuid, Vcp::Volume, 3).1;
-                let mute = ddc::read(bus, uuid, Vcp::Mute, 3).1;
+                let volume = ddc::read_while(bus, uuid, Vcp::Volume, 3, cancelled).1;
+                let mute = ddc::read_while(bus, uuid, Vcp::Mute, 3, cancelled).1;
                 volume.is_some_and(|(current, _)| current == landing)
                     && mute.is_some_and(|reply| {
                         muted(reply.0) == Some(false) || unmutes_leaving_zero(reply)
                     })
             };
             if !landed {
-                if !bus.send(uuid, &ddc_write(Vcp::Mute, mute_value(true))) {
+                if did_write && !bus.send(uuid, &ddc_write(Vcp::Mute, mute_value(true))) {
                     bus.send(uuid, &ddc_write(Vcp::Volume, 0));
                 }
                 return None;
             }
-        } else if !sent {
-            return None;
+        } else {
+            if !sent {
+                return None;
+            }
+            if wrote(Vcp::Volume) {
+                let (actual, maximum) = ddc::read_while(bus, uuid, Vcp::Volume, 3, cancelled).1?;
+                if actual == volume.0 {
+                    return None;
+                }
+                applied.volume = Fraction(ddc_share(actual, maximum) as f32);
+            }
+            if wrote(Vcp::Mute) {
+                let (actual, _) = ddc::read_while(bus, uuid, Vcp::Mute, 3, cancelled).1?;
+                if muted(actual) != Some(applied.muted) {
+                    return None;
+                }
+            }
         }
         if cancelled() {
             return None;
         }
-        self.levels.insert(uuid.to_owned(), plan.level);
+        self.levels.insert(uuid.to_owned(), applied);
         Some(SpeakerChange {
             uuid: uuid.to_owned(),
-            level: plan.level,
+            level: applied,
         })
     }
 }

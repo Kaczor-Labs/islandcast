@@ -85,7 +85,10 @@ pub fn ddc_share(value: u16, maximum: u16) -> f64 {
 
 /// Serialized access to the DDC links discovered for a display UUID.
 pub trait Ddc {
-    /// Rebuilds the UUID-to-link cache from the current service registry.
+    /// Releases all cached connections following a topology or feature change.
+    fn invalidate(&mut self);
+
+    /// Populates the UUID-to-link cache from the current service registry.
     fn discover(&mut self);
 
     /// Reports whether a link was discovered for this display.
@@ -96,15 +99,6 @@ pub trait Ddc {
 
     /// Receives a reply from the named link.
     fn receive(&mut self, uuid: &str) -> Option<[u8; DDC_REPLY_LENGTH]>;
-}
-
-pub(super) fn read(
-    bus: &mut impl Ddc,
-    uuid: &str,
-    code: Vcp,
-    attempts: usize,
-) -> (bool, Option<(u16, u16)>) {
-    read_while(bus, uuid, code, attempts, &|| false)
 }
 
 pub(super) fn read_while(

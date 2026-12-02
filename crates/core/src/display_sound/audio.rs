@@ -107,7 +107,7 @@ impl AudioLevels {
     /// Samples the default output, preferring virtual main, main, then readable stereo channels.
     pub fn read(platform: &impl AudioOutput) -> Option<AudioReading> {
         let output = platform.default_output()?;
-        let controls = Controls::new(platform, output);
+        let controls = Controls::new(platform, output, ChannelSelection::Explicit);
         let reading = controls.reading(platform, output)?;
         (platform.default_output() == Some(output)).then_some(reading)
     }
@@ -139,6 +139,16 @@ impl AudioLevels {
             return Err(AudioError::Cancelled);
         }
         let output = platform.default_output().ok_or(AudioError::Unavailable)?;
+        self.run_on_output(action, platform, output, cancelled)
+    }
+
+    pub(super) fn run_on_output(
+        &mut self,
+        action: AudioAction,
+        platform: &mut impl AudioOutput,
+        output: OutputId,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Level, AudioError> {
         let check = |platform: &_| {
             if cancelled() || AudioOutput::default_output(platform) != Some(output) {
                 Err(AudioError::Cancelled)
@@ -147,7 +157,11 @@ impl AudioLevels {
             }
         };
         check(platform)?;
-        let controls = Controls::new(platform, output);
+        let selection = match action {
+            AudioAction::Step(..) | AudioAction::MediaMute => ChannelSelection::Preferred,
+            _ => ChannelSelection::Explicit,
+        };
+        let controls = Controls::new(platform, output, selection);
         let before = controls
             .reading(platform, output)
             .ok_or(AudioError::Unavailable)?;
@@ -258,10 +272,19 @@ impl Change {
 const VOLUME_TOLERANCE: f32 = 0.0001;
 const READBACK_INTERVAL: Duration = Duration::from_millis(20);
 
+fn volume_matches(level: Fraction, target: Fraction) -> bool {
+    (level.get() - target.get()).abs() <= VOLUME_TOLERANCE
+}
+
+enum ChannelSelection {
+    Preferred,
+    Explicit,
+}
+
 struct Controls(Vec<VolumeControl>);
 
 impl Controls {
-    fn new(platform: &impl AudioOutput, output: OutputId) -> Self {
+    fn new(platform: &impl AudioOutput, output: OutputId, selection: ChannelSelection) -> Self {
         for control in [VolumeControl::VirtualMain, VolumeControl::Main] {
             if platform.has_volume(output, control) {
                 return Self(vec![control]);
@@ -269,6 +292,9 @@ impl Controls {
         }
         let mut channels = platform.stereo_channels(output);
         channels.retain(|&channel| channel != 0);
+        if channels.is_empty() && matches!(selection, ChannelSelection::Explicit) {
+            channels.extend([1, 2]);
+        }
         channels.sort_unstable();
         channels.dedup();
         Self(
@@ -307,14 +333,29 @@ impl Controls {
         change: Change,
         check: &impl Fn(&P) -> Result<(), AudioError>,
     ) -> Result<AudioReading, AudioError> {
-        let current = self
-            .volume(platform, output)
-            .ok_or(AudioError::Unavailable)?;
+        let original: Vec<_> = self
+            .0
+            .iter()
+            .map(|&control| {
+                platform
+                    .volume(output, control)
+                    .ok_or(AudioError::Unavailable)
+            })
+            .collect::<Result<_, _>>()?;
+        if original.is_empty() {
+            return Err(AudioError::Unavailable);
+        }
+        let current =
+            Fraction(original.iter().map(|value| value.get()).sum::<f32>() / original.len() as f32);
         let mut last_target = None;
         for attempt in 0..change.attempts() {
             check(platform)?;
             let target = change.target(current, attempt);
-            if (target.get() - current.get()).abs() <= VOLUME_TOLERANCE {
+            let at_target = match change {
+                Change::Absolute(_) => original.iter().all(|&level| volume_matches(level, target)),
+                Change::Step(..) => volume_matches(current, target),
+            };
+            if at_target {
                 return Ok(AudioReading {
                     output,
                     volume: Some(current),
@@ -332,37 +373,59 @@ impl Controls {
             {
                 break;
             }
-            let mut attempted = false;
-            for &control in &self.0 {
+            for (index, &control) in self.0.iter().enumerate() {
                 check(platform)?;
                 if !platform.set_volume(output, control, target) {
-                    break;
+                    self.restore_volume(platform, output, &original[..index], check)?;
+                    return Err(AudioError::Unavailable);
                 }
-                attempted = true;
-            }
-            if !attempted {
-                break;
             }
             for _ in 0..4 {
                 check(platform)?;
                 platform.wait_for_readback(READBACK_INTERVAL);
                 check(platform)?;
-                let reading = self
-                    .reading(platform, output)
-                    .ok_or(AudioError::Unavailable)?;
-                let actual = reading.volume.ok_or(AudioError::Unavailable)?;
+                let Some(reading) = self.reading(platform, output) else {
+                    continue;
+                };
+                let Some(actual) = reading.volume else {
+                    continue;
+                };
                 let difference = actual.get() - current.get();
                 let advanced = match change {
                     Change::Step(Direction::Up, _) => difference > VOLUME_TOLERANCE,
                     Change::Step(Direction::Down, _) => difference < -VOLUME_TOLERANCE,
-                    Change::Absolute(_) => difference.abs() > VOLUME_TOLERANCE,
+                    Change::Absolute(_) => self.0.iter().all(|&control| {
+                        platform.volume(output, control).is_some_and(|level| {
+                            volume_matches(level, target)
+                                || (target > Fraction::ZERO
+                                    && target < Fraction::FULL
+                                    && level.percent() == target.percent())
+                        })
+                    }),
                 };
                 if advanced {
                     return Ok(reading);
                 }
             }
+            if matches!(change, Change::Absolute(_)) {
+                self.restore_volume(platform, output, &original, check)?;
+            }
         }
         Err(AudioError::Unavailable)
+    }
+
+    fn restore_volume<P: AudioOutput>(
+        &self,
+        platform: &mut P,
+        output: OutputId,
+        original: &[Fraction],
+        check: &impl Fn(&P) -> Result<(), AudioError>,
+    ) -> Result<(), AudioError> {
+        for (&control, &level) in self.0.iter().zip(original) {
+            check(platform)?;
+            platform.set_volume(output, control, level);
+        }
+        Ok(())
     }
 
     fn set_mute<P: AudioOutput>(

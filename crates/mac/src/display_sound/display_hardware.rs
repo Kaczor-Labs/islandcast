@@ -198,11 +198,20 @@ impl Link {
 #[derive(Debug, Default)]
 pub struct MacDisplayHardware {
     links: HashMap<String, Link>,
+    discovered: bool,
 }
 
 impl Ddc for MacDisplayHardware {
-    fn discover(&mut self) {
+    fn invalidate(&mut self) {
         self.links.clear();
+        self.discovered = false;
+    }
+
+    fn discover(&mut self) {
+        if self.discovered {
+            return;
+        }
+        self.discovered = true;
         let Some(calls) = io_av() else {
             return;
         };
@@ -253,6 +262,7 @@ impl Ddc for MacDisplayHardware {
     }
 
     fn send(&mut self, uuid: &str, packet: &[u8]) -> bool {
+        self.discover();
         let (Some(link), Some(calls)) = (self.links.get_mut(uuid), io_av()) else {
             return false;
         };

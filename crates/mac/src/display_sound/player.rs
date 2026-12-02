@@ -17,6 +17,8 @@ pub struct SpotifyProcess(i32);
 /// Why the Apple event could not resume Spotify.
 #[derive(Debug, Error)]
 pub enum ResumeError {
+    #[error("Spotify resume cancelled")]
+    Cancelled,
     #[error("Automation access to Spotify was refused")]
     AutomationRefused,
     #[error("Spotify play Apple event failed with status {0}")]
@@ -40,7 +42,10 @@ impl SpotifyProcess {
     /// # Errors
     ///
     /// Returns the reason Automation consent or the play command failed.
-    pub fn resume(self) -> Result<(), ResumeError> {
+    pub fn resume(self, cancelled: impl Fn() -> bool) -> Result<(), ResumeError> {
+        if cancelled() {
+            return Err(ResumeError::Cancelled);
+        }
         autoreleasepool(|_| {
             let target = NSAppleEventDescriptor::descriptorWithProcessIdentifier(self.0);
             let address = target.aeDesc();
@@ -51,6 +56,9 @@ impl SpotifyProcess {
             let status = unsafe {
                 AEDeterminePermissionToAutomateTarget(address, typeWildCard, typeWildCard, true)
             };
+            if cancelled() {
+                return Err(ResumeError::Cancelled);
+            }
             resume_status(status as isize)?;
             let event = NSAppleEventDescriptor::
                 appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID(
@@ -60,6 +68,9 @@ impl SpotifyProcess {
                     kAutoGenerateReturnID as i16,
                     kAnyTransactionID,
                 );
+            if cancelled() {
+                return Err(ResumeError::Cancelled);
+            }
             let reply = event
                 .sendEventWithOptions_timeout_error(
                     NSAppleEventSendOptions::WaitForReply | NSAppleEventSendOptions::NeverInteract,
