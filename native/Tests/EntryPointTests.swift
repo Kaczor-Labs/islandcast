@@ -1,3 +1,4 @@
+import CIslandcast
 import Darwin
 import Dispatch
 import Foundation
@@ -46,6 +47,22 @@ final class EntryPointTests: XCTestCase {
         let worker = finish(try run(["--worker"], home: home))
         XCTAssertEqual(worker.0, 2)
         XCTAssertTrue(worker.1.hasPrefix("islandcast --worker:"))
+    }
+
+    func testWorkerDrainsExactlyOneSelfSpawnedJob() throws {
+        let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+            .appendingPathComponent("Islandcast.app/Contents/MacOS/islandcast")
+        let job = try WorkerJob(id: 1, kind: UInt8(IC_WORKER_WEB),
+                                input: Data("https://example.org/?utm_source=test".utf8),
+                                executable: executable)
+        let hello = try XCTUnwrap(job.next())
+        XCTAssertEqual(hello.message, UInt8(IC_WORKER_HELLO))
+        XCTAssertEqual(hello.sequence, 1)
+        let done = try XCTUnwrap(job.next())
+        XCTAssertEqual(done.message, UInt8(IC_WORKER_DONE))
+        XCTAssertEqual(done.sequence, 2)
+        XCTAssertEqual(done.data, Data("https://example.org/".utf8))
+        XCTAssertNil(try job.next())
     }
 
     private func temporaryHome() throws -> URL {
