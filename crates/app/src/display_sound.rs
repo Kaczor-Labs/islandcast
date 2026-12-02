@@ -425,8 +425,10 @@ impl Feature {
             band.place(report_frame);
         }
         let report_visible = band.is_some() && report_frame.is_some();
-        self.feedback.update(cx, |feedback, cx| {
-            feedback.set_report_visible(report_visible, cx)
+        cx.update(|cx| {
+            self.feedback.update(cx, |feedback, cx| {
+                feedback.set_report_visible(report_visible, cx)
+            });
         });
         pill.place(resting.map(|mut frame| {
             if let Some(width) = width
