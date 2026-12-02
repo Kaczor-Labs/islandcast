@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui_kit::{AnyView, App, AppContext, Entity, Global, Window};
+use gpui_kit::{AnyView, App, AppContext, Context, Entity, EventEmitter, Global, Window};
 use islandcast_core::{downloads_extras::speech_use::SpeechUse, transcription_server::Preferences};
 use islandcast_mac::transcription_server::{Server, sweep_uploads};
 use islandcast_ui::transcription_server::{Intent, Page, Snapshot};
@@ -15,7 +15,13 @@ struct Sharing {
     server: Option<Server>,
     preferences: Preferences,
     feedback: Option<String>,
+    /// Counts started servers, so a late failure of a replaced one is ignored.
+    generation: u64,
+    failed: async_channel::Sender<u64>,
 }
+
+struct Changed;
+impl EventEmitter<Changed> for Sharing {}
 
 pub(super) fn setup(speech: SpeechUse, cx: &mut App) {
     let Some((folder, home)) = super::data_folder().zip(std::env::var_os("HOME")) else {
@@ -23,6 +29,7 @@ pub(super) fn setup(speech: SpeechUse, cx: &mut App) {
     };
     sweep_uploads();
     let preferences = Preferences::load(&folder);
+    let (failed, failures) = async_channel::unbounded();
     let mut sharing = Sharing {
         folder,
         model: super::speech_models(&PathBuf::from(home)),
@@ -30,12 +37,31 @@ pub(super) fn setup(speech: SpeechUse, cx: &mut App) {
         server: None,
         preferences,
         feedback: None,
+        generation: 0,
+        failed,
     };
     sharing.apply();
-    let sharing = cx.new(|cx: &mut gpui_kit::Context<Sharing>| {
+    let sharing = cx.new(|cx: &mut Context<Sharing>| {
         cx.on_app_quit(|sharing, _| {
             sharing.server = None;
             async {}
+        })
+        .detach();
+        cx.spawn(async move |sharing, cx| {
+            while let Ok(generation) = failures.recv().await {
+                let updated = sharing.update(cx, |sharing, cx| {
+                    if generation == sharing.generation && sharing.server.take().is_some() {
+                        sharing.feedback = Some(
+                            "Transcription sharing stopped. Turn it off and on to restart it."
+                                .into(),
+                        );
+                        cx.emit(Changed);
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
         })
         .detach();
         sharing
@@ -50,6 +76,14 @@ pub(super) fn pane(window: &mut Window, cx: &mut App) -> AnyView {
         .map_or_else(Snapshot::default, |sharing| sharing.read(cx).snapshot());
     let page = cx.new(|cx| Page::new(snapshot, window, cx));
     if let Some(sharing) = sharing {
+        let shown = page.downgrade();
+        cx.subscribe(&sharing, move |sharing, _: &Changed, cx| {
+            let snapshot = sharing.read(cx).snapshot();
+            shown
+                .update(cx, |page, cx| page.set_snapshot(snapshot, cx))
+                .ok();
+        })
+        .detach();
         cx.subscribe(&page, move |page, intent: &Intent, cx| {
             let snapshot = sharing.update(cx, |sharing, _| {
                 sharing.handle(*intent);
@@ -74,11 +108,16 @@ impl Sharing {
     fn apply(&mut self) {
         self.server = None;
         self.feedback = None;
+        self.generation += 1;
         if self.preferences.enabled {
+            let (failed, generation) = (self.failed.clone(), self.generation);
             match Server::start(
                 self.preferences.port,
                 self.model.clone(),
                 self.speech.clone(),
+                move || {
+                    let _ = failed.try_send(generation);
+                },
             ) {
                 Ok(server) => self.server = Some(server),
                 Err(error) => self.feedback = Some(error.to_string()),

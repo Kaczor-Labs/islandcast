@@ -485,6 +485,25 @@ fn islandcast_pages(cx: &mut TestAppContext) -> Vec<Off> {
             governed: ids(governed),
         });
     }
+
+    let asked = Rc::new(Cell::new(0));
+    let (window, page) = open(cx, |window, cx| {
+        cx.new(|cx| crate::transcription_server::Page::new(Default::default(), window, cx))
+    });
+    count::<_, crate::transcription_server::Intent>(cx, &page, &asked);
+    pages.push(Off {
+        page: Tab::Transcription.title(),
+        window,
+        asked,
+        switch: "share-local-transcription".into(),
+        governed: ids(&[
+            "transcription-server-port",
+            "apply-transcription-port",
+            "copy-transcription-url",
+            "copy-transcription-token",
+            "regenerate-transcription-token",
+        ]),
+    });
     pages
 }
 
@@ -622,7 +641,7 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
     pages.extend(launcher_pages(cx));
     pages.extend(clipboard_pages(cx));
     pages.extend(islandcast_pages(cx));
-    assert_eq!(pages.len(), 26, "every feature switch is walked");
+    assert_eq!(pages.len(), 27, "every feature switch is walked");
     let mut took_keys = Vec::new();
     let mut took_clicks = Vec::new();
 

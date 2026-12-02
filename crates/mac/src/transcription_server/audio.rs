@@ -165,7 +165,11 @@ pub(super) fn prepare(upload: &Upload) -> Result<tempfile::NamedTempFile, Respon
 
 /// Sweeps only this app's staged requests. Call while holding the app's data lock.
 pub fn sweep() {
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+    sweep_in(&std::env::temp_dir());
+}
+
+fn sweep_in(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
     for entry in entries.flatten() {
@@ -287,5 +291,26 @@ mod tests {
         assert!(samples[count / 2].is_finite());
         assert!(samples[count / 2] > 0.1);
         assert_eq!(decoder.read(&mut samples).unwrap(), 0);
+    }
+
+    #[test]
+    fn sweep_removes_only_staged_upload_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = |name: &str| folder.path().join(name);
+        let staged = path(&format!("{PREFIX}a.wav"));
+        let other = path("other.wav");
+        let linked = path(&format!("{PREFIX}link"));
+        let nested = path(&format!("{PREFIX}folder"));
+        std::fs::write(&staged, b"x").unwrap();
+        std::fs::write(&other, b"x").unwrap();
+        std::os::unix::fs::symlink(&other, &linked).unwrap();
+        std::fs::create_dir(&nested).unwrap();
+
+        sweep_in(folder.path());
+
+        assert!(!staged.exists());
+        assert!(other.exists());
+        assert!(linked.symlink_metadata().is_ok());
+        assert!(nested.is_dir());
     }
 }

@@ -85,7 +85,13 @@ impl std::fmt::Debug for Server {
 }
 
 impl Server {
-    pub fn start(port: u16, model: PathBuf, access: SpeechUse) -> Result<Self, StartError> {
+    /// `failed` runs on the accept thread if the listener dies while the server is still wanted.
+    pub fn start(
+        port: u16,
+        model: PathBuf,
+        access: SpeechUse,
+        failed: impl FnOnce() + Send + 'static,
+    ) -> Result<Self, StartError> {
         let token = Arc::new(RwLock::new(token::load()?));
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let listener = bind(address).map_err(|source| StartError::Listen { port, source })?;
@@ -123,6 +129,7 @@ impl Server {
                 let token = token.clone();
                 let jobs = jobs.clone();
                 move || {
+                    let mut died = false;
                     for result in listener.incoming() {
                         if running.load(Ordering::Acquire) {
                             break;
@@ -137,7 +144,10 @@ impl Server {
                             {
                                 continue;
                             }
-                            Err(_) => break,
+                            Err(_) => {
+                                died = true;
+                                break;
+                            }
                         };
                         let accepted = Instant::now();
                         let Ok(control) = stream.try_clone() else {
@@ -176,6 +186,9 @@ impl Server {
                     }
                     clients.close(|connection| connection.close());
                     jobs.close();
+                    if died && !running.load(Ordering::Acquire) {
+                        failed();
+                    }
                 }
             })
             .map_err(|error| {

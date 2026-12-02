@@ -15,6 +15,7 @@ Clients send `Authorization: Bearer <token>` on both endpoints.
 - Each connection serves one request, with no more than eight clients at once. Missing or foreign Host headers are refused before checking the bearer token. The 16 KiB head has five seconds to arrive. The full request has 30 seconds. Uploads require Content-Length and allow 25 MiB of audio plus 64 KiB of form overhead. `Expect: 100-continue` receives an interim reply after header validation.
 - The upload must start with a recognized WAV, FLAC, Ogg, MP3, MP4/M4A, or WebM signature. The system decoder must also support the container and codec on this Mac. Audio over one hour is refused. Uploads are staged in private temporary files for decoding and removed when work ends. Startup sweeps this app's stale uploads.
 - Validated uploads reach one model worker in submission order. The existing `SpeechUse` gate arbitrates with other Islandcast speech work. A busy model returns 503 with `Retry-After: 5`. The existing pinned model installs on demand. Recognition uses bounded batches of mono 16 kHz samples and stays on this Mac.
+- While sharing is off, the page keeps the port, address and token controls, dimmed and taking no click or key (`form::gated`). If the listener dies while sharing is on, the server stops and the page drops "Listening on this Mac only" and says sharing stopped.
 - The listener and model worker block when idle. Each upload can half-close its sending side and still read the reply. A reset cancels pending or active work. Disabling sharing signals cancellation and closes active sockets.
 
 ## Source and differences
@@ -39,4 +40,4 @@ The source is the AGPL-3.0-or-later Tinycast fork at `fa0347111a49e004c6fe2ea2f0
 
 ## Validation
 
-Core tests cover byte-by-byte reads, authentication and routing, multipart validation and limits, both response formats, FIFO and speech arbitration, connection tracking, local preferences and backup exclusion. macOS socket tests cover loopback binding, a complete half-close and a subsequent reset. A real-model check uses an installed Parakeet Ultra model and a local audio fixture from a client on the same Mac.
+Core tests cover byte-by-byte reads, authentication and routing, multipart validation and limits, both response formats, FIFO and speech arbitration, connection tracking, local preferences and backup exclusion. macOS tests cover loopback binding, a complete half-close, a subsequent reset, the request deadline and the upload sweep. `settings::switches_off` walks the sharing switch. A real-model check uses an installed Parakeet Ultra model and a local audio fixture from a client on the same Mac.

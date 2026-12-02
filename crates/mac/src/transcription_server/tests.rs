@@ -67,3 +67,19 @@ fn detects_reset_even_after_the_client_finishes_sending() {
         assert_eq!(reset, Ok(true));
     });
 }
+
+#[test]
+fn a_spent_deadline_times_out_without_reading() {
+    let listener = bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    client.write_all(b"x").unwrap();
+    let deadline = Cell::new(Duration::ZERO);
+    let mut reader = DeadlineReader {
+        stream: &server,
+        accepted: Instant::now(),
+        deadline: &deadline,
+    };
+    let error = reader.read(&mut [0; 1]).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+}

@@ -44,10 +44,15 @@ impl Page {
         let port = cx.new(|cx| {
             InputState::new(window, cx).default_value(snapshot.preferences.port.to_string())
         });
-        let port_edits = cx.subscribe_in(&port, window, |page, _, event, _, cx| match event {
-            InputEvent::PressEnter { .. } => page.apply_port(cx),
-            InputEvent::Change => cx.notify(),
-            _ => {}
+        let port_edits = cx.subscribe_in(&port, window, |page, _, event, _, cx| {
+            if !page.snapshot.preferences.enabled {
+                return;
+            }
+            match event {
+                InputEvent::PressEnter { .. } => page.apply_port(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }
         });
         Self {
             snapshot,
@@ -67,6 +72,9 @@ impl Page {
     }
 
     fn apply_port(&self, cx: &mut Context<Self>) {
+        if !self.snapshot.preferences.enabled {
+            return;
+        }
         if let Some(port) = self
             .pending_port(cx)
             .filter(|port| *port != self.snapshot.preferences.port)
@@ -76,6 +84,8 @@ impl Page {
     }
 
     fn connection_rows(&self, cx: &Context<Self>) -> [AnyElement; 3] {
+        let enabled = self.snapshot.preferences.enabled;
+        let live = enabled && self.snapshot.listening;
         let pending = self.pending_port(cx);
         let mut port = Row::new("Port");
         if pending.is_none() {
@@ -83,21 +93,22 @@ impl Page {
         }
         let url = self.snapshot.preferences.base_url();
         [
-            port.trailing(Input::new(&self.port).aria_label("Port").small().w(px(88.0)))
+            port.trailing(Input::new(&self.port).id("transcription-server-port").aria_label("Port").disabled(!enabled).small().w(px(88.0)))
                 .trailing(Button::new("apply-transcription-port").label("Apply").small().outline()
-                    .disabled(pending.is_none_or(|port| port == self.snapshot.preferences.port))
+                    .disabled(!enabled || pending.is_none_or(|port| port == self.snapshot.preferences.port))
                     .on_click(cx.listener(|page, _, _, cx| page.apply_port(cx))))
                 .build(),
             Row::new("Base URL").subtitle(url.clone())
                 .trailing(Button::new("copy-transcription-url").label("Copy URL").small().outline()
+                    .disabled(!enabled)
                     .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone()))))
                 .build(),
             Row::new("Token").subtitle("Send it as a Bearer token.")
                 .trailing(Button::new("copy-transcription-token").label("Copy Token").small().outline()
-                    .disabled(!self.snapshot.listening)
+                    .disabled(!live)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Intent::CopyToken))))
                 .trailing(Button::new("regenerate-transcription-token").label("Regenerate Token").small().outline()
-                    .disabled(!self.snapshot.listening)
+                    .disabled(!live)
                     .on_click(cx.listener(|_, _, window, cx| {
                         let page = cx.weak_entity();
                         window.open_alert_dialog(cx, move |dialog, _, _| {
@@ -131,11 +142,12 @@ impl Render for Page {
                 }))
                 .build(),
         ];
-        if enabled {
-            rows.extend(self.connection_rows(cx));
-            if self.snapshot.listening {
-                rows.push(Row::new("Listening on this Mac only").build());
-            }
+        rows.extend(
+            self.connection_rows(cx)
+                .map(|row| form::gated(enabled, row)),
+        );
+        if enabled && self.snapshot.listening {
+            rows.push(Row::new("Listening on this Mac only").build());
         }
         if let Some(message) = &self.snapshot.feedback {
             rows.push(Row::new(message.clone()).build());
