@@ -10,6 +10,8 @@ use gpui_kit::{
 
 use super::{Morph, Outline, Pill};
 use crate::theme;
+use crate::timer::Face;
+use islandcast_core::timer::Timer;
 
 const PILL: (f32, f32) = (96.0, 24.0);
 const PANEL: (f32, f32) = (750.0, 475.0);
@@ -103,6 +105,43 @@ fn the_pill_redraws_only_for_a_new_appearance(cx: &mut TestAppContext) {
     pill.update(cx, |pill, cx| pill.set_appearance(solid, cx));
     cx.run_until_parked();
     assert_eq!(notified.get(), 1);
+}
+
+thread_local! {
+    static TIMER_CLICKS: Cell<u32> = const { Cell::new(0) };
+}
+
+#[gpui_kit::test]
+fn a_countdown_on_the_pill_takes_the_click_until_it_goes(cx: &mut TestAppContext) {
+    let clicks = Rc::new(RefCell::new(Vec::new()));
+    let left = clicks.clone();
+    let window = cx.open_window(size(px(PILL.0), px(PILL.1)), |_, _| {
+        Pill::new(move |_| left.borrow_mut().push("open"), |_| {})
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut timer = Timer::default();
+    timer.start("5m".parse().expect("a valid timer"), Duration::ZERO);
+    let face = Face::new(&timer, Duration::ZERO);
+    let count = |_: &mut gpui_kit::App| TIMER_CLICKS.with(|clicks| clicks.set(clicks.get() + 1));
+    window
+        .update(&mut cx, |pill, _, cx| pill.set_timer(face, count, cx))
+        .unwrap();
+    let center = cx.update(|window, cx| {
+        window.render_frame(cx);
+        let size = window.viewport_size();
+        point(size.width / 2., size.height / 2.)
+    });
+
+    cx.simulate_click(center, Default::default());
+    assert_eq!(TIMER_CLICKS.with(Cell::get), 1);
+    assert!(clicks.borrow().is_empty(), "the countdown took the click");
+
+    window
+        .update(&mut cx, |pill, _, cx| pill.set_timer(None, count, cx))
+        .unwrap();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.simulate_click(center, Default::default());
+    assert_eq!(clicks.borrow().as_slice(), ["open"]);
 }
 
 struct Blank;

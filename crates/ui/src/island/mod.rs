@@ -64,6 +64,8 @@ pub struct Pill {
     monitor_images: Option<crate::images::Images>,
     push_badge: Option<islandcast_core::ipc::Badge>,
     push_action: Option<fn(&mut App)>,
+    timer: Option<crate::timer::Face>,
+    timer_action: Option<fn(&mut App)>,
     music: Option<islandcast_core::music::Summary>,
     music_images: Option<crate::images::Images>,
     on_music: Option<Box<PillAction>>,
@@ -97,6 +99,8 @@ impl Pill {
             monitor_images: None,
             push_badge: None,
             push_action: None,
+            timer: None,
+            timer_action: None,
             music: None,
             music_images: None,
             on_music: None,
@@ -230,7 +234,7 @@ impl Pill {
         }
     }
 
-    /// Shows what local tools pushed while no notice or script card takes the pill. A click on
+    /// Shows what local tools pushed while no notice, script card or countdown takes the pill. A click on
     /// an alert count runs `action`, which opens the Waiting page.
     pub fn set_push_badge(
         &mut self,
@@ -241,6 +245,21 @@ impl Pill {
         self.push_action = Some(action);
         if self.push_badge != badge {
             self.push_badge = badge;
+            cx.notify();
+        }
+    }
+
+    /// Shows a countdown under the notices and script cards and over pushed badges and
+    /// downloads. `action` runs when the countdown is clicked.
+    pub fn set_timer(
+        &mut self,
+        face: Option<crate::timer::Face>,
+        action: fn(&mut App),
+        cx: &mut Context<Self>,
+    ) {
+        self.timer_action = Some(action);
+        if self.timer != face {
+            self.timer = face;
             cx.notify();
         }
     }
@@ -290,6 +309,12 @@ impl Render for Pill {
             .zip(self.script_card_images.as_mut())
             .map(|(card, images)| crate::script_commands::island_card(card, images, cx));
         free &= script.is_none();
+        let timer = self
+            .timer
+            .as_ref()
+            .filter(|_| free)
+            .map(crate::timer::pill_badge);
+        free &= timer.is_none();
         let push = self
             .push_badge
             .as_ref()
@@ -323,92 +348,50 @@ impl Render for Pill {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|pill, _, _, cx| {
-                    if pill.archive.is_some()
-                        && let Some(action) = pill.archive_action
-                        && pill
-                            .level_indicator
-                            .as_ref()
-                            .is_none_or(|level| !level.read(cx).is_showing(cx))
-                    {
-                        action(cx);
-                    } else if pill.archive.is_none()
-                        && pill.system_notice.is_some()
-                        && let Some(dismiss) = pill.dismiss_system_notice.clone()
-                        && pill
-                            .level_indicator
-                            .as_ref()
-                            .is_none_or(|level| !level.read(cx).is_showing(cx))
-                    {
-                        dismiss(cx);
-                    } else if pill.archive.is_none()
-                        && pill.system_notice.is_none()
-                        && pill.bluetooth.is_some()
-                        && let Some(dismiss) = pill.bluetooth_dismiss
-                        && pill
-                            .level_indicator
-                            .as_ref()
-                            .is_none_or(|level| !level.read(cx).is_showing(cx))
-                    {
-                        dismiss(cx);
-                    } else if pill.archive.is_none()
-                        && pill.system_notice.is_none()
-                        && pill.bluetooth.is_none()
-                        && pill.script_card.is_some()
-                        && let Some(action) = pill.script_card_action
-                        && pill
-                            .level_indicator
-                            .as_ref()
-                            .is_none_or(|level| !level.read(cx).is_showing(cx))
-                    {
-                        action(cx);
-                    } else if pill.archive.is_none()
-                        && pill.system_notice.is_none()
-                        && pill.bluetooth.is_none()
-                        && pill.script_card.is_none()
-                        && matches!(
-                            pill.push_badge,
-                            Some(islandcast_core::ipc::Badge::Alerts(_))
-                        )
-                        && let Some(action) = pill.push_action
-                        && pill
-                            .level_indicator
-                            .as_ref()
-                            .is_none_or(|level| !level.read(cx).is_showing(cx))
-                    {
-                        action(cx);
-                    } else if pill.archive.is_none()
-                        && pill.system_notice.is_none()
-                        && pill.bluetooth.is_none()
-                        && pill.script_card.is_none()
-                        && pill.push_badge.is_none()
-                        && pill
-                            .level_indicator
-                            .as_ref()
-                            .is_none_or(|level| !level.read(cx).is_showing(cx))
-                        && let Some(path) = pill
-                            .download_activity
-                            .as_ref()
-                            .and_then(|item| item.reveal.as_deref())
-                        && let Some(reveal) = &pill.reveal_download
-                    {
-                        reveal(path);
+                    let level = pill
+                        .level_indicator
+                        .as_ref()
+                        .is_some_and(|level| level.read(cx).is_showing(cx));
+                    // The click goes to what the pill shows, in the order it shows them.
+                    if level {
+                    } else if pill.archive.is_some() {
+                        if let Some(action) = pill.archive_action {
+                            return action(cx);
+                        }
+                    } else if pill.system_notice.is_some() {
+                        if let Some(dismiss) = pill.dismiss_system_notice.clone() {
+                            return dismiss(cx);
+                        }
+                    } else if pill.bluetooth.is_some() {
+                        if let Some(dismiss) = pill.bluetooth_dismiss {
+                            return dismiss(cx);
+                        }
+                    } else if pill.script_card.is_some() {
+                        if let Some(action) = pill.script_card_action {
+                            return action(cx);
+                        }
+                    } else if pill.timer.is_some() {
+                        if let Some(action) = pill.timer_action {
+                            return action(cx);
+                        }
+                    } else if let Some(badge) = &pill.push_badge {
+                        if matches!(badge, islandcast_core::ipc::Badge::Alerts(_))
+                            && let Some(action) = pill.push_action
+                        {
+                            return action(cx);
+                        }
+                    } else if let Some(item) = &pill.download_activity {
+                        if let Some(path) = item.reveal.as_deref()
+                            && let Some(reveal) = &pill.reveal_download
+                        {
+                            return reveal(path);
+                        }
                     } else if pill.music.is_some()
-                        && pill.archive.is_none()
-                        && pill.system_notice.is_none()
-                        && pill.bluetooth.is_none()
-                        && pill.script_card.is_none()
-                        && pill.push_badge.is_none()
-                        && pill.download_activity.is_none()
-                        && pill
-                            .level_indicator
-                            .as_ref()
-                            .is_none_or(|level| !level.read(cx).is_showing(cx))
                         && let Some(open) = &pill.on_music
                     {
-                        open(cx);
-                    } else {
-                        (pill.on_click)(cx);
+                        return open(cx);
                     }
+                    (pill.on_click)(cx);
                 }),
             )
             .on_mouse_down(
@@ -421,6 +404,7 @@ impl Render for Pill {
             .children(system)
             .children(bluetooth)
             .children(script)
+            .children(timer)
             .children(push)
             .children(download)
             .children(music)

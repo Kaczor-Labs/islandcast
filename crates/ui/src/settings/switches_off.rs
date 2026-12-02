@@ -414,9 +414,9 @@ fn islandcast_pages(cx: &mut TestAppContext) -> Vec<Off> {
     let mut snapshot = crate::downloads_extras::Snapshot::default();
     let settings = &mut snapshot.settings;
     (settings.downloads, settings.distill, settings.torrents) = (false, false, false);
-    (settings.small_tools, settings.scripts) = (false, false);
+    (settings.small_tools, settings.scripts, settings.timer) = (false, false, false);
     cx.update(|cx| cx.set_global(snapshot));
-    let downloads: [(Tab, &str, &[&'static str]); 5] = [
+    let downloads: [(Tab, &str, &[&'static str]); 6] = [
         (
             Tab::Downloads,
             "Downloads",
@@ -429,6 +429,11 @@ fn islandcast_pages(cx: &mut TestAppContext) -> Vec<Off> {
         ),
         (Tab::Downloads, "Torrents", &["Builtin(TorrentFile)-shown"]),
         (Tab::SmallTools, "Small Tools", &["Builtin(Password)-shown"]),
+        (
+            Tab::SmallTools,
+            "Island Timer",
+            &["Builtin(StartTimer)-shown"],
+        ),
         (
             Tab::ScriptCommands,
             "Enable custom commands",
@@ -586,7 +591,7 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
     pages.extend(launcher_pages(cx));
     pages.extend(clipboard_pages(cx));
     pages.extend(islandcast_pages(cx));
-    assert_eq!(pages.len(), 24, "every feature switch is walked");
+    assert_eq!(pages.len(), 25, "every feature switch is walked");
     let mut took_keys = Vec::new();
     let mut took_clicks = Vec::new();
 

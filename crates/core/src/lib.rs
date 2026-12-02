@@ -30,6 +30,7 @@ pub mod system_monitor;
 pub mod system_notices;
 pub mod taildrop;
 pub mod text_items;
+pub mod timer;
 mod tint;
 pub mod url_cleaner;
 pub mod window_management;

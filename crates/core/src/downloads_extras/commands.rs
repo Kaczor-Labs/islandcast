@@ -25,6 +25,7 @@ pub struct Settings {
     pub small_tools: bool,
     pub scripts: bool,
     pub english_numbers: bool,
+    pub timer: bool,
     pub commands: BTreeMap<Builtin, CommandPreferences>,
 }
 
@@ -41,6 +42,7 @@ impl Default for Settings {
             small_tools: false,
             scripts: false,
             english_numbers: false,
+            timer: true,
             commands: BTreeMap::new(),
         }
     }
@@ -94,10 +96,18 @@ pub enum Builtin {
     AirDrop,
     CleanUrl,
     CalculatorHistory,
+    StartTimer,
+    Timer5,
+    Timer10,
+    Timer15,
+    Timer25,
+    PauseResumeTimer,
+    AddTimerMinute,
+    StopTimer,
 }
 
 impl Builtin {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 22] = [
         Self::Video,
         Self::Audio,
         Self::Transcript,
@@ -112,6 +122,26 @@ impl Builtin {
         Self::AirDrop,
         Self::CleanUrl,
         Self::CalculatorHistory,
+        Self::StartTimer,
+        Self::Timer5,
+        Self::Timer10,
+        Self::Timer15,
+        Self::Timer25,
+        Self::PauseResumeTimer,
+        Self::AddTimerMinute,
+        Self::StopTimer,
+    ];
+
+    /// The Timer feature's commands, as Settings lists them.
+    pub const TIMER: [Self; 8] = [
+        Self::StartTimer,
+        Self::Timer5,
+        Self::Timer10,
+        Self::Timer15,
+        Self::Timer25,
+        Self::PauseResumeTimer,
+        Self::AddTimerMinute,
+        Self::StopTimer,
     ];
     pub const SMALL_TOOLS: [Self; 4] = [
         Self::Password,
@@ -137,6 +167,14 @@ impl Builtin {
             Self::AirDrop => "downloads-extras:air-drop",
             Self::CleanUrl => "downloads-extras:clean-url",
             Self::CalculatorHistory => "downloads-extras:calculator-history",
+            Self::StartTimer => "downloads-extras:timer",
+            Self::Timer5 => "downloads-extras:timer-5m",
+            Self::Timer10 => "downloads-extras:timer-10m",
+            Self::Timer15 => "downloads-extras:timer-15m",
+            Self::Timer25 => "downloads-extras:timer-25m",
+            Self::PauseResumeTimer => "downloads-extras:timer-pause-resume",
+            Self::AddTimerMinute => "downloads-extras:timer-add-minute",
+            Self::StopTimer => "downloads-extras:timer-stop",
         }
     }
 
@@ -164,6 +202,12 @@ impl Builtin {
             Self::AirDrop => "airplayaudio",
             Self::CleanUrl => "wand.and.stars",
             Self::CalculatorHistory => "plus.forwardslash.minus",
+            Self::StartTimer | Self::Timer5 | Self::Timer10 | Self::Timer15 | Self::Timer25 => {
+                "timer"
+            }
+            Self::PauseResumeTimer => "playpause",
+            Self::AddTimerMinute => "plus.circle",
+            Self::StopTimer => "stop.circle",
         }
     }
 
@@ -171,6 +215,7 @@ impl Builtin {
     pub fn tint(self) -> crate::IconTint {
         match self {
             Self::CalculatorHistory => crate::IconTint::Green,
+            command if Self::TIMER.contains(&command) => crate::IconTint::Orange,
             _ => crate::IconTint::Cyan,
         }
     }
@@ -195,6 +240,14 @@ impl Builtin {
                 &["link", "tracking", "utm", "strip", "clipboard"],
             ),
             Self::CalculatorHistory => ("Calculator History", &[]),
+            Self::StartTimer => ("Timer", &["countdown", "start timer"]),
+            Self::Timer5 => ("Timer 5m", &["countdown"]),
+            Self::Timer10 => ("Timer 10m", &["countdown"]),
+            Self::Timer15 => ("Timer 15m", &["countdown"]),
+            Self::Timer25 => ("Timer 25m", &["countdown", "focus"]),
+            Self::PauseResumeTimer => ("Pause / Resume Timer", &["countdown"]),
+            Self::AddTimerMinute => ("Add 1 Minute", &["timer", "countdown"]),
+            Self::StopTimer => ("Stop Timer", &["cancel", "countdown"]),
         }
     }
 
@@ -208,7 +261,27 @@ impl Builtin {
                 settings.small_tools
             }
             Self::CalculatorHistory => true,
+            Self::StartTimer
+            | Self::Timer5
+            | Self::Timer10
+            | Self::Timer15
+            | Self::Timer25
+            | Self::PauseResumeTimer
+            | Self::AddTimerMinute
+            | Self::StopTimer => settings.timer,
         }
+    }
+
+    /// The length a preset Timer command starts.
+    pub fn timer_preset(self) -> Option<std::time::Duration> {
+        let minutes = match self {
+            Self::Timer5 => 5,
+            Self::Timer10 => 10,
+            Self::Timer15 => 15,
+            Self::Timer25 => 25,
+            _ => return None,
+        };
+        Some(std::time::Duration::from_secs(minutes * 60))
     }
 }
 

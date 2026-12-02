@@ -898,6 +898,11 @@ pub static ENTRIES: &[Entry] = &[
         "Calculator History",
         &["results", "shortcut", "launcher"],
     ),
+    Entry::row(
+        Anchor::SMALL_TOOLS_TIMER,
+        "Island Timer",
+        &["countdown", "focus", "pomodoro"],
+    ),
     Entry::pane(
         Tab::ScriptCommands,
         &["islandcast", "custom", "script", "shell", "terminal"],
@@ -1229,6 +1234,7 @@ mod tests {
                 "Small Tools",
                 "Small Tools",
                 "Calculator History",
+                "Island Timer",
                 "Script Commands",
                 "Enable custom commands",
                 "Add Custom Command",

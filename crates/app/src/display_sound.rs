@@ -907,6 +907,7 @@ pub(crate) fn place_feedback(island: &crate::Island, cx: &AsyncApp) {
     let pill = resting.map(|frame| island.download_pill_frame(frame));
     island.display_sound.place(&island.pill, pill, open);
     cx.update(crate::downloads_extras::update_notice_clock);
+    cx.update(crate::timer::update_clock);
 }
 
 pub(crate) fn dispatch(

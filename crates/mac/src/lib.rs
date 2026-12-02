@@ -72,6 +72,7 @@ pub mod keyboard_mouse;
 pub mod mac_tools;
 pub mod processes;
 pub mod text_items;
+pub mod timer;
 pub mod window_management;
 
 pub mod emoji;

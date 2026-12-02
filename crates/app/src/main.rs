@@ -7,6 +7,7 @@ mod display_sound;
 mod hyper_key;
 mod push;
 mod text_items;
+mod timer;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::io::{self, Write};
@@ -313,6 +314,7 @@ fn start(cx: &mut App) {
         system_pill_width: Cell::new(PILL_WIDTH),
         system_notices: RefCell::default(),
         bluetooth_pill_width: Cell::new(PILL_WIDTH),
+        timer_pill_width: Cell::new(None),
         launcher_search_expires: Cell::new(None),
         application_scan: RefCell::new(None),
         previous_app_pid: Cell::new(None),
@@ -525,6 +527,7 @@ fn start(cx: &mut App) {
     emoji::start(&bound, cx);
     window_management::wire(&bound, cx);
     capture::setup(&bound, cx);
+    timer::setup(&bound, cx);
     downloads_extras::setup(&bound, cx);
     archives::setup(&bound, cx);
     script_commands::setup(&bound, cx);
@@ -884,6 +887,7 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
             None if islandcast_core::taildrop::owns_command(&id) => {
                 clipboard::run_taildrop(&id, cx)
             }
+            None if id == timer::QUERY_ENTRY => timer::run_query(cx),
             None => {
                 window_management::launch(island, &id, cx);
                 capture::run(island, &id, cx);
@@ -1109,6 +1113,8 @@ struct Island {
     system_pill_width: Cell<f64>,
     system_notices: RefCell<islandcast_core::system_notices::Monitor>,
     bluetooth_pill_width: Cell<f64>,
+    /// The resting pill's width while it shows a countdown.
+    timer_pill_width: Cell<Option<f64>>,
     launcher_search_expires: Cell<Option<Instant>>,
     application_scan: RefCell<Option<Task<()>>>,
     previous_app_pid: Cell<Option<i32>>,

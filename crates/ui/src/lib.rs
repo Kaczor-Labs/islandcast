@@ -18,6 +18,7 @@ pub mod system_notices;
 pub mod taildrop;
 pub mod text_items;
 pub mod theme;
+pub mod timer;
 
 pub mod clipboard;
 pub mod display_sound;

@@ -173,6 +173,7 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         runtime.arm_rates(cx);
         runtime.update_notice_clock(cx);
         runtime.publish(cx);
+        super::timer::set_enabled(runtime.settings.timer, cx);
         cx.on_app_quit(|runtime, _| {
             runtime.shutdown();
             async {}
@@ -472,6 +473,14 @@ impl Runtime {
                 self.hide_launcher(cx);
                 self.small_tool(command, cx);
             }
+            Builtin::StartTimer
+            | Builtin::Timer5
+            | Builtin::Timer10
+            | Builtin::Timer15
+            | Builtin::Timer25
+            | Builtin::PauseResumeTimer
+            | Builtin::AddTimerMinute
+            | Builtin::StopTimer => super::timer::command(command, cx),
         }
     }
 
@@ -724,6 +733,7 @@ impl Runtime {
                 Toggle::SmallTools => &mut settings.small_tools,
                 Toggle::Scripts => &mut settings.scripts,
                 Toggle::EnglishNumbers => &mut settings.english_numbers,
+                Toggle::Timer => &mut settings.timer,
             };
             *flag = enabled;
         })?;
@@ -749,6 +759,7 @@ impl Runtime {
             Toggle::SmallTools if !enabled => self.desktop.small.stop(),
             Toggle::EnglishNumbers => self.calculator(cx),
             Toggle::Torrents => self.toggle_torrents(enabled, cx),
+            Toggle::Timer => super::timer::set_enabled(enabled, cx),
             _ => {}
         }
         self.update_commands(cx);
@@ -1078,20 +1089,25 @@ impl Island {
         &self,
         mut frame: islandcast_core::Rect,
     ) -> islandcast_core::Rect {
-        // The first activity wider than the resting pill holds it, in the order the pill draws.
+        // The first activity that shows holds the pill, in the order the pill draws. A countdown
+        // always has a width; the others count only when wider than the resting pill.
         // Activity widens the pill, never narrows it below its chosen size.
+        let rest = islandcast_core::island::PILL_WIDTH;
+        let wide = |width: f64| (width > rest).then_some(width);
         let width = [
-            self.archive_pill_width.get(),
-            self.system_pill_width.get(),
-            self.bluetooth_pill_width.get(),
-            self.script_pill_width.get(),
-            super::push::pill_width(),
-            self.download_pill_width.get(),
-            self.music.pill_width(),
+            wide(self.archive_pill_width.get()),
+            wide(self.system_pill_width.get()),
+            wide(self.bluetooth_pill_width.get()),
+            wide(self.script_pill_width.get()),
+            self.timer_pill_width.get(),
+            wide(super::push::pill_width()),
+            wide(self.download_pill_width.get()),
+            wide(self.music.pill_width()),
         ]
         .into_iter()
-        .find(|&width| width > islandcast_core::island::PILL_WIDTH)
-        .unwrap_or(islandcast_core::island::PILL_WIDTH)
+        .flatten()
+        .next()
+        .unwrap_or(rest)
         .max(frame.width);
         frame.x -= (width - frame.width) / 2.0;
         frame.width = width;
