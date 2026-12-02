@@ -23,6 +23,8 @@ const TRACKING: &[&str] = &[
 pub enum Error {
     #[error("No link in the clipboard or the browser.")]
     NoLink,
+    #[error("No link in the clipboard.")]
+    NoClipboardLink,
     #[error("TinyURL did not return a short link.")]
     InvalidReply,
     #[error("Could not copy to the clipboard.")]

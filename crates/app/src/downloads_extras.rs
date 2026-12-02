@@ -468,7 +468,7 @@ impl Runtime {
                 self.hide_launcher(cx);
                 self.torrent_command(command, cx);
             }
-            Builtin::Password | Builtin::ShortLink | Builtin::AirDrop => {
+            Builtin::Password | Builtin::ShortLink | Builtin::AirDrop | Builtin::CleanUrl => {
                 self.hide_launcher(cx);
                 self.small_tool(command, cx);
             }

@@ -14,6 +14,7 @@ use islandcast_core::downloads_extras::{
     small_tools,
     torrent::{self, Torrents},
 };
+use islandcast_core::url_cleaner::{self, Outcome};
 use islandcast_mac::{
     ActionShortcut, KeyCapture,
     downloads_extras::{
@@ -325,6 +326,12 @@ impl Runtime {
                 let result = operation.copy_password(&mut desktop::SmallTools);
                 self.complete_small(&operation, result, cx);
             }
+            Builtin::CleanUrl => {
+                let result = clean_url(desktop::clipboard_text(), |url| {
+                    desktop::copy(url, small_tools::ClipboardVisibility::Ordinary)
+                });
+                self.complete_small(&operation, result, cx);
+            }
             Builtin::ShortLink => {
                 let work = operation.clone();
                 cx.spawn(async move |runtime, cx| {
@@ -625,5 +632,55 @@ impl Runtime {
             Ok(()) => self.notice("Parakeet Ultra Removed", cx),
             Err(error) => self.error(error, cx),
         }
+    }
+}
+
+/// Cleans the clipboard's address and writes it back only when something was removed.
+fn clean_url(
+    clipboard: Option<String>,
+    copy: impl FnOnce(&str) -> Result<(), small_tools::Error>,
+) -> Result<String, small_tools::Error> {
+    match url_cleaner::clean(clipboard.as_deref().unwrap_or_default()) {
+        Outcome::Cleaned(url) => copy(&url).map(|()| "Clean URL Copied".into()),
+        Outcome::AlreadyClean => Ok("URL Already Clean".into()),
+        Outcome::NotUrl => Err(small_tools::Error::NoClipboardLink),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_url_writes_only_a_changed_address() {
+        let mut written = None;
+        let result = clean_url(
+            Some("https://example.com/?q=1&utm_source=x".into()),
+            |url| {
+                written = Some(url.to_owned());
+                Ok(())
+            },
+        );
+        assert_eq!(result.as_deref(), Ok("Clean URL Copied"));
+        assert_eq!(written.as_deref(), Some("https://example.com/?q=1"));
+        let untouched = |_: &str| -> Result<(), small_tools::Error> { panic!("wrote") };
+        assert_eq!(
+            clean_url(Some("https://example.com/".into()), untouched).as_deref(),
+            Ok("URL Already Clean")
+        );
+        assert_eq!(
+            clean_url(Some("hello".into()), untouched),
+            Err(small_tools::Error::NoClipboardLink)
+        );
+        assert_eq!(
+            clean_url(None, untouched),
+            Err(small_tools::Error::NoClipboardLink)
+        );
+        assert_eq!(
+            clean_url(Some("https://example.com/?fbclid=1".into()), |_| {
+                Err(small_tools::Error::Clipboard)
+            }),
+            Err(small_tools::Error::Clipboard)
+        );
     }
 }
