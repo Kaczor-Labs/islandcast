@@ -4,6 +4,7 @@
 
 ## History
 
+- The native host reads Clipboard History's storage and FTS health through the [C interface](core-facade.md). A readable store can report unavailable indexing. A health read never creates, migrates or repairs the database.
 - History defaults on for a fresh store, keeps unpinned copies for 90 elapsed days and uses Paste as its default action. Indexed recognition defaults off. Exclusions replace the initial Keychain Access and Passwords list and affect only new copies. If saved preferences are unreadable, startup reports the error and leaves capture off.
 - Capture compares the general pasteboard version before reading anything else. See [Clipboard History polling](clipboard-history.md) for the timer, wake signals and idle trade-off.
 - Internal and sensitive markers and foreground bundle exclusions skip the whole copy. Quicklink selection reads and snippet transfers drain pending capture before borrowing the clipboard. Polling skips temporary content and the owned restore, and a newer user write can still enter history. A secret prompt suspends capture, invalidates image work and discards clipboard changes made during the prompt. Submitting additionally purges binary-exact matches with at most one trailing line ending, including pins and disk-only rows. A busy WAL truncate remains pending across reopen. The caller can retry it at the capture cadence.

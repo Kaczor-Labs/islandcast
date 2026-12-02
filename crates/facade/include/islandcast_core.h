@@ -1,0 +1,98 @@
+#ifndef ISLANDCAST_CORE_H
+#define ISLANDCAST_CORE_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define IC_ABI_VERSION 1
+#define IC_MAX_FRAME_BYTES 65536
+#define IC_MAX_PENDING_EFFECTS 32
+
+#define IC_OK 0
+#define IC_PANIC (-1)
+#define IC_POISONED (-2)
+#define IC_INVALID_ARGUMENT (-3)
+#define IC_FRAME_TOO_LARGE (-4)
+#define IC_INVALID_UTF8 (-5)
+#define IC_INVALID_ENVELOPE (-6)
+#define IC_UNSUPPORTED_VERSION (-7)
+#define IC_QUEUE_FULL (-8)
+#define IC_INTERNAL (-9)
+
+#define IC_MOD_COMMAND 1
+#define IC_MOD_OPTION 2
+#define IC_MOD_CONTROL 4
+#define IC_MOD_SHIFT 8
+#define IC_MOD_FUNCTION 16
+
+#define IC_CHORD_IGNORE 0
+#define IC_CHORD_CANCEL 1
+#define IC_CHORD_CLEAR 2
+#define IC_CHORD_BIND 3
+
+#define IC_GESTURE_PLAIN 0
+#define IC_GESTURE_MIDDLE 1
+#define IC_GESTURE_BOUNCE 2
+
+typedef struct ic_core ic_core;
+
+typedef struct ic_buf {
+    uint8_t *data;
+    uint32_t len;
+} ic_buf;
+
+/*
+ * Each palette has one serial owner. Calls on its handle, including close, must
+ * never overlap or re-enter. Handles can move between threads with the owner.
+ * IC_PANIC makes the handle unusable. Later calls return IC_POISONED, except
+ * close, which still releases it. Invalid non-null pointers are caller errors.
+ *
+ * Inputs are borrowed until the function returns. Outputs are writable,
+ * aligned and disjoint from all other inputs and outputs. A zero-length
+ * input may use NULL. Lengths count bytes and exclude any terminator.
+ */
+int32_t ic_abi_version(uint32_t *out_version);
+
+/*
+ * The data directory is an absolute Unix path in filesystem bytes, with no
+ * embedded NUL. The empty path disables disk inspection. Open copies the path.
+ * It returns a handle on success and writes NULL to out_core on failure.
+ */
+int32_t ic_core_open(const uint8_t *path, uint32_t path_len, ic_core **out_core);
+int32_t ic_core_close(ic_core *core);
+
+/*
+ * Accept one versioned UTF-8 JSON request and queue its effect. Run storage
+ * calls on the host's serial storage executor, off the UI thread.
+ * out_wake is 1 only when a successful call changes the queue from empty to
+ * nonempty. The host schedules a drain on that edge. There are no callbacks.
+ */
+int32_t ic_call(ic_core *core, const uint8_t *json, uint32_t json_len, uint8_t *out_wake);
+
+/*
+ * Take all queued effects as one UTF-8 JSON frame, in revision order.
+ * An empty drain or an error writes {NULL, 0}. out_buf must hold no live buffer.
+ * Free a nonempty result exactly once, with both fields unchanged, even if the
+ * handle was closed first. A {NULL, 0} buffer can be freed as a no-op.
+ */
+int32_t ic_drain(ic_core *core, ic_buf *out_buf);
+int32_t ic_buf_free(ic_buf buf);
+
+/* Chord decisions use the shortcut recorder's platform key code and IC_MOD_* bits. */
+int32_t ic_chord_decide(ic_core *core, uint16_t key_code, uint8_t modifiers, uint8_t *out_decision);
+
+/*
+ * Gesture times are finite seconds. The two flags are 0 or 1. since_last_middle
+ * is ignored if has_last_middle is 0. Both decisions write their output on success.
+ */
+int32_t ic_gesture_decide(ic_core *core, uint8_t three_down, double frame_age, double settled_for,
+                         uint8_t has_last_middle, double since_last_middle, uint8_t *out_decision);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

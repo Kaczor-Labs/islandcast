@@ -6,6 +6,7 @@ The [local transcription server](transcription-server.md) uses the same Parakeet
 
 ## Invariants
 
+- The native host checks whether the existing database can answer a read through the [C interface](core-facade.md). Health checks do not open a second writer.
 - Downloads, Fast Downloads, Timestamps, Torrents, Wi-Fi plus iPhone, Small Tools, and Script Commands start off. Distill and [Island Timer](timer.md) start on. A hidden command retains its binding. A disabled feature blocks its command dispatch.
 - The storage-enabled core owns a single SQLite file for Settings, script rows, calculator history and rates, separate regular and Distill queue records, and the backup journal. WAL lets readers keep a snapshot while the app writes. Lock contention has a 250 ms busy timeout. The platform crate also compiles with core storage disabled.
 - A queue has one runtime owner. Regular downloads reserve at most three workers and one transcript slot. Distill releases held links into one worker. Exact source and kind are unique while unfinished. Progress is in memory. A cancelled worker keeps its slot until exit. Completed outcomes become visible immediately and stay in memory until the database accepts them. Waiting work survives quit, held work stays held, and interrupted workers cannot update newer attempts. Terminal rows expire after seven days.
