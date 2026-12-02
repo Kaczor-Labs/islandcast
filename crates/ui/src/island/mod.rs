@@ -44,6 +44,8 @@ pub struct Pill {
     archive: Option<crate::archives::Notice>,
     archive_images: Option<crate::images::Images>,
     archive_action: Option<fn(&mut App)>,
+    system: Option<islandcast_core::system_monitor::Hot>,
+    system_images: Option<crate::images::Images>,
 }
 
 impl Pill {
@@ -60,6 +62,8 @@ impl Pill {
             archive: None,
             archive_images: None,
             archive_action: None,
+            system: None,
+            system_images: None,
         }
     }
 
@@ -98,6 +102,20 @@ impl Pill {
         }
     }
 
+    /// Shows the System Monitor's warning while nothing else holds the pill.
+    pub fn set_system_badge(
+        &mut self,
+        badge: Option<islandcast_core::system_monitor::Hot>,
+        images: crate::images::Images,
+        cx: &mut Context<Self>,
+    ) {
+        if self.system != badge {
+            self.system_images.get_or_insert(images);
+            self.system = badge;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -126,6 +144,11 @@ impl Render for Pill {
             .as_ref()
             .filter(|_| level.is_none() && archive.is_none())
             .map(crate::downloads_extras::island_activity);
+        let system = self
+            .system
+            .filter(|_| level.is_none() && archive.is_none() && download.is_none())
+            .zip(self.system_images.as_mut())
+            .map(|(hot, images)| crate::system_monitor::badge(hot, images, cx));
         div()
             .size_full()
             .rounded_full()
@@ -168,6 +191,7 @@ impl Render for Pill {
             .children(level)
             .children(archive)
             .children(download)
+            .children(system)
     }
 }
 

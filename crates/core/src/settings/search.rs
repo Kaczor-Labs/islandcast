@@ -556,6 +556,11 @@ pub static ENTRIES: &[Entry] = &[
         "Show in screenshots and videos",
         &["screen recording", "screen sharing", "capture", "hide"],
     ),
+    Entry::row(
+        Anchor::ISLAND,
+        "System Monitor",
+        &["cpu", "memory", "disk", "network", "processes", "eject"],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -1037,6 +1042,7 @@ mod tests {
             [
                 "Island",
                 "Show in screenshots and videos",
+                "System Monitor",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",

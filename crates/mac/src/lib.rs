@@ -10,6 +10,7 @@ mod settings_window;
 mod shortcut;
 mod symbols;
 mod system_actions;
+pub mod system_monitor;
 pub mod taildrop;
 
 use clipboard::taildrop_finder_selection;

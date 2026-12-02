@@ -49,11 +49,14 @@ mod downloads_extras;
 mod emoji;
 mod file_search;
 mod keyboard_mouse;
+mod system_monitor;
 mod window_management;
 use std::time::Instant;
 
 use islandcast_mac::app_settings;
-use islandcast_ui::settings::island::{Island as IslandSettings, ShowInCaptures};
+use islandcast_ui::settings::island::{
+    Island as IslandSettings, ShowInCaptures, SystemMonitorEnabled,
+};
 
 fn main() {
     if let Some(result) = islandcast_mac::file_search::helper(std::env::args_os()) {
@@ -284,6 +287,7 @@ fn start(cx: &mut App) {
         capture: RefCell::new(None),
         display_sound,
         emoji: emoji::Emoji::default(),
+        system_monitor: system_monitor::SystemMonitor::default(),
         file_search: file_search::Feature::new(file_home),
         app_hotkeys: app_hotkeys::AppHotkeys::default(),
         window_management,
@@ -334,6 +338,7 @@ fn start(cx: &mut App) {
     });
     bound.set_animations(preferences.animations_enabled, cx);
     bound.set_shows_in_captures(preferences.island_shows_in_captures);
+    system_monitor::publish(&bound, preferences.system_monitor_enabled, cx);
     bound.watch_number_format(cx);
     if restore_failed {
         // The user restarted for this restore; say on screen that it did not happen.
@@ -435,6 +440,16 @@ fn start(cx: &mut App) {
         }
     })
     .detach();
+    cx.subscribe(&bound.settings.island, {
+        let island = bound.clone();
+        move |_, change: &SystemMonitorEnabled, cx| {
+            let island = island.clone();
+            let enabled = change.0;
+            cx.spawn(async move |cx| system_monitor::set_enabled(&island, enabled, cx))
+                .detach();
+        }
+    })
+    .detach();
 
     let executor = cx.foreground_executor().clone();
     let app = cx.to_async();
@@ -517,8 +532,10 @@ fn open_settings(
         let (views, launcher) = (views.clone(), launcher.clone());
         let display_sound = display_sound.clone();
         move |window, cx| {
-            let island_settings =
-                cx.new(|_| IslandSettings::new(values.preferences.island_shows_in_captures));
+            let island_settings = cx.new(|_| {
+                IslandSettings::new(values.preferences.island_shows_in_captures)
+                    .with_system_monitor(values.preferences.system_monitor_enabled)
+            });
             let general = cx.new(|cx| General::new(values, images(), window, cx));
             let calculator_rows = downloads_extras::calculator_rows(cx);
             general.update(cx, |general, _| {
@@ -749,6 +766,11 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 let island = island.clone();
                 cx.spawn(async move |cx| emoji::show(&island, cx)).detach();
             }
+            Some(Command::SystemMonitor) => {
+                let island = island.clone();
+                cx.spawn(async move |cx| system_monitor::show(&island, cx))
+                    .detach();
+            }
             Some(
                 command @ (Command::ClipboardHistory
                 | Command::PasteSequentially
@@ -973,6 +995,7 @@ struct Island {
     capture: RefCell<Option<KeyCapture>>,
     display_sound: display_sound::Feature,
     emoji: emoji::Emoji,
+    system_monitor: system_monitor::SystemMonitor,
     file_search: file_search::Feature,
     app_hotkeys: app_hotkeys::AppHotkeys,
     window_management: window_management::WindowManagement,
@@ -1130,6 +1153,8 @@ impl Island {
                 was_open
             })
         });
+        // Reads stop as the shrink starts, not when it ends.
+        system_monitor::stop(self, cx);
         if matches!(closed, Ok(true)) {
             self.file_search.close();
             self.view.update(cx, |view, cx| view.clear_file_images(cx));
@@ -1152,6 +1177,7 @@ impl Island {
             return;
         }
         island.launcher.place(None);
+        system_monitor::put_away(island, cx);
         display_sound::place_feedback(island, cx);
         clipboard::place_notice(cx);
         cx.update(text_items::launcher_closed);

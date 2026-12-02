@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use islandcast_core::launcher::system_action::{Feedback, SystemAction, arguments};
+use islandcast_core::system_monitor::VolumeFlags;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, msg_send};
@@ -746,7 +747,7 @@ fn set_muted(muted: bool, device: u32) -> Result<(), Failure> {
     Ok(())
 }
 
-fn mounted_volumes() -> Vec<Retained<NSURL>> {
+pub(crate) fn mounted_volumes() -> Vec<Retained<NSURL>> {
     NSFileManager::defaultManager()
         .mountedVolumeURLsIncludingResourceValuesForKeys_options(
             None,
@@ -756,14 +757,15 @@ fn mounted_volumes() -> Vec<Retained<NSURL>> {
         .unwrap_or_default()
 }
 
-fn mounted_volume_exists(url: &NSURL) -> bool {
+pub(crate) fn mounted_volume_exists(url: &NSURL) -> bool {
     let path = url.path().map(|path| path.to_string());
     mounted_volumes()
         .iter()
         .any(|mounted| mounted.path().map(|path| path.to_string()) == path)
 }
 
-fn eject_all_disks() -> Result<usize, Failure> {
+/// What macOS says about a mounted volume; `None` when it would not say anything.
+pub(crate) fn volume_flags(url: &NSURL) -> Option<VolumeFlags> {
     // SAFETY: reading Foundation constants.
     let (ejectable, internal, local, root) = unsafe {
         (
@@ -774,23 +776,27 @@ fn eject_all_disks() -> Result<usize, Failure> {
         )
     };
     let keys = NSArray::from_slice(&[ejectable, internal, local, root]);
+    let values = url.resourceValuesForKeys_error(&keys).ok()?;
+    let flag = |key| {
+        values
+            .objectForKey(key)
+            .and_then(|value| value.downcast::<NSNumber>().ok())
+            .map(|value| value.boolValue())
+    };
+    Some(VolumeFlags {
+        ejectable: flag(ejectable),
+        internal: flag(internal),
+        local: flag(local),
+        root: flag(root),
+    })
+}
+
+fn eject_all_disks() -> Result<usize, Failure> {
     let mut failures = Vec::new();
     let mut ejected = 0;
     for url in mounted_volumes() {
-        let Ok(values) = url.resourceValuesForKeys_error(&keys) else {
-            continue;
-        };
-        let flag = |key| {
-            values
-                .objectForKey(key)
-                .and_then(|value| value.downcast::<NSNumber>().ok())
-                .map(|value| value.boolValue())
-        };
-        if flag(local) == Some(false) || flag(internal) == Some(true) || flag(root) == Some(true) {
-            continue;
-        }
         // A dock's fixed-media drive is external but not ejectable, so external alone qualifies.
-        if !(flag(ejectable) == Some(true) || flag(internal) == Some(false)) {
+        if !volume_flags(&url).is_some_and(VolumeFlags::is_ejectable) {
             continue;
         }
         // Ejecting one volume takes the device, so a vanished sibling is done.

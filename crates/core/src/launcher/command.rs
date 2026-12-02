@@ -28,10 +28,11 @@ pub enum Command {
     PastePlainText,
     CopyPath,
     RenameInFinder,
+    SystemMonitor,
 }
 
 impl Command {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Settings,
         Self::About,
         Self::Quit,
@@ -48,6 +49,7 @@ impl Command {
         Self::PastePlainText,
         Self::CopyPath,
         Self::RenameInFinder,
+        Self::SystemMonitor,
     ];
 
     /// The entry's id, and the value stored for it.
@@ -69,6 +71,7 @@ impl Command {
             Self::PastePlainText => "command:paste-plain-text",
             Self::CopyPath => "command:copy-path",
             Self::RenameInFinder => "command:finder-rename",
+            Self::SystemMonitor => "command:system-monitor",
         }
     }
 
@@ -96,6 +99,7 @@ impl Command {
             Self::PastePlainText => "Paste Plain Text",
             Self::CopyPath => "Copy Path",
             Self::RenameInFinder => "Rename in Finder",
+            Self::SystemMonitor => "System Monitor",
         }
     }
 
@@ -117,6 +121,7 @@ impl Command {
             Self::PastePlainText => "doc.plaintext",
             Self::CopyPath => "doc.on.clipboard",
             Self::RenameInFinder => "pencil",
+            Self::SystemMonitor => "gauge.with.dots.needle.67percent",
         }
     }
 
@@ -136,6 +141,7 @@ impl Command {
             | Self::PastePlainText
             | Self::CopyPath
             | Self::RenameInFinder => IconTint::Indigo,
+            Self::SystemMonitor => IconTint::Green,
         }
     }
 
@@ -157,6 +163,15 @@ impl Command {
             Self::PastePlainText => &["unformatted", "clipboard", "rich text"],
             Self::CopyPath => &["finder", "file", "folder", "url", "link", "document"],
             Self::RenameInFinder => &["rename", "file"],
+            Self::SystemMonitor => &[
+                "cpu",
+                "memory",
+                "disk",
+                "network",
+                "processes",
+                "activity",
+                "eject",
+            ],
             _ => &[],
         }
     }
@@ -207,7 +222,8 @@ mod tests {
                 "Rename in Finder",
                 "Search Emoji & Symbols",
                 "Search Quicklinks",
-                "Search Snippets"
+                "Search Snippets",
+                "System Monitor"
             ]
         );
         for entry in &entries {

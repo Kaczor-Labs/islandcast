@@ -119,6 +119,8 @@ pub struct Preferences {
     pub calc_number_style: CalcNumberStyle,
     pub animations_enabled: bool,
     pub island_shows_in_captures: bool,
+    /// The System page and the closed pill's warning; off until the user turns it on.
+    pub system_monitor_enabled: bool,
 }
 
 impl Default for Preferences {
@@ -129,6 +131,7 @@ impl Default for Preferences {
             calc_number_style: CalcNumberStyle::default(),
             animations_enabled: true,
             island_shows_in_captures: true,
+            system_monitor_enabled: false,
         }
     }
 }
@@ -145,6 +148,14 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_monitor_is_off_until_turned_on() {
+        let absent: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(!absent.system_monitor_enabled);
+        let on: Preferences = serde_json::from_str(r#"{"systemMonitorEnabled":true}"#).unwrap();
+        assert!(on.system_monitor_enabled);
+    }
 
     #[test]
     fn absent_and_unknown_settings_keep_the_defaults() {

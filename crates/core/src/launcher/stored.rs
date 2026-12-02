@@ -211,6 +211,7 @@ mod tests {
             calc_number_style: CalcNumberStyle::English,
             animations_enabled: false,
             island_shows_in_captures: false,
+            system_monitor_enabled: true,
         };
         palette.preferences = preferences.clone();
         let json = Stored::of(&palette, Some(DEFAULT_SHORTCUT)).to_json();
