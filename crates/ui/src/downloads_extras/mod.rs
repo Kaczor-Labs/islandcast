@@ -119,7 +119,7 @@ pub(crate) fn island_activity(activity: &IslandActivity) -> gpui_kit::Div {
         |fraction| format!("{} · {:.0}%", activity.text, fraction * 100.0),
     );
     let text_color = if activity.failure {
-        gpui_kit::rgb(0xff9a94).into()
+        theme::destructive()
     } else {
         theme::text_primary()
     };

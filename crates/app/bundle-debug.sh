@@ -17,4 +17,9 @@ fi
 mkdir -p "$bundle/Contents/MacOS"
 cp "$1" "$bundle/Contents/MacOS/islandcast"
 cp "$(dirname "$0")/Info.plist" "$bundle/Contents/Info.plist"
-codesign --force --sign - "$bundle"
+# Hardened Runtime stops other processes injecting libraries into the app that holds
+# the privacy permissions. ISLANDCAST_SIGN_IDENTITY picks a certificate; the default
+# is an ad-hoc signature.
+codesign --force --options runtime \
+    --entitlements "$(dirname "$0")/entitlements.plist" \
+    --sign "${ISLANDCAST_SIGN_IDENTITY:--}" "$bundle"
