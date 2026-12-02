@@ -98,8 +98,10 @@ pub fn displays() -> Vec<Display> {
                     width: frame.size.width,
                     height: frame.size.height,
                 },
-                menu_bar_height: (frame.origin.y + frame.size.height)
-                    - (visible.origin.y + visible.size.height),
+                // An auto-hidden menu bar leaves no gap, but the camera housing stays.
+                menu_bar_height: ((frame.origin.y + frame.size.height)
+                    - (visible.origin.y + visible.size.height))
+                    .max(screen.safeAreaInsets().top),
                 built_in: CGDisplayIsBuiltin(id),
             })
         })
@@ -129,6 +131,8 @@ pub struct Panel {
     window: Retained<NSPanel>,
     view: Retained<NSView>,
     blur: Option<Retained<NSVisualEffectView>>,
+    /// The blur's corners follow the panel's height, as the resting pill's do.
+    pill_radius: bool,
     outside_click: RefCell<Option<OutsideClick>>,
 }
 
@@ -147,6 +151,7 @@ impl Panel {
             layer.setCornerRadius(height / 2.0);
         }
         panel.blur = Some(blur);
+        panel.pill_radius = true;
         Some(panel)
     }
 
@@ -226,6 +231,7 @@ impl Panel {
             window,
             view: view.retain(),
             blur: None,
+            pill_radius: false,
             outside_click: RefCell::new(None),
         })
     }
@@ -271,6 +277,14 @@ impl Panel {
             NSPoint::new(frame.x, frame.y),
             NSSize::new(frame.width, frame.height),
         );
+        if self.pill_radius
+            && let Some(layer) = self.blur.as_ref().and_then(|blur| blur.layer())
+        {
+            CATransaction::begin();
+            CATransaction::setDisableActions(true);
+            layer.setCornerRadius(frame.size.height / 2.0);
+            CATransaction::commit();
+        }
         self.window.setFrame_display(frame, true);
         // Shows the panel without activating the app.
         self.window.orderFrontRegardless();

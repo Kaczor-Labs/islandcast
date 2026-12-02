@@ -211,11 +211,16 @@ mod tests {
             calc_number_style: CalcNumberStyle::English,
             animations_enabled: false,
             island_shows_in_captures: false,
+            island_appearance: crate::island::Appearance {
+                size: crate::island::PillSize::Wide,
+                ..Default::default()
+            },
         };
         palette.preferences = preferences.clone();
         let json = Stored::of(&palette, Some(DEFAULT_SHORTCUT)).to_json();
         assert!(json.contains("\"popToRootTimeout\": 15"));
         assert!(json.contains("\"calculatorNumberStyle\": \"english\""));
+        assert!(json.contains("\"size\": \"wide\""));
         let mut restored = Palette::new(Index::default());
         Stored::from_json(&json).apply(&mut restored);
         assert_eq!(restored.preferences, preferences);

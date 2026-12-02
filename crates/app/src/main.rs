@@ -21,7 +21,7 @@ use gpui_kit::{
 use islandcast::{images, now, scan};
 use islandcast_core::Rect;
 use islandcast_core::chord::Chord;
-use islandcast_core::island::{PILL_HEIGHT, PILL_WIDTH, pill_frame};
+use islandcast_core::island::{Appearance, PILL_HEIGHT, PILL_WIDTH, pill_frame_with};
 use islandcast_core::launcher::command::Command;
 use islandcast_core::launcher::index::{Index, Kind};
 use islandcast_core::launcher::palette::{Effect, Palette};
@@ -56,7 +56,7 @@ mod window_management;
 use std::time::Instant;
 
 use islandcast_mac::app_settings;
-use islandcast_ui::settings::island::{Island as IslandSettings, ShowInCaptures};
+use islandcast_ui::settings::island::{Island as IslandSettings, SetAppearance, ShowInCaptures};
 
 fn main() {
     if let Some(result) = islandcast_mac::file_search::helper(std::env::args_os()) {
@@ -338,6 +338,7 @@ fn start(cx: &mut App) {
     });
     bound.set_animations(preferences.animations_enabled, cx);
     bound.set_shows_in_captures(preferences.island_shows_in_captures);
+    bound.show_appearance(preferences.island_appearance, cx);
     bound.watch_number_format(cx);
     if restore_failed {
         // The user restarted for this restore; say on screen that it did not happen.
@@ -448,6 +449,15 @@ fn start(cx: &mut App) {
         }
     })
     .detach();
+    cx.subscribe(&bound.settings.island, {
+        let island = bound.clone();
+        move |_, change: &SetAppearance, cx| {
+            let (island, appearance) = (island.clone(), change.0);
+            cx.spawn(async move |cx| island.set_appearance(appearance, cx))
+                .detach();
+        }
+    })
+    .detach();
 
     let executor = cx.foreground_executor().clone();
     let app = cx.to_async();
@@ -531,8 +541,14 @@ fn open_settings(
         let (views, launcher) = (views.clone(), launcher.clone());
         let display_sound = display_sound.clone();
         move |window, cx| {
-            let island_settings =
-                cx.new(|_| IslandSettings::new(values.preferences.island_shows_in_captures));
+            let island_settings = cx.new(|cx| {
+                IslandSettings::new(
+                    values.preferences.island_shows_in_captures,
+                    values.preferences.island_appearance,
+                    window,
+                    cx,
+                )
+            });
             let general = cx.new(|cx| General::new(values, images(), window, cx));
             let calculator_rows = downloads_extras::calculator_rows(cx);
             let script_folder_row = script_commands::folder_row(cx);
@@ -1032,19 +1048,49 @@ struct Island {
     hyper_key: hyper_key::HyperKey,
 }
 
+thread_local! {
+    /// The saved pill appearance, which every caller of `Island::resting_frame` places by.
+    static APPEARANCE: Cell<Appearance> = Cell::new(Appearance::default());
+}
+
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.
 fn pill_outline(width: f64) -> Rect {
+    let size = APPEARANCE.get().size;
     Rect {
-        x: (width - PILL_WIDTH) / 2.0,
+        x: (width - size.width()) / 2.0,
         y: 0.0,
-        width: PILL_WIDTH,
-        height: PILL_HEIGHT,
+        width: size.width(),
+        height: size.height(),
     }
 }
 
 impl Island {
     fn resting_frame() -> Option<Rect> {
-        pill_frame(&displays())
+        pill_frame_with(&displays(), APPEARANCE.get())
+    }
+
+    /// Draws the pill, and the surface that grows out of it, as `appearance` says. The caller
+    /// places the panels again.
+    fn show_appearance(&self, appearance: Appearance, cx: &mut App) {
+        APPEARANCE.set(appearance);
+        self.pill_view
+            .update(cx, |pill, cx| pill.set_appearance(appearance, cx));
+        self.morph.update(cx, |morph, _| morph.set_pill(appearance));
+    }
+
+    /// Saves the Island page's appearance and moves the pill to match.
+    fn set_appearance(&self, appearance: Appearance, cx: &mut AsyncApp) {
+        self.edit_palette(cx, |palette| {
+            palette.preferences.island_appearance = appearance;
+        });
+        cx.update(|cx| self.show_appearance(appearance, cx));
+        let settings = &self.settings;
+        let _ = settings.window.update(cx, |_, window, cx| {
+            settings
+                .island
+                .update(cx, |page, cx| page.set_appearance(appearance, window, cx));
+        });
+        self.place_now(cx);
     }
 
     /// The launcher's frame at its current height: the compact bar's or the full list's.
@@ -1135,8 +1181,10 @@ impl Island {
             // height, and the notices under it follow.
             self.launcher.resize_from_top(f64::from(height));
         } else {
-            self.launcher
-                .set_outline(pill_outline(PANEL_WIDTH), PILL_HEIGHT / 2.0);
+            self.launcher.set_outline(
+                pill_outline(PANEL_WIDTH),
+                APPEARANCE.get().size.height() / 2.0,
+            );
             self.launcher
                 .place(Some(frame.grown_from_top(PANEL_WIDTH, f64::from(height))));
             self.pill.place(None);

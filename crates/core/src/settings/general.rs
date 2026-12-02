@@ -119,6 +119,8 @@ pub struct Preferences {
     pub calc_number_style: CalcNumberStyle,
     pub animations_enabled: bool,
     pub island_shows_in_captures: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub island_appearance: crate::island::Appearance,
 }
 
 impl Default for Preferences {
@@ -129,11 +131,12 @@ impl Default for Preferences {
             calc_number_style: CalcNumberStyle::default(),
             animations_enabled: true,
             island_shows_in_captures: true,
+            island_appearance: crate::island::Appearance::default(),
         }
     }
 }
 
-fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub(crate) fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de> + Default,
@@ -151,7 +154,7 @@ mod tests {
         let absent: Preferences = serde_json::from_str("{}").unwrap();
         assert_eq!(absent, Preferences::default());
         let newer: Preferences = serde_json::from_str(
-            r#"{"popToRootTimeout":10,"calculatorNumberStyle":"future","escapeKeyBehavior":"future","animationsEnabled":false}"#,
+            r#"{"popToRootTimeout":10,"calculatorNumberStyle":"future","escapeKeyBehavior":"future","animationsEnabled":false,"islandAppearance":"future"}"#,
         )
         .unwrap();
         assert_eq!(
@@ -160,6 +163,13 @@ mod tests {
                 animations_enabled: false,
                 ..absent
             }
+        );
+        let wide: Preferences =
+            serde_json::from_str(r#"{"islandAppearance":{"size":"wide","newKey":1}}"#).unwrap();
+        assert_eq!(wide.island_appearance.size, crate::island::PillSize::Wide);
+        assert_eq!(
+            wide.island_appearance.displays,
+            crate::island::DisplayPolicy::ExternalOnly
         );
     }
 }

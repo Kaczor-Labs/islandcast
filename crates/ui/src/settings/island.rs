@@ -1,24 +1,67 @@
-//! The island's capture-sharing preference.
+//! The island's capture-sharing and appearance preferences.
 
-use gpui_kit::{Context, EventEmitter, ScrollHandle, Window, prelude::*};
+use gpui_kit::component::IndexPath;
+use gpui_kit::component::select::{SelectEvent, SelectState};
+use gpui_kit::{Context, Entity, EventEmitter, ScrollHandle, SharedString, Window, prelude::*};
+use islandcast_core::island::{Appearance, DisplayPolicy, PillOpacity, PillSize};
 
-use crate::form::{self, Row};
+use crate::form::{self, Row, metrics};
 
 /// Whether the app's windows should be shared with capture tools.
 pub struct ShowInCaptures(pub bool);
 
-/// Shows the application's capture preference and reports the requested value.
+/// The resting pill's requested look and placement.
+pub struct SetAppearance(pub Appearance);
+
+type Picker = Entity<SelectState<Vec<SharedString>>>;
+
+/// Shows the island's preferences and reports the requested values.
 pub struct Island {
     shows: bool,
+    appearance: Appearance,
+    displays: Picker,
+    size: Picker,
+    opacity: Picker,
     scroll: ScrollHandle,
 }
 
 impl EventEmitter<ShowInCaptures> for Island {}
+impl EventEmitter<SetAppearance> for Island {}
 
 impl Island {
-    pub fn new(shows: bool) -> Self {
+    pub fn new(
+        shows: bool,
+        appearance: Appearance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             shows,
+            appearance,
+            displays: picker(
+                DisplayPolicy::ALL,
+                DisplayPolicy::title,
+                appearance.displays,
+                |appearance, displays| appearance.displays = displays,
+                window,
+                cx,
+            ),
+            size: picker(
+                PillSize::ALL,
+                PillSize::title,
+                appearance.size,
+                |appearance, size| appearance.size = size,
+                window,
+                cx,
+            ),
+            opacity: picker(
+                PillOpacity::ALL,
+                PillOpacity::title,
+                appearance.opacity,
+                |appearance, opacity| appearance.opacity = opacity,
+                window,
+                cx,
+            ),
             scroll: ScrollHandle::new(),
         }
     }
@@ -27,6 +70,81 @@ impl Island {
         self.shows = shows;
         cx.notify();
     }
+
+    /// Shows the appearance the app now holds.
+    pub fn set_appearance(
+        &mut self,
+        appearance: Appearance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        select(
+            &self.displays,
+            &DisplayPolicy::ALL,
+            appearance.displays,
+            window,
+            cx,
+        );
+        select(&self.size, &PillSize::ALL, appearance.size, window, cx);
+        select(
+            &self.opacity,
+            &PillOpacity::ALL,
+            appearance.opacity,
+            window,
+            cx,
+        );
+        if self.appearance != appearance {
+            self.appearance = appearance;
+            cx.notify();
+        }
+    }
+}
+
+/// A pop-up of `all`, which reports the page's appearance with the picked value `set` in it.
+fn picker<T: Copy + PartialEq + 'static, const N: usize>(
+    all: [T; N],
+    title: fn(T) -> &'static str,
+    selected: T,
+    set: fn(&mut Appearance, T),
+    window: &mut Window,
+    cx: &mut Context<Island>,
+) -> Picker {
+    let labels = all.map(|value| SharedString::from(title(value))).to_vec();
+    let index = all.iter().position(|value| *value == selected);
+    let state = cx.new(|cx| SelectState::new(labels, index.map(IndexPath::new), window, cx));
+    cx.subscribe(
+        &state,
+        move |page, _, event: &SelectEvent<Vec<SharedString>>, cx| {
+            if let SelectEvent::Confirm(Some(label)) = event
+                && let Some(value) = all
+                    .into_iter()
+                    .find(|value| title(*value) == label.as_ref())
+            {
+                let mut next = page.appearance;
+                set(&mut next, value);
+                if next != page.appearance {
+                    page.appearance = next;
+                    cx.emit(SetAppearance(next));
+                    cx.notify();
+                }
+            }
+        },
+    )
+    .detach();
+    state
+}
+
+fn select<T: PartialEq>(
+    picker: &Picker,
+    all: &[T],
+    value: T,
+    window: &mut Window,
+    cx: &mut Context<Island>,
+) {
+    let index = all.iter().position(|candidate| *candidate == value);
+    picker.update(cx, |picker, cx| {
+        picker.set_selected_index(index.map(IndexPath::new), window, cx);
+    });
 }
 
 impl Render for Island {
@@ -43,10 +161,49 @@ impl Render for Island {
                     this.update(cx, |_, cx| cx.emit(ShowInCaptures(shows))).ok();
                 },
             ));
+        let popup = |picker: &Picker, id: &'static str, title: &'static str| {
+            form::popup(picker, id, title, metrics::FIELD_WIDTH * 2.0, true)
+        };
+        let displays = Row::new("Display placement")
+            .subtitle("Which display shows the resting pill.")
+            .trailing(popup(
+                &self.displays,
+                "island-display-placement",
+                "Display placement",
+            ));
+        let size = Row::new("Resting pill size").trailing(popup(
+            &self.size,
+            "island-pill-size",
+            "Resting pill size",
+        ));
+        let opacity = Row::new("Resting pill opacity").trailing(popup(
+            &self.opacity,
+            "island-pill-opacity",
+            "Resting pill opacity",
+        ));
+        let this = cx.weak_entity();
+        let reset = form::button_row(
+            "island-appearance-reset",
+            "Reset to Defaults",
+            self.appearance != Appearance::default(),
+            move |window, cx| {
+                this.update(cx, |page, cx| {
+                    page.set_appearance(Appearance::default(), window, cx);
+                    cx.emit(SetAppearance(Appearance::default()));
+                })
+                .ok();
+            },
+        );
         form::page(
             "settings-island",
             &self.scroll,
-            vec![form::section(Some("Island"), vec![sharing.build()])],
+            vec![
+                form::section(Some("Island"), vec![sharing.build()]),
+                form::section(
+                    Some("Appearance"),
+                    vec![displays.build(), size.build(), opacity.build(), reset],
+                ),
+            ],
         )
     }
 }
@@ -62,12 +219,106 @@ mod tests {
     use super::*;
 
     #[gpui_kit::test]
+    fn the_appearance_pickers_and_reset_report_the_whole_appearance(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let requested = Rc::new(Cell::new(None));
+        let (window, page) = cx
+            .update(|cx| {
+                let requested = requested.clone();
+                gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                    let page = cx.new(|cx| Island::new(true, Appearance::default(), window, cx));
+                    // The app saves each change and shows it back, as it does in main.
+                    window
+                        .subscribe(
+                            &page,
+                            cx,
+                            move |page, change: &SetAppearance, window, cx| {
+                                requested.set(Some(change.0));
+                                page.update(cx, |page, cx| {
+                                    page.set_appearance(change.0, window, cx)
+                                });
+                            },
+                        )
+                        .detach();
+                    page
+                })
+            })
+            .expect("the window opens");
+        let pick = |id: &'static str, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+                window.press("down", cx);
+                window.press("enter", cx);
+            })
+            .expect("the window is open");
+        };
+
+        pick("island-pill-size", cx);
+        let sized = Appearance {
+            size: PillSize::Standard,
+            ..Appearance::default()
+        };
+        assert_eq!(requested.take(), Some(sized));
+        pick("island-pill-opacity", cx);
+        let tinted = Appearance {
+            opacity: PillOpacity::Solid,
+            ..sized
+        };
+        assert_eq!(requested.take(), Some(tinted));
+        pick("island-display-placement", cx);
+        assert_eq!(
+            requested.take(),
+            Some(Appearance {
+                displays: DisplayPolicy::ExternalElseBuiltIn,
+                ..tinted
+            })
+        );
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("island-appearance-reset", cx);
+        })
+        .expect("the window is open");
+        assert_eq!(requested.take(), Some(Appearance::default()));
+        cx.update(|cx| {
+            let page = page.read(cx);
+            assert_eq!(page.appearance, Appearance::default());
+            assert_eq!(
+                page.size.read(cx).selected_value().map(AsRef::as_ref),
+                Some(PillSize::Compact.title())
+            );
+        });
+
+        // A change saved elsewhere shows on the page without being reported again.
+        let wide = Appearance {
+            size: PillSize::Wide,
+            ..Appearance::default()
+        };
+        cx.update_window(window, |_, window, cx| {
+            page.update(cx, |page, cx| page.set_appearance(wide, window, cx));
+        })
+        .expect("the window is open");
+        cx.update(|cx| {
+            assert_eq!(
+                page.read(cx)
+                    .size
+                    .read(cx)
+                    .selected_value()
+                    .map(AsRef::as_ref),
+                Some(PillSize::Wide.title())
+            );
+        });
+        assert_eq!(requested.take(), None);
+    }
+
+    #[gpui_kit::test]
     fn the_switch_reports_an_intent_and_reflects_the_saved_value(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let (window, page) = cx
             .update(|cx| {
-                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                    cx.new(|_| Island::new(true))
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| Island::new(true, Appearance::default(), window, cx))
                 })
             })
             .expect("the window opens");
