@@ -10,7 +10,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use csscolorparser_new::Color;
+use csscolorparser::Color;
 
 #[cfg(feature = "storage")]
 use super::{Store, StoreError};
@@ -586,7 +586,7 @@ impl Swatch {
                 return None;
             }
         }
-        csscolorparser_new::parse(input).ok().map(Self)
+        csscolorparser::parse(input).ok().map(Self)
     }
 
     /// Returns color channels in RGBA order for the swatch surface.

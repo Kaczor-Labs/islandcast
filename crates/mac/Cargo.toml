@@ -92,9 +92,6 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "objc2-uniform-type-identifiers",
     "NSSharingService",
     "NSAttributedString",
-    "NSBitmapImageRep",
-    "NSImageRep",
-    "NSImage",
 ] }
 objc2-core-audio = { version = "0.3", default-features = false, features = [
     "std",
@@ -161,11 +158,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSValue",
     "block2",
     "NSData",
-    "NSError",
-    "NSFileManager",
     "NSPathUtilities",
     "NSDateFormatter",
-    "NSAppleEventDescriptor",
     "objc2-core-services",
     "NSFormatter",
     "NSNumberFormatter",
@@ -173,7 +167,6 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSURLRequest",
     "NSURLResponse",
     "NSCalendar",
-    "NSAppleScript",
     "NSAttributedString",
     "NSObjCRuntime",
     "NSObject",
@@ -220,7 +213,7 @@ objc2-vision = { version = "0.3", default-features = false, features = [
     "objc2-core-graphics",
 ] }
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
-base64 = "0.22"
+base64 = "0.23"
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
@@ -256,8 +249,8 @@ objc2-quick-look-thumbnailing = { version = "0.3", default-features = false, fea
     "objc2-core-foundation",
     "objc2-core-graphics",
 ] }
-sha1 = "0.10"
-sha2 = "0.10"
+sha1 = "0.11"
+sha2 = "0.11"
 objc2-core-ml = { version = "0.3", default-features = false, features = [
     "std", "MLModel", "MLModelConfiguration", "MLFeatureValue", "MLFeatureProvider",
     "MLDictionaryFeatureProvider", "MLMultiArray", "MLFeatureType", "block2",
