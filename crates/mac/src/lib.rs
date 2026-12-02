@@ -5,6 +5,7 @@ pub mod archives;
 pub mod backup;
 pub mod capture;
 pub mod clipboard;
+pub mod day;
 pub mod downloads_extras;
 mod settings_window;
 mod shortcut;

@@ -71,6 +71,7 @@ impl Anchor {
     pub const ABOUT_LINKS: Self = Self::new(Tab::About, "Links");
 
     pub const ISLAND: Self = Self::new(Tab::Island, "Island");
+    pub const ISLAND_DAY: Self = Self::new(Tab::Island, "Day");
     pub const KEYBOARD_MOUSE: Self = Self::new(Tab::KeyboardMouse, "Keyboard & Mouse");
     pub const DOWNLOADS_TRANSCRIPTION: Self = Self::new(Tab::Downloads, "Transcription Model");
     pub const DISPLAY_SOUND_DISPLAY: Self = Self::new(Tab::DisplaySound, "Display");

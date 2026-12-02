@@ -2,6 +2,7 @@
 
 pub mod archives;
 pub mod capture;
+pub mod day;
 pub mod form;
 pub mod images;
 pub mod island;

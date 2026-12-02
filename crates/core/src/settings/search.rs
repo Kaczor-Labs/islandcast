@@ -556,6 +556,28 @@ pub static ENTRIES: &[Entry] = &[
         "Show in screenshots and videos",
         &["screen recording", "screen sharing", "capture", "hide"],
     ),
+    Entry::row(
+        Anchor::ISLAND_DAY,
+        "Day in the Island",
+        &[
+            "weather", "forecast", "markets", "stocks", "calendar", "events", "today",
+        ],
+    ),
+    Entry::row(
+        Anchor::ISLAND_DAY,
+        "City",
+        &["weather", "location", "place", "forecast"],
+    ),
+    Entry::row(
+        Anchor::ISLAND_DAY,
+        "Symbols",
+        &["stocks", "markets", "tickers", "quotes"],
+    ),
+    Entry::row(
+        Anchor::ISLAND_DAY,
+        "Calendar Access",
+        &["events", "agenda", "permission", "Grant Access…"],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -1030,6 +1052,13 @@ mod tests {
     }
 
     #[test]
+    fn the_day_rows_are_found_by_what_the_page_shows() {
+        assert!(finds("weather", "Day in the Island"));
+        assert!(finds("stocks", "Symbols"));
+        assert!(finds("calendar", "Calendar Access"));
+    }
+
+    #[test]
     fn the_own_pages_list_a_page_row_then_their_main_switches() {
         let titles: Vec<&str> = own_rows().iter().map(|entry| entry.title()).collect();
         assert_eq!(
@@ -1037,6 +1066,10 @@ mod tests {
             [
                 "Island",
                 "Show in screenshots and videos",
+                "Day in the Island",
+                "City",
+                "Symbols",
+                "Calendar Access",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",

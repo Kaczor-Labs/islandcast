@@ -45,6 +45,7 @@ use islandcast_ui::settings::{Close, EndRecording, Settings};
 
 mod capture;
 mod clipboard;
+mod day;
 mod downloads_extras;
 mod emoji;
 mod file_search;
@@ -459,6 +460,7 @@ fn start(cx: &mut App) {
     capture::setup(&bound, cx);
     downloads_extras::setup(&bound, cx);
     archives::setup(&bound, cx);
+    day::setup(&bound, cx);
 }
 
 /// Does what the Applications page's Search Scopes ask: opens the panel that adds some, and
@@ -517,8 +519,14 @@ fn open_settings(
         let (views, launcher) = (views.clone(), launcher.clone());
         let display_sound = display_sound.clone();
         move |window, cx| {
-            let island_settings =
-                cx.new(|_| IslandSettings::new(values.preferences.island_shows_in_captures));
+            let island_settings = cx.new(|cx| {
+                IslandSettings::new(
+                    values.preferences.island_shows_in_captures,
+                    day::values(),
+                    window,
+                    cx,
+                )
+            });
             let general = cx.new(|cx| General::new(values, images(), window, cx));
             let calculator_rows = downloads_extras::calculator_rows(cx);
             general.update(cx, |general, _| {

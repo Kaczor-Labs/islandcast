@@ -272,3 +272,6 @@ objc2-core-media = { version = "0.3", default-features = false, features = [
     "std", "CMTime", "CMTimeRange",
 ] }
 objc2-quick-look-ui = { version = "0.3", default-features = false, features = ["std", "QLPreviewItem", "QLPreviewView", "objc2-app-kit", "objc2-core-foundation"] }
+objc2-event-kit = { version = "0.3", default-features = false, features = [
+    "std", "block2", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKTypes",
+] }
