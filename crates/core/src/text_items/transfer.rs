@@ -570,7 +570,7 @@ mod tests {
             complete(deliver_to(
                 &fake,
                 &expansion("abc😀d"),
-                Insertion::Keyword("zz"),
+                Insertion::Keyword("z👩‍💻"),
                 &|| true,
                 &mut async |delay| {
                     delays.borrow_mut().push(delay);

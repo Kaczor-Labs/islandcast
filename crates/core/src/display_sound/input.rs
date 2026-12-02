@@ -1,6 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
+use super::audio::OutputTarget;
 use super::{
     AudioAction, AudioError, AudioLevels, AudioOutput, Brightness, BrightnessError, BrightnessKeys,
     DisplayHardware, DisplaySpeakers, Level, Screen, SpeakerChange, Switch,
@@ -303,14 +304,14 @@ impl<T> Press<T> {
             KeyAction::Volume(direction, step) => AudioAction::Step(direction, step),
             KeyAction::Mute => AudioAction::MediaMute,
         };
-        let Some(target) = output.default_output() else {
+        let Some(target) = OutputTarget::current(output) else {
             return KeyFeedback::Replay(self.replay);
         };
-        match audio.run_on_output(action, output, target, &cancelled) {
+        match audio.run_on_output(action, output, &target, &cancelled) {
             Ok(level) => KeyFeedback::Level(level),
             Err(AudioError::Cancelled) => KeyFeedback::Cancelled,
             Err(AudioError::Unavailable) => {
-                let cancelled = || cancelled() || output.default_output() != Some(target);
+                let cancelled = || cancelled() || !target.is_current(output);
                 let level = if cancelled() {
                     None
                 } else {

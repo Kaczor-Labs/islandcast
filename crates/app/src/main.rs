@@ -1742,6 +1742,20 @@ mod tests {
     use super::write_settings_file;
 
     #[test]
+    fn gpui_bundle_supports_macos_14() {
+        let plist = include_str!("../Info.plist");
+        let minimum = plist
+            .split_once("<key>LSMinimumSystemVersion</key>")
+            .map(|(_, rest)| rest.trim_start());
+        assert!(minimum.is_some_and(|value| value.starts_with("<string>14.0</string>")));
+    }
+
+    #[test]
+    fn timer_query_keeps_its_launcher_id() {
+        assert_eq!(super::timer::QUERY_ENTRY, "timer:query");
+    }
+
+    #[test]
     fn saving_settings_replaces_the_file_without_rewriting_open_snapshots() {
         let folder = tempfile::tempdir().unwrap();
         let name = "settings.json";

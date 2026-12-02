@@ -573,12 +573,12 @@ impl Editor for FakeEditor {
 
 #[test]
 fn replaces_exact_keyword_and_places_caret_using_graphemes_and_utf16() {
-    let editor = FakeEditor::new("😀;X tail", 4..4);
+    let editor = FakeEditor::new("😀;X🧑‍🚀 tail", 9..9);
     let expansion = Expansion {
         text: "👩‍💻 ok\n".into(),
         cursor: Some(1),
     };
-    deliver(&editor, &expansion, Insertion::Keyword(";x")).unwrap();
+    deliver(&editor, &expansion, Insertion::Keyword(";x🧑‍🚀")).unwrap();
     assert_eq!(
         *editor.field.borrow(),
         Field {

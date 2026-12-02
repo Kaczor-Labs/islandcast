@@ -14,6 +14,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::speech::Busy;
+
 pub use http::{CONTINUE, MAX_BODY, MAX_FILE, MAX_HEAD, Request, Response, read_request};
 pub use upload::{Format, Upload, check_duration};
 
@@ -78,10 +80,48 @@ pub enum QueueError {
     Closed,
 }
 
+impl From<Busy> for Response {
+    fn from(_: Busy) -> Self {
+        Self::busy()
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Pending<T>(VecDeque<T>);
+
+impl<T> Default for Pending<T> {
+    fn default() -> Self {
+        Self(VecDeque::new())
+    }
+}
+
+impl<T> Pending<T> {
+    pub(crate) fn push(&mut self, job: T) -> Result<(), T> {
+        if self.0.len() == MAX_CLIENTS {
+            return Err(job);
+        }
+        self.0.push_back(job);
+        Ok(())
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<T> {
+        self.0.pop_front()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn remove(&mut self, matches: impl FnMut(&T) -> bool) -> Option<T> {
+        let index = self.0.iter().position(matches)?;
+        self.0.remove(index)
+    }
+}
+
 #[derive(Debug)]
 struct Waiting<T> {
     closed: bool,
-    jobs: VecDeque<T>,
+    jobs: Pending<T>,
 }
 
 /// One worker takes validated uploads in order. Cancellation can withdraw a waiting upload.
@@ -96,7 +136,7 @@ impl<T> Default for Queue<T> {
         Self {
             waiting: Mutex::new(Waiting {
                 closed: false,
-                jobs: VecDeque::new(),
+                jobs: Pending::default(),
             }),
             ready: Condvar::new(),
         }
@@ -109,10 +149,11 @@ impl<T> Queue<T> {
         if waiting.closed {
             return Err(QueueError::Closed);
         }
-        if waiting.jobs.len() == MAX_CLIENTS {
+        if let Err(job) = waiting.jobs.push(job) {
+            drop(waiting);
+            drop(job);
             return Err(QueueError::Full);
         }
-        waiting.jobs.push_back(job);
         self.ready.notify_one();
         Ok(())
     }
@@ -125,17 +166,13 @@ impl<T> Queue<T> {
                 !waiting.closed && waiting.jobs.is_empty()
             })
             .expect("transcription queue poisoned");
-        waiting.jobs.pop_front()
+        waiting.jobs.pop()
     }
 
-    pub fn remove(&self, mut matches: impl FnMut(&T) -> bool) {
+    pub fn remove(&self, matches: impl FnMut(&T) -> bool) {
         let job = {
             let mut waiting = self.waiting.lock().expect("transcription queue poisoned");
-            waiting
-                .jobs
-                .iter()
-                .position(&mut matches)
-                .and_then(|index| waiting.jobs.remove(index))
+            waiting.jobs.remove(matches)
         };
         drop(job);
     }

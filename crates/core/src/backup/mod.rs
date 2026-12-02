@@ -2,7 +2,10 @@
 // Tinycast/Features/Backup/Model/{BackupBundle,BackupManifest}.swift and
 // Tinycast/Features/Backup/Service/{BackupComposer,BackupApplier}.swift.
 
+mod restore;
 mod storage;
+
+pub use restore::{RESTORE_PAYLOAD, install_pending, queue_restore};
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -134,7 +137,7 @@ pub const STAGE_PREFIX: &str = ".islandcast-restore-";
 /// The name a restore's replacement folder starts with. After the swap it holds the previous
 /// data, kept for manual recovery.
 pub const BEFORE_RESTORE_PREFIX: &str = ".islandcast-before-restore-";
-/// Marks a replacement folder that was never swapped in. The app writes it first, and removes it
+/// Marks a replacement folder that was never swapped in. The installer writes it first and removes it
 /// from the data folder after the swap and before any install, so a recovery copy never has it.
 pub const INCOMPLETE: &str = ".islandcast-incomplete";
 

@@ -88,6 +88,47 @@ pub struct SavedMapping {
 }
 
 impl SavedMapping {
+    /// Prepares a record to persist before changing the keyboard's mapping.
+    ///
+    /// An already-installed route needs no write. When replacing an owned route, the
+    /// record preserves the original mapping and recognizes both sides of the write.
+    #[must_use]
+    pub fn before_write(
+        mapping: Mapping,
+        existing: &[Mapping],
+        previous: Option<&Self>,
+    ) -> Option<Self> {
+        if mapping.is_only_mapping_in(existing) {
+            return None;
+        }
+        if let Some(previous) = previous
+            && let Some(owned) = previous.owned(existing)
+            && owned.source == mapping.source
+        {
+            return Some(Self {
+                original: previous.original.clone(),
+                installed: owned,
+                pending: Some(mapping),
+            });
+        }
+        Some(Self {
+            original: existing
+                .iter()
+                .copied()
+                .filter(|entry| entry.source == mapping.source)
+                .collect(),
+            installed: mapping,
+            pending: None,
+        })
+    }
+
+    /// Returns a restoration write only while the keyboard still has an owned route.
+    #[must_use]
+    pub fn restoration(&self, existing: &[Mapping]) -> Option<Vec<Mapping>> {
+        let owned = self.owned(existing)?;
+        Some(owned.restoring(&self.original, existing))
+    }
+
     pub fn owned(&self, existing: &[Mapping]) -> Option<Mapping> {
         [Some(self.installed), self.pending]
             .into_iter()
