@@ -25,6 +25,7 @@ struct Monitor {
     accepts_gamma: bool,
     link: bool,
     accepts_ddc: bool,
+    ignores_volume_write: bool,
     replies: bool,
     values: HashMap<u8, (u16, u16)>,
     jumps_on_unmute: Option<u16>,
@@ -54,6 +55,7 @@ impl Monitor {
             accepts_gamma: true,
             link: false,
             accepts_ddc: true,
+            ignores_volume_write: false,
             replies: true,
             values: HashMap::new(),
             jumps_on_unmute: None,
@@ -81,6 +83,7 @@ impl Monitor {
 struct Rack {
     monitors: Vec<Monitor>,
     requests: usize,
+    discoveries: usize,
     writes: Vec<(String, Vec<u8>)>,
     last: Option<(String, u8)>,
 }
@@ -111,7 +114,11 @@ impl Rack {
 }
 
 impl Ddc for Rack {
-    fn discover(&mut self) {}
+    fn invalidate(&mut self) {}
+
+    fn discover(&mut self) {
+        self.discoveries += 1;
+    }
 
     fn has_link(&self, uuid: &str) -> bool {
         self.monitors
@@ -132,7 +139,9 @@ impl Ddc for Rack {
             }
             [0x84, 3, code, high, low, _] => {
                 let value = u16::from_be_bytes([*high, *low]);
-                if let Some((current, _)) = monitor.values.get_mut(code) {
+                if !(monitor.ignores_volume_write && *code == Vcp::Volume as u8)
+                    && let Some((current, _)) = monitor.values.get_mut(code)
+                {
                     *current = value;
                 }
                 if *code == Vcp::Mute as u8
@@ -405,8 +414,9 @@ fn wake_drops_extra_hardware_dimming_and_restores_software_from_original_baselin
     rack.monitors[2].accepts_gamma = true;
     state.schedule_refresh(at(1), true);
     state.schedule_refresh(at(2), false);
-    assert_eq!(state.next_deadline(), Some(at(2)));
+    assert_eq!(state.next_deadline(), Some(at(4)));
     state.recover(at(2), None, &mut rack);
+    assert_eq!(rack.monitors[2].gamma, profile);
     assert_eq!(state.next_deadline(), Some(at(4)));
     state.recover(at(4), Some(rack.screens()), &mut rack);
     let dim = BrightnessLevel::new(0.4, BrightnessControl::Software, Switch::On).picture();
@@ -687,4 +697,166 @@ fn pending_slider_keeps_the_latest_request_and_resets_to_confirmed_after_a_refus
         rack.monitors[0].gamma,
         baseline().scaled(0.05 + 0.95 * 0.25)
     );
+}
+
+#[test]
+fn missing_speaker_link_is_skipped_until_displays_change() {
+    let mut rack = Rack::new(vec![Monitor::speakers(1)]);
+    rack.monitors[0].link = false;
+    let screens = rack.screens();
+    let mut speakers = DisplaySpeakers::default();
+    let up = AudioAction::Step(Direction::Up, Step::Normal);
+    for _ in 0..2 {
+        assert!(
+            speakers
+                .apply(up, "Screen 1", &screens, &mut rack)
+                .is_none()
+        );
+    }
+    assert_eq!(rack.discoveries, 1);
+    speakers.displays_changed(at(1), [rack.id(0).uuid].into());
+    rack.monitors[0].link = true;
+    assert!(
+        speakers
+            .apply(up, "Screen 1", &screens, &mut rack)
+            .is_some()
+    );
+}
+
+#[test]
+fn brightness_keys_use_current_display_bounds_and_pass_disabled_software_routes() {
+    let mut rack = Rack::new(vec![Monitor::new(1), Monitor::new(2)]);
+    rack.monitors[0].system = Some(0.5);
+    rack.monitors[0].screen.bounds.x = 0.0;
+    rack.monitors[1].screen.bounds.x = 1000.0;
+    let mut brightness = Brightness::default();
+    rack.refresh(&mut brightness, at(0));
+    rack.monitors[0].screen.bounds.x = 1000.0;
+    rack.monitors[1].screen.bounds.x = 0.0;
+    let screens = rack.screens();
+    let event = KeyEvent {
+        key: Key::BrightnessDown,
+        origin: KeyOrigin::Media,
+        phase: KeyPhase::Down,
+        modifiers: Modifiers::Unmodified,
+        pointer: (1.0, 1.0),
+        timestamp: at(1),
+        replay: false,
+    };
+    let mut keys = MediaKeys::default();
+    let mut audio = AudioLevels::default();
+    let mut speakers = DisplaySpeakers::default();
+    let mut output = super::tests::FakeAudio::default();
+    let mut press = |brightness: &mut Brightness, rack: &mut Rack| {
+        keys.route(
+            KeyEvent {
+                phase: KeyPhase::Up,
+                ..event
+            },
+            (),
+        );
+        keys.route(event, ());
+        keys.next_press().unwrap().apply(
+            KeyState {
+                brightness,
+                audio: &mut audio,
+                speakers: &mut speakers,
+                screens: &screens,
+            },
+            rack,
+            &mut output,
+            || false,
+        )
+    };
+    assert!(matches!(
+        press(&mut brightness, &mut rack),
+        KeyFeedback::Level(_)
+    ));
+    assert_eq!(rack.monitors[0].system, Some(0.5));
+    assert_ne!(rack.monitors[1].gamma, baseline());
+    brightness.set_switches(Switch::On, Switch::Off, at(1), &mut rack);
+    assert_eq!(press(&mut brightness, &mut rack), KeyFeedback::Replay(()));
+}
+
+#[test]
+fn brightness_retry_waits_through_sleep_and_wake_settle() {
+    let mut rack = Rack::new(vec![Monitor::ddc(1, 50, 100)]);
+    let mut state = Brightness::default();
+    rack.refresh(&mut state, at(0));
+    rack.monitors[0].replies = false;
+    rack.refresh(&mut state, at(1));
+    assert_eq!(state.next_deadline(), Some(at(3)));
+    state.sleep(at(2), &mut rack);
+    assert_eq!(state.next_deadline(), None);
+    state.schedule_refresh(at(3), true);
+    assert_eq!(state.next_deadline(), Some(at(6)));
+    let requests = rack.requests;
+    state.recover(at(3), None, &mut rack);
+    assert_eq!(rack.requests, requests);
+    rack.monitors[0].replies = true;
+    state.recover(at(6), Some(rack.screens()), &mut rack);
+    assert_eq!(state.rows().unwrap()[0].control, BrightnessControl::Ddc);
+}
+
+#[test]
+fn ddc_ack_without_a_speaker_level_change_does_not_publish_success() {
+    let mut rack = Rack::new(vec![Monitor::speakers(1)]);
+    rack.monitors[0].ignores_volume_write = true;
+    let screens = rack.screens();
+    let mut speakers = DisplaySpeakers::default();
+    let action = AudioAction::Step(Direction::Up, Step::Normal);
+    assert!(
+        speakers
+            .apply(action, "Screen 1", &screens, &mut rack)
+            .is_none()
+    );
+}
+
+#[test]
+fn reenabled_speakers_keep_saved_levels_and_start_without_a_restore_timer() {
+    let mut rack = Rack::new(vec![Monitor::speakers(1)]);
+    let screens = rack.screens();
+    let uuid = rack.id(0).uuid;
+    let now_online = || [uuid.clone()].into();
+    let mut speakers = DisplaySpeakers::new(Default::default(), now_online());
+    let action = AudioAction::Step(Direction::Up, Step::Normal);
+    let saved = speakers
+        .apply(action, "Screen 1", &screens, &mut rack)
+        .unwrap();
+    speakers.displays_changed(at(1), Default::default());
+    speakers.displays_changed(at(2), now_online());
+    assert_eq!(speakers.next_deadline(), Some(at(5)));
+    speakers.reset_tracking(Default::default());
+    speakers.reset_tracking(now_online());
+    assert_eq!(speakers.next_deadline(), None);
+    rack.monitors[0].values.insert(Vcp::Volume as u8, (10, 100));
+    speakers.recover(at(5), &mut rack);
+    assert_eq!(rack.monitors[0].values[&(Vcp::Volume as u8)].0, 10);
+    speakers.displays_changed(at(6), Default::default());
+    speakers.displays_changed(at(7), now_online());
+    speakers.recover(at(10), &mut rack);
+    assert_eq!(
+        rack.monitors[0].values[&(Vcp::Volume as u8)].0,
+        u16::from(saved.level.volume.percent())
+    );
+}
+
+#[test]
+fn cancelling_a_slider_drops_its_in_flight_and_queued_values() {
+    let mut rack = Rack::new(vec![Monitor::new(1)]);
+    let id = rack.id(0);
+    let mut brightness = Brightness::default();
+    rack.refresh(&mut brightness, at(0));
+    let first = brightness.request_slider(&id, 0.25).unwrap().unwrap();
+    assert!(brightness.request_slider(&id, 0.75).unwrap().is_none());
+    assert!(
+        brightness
+            .apply_slider_while_active(first, &mut rack, &|| true)
+            .is_none()
+    );
+    let row = &brightness.rows().unwrap()[0];
+    assert_eq!(row.level().value(), 1.0);
+    assert!(!row.failed());
+    assert_eq!(rack.monitors[0].gamma, baseline());
+    assert!(brightness.request_slider(&id, 0.5).unwrap().is_some());
 }

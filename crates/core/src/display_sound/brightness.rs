@@ -325,7 +325,7 @@ impl Brightness {
     /// Queues a display refresh, preserving the longer wake settle across screen changes.
     pub fn schedule_refresh(&mut self, now: Duration, woke: bool) {
         if (self.enabled.enabled() || self.has_restore_debt())
-            && (woke || !self.settling.is_some_and(|(_, wake)| wake))
+            && (woke || (!self.sleeping && !self.settling.is_some_and(|(_, wake)| wake)))
         {
             let delay = if woke {
                 Self::WAKE_SETTLE
@@ -338,6 +338,9 @@ impl Brightness {
 
     /// Returns the earliest one-shot deadline for a display refresh or a recovery attempt.
     pub fn next_deadline(&self) -> Option<Duration> {
+        if self.sleeping {
+            return self.settling.map(|(deadline, _)| deadline);
+        }
         self.settling
             .map(|(deadline, _)| deadline)
             .into_iter()
@@ -360,6 +363,9 @@ impl Brightness {
             } else if let Some(screens) = screens {
                 self.refresh(screens, now, hardware);
             }
+        }
+        if self.sleeping {
+            return;
         }
         let due: Vec<_> = self
             .retries
@@ -437,6 +443,7 @@ impl Brightness {
     /// Returns every active display's gamma before sleep and clears ownership comparisons.
     pub fn sleep(&mut self, now: Duration, hardware: &mut impl DisplayHardware) {
         self.sleeping = true;
+        self.settling = None;
         self.relevel(true, now, hardware);
         for curve in self.curves.values_mut() {
             curve.written = None;
@@ -587,18 +594,29 @@ impl Brightness {
         write: SliderWrite,
         hardware: &mut impl DisplayHardware,
     ) -> Option<SliderWrite> {
+        self.apply_slider_while_active(write, hardware, &|| false)
+    }
+
+    /// Applies slider work while its setting and Settings row still own the operation.
+    pub fn apply_slider_while_active(
+        &mut self,
+        write: SliderWrite,
+        hardware: &mut impl DisplayHardware,
+        cancelled: &impl Fn() -> bool,
+    ) -> Option<SliderWrite> {
         let index = self.index(&write.id).ok()?;
         if self.rows[index].active != Some((write.sequence, write.level)) {
             return None;
         }
-        self.rows[index].failed = self
-            .change(index, |_| write.level, hardware, &|| false)
-            .is_err();
+        if !cancelled() {
+            let result = self.change(index, |_| write.level, hardware, cancelled);
+            if !cancelled() {
+                self.rows[index].failed = result.is_err();
+            }
+        }
         self.rows[index].active = None;
-        self.rows[index]
-            .pending
-            .take()
-            .map(|next| self.begin_write(index, next))
+        let pending = self.rows[index].pending.take()?;
+        (!cancelled()).then(|| self.begin_write(index, pending))
     }
 
     /// Steps from freshly read hardware brightness and returns combined island feedback.
@@ -624,6 +642,9 @@ impl Brightness {
             return Err(BrightnessError::Disabled);
         }
         let index = self.index(id)?;
+        if !self.rows[index].slider_enabled() {
+            return Err(BrightnessError::Unavailable);
+        }
         let level = self.change(
             index,
             |previous| {
@@ -774,7 +795,10 @@ impl Brightness {
             let value = hardware.read_system(&id).ok_or(failure)?;
             previous =
                 BrightnessLevel::new(hardware_level(value, Some(previous)), control, self.extra);
-            if previous.picture() >= 1.0 && !self.dim(&id, 1.0, hardware) {
+            if cancelled() {
+                return Err(BrightnessError::Disabled);
+            }
+            if previous.picture() >= 1.0 && !self.dim_while_active(&id, 1.0, hardware, cancelled) {
                 return Err(failure);
             }
             self.rows[index].confirmed = previous;
@@ -809,7 +833,7 @@ impl Brightness {
         if !wrote {
             return Err(failure);
         }
-        if !self.dim(&id, level.picture(), hardware) {
+        if !self.dim_while_active(&id, level.picture(), hardware, cancelled) {
             if control == BrightnessControl::System {
                 hardware.write_system(&id, previous.hardware());
             }
@@ -832,6 +856,19 @@ impl Brightness {
     }
 
     fn dim(&mut self, id: &DisplayId, factor: f64, hardware: &mut impl DisplayHardware) -> bool {
+        self.dim_while_active(id, factor, hardware, &|| false)
+    }
+
+    fn dim_while_active(
+        &mut self,
+        id: &DisplayId,
+        factor: f64,
+        hardware: &mut impl DisplayHardware,
+        cancelled: &impl Fn() -> bool,
+    ) -> bool {
+        if cancelled() {
+            return false;
+        }
         let curve = self.curves.entry(id.uuid.clone()).or_default();
         if let Some(written) = &curve.written {
             let Some(current) = hardware.read_gamma(id) else {
@@ -849,7 +886,7 @@ impl Brightness {
         }
         if factor >= 1.0 {
             if let Some(baseline) = &curve.baseline {
-                if !hardware.write_gamma(id, baseline) {
+                if cancelled() || !hardware.write_gamma(id, baseline) {
                     return false;
                 }
                 *curve = Curve::default();
@@ -867,7 +904,7 @@ impl Brightness {
             &sampled
         };
         let scaled = baseline.scaled(factor);
-        if !hardware.write_gamma(id, &scaled) {
+        if cancelled() || !hardware.write_gamma(id, &scaled) {
             return false;
         }
         if curve.baseline.is_none() {
