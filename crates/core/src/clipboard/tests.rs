@@ -741,6 +741,40 @@ fn secret_prompt_discards_prompt_copies_and_retires_pending_images() -> Result<(
 }
 
 #[test]
+fn secret_prompt_retires_recognition_claimed_before_it_opened() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    history.set_settings(
+        Settings {
+            index_text: true,
+            ..Settings::default()
+        },
+        0,
+    )?;
+    let photo = image(&mut history, 1);
+    let mut queue = OcrQueue::default();
+    let idle = Duration::from_secs(2);
+    let kind = |_: &std::path::Path| FileKind::Other;
+    let old = queue.next(&history, 2, idle, kind)?.expect("pending OCR");
+    assert_eq!(old.entry, photo.id);
+
+    history.begin_secret_prompt();
+    assert!(!queue.has_work(&history));
+    assert!(queue.next(&history, 3, idle, kind)?.is_none());
+    history.end_secret_prompt(&FakeBoard::default(), None)?;
+    queue.finish(&mut history, old, OcrResult::Text("stale OCR".into()), 4)?;
+    assert_eq!(history.search("stale OCR", TypeFilter::Image)?.entries, []);
+
+    let fresh = queue.next(&history, 5, idle, kind)?.expect("fresh OCR");
+    queue.finish(&mut history, fresh, OcrResult::Text("fresh OCR".into()), 6)?;
+    assert_eq!(
+        history.search("fresh OCR", TypeFilter::Image)?.entries[0].id,
+        photo.id
+    );
+    Ok(())
+}
+
+#[test]
 fn a_secret_that_cannot_be_deleted_is_reported_not_left_for_the_checkpoint()
 -> Result<(), HistoryError> {
     let temp = tempfile::tempdir()?;

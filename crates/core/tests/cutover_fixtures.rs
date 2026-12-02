@@ -187,3 +187,182 @@ fn baseline_fixtures_open_with_indexing_enabled() {
     read_downloads(restored.path());
     read_settings(restored.path());
 }
+
+#[test]
+fn legacy_clipboard_purges_a_disk_only_match_and_retries_a_busy_wal_after_reopen() {
+    let fixtures = Path::new(FIXTURES);
+    let working = tempfile::tempdir().unwrap();
+    for file in [CLIPBOARD, WAL] {
+        fs::copy(fixtures.join(file), working.path().join(file)).unwrap();
+    }
+    let now = NOW * 1_000;
+    let mut history = History::open(working.path(), now).unwrap();
+    let oldest = Content::Text(OLDEST.into());
+    assert!(
+        !history
+            .list()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.content == oldest)
+    );
+    assert!(
+        history
+            .retained()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.content == oldest)
+    );
+
+    let reader = Connection::open(working.path().join(CLIPBOARD)).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM items;")
+        .unwrap();
+    assert!(!history.purge_secret(OLDEST).unwrap());
+    drop(history);
+
+    let reopened = History::open(working.path(), now).unwrap();
+    assert_eq!(reopened.storage(), Storage::Persistent);
+    assert!(!reopened.retry_secret_checkpoint().unwrap());
+    drop(reader);
+    assert!(reopened.retry_secret_checkpoint().unwrap());
+    assert_eq!(
+        reopened
+            .indexed_search(OLDEST, TypeFilter::All)
+            .unwrap()
+            .unwrap()
+            .run()
+            .unwrap()
+            .entries,
+        []
+    );
+    assert_eq!(reopened.retained().unwrap().len(), ROWS - 1);
+}
+
+#[test]
+fn format_2_restore_recovers_from_a_kill_on_each_side_of_the_swap() {
+    if let Some(data) = std::env::var_os(RESTORE_TEST_DATA) {
+        backup::install_pending(Path::new(&data), |replacement, live| {
+            if std::env::var(RESTORE_TEST_PHASE).unwrap() == "after" {
+                rustix::fs::renameat_with(
+                    rustix::fs::CWD,
+                    replacement,
+                    rustix::fs::CWD,
+                    live,
+                    rustix::fs::RenameFlags::EXCHANGE,
+                )?;
+            }
+            println!("{RESTORE_TEST_BOUNDARY}");
+            loop {
+                std::thread::park();
+            }
+        })
+        .unwrap();
+        panic!("the child did not reach the swap");
+    }
+
+    let working = tempfile::tempdir().unwrap();
+    let data = working.path().join("Islandcast");
+    fs::create_dir(&data).unwrap();
+    fs::write(data.join("settings.json"), "{}").unwrap();
+    let listener = islandcast_core::transcription_server::Preferences {
+        enabled: true,
+        ..Default::default()
+    };
+    listener.save(&data).unwrap();
+    let dictation = islandcast_core::dictation::Preferences {
+        enabled: true,
+        ..Default::default()
+    };
+    let dictation_path = data.join(islandcast_core::dictation::PREFERENCES_FILE);
+    fs::write(&dictation_path, dictation.to_json()).unwrap();
+
+    let stage = tempfile::Builder::new()
+        .prefix(backup::STAGE_PREFIX)
+        .tempdir_in(working.path())
+        .unwrap();
+    let bundle = stage.path().join(backup::RESTORE_PAYLOAD);
+    fs::create_dir(&bundle).unwrap();
+    for file in ["manifest.json", CLIPBOARD, DOWNLOADS, "settings.json"] {
+        fs::copy(
+            Path::new(FIXTURES).join("backup-format-2").join(file),
+            bundle.join(file),
+        )
+        .unwrap();
+    }
+    backup::queue_restore(&data, stage.path()).unwrap();
+
+    kill_restore_at_boundary(&data, "before");
+    assert_eq!(
+        fs::read_to_string(data.join("settings.json")).unwrap(),
+        "{}"
+    );
+
+    kill_restore_at_boundary(&data, "after");
+    let never_swap = |_: &Path, _: &Path| panic!("restore was already installed");
+    assert!(backup::install_pending(&data, never_swap).unwrap());
+    assert!(!backup::install_pending(&data, never_swap).unwrap());
+    read_clipboard(&data.join("Clipboard"));
+    read_downloads(&data);
+    read_settings(&data);
+    assert_eq!(
+        islandcast_core::transcription_server::Preferences::load(&data),
+        listener
+    );
+    assert_eq!(
+        islandcast_core::dictation::Preferences::from_json(
+            &fs::read_to_string(dictation_path).unwrap()
+        ),
+        dictation
+    );
+
+    let previous: Vec<_> = fs::read_dir(working.path())
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(backup::BEFORE_RESTORE_PREFIX)
+        })
+        .collect();
+    assert_eq!(previous.len(), 1);
+    assert_eq!(
+        fs::read_to_string(previous[0].path().join("settings.json")).unwrap(),
+        "{}"
+    );
+}
+
+const RESTORE_TEST_DATA: &str = "ISLANDCAST_RESTORE_TEST_DATA";
+const RESTORE_TEST_PHASE: &str = "ISLANDCAST_RESTORE_TEST_PHASE";
+const RESTORE_TEST_BOUNDARY: &str = "restore swap boundary";
+
+fn kill_restore_at_boundary(data: &Path, phase: &str) {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "format_2_restore_recovers_from_a_kill_on_each_side_of_the_swap",
+            "--nocapture",
+        ])
+        .env(RESTORE_TEST_DATA, data)
+        .env(RESTORE_TEST_PHASE, phase)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let reached_boundary = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .any(|line| line.ends_with(RESTORE_TEST_BOUNDARY));
+    let killed = child.kill();
+    let status = child.wait().unwrap();
+    assert!(
+        reached_boundary,
+        "restore exited {status} before the swap boundary"
+    );
+    killed.unwrap();
+    assert_eq!(status.signal(), Some(9));
+}

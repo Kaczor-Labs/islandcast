@@ -17,7 +17,7 @@ Quicklinks are saved destinations with an optional app, icon, shortcut and templ
 - Resolve the expanded link as a local path, web address, network address or deeplink. Local paths must still exist. Internal routes dispatch in process and cannot chain another quicklink. A missing configured app enables one retry with the default handler.
 - Copy uses the saved template verbatim. Finder reveal is available for existing local paths without placeholders.
 - Root opens that pass the launcher’s argument checks add 100 to the usage score, which halves every ten days down to 1. Keep at most three distinct folded terms, each at most 64 graphemes, for up to 17 days. The category name is never learned.
-- Export all authored rows as version 1 JSON with RFC 3339 dates. Write the export to a temporary file beside the chosen destination and replace the destination only after the complete write succeeds. Import that envelope or a bare array with fresh UUIDs. Check both name and destination before consuming either. Report invalid rows separately from duplicates and commit additions together.
+- Export all authored rows as version 1 JSON with RFC 3339 dates. Core's `Quicklinks::export_to` writes and syncs a temporary file beside the chosen destination before replacing the destination in one rename. Import that envelope or a bare array with fresh UUIDs. Check both name and destination before consuming either. Report invalid rows separately from duplicates and commit additions together.
 
 ## Scope
 

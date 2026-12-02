@@ -431,6 +431,48 @@ fn imports_partial_rows_and_exports_authored_values() {
 }
 
 #[test]
+fn export_replaces_the_destination_without_writing_through_a_link() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut links = Quicklinks::open(folder.path()).unwrap();
+    let original = folder.path().join("original.json");
+    let destination = folder.path().join("Quicklinks.json");
+    std::fs::write(&original, b"existing export").unwrap();
+    std::os::unix::fs::symlink(&original, &destination).unwrap();
+
+    assert!(matches!(
+        links.export_to(&destination),
+        Err(Error::EmptyArchive)
+    ));
+    assert!(
+        std::fs::symlink_metadata(&destination)
+            .unwrap()
+            .is_symlink()
+    );
+    links
+        .create(&draft("Fixture", "https://example.invalid/"), 0)
+        .unwrap();
+    links.export_to(&destination).unwrap();
+
+    assert_eq!(std::fs::read(&original).unwrap(), b"existing export");
+    assert!(
+        !std::fs::symlink_metadata(&destination)
+            .unwrap()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read(&destination).unwrap(),
+        links.export_json().unwrap()
+    );
+    assert_eq!(
+        links
+            .import_json(&std::fs::read(destination).unwrap(), 0)
+            .unwrap()
+            .duplicates,
+        1
+    );
+}
+
+#[test]
 fn import_database_failure_rolls_back_and_keeps_old_rows() {
     let temp = tempfile::tempdir().unwrap();
     let mut store = Quicklinks::open(temp.path()).unwrap();
