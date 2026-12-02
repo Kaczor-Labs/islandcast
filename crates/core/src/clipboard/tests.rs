@@ -601,6 +601,33 @@ fn unchanged_or_excluded_copies_never_read_payloads() -> Result<(), HistoryError
 }
 
 #[test]
+fn session_wake_captures_only_the_latest_copy_after_suspension() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    let mut board = FakeBoard::default();
+    let environment = CaptureEnvironment::default();
+    let baseline = board.version();
+    history.capture().start(&board);
+    let old_image = history.capture().image_ticket();
+
+    history.capture().suspend();
+    board.copy(&[(Format::PlainText, "first")]);
+    board.copy(&[(Format::PlainText, "latest")]);
+    history.poll(&mut board, &environment, 1)?;
+    assert_eq!(board.reads.get(), 0);
+    assert!(!history.capture().accepts_image(old_image));
+
+    assert_eq!(history.capture().resume(), Some(baseline));
+    history.poll(&mut board, &environment, 2)?;
+    history.poll(&mut board, &environment, 3)?;
+    let entries = history.list()?.entries;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].content, Content::Text("latest".into()));
+    assert!(!history.capture().accepts_image(old_image));
+    Ok(())
+}
+
+#[test]
 fn file_capture_ignores_scratch_and_preserves_eligible_slots() -> Result<(), HistoryError> {
     let temp = tempfile::tempdir()?;
     let mut history = History::open(&temp.path().join("store"), 0)?;

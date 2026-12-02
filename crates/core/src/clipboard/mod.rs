@@ -6,6 +6,7 @@ mod finder;
 mod links;
 mod ocr;
 mod paste;
+mod polling;
 mod screen;
 mod settings;
 #[cfg(feature = "storage")]
@@ -35,6 +36,7 @@ pub use paste::{
     DragPayload, HistoryAction, HistoryDelivery, HistoryEffect, HistoryTarget, NativePaste,
     PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteHost, PlainPasteResult,
 };
+pub use polling::{HistoryPollAction, HistoryPollEvent, HistoryPolling, Session};
 pub use screen::{
     Action, Chord, DELETE_ALL_CONFIRM, DELETE_ALL_MESSAGE, DELETE_ALL_TITLE, Details, EscapeAction,
     FILTER_HELP, FILTER_MENU_WIDTH, Key, LIST_WIDTH, ListRow, MenuRow, Modifiers, PLACEHOLDER,

@@ -11,7 +11,7 @@
 
 mod taildrop;
 
-pub(crate) use taildrop::{launcher_opened, place_notice};
+pub(crate) use taildrop::place_notice;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -912,7 +912,16 @@ pub(crate) fn end_secret_prompt(secret: Option<&str>, cx: &mut App) {
     });
 }
 
-/// Capture: what the monitor's timer finds on the clipboard.
+pub(crate) fn launcher_opened(cx: &mut App) {
+    if let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone())
+        && let Some(monitor) = &*clipboard.monitor.borrow()
+    {
+        monitor.launcher_opened();
+    }
+    taildrop::launcher_opened(cx);
+}
+
+/// Capture: what the monitor finds on the clipboard.
 impl Clipboard {
     fn captured(self: &Rc<Self>, event: CaptureEvent) {
         let Some(board) = MacBoard::main_thread() else {
@@ -924,7 +933,8 @@ impl Clipboard {
                 self.history.borrow_mut().capture().start(&board);
             }
             CaptureEvent::Stop => self.history.borrow_mut().capture().stop(),
-            CaptureEvent::Poll => {
+            CaptureEvent::Suspend => self.history.borrow_mut().capture().suspend(),
+            CaptureEvent::Resume | CaptureEvent::Poll => {
                 if let Some(failures) = self.secret_checkpoint.get() {
                     let done = self
                         .history
@@ -935,7 +945,12 @@ impl Clipboard {
                         .set((!done).then(|| failures.saturating_add(1)));
                 }
                 let version = board.version();
-                let changed = self.last_version.replace(version) != version;
+                let previous = self.last_version.replace(version);
+                let changed = if event == CaptureEvent::Resume {
+                    self.history.borrow_mut().capture().resume() != Some(version)
+                } else {
+                    previous != version
+                };
                 let reads = self.has_ocr_work();
                 let trusted = self.awaits_trust.get() && mac::accessibility_granted();
                 if changed || reads || trusted {
