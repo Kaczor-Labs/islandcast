@@ -11,6 +11,7 @@ Pages:
 - **General**: the launcher shortcut, launch at login, pop-to-root delay, Escape behavior, animation, calculator number format, suggestions, search sensitivity and learned ranking.
 - **Applications** and **System Actions**: a switch for the whole category, then every item with an alias field, a hot key recorder and a checkbox that hides it from the launcher. The filter narrows the list. Applications also has Search Scopes for adding or removing folders or individual application bundles and restoring defaults. Changes rescan only the application entries. Missing-location warnings refresh when Settings regains focus. A feature's own page lists that feature's commands the same way.
 - **Backup**: export settings and local feature data, or validate and restore an Islandcast backup. See [Backup](backup.md).
+- **Small Tools**: the Small Tools switch and its commands, Calculator History, and the Island Timer switch with its commands. See [Timer](timer.md).
 - **Island**: choose whether Islandcast makes its windows available to capture tools. The island has a fixed appearance and position.
 - **About**: the application name, version and links to the source and to Tinycast.
 

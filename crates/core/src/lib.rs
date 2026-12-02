@@ -20,6 +20,7 @@ pub mod launcher;
 pub mod settings;
 pub mod taildrop;
 pub mod text_items;
+pub mod timer;
 mod tint;
 pub mod window_management;
 

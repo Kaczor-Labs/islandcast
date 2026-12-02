@@ -422,7 +422,7 @@ impl Page {
             }
             sections.push(form::section(None, vec![row.build()]));
         }
-        sections.extend(self.builtins(state, cx, &Builtin::ALL[..9]));
+        sections.extend(self.builtins(state, cx, "Commands", &Builtin::ALL[..9]));
         sections.push(self.speech(state, cx));
         sections
     }
@@ -595,6 +595,7 @@ impl Page {
         &self,
         state: &Snapshot,
         cx: &Context<Self>,
+        title: &str,
         commands: &[Builtin],
     ) -> Option<AnyElement> {
         let mut rows: Vec<_> = commands
@@ -620,7 +621,7 @@ impl Page {
         if let Some(error) = &state.shortcut_error {
             rows.push(Row::new(error.clone()).build());
         }
-        Some(form::section(Some("Commands"), rows))
+        Some(form::section(Some(title), rows))
     }
 
     fn scripts(&self, state: &Snapshot, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -761,7 +762,7 @@ impl Render for Page {
                 )],
             )]
             .into_iter()
-            .chain(self.builtins(state, cx, &Builtin::ALL[9..12]))
+            .chain(self.builtins(state, cx, "Commands", &Builtin::ALL[9..12]))
             .chain([form::section(
                 Some("Calculator"),
                 vec![
@@ -776,6 +777,17 @@ impl Render for Page {
                     .build(),
                 ],
             )])
+            .chain([form::section(
+                Some("Timer"),
+                vec![self.switch(
+                    "Island Timer",
+                    "A countdown on the island.",
+                    Toggle::Timer,
+                    (state.settings.timer, true),
+                    cx,
+                )],
+            )])
+            .chain(self.builtins(state, cx, "Timer Commands", &Builtin::TIMER))
             .collect(),
             Tab::ScriptCommands => self.scripts(state, cx),
             _ => Vec::new(),

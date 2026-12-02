@@ -173,6 +173,7 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         runtime.arm_rates(cx);
         runtime.update_notice_clock(cx);
         runtime.publish(cx);
+        super::timer::set_enabled(runtime.settings.timer, cx);
         cx.on_app_quit(|runtime, _| {
             runtime.shutdown();
             async {}
@@ -472,6 +473,14 @@ impl Runtime {
                 self.hide_launcher(cx);
                 self.small_tool(command, cx);
             }
+            Builtin::StartTimer
+            | Builtin::Timer5
+            | Builtin::Timer10
+            | Builtin::Timer15
+            | Builtin::Timer25
+            | Builtin::PauseResumeTimer
+            | Builtin::AddTimerMinute
+            | Builtin::StopTimer => super::timer::command(command, cx),
         }
     }
 
@@ -724,6 +733,7 @@ impl Runtime {
                 Toggle::SmallTools => &mut settings.small_tools,
                 Toggle::Scripts => &mut settings.scripts,
                 Toggle::EnglishNumbers => &mut settings.english_numbers,
+                Toggle::Timer => &mut settings.timer,
             };
             *flag = enabled;
         })?;
@@ -749,6 +759,7 @@ impl Runtime {
             Toggle::SmallTools if !enabled => self.desktop.small.stop(),
             Toggle::EnglishNumbers => self.calculator(cx),
             Toggle::Torrents => self.toggle_torrents(enabled, cx),
+            Toggle::Timer => super::timer::set_enabled(enabled, cx),
             _ => {}
         }
         self.update_commands(cx);
@@ -1079,10 +1090,13 @@ impl Island {
         mut frame: islandcast_core::Rect,
     ) -> islandcast_core::Rect {
         let archive = self.archive_pill_width.get();
+        // The pill shows an archive notice over a countdown over a download.
         let width = if archive > islandcast_core::island::PILL_WIDTH {
             archive
         } else {
-            self.download_pill_width.get()
+            self.timer_pill_width
+                .get()
+                .unwrap_or_else(|| self.download_pill_width.get())
         };
         frame.x -= (width - frame.width) / 2.0;
         frame.width = width;

@@ -44,6 +44,8 @@ pub struct Pill {
     archive: Option<crate::archives::Notice>,
     archive_images: Option<crate::images::Images>,
     archive_action: Option<fn(&mut App)>,
+    timer: Option<crate::timer::Face>,
+    timer_action: Option<fn(&mut App)>,
 }
 
 impl Pill {
@@ -60,6 +62,8 @@ impl Pill {
             archive: None,
             archive_images: None,
             archive_action: None,
+            timer: None,
+            timer_action: None,
         }
     }
 
@@ -98,6 +102,21 @@ impl Pill {
         }
     }
 
+    /// Shows a countdown under the level and archive notices and over downloads. `action` runs
+    /// when the countdown is clicked.
+    pub fn set_timer(
+        &mut self,
+        face: Option<crate::timer::Face>,
+        action: fn(&mut App),
+        cx: &mut Context<Self>,
+    ) {
+        self.timer_action = Some(action);
+        if self.timer != face {
+            self.timer = face;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -121,10 +140,15 @@ impl Render for Pill {
             .filter(|_| level.is_none())
             .zip(self.archive_images.as_mut())
             .map(|(notice, images)| crate::archives::activity(notice, images));
+        let timer = self
+            .timer
+            .as_ref()
+            .filter(|_| level.is_none() && archive.is_none())
+            .map(crate::timer::pill_badge);
         let download = self
             .download_activity
             .as_ref()
-            .filter(|_| level.is_none() && archive.is_none())
+            .filter(|_| level.is_none() && archive.is_none() && timer.is_none())
             .map(crate::downloads_extras::island_activity);
         div()
             .size_full()
@@ -135,29 +159,29 @@ impl Render for Pill {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|pill, _, _, cx| {
-                    if pill.archive.is_some()
-                        && let Some(action) = pill.archive_action
-                        && pill
-                            .level_indicator
-                            .as_ref()
-                            .is_none_or(|level| !level.read(cx).is_showing(cx))
-                    {
-                        action(cx);
-                    } else if pill.archive.is_none()
-                        && pill
-                            .level_indicator
-                            .as_ref()
-                            .is_none_or(|level| !level.read(cx).is_showing(cx))
+                    let level = pill
+                        .level_indicator
+                        .as_ref()
+                        .is_some_and(|level| level.read(cx).is_showing(cx));
+                    // The click goes to what the pill shows, in the order it shows them.
+                    if !level && pill.archive.is_some() {
+                        if let Some(action) = pill.archive_action {
+                            return action(cx);
+                        }
+                    } else if !level && pill.timer.is_some() {
+                        if let Some(action) = pill.timer_action {
+                            return action(cx);
+                        }
+                    } else if !level
                         && let Some(path) = pill
                             .download_activity
                             .as_ref()
                             .and_then(|item| item.reveal.as_deref())
                         && let Some(reveal) = &pill.reveal_download
                     {
-                        reveal(path);
-                    } else {
-                        (pill.on_click)(cx);
+                        return reveal(path);
                     }
+                    (pill.on_click)(cx);
                 }),
             )
             .on_mouse_down(
@@ -167,6 +191,7 @@ impl Render for Pill {
             // A level being shown takes the pill for as long as it shows.
             .children(level)
             .children(archive)
+            .children(timer)
             .children(download)
     }
 }

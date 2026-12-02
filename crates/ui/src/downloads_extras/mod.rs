@@ -28,6 +28,7 @@ pub enum Toggle {
     SmallTools,
     Scripts,
     EnglishNumbers,
+    Timer,
 }
 
 /// One command's alias, visibility and shortcut.

@@ -60,6 +60,7 @@ pub mod display_sound;
 pub mod hyper_key;
 pub mod keyboard_mouse;
 pub mod text_items;
+pub mod timer;
 pub mod window_management;
 
 pub mod emoji;
