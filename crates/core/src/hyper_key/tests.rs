@@ -3,6 +3,7 @@
 
 use super::*;
 use serde_json::json;
+use std::time::Duration;
 
 fn engine(key: PhysicalKey, shift: bool, secure: bool) -> (Engine, Route) {
     let prefs = Preferences {
@@ -516,4 +517,52 @@ fn a_bad_preference_costs_only_its_own_setting() {
     assert_eq!(prefs.key, PhysicalKey::CapsLock);
     assert!(prefs.includes_shift);
     assert_eq!(prefs.quick_press, QuickPress::Escape);
+}
+
+#[test]
+fn blocker_check_runs_only_when_active_or_blocked() {
+    for status in [
+        Status::Off,
+        Status::NeedsAccessibility,
+        Status::TapRefused,
+        Status::RemapUnavailable,
+        Status::Paused,
+    ] {
+        assert!(!needs_blocker_check(&status), "{status:?}");
+    }
+    assert!(needs_blocker_check(&Status::Active));
+    assert!(needs_blocker_check(&Status::Blocked("x".into())));
+    assert!(!observes(Preferences::default().route()));
+    let mut prefs = Preferences::default();
+    prefs.select(PhysicalKey::CapsLock);
+    assert!(observes(prefs.route()));
+}
+
+#[test]
+fn blocked_status_waits_for_the_app_list_not_a_timer() {
+    for attempt in [0, 1, 7, u32::MAX] {
+        assert_eq!(retry_after(&Status::Blocked("x".into()), attempt), None);
+    }
+    for status in [Status::Off, Status::Active, Status::Paused] {
+        assert_eq!(retry_after(&status, 0), None, "{status:?}");
+    }
+}
+
+#[test]
+fn retries_back_off_to_a_minute() {
+    let want = [1, 2, 4, 8, 16, 32, 60, 60, 60, 60];
+    for status in [
+        Status::NeedsAccessibility,
+        Status::TapRefused,
+        Status::RemapUnavailable,
+    ] {
+        let got: Vec<_> = (0..10)
+            .map(|attempt| retry_after(&status, attempt).map(|delay| delay.as_secs()))
+            .collect();
+        assert_eq!(got, want.map(Some), "{status:?}");
+        assert_eq!(
+            retry_after(&status, u32::MAX),
+            Some(Duration::from_secs(60))
+        );
+    }
 }

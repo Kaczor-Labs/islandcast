@@ -183,6 +183,38 @@ impl Policy {
         }
     }
 
+    /// Ignored folders FSEvents can skip: literal path rules strictly inside a root, at most
+    /// the API's eight, `~/Library` first because it is written to the most at idle.
+    pub fn exclusion_paths(&self) -> Vec<PathBuf> {
+        const LIMIT: usize = 8;
+        let library = self.home.join("Library");
+        let mut candidates: Vec<PathBuf> = self
+            .ignores
+            .iter()
+            .map(|rule| rule.trim())
+            .filter(|rule| !rule.contains(['*', '?', '[', '\\']))
+            .map(|rule| expand(rule, &self.home))
+            .filter(|path| {
+                path.is_absolute()
+                    && self
+                        .roots
+                        .iter()
+                        .any(|root| path != root && path.starts_with(root))
+            })
+            .collect();
+        candidates.sort_by_key(|path| (!path.starts_with(&library), path.clone()));
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for path in candidates {
+            if paths.len() == LIMIT {
+                break;
+            }
+            if !paths.iter().any(|kept| path.starts_with(kept)) {
+                paths.push(path);
+            }
+        }
+        paths
+    }
+
     /// Personal files lead other scopes, hidden names rank lower, and bundle contents rank last.
     pub fn prior(&self, path: &Path) -> i32 {
         self.directory_prior(path.parent().unwrap_or(path))
@@ -272,5 +304,42 @@ mod tests {
         assert!(!preferences.ignore_patterns().contains(&".git".into()));
         preferences.add_ignore(".git");
         assert_eq!(preferences.ignore_patterns(), DEFAULT_IGNORES);
+    }
+
+    #[test]
+    fn exclusion_paths_cover_ignored_library_folders_and_stop_at_eight() {
+        let home = PathBuf::from("/Users/example");
+        let mut preferences = Preferences {
+            added_ignores: vec![
+                "~/Library/Caches/com.example".into(),
+                "~/Projects/*/cache".into(),
+                "/Volumes/Backup".into(),
+            ],
+            ..Preferences::default()
+        };
+        let library = |name: &str| home.join("Library").join(name);
+        let paths = Policy::new(&preferences, home.clone()).exclusion_paths();
+        assert_eq!(
+            paths,
+            [
+                library("Application Support"),
+                library("Caches"),
+                library("Containers"),
+                library("Developer"),
+                library("Group Containers"),
+                library("Mail"),
+                home.join(".Trash"),
+                home.join(".cache"),
+            ]
+        );
+        preferences.remove_ignore("~/Library/Mail");
+        preferences.remove_ignore("~/.Trash");
+        preferences.add_scope(Path::new("/Volumes"), &home);
+        let paths = Policy::new(&preferences, home.clone()).exclusion_paths();
+        assert_eq!(paths.len(), 8);
+        assert!(paths.contains(&home.join(".npm")));
+        assert!(paths.contains(&PathBuf::from("/Volumes/Backup")));
+        assert!(!paths.contains(&library("Mail")));
+        assert!(!paths.contains(&library("Caches/com.example")));
     }
 }

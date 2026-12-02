@@ -192,11 +192,11 @@ unsafe extern "C-unwind" fn permission(
     _: *const c_void,
     _: *const CFDictionary,
 ) {
-    after_second(SystemEvent::PermissionChanged);
+    after(Duration::from_secs(1), SystemEvent::PermissionChanged);
 }
 
-pub(super) fn after_second(event: SystemEvent) {
-    let Ok(time) = DispatchTime::try_from(Duration::from_secs(1)) else {
+pub(super) fn after(delay: Duration, event: SystemEvent) {
+    let Ok(time) = DispatchTime::try_from(delay) else {
         return;
     };
     if let Err(error) = DispatchQueue::main().after(time, move || system_event(event)) {

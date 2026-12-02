@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 
 use dispatch2::{DispatchQueue, DispatchQueueAttr};
-use objc2_core_foundation::{CFArray, CFString};
+use objc2_core_foundation::{CFArray, CFRetained, CFString};
 use objc2_core_services::{
     ConstFSEventStreamRef, FSEventStreamContext, FSEventStreamCreate, FSEventStreamEventFlags,
     FSEventStreamEventId, FSEventStreamInvalidate, FSEventStreamRef, FSEventStreamRelease,
-    FSEventStreamSetDispatchQueue, FSEventStreamStart, FSEventStreamStop,
-    kFSEventStreamCreateFlagNoDefer, kFSEventStreamCreateFlagWatchRoot,
+    FSEventStreamSetDispatchQueue, FSEventStreamSetExclusionPaths, FSEventStreamStart,
+    FSEventStreamStop, kFSEventStreamCreateFlagNoDefer, kFSEventStreamCreateFlagWatchRoot,
     kFSEventStreamEventFlagEventIdsWrapped, kFSEventStreamEventFlagHistoryDone,
     kFSEventStreamEventFlagMustScanSubDirs, kFSEventStreamEventFlagRootChanged,
 };
@@ -28,12 +28,14 @@ type Handler = Box<dyn Fn(Events) + Send + Sync>;
 pub struct Watcher(FSEventStreamRef);
 
 impl Watcher {
-    pub(super) fn start(roots: &[PathBuf], event: u64, handler: Handler) -> Option<Self> {
-        let paths: Vec<_> = roots
-            .iter()
-            .map(|path| CFString::from_str(&path.to_string_lossy()))
-            .collect();
-        let paths = CFArray::from_objects(&paths.iter().map(|path| &**path).collect::<Vec<_>>());
+    pub(super) fn start(
+        roots: &[PathBuf],
+        exclusions: &[PathBuf],
+        event: u64,
+        handler: Handler,
+    ) -> Option<Self> {
+        let paths = path_array(roots);
+        let exclusions = path_array(exclusions);
         let info = Box::into_raw(Box::new(handler));
         let mut context = FSEventStreamContext {
             version: 0,
@@ -62,6 +64,12 @@ impl Watcher {
                 drop(Box::from_raw(info));
                 return None;
             }
+            // Ignored folders under ~/Library are written to at idle; FSEvents then skips them.
+            if !exclusions.is_empty()
+                && !FSEventStreamSetExclusionPaths(stream, exclusions.as_opaque())
+            {
+                log::warn!("Could not exclude ignored folders from file search events");
+            }
             FSEventStreamSetDispatchQueue(stream, Some(&queue));
             if !FSEventStreamStart(stream) {
                 FSEventStreamInvalidate(stream);
@@ -71,6 +79,14 @@ impl Watcher {
             Some(Self(stream))
         }
     }
+}
+
+fn path_array(paths: &[PathBuf]) -> CFRetained<CFArray<CFString>> {
+    let paths: Vec<_> = paths
+        .iter()
+        .map(|path| CFString::from_str(&path.to_string_lossy()))
+        .collect();
+    CFArray::from_objects(&paths.iter().map(|path| &**path).collect::<Vec<_>>())
 }
 
 impl Drop for Watcher {
