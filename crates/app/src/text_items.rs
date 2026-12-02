@@ -20,6 +20,7 @@ use islandcast_core::text_items::{
     placeholders::{DatePart, DateRequest, DynamicValues},
     quicklinks,
     snippets::{self, KeywordBuffer, ListenerAction, ListenerState, TapState, listener_action},
+    transfer::DeliveryGeneration,
 };
 use islandcast_mac::text_items::{
     KeywordTap, ShortcutRegistration, SnippetWatch, TextTarget, WatchError, WorkspaceWatch,
@@ -119,7 +120,7 @@ struct Runtime {
     return_to: Cell<ReturnTo>,
     pending: RefCell<Option<activation::Pending>>,
     confirmation: RefCell<Option<Confirmation>>,
-    generation: Cell<u64>,
+    generation: DeliveryGeneration,
     favorite_revision: Cell<u64>,
 }
 
@@ -394,7 +395,7 @@ impl Runtime {
             return_to: Cell::new(ReturnTo::Root),
             pending: RefCell::new(None),
             confirmation: RefCell::new(None),
-            generation: Cell::new(0),
+            generation: DeliveryGeneration::default(),
             favorite_revision: Cell::new(0),
         });
         let weak = Rc::downgrade(&runtime);
@@ -580,7 +581,7 @@ impl Runtime {
     }
 
     fn cancel(&self) {
-        self.generation.set(self.generation.get().wrapping_add(1));
+        self.generation.cancel();
         self.pending.take();
         self.confirmation.take();
         self.keywords.borrow_mut().finish_prompt();

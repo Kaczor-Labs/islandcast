@@ -5,6 +5,7 @@
 
 mod policy;
 mod query;
+pub mod snapshot;
 
 pub use policy::{DEFAULT_IGNORES, DEFAULT_SCOPES, Policy, Preferences, abbreviate, expand};
 pub use query::{NameMatch, Query, Ranking, answers_launcher, launcher_results, name_mask};

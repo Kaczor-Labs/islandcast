@@ -33,6 +33,8 @@ Run `cargo run -p islandcast --example shots -- <folder> --island-pages` to rend
 
 ## Measuring idle cost
 
+Use this release measurement as the idle regression check for GPUI and its native successor. Review changes that schedule work against the event-driven rule above and record measured wake-ups when the change could affect idle behavior.
+
 `scripts/idle-measure.py` launches a release build once per config, waits a minute, then reads the kernel's per-process counters once a second for three one-minute runs. It prints one JSON line per config: CPU (mean and the highest one-second value), idle wake-ups per minute (times the app woke the CPU from idle, `top`'s IDLEW, which is a running total and needs the difference), all wake-ups per minute, physical footprint, and the macOS version, model, chip and RAM. It needs Python 3 from the Command Line Tools, no privacy permission and no `sudo`.
 
 ```sh
