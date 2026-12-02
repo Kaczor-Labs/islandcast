@@ -5,8 +5,7 @@
 // Changed in the port: only the kinds Islandcast lists are kept (applications, commands and
 // system actions), so the rules for meetings, extensions, snippets and the other kinds are
 // left out. Only an application's hot key is kept here; each other feature keeps its own and
-// reports the key caps. The source memoizes a
-// result per query; the view here asks once per change instead.
+// reports the key caps. The palette caches the results for its current query.
 // `localizedCaseInsensitiveCompare` has no Rust counterpart, so names sort by their folded
 // form. Reading bundles from disk is in the `mac` crate; `scan` takes what it read.
 
@@ -14,6 +13,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
 
 use super::aliases::Aliases;
 use super::app_hotkeys::AppHotkeys;
@@ -423,7 +423,7 @@ const OWN_BUNDLE_PREFIX: &str = "com.kaczor-labs.islandcast";
 /// Every entry the launcher can list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Index {
-    search_entries: Vec<Entry>,
+    search_entries: Arc<Vec<Entry>>,
 }
 
 impl Index {
@@ -432,16 +432,18 @@ impl Index {
         let mut search_entries = applications;
         search_entries.extend(named(system_action_entries()));
         search_entries.extend(named(commands));
-        Self { search_entries }
+        Self {
+            search_entries: Arc::new(search_entries),
+        }
     }
 
     /// Replaces one feature's slice without disturbing the other kinds.
     pub fn replace_kind(&mut self, kind: Kind, entries: Vec<Entry>) {
-        self.search_entries.retain(|entry| entry.kind != kind);
-        let start = self
-            .search_entries
+        let indexed = Arc::make_mut(&mut self.search_entries);
+        indexed.retain(|entry| entry.kind != kind);
+        let start = indexed
             .partition_point(|entry| entry.kind.publication_order() < kind.publication_order());
-        self.search_entries.splice(start..start, named(entries));
+        indexed.splice(start..start, named(entries));
     }
 
     /// Replaces the commands one feature owns, and keeps the commands sorted by name.
@@ -450,33 +452,36 @@ impl Index {
         owns: impl Fn(&str) -> bool,
         entries: impl IntoIterator<Item = Entry>,
     ) {
-        self.search_entries
-            .retain(|entry| entry.kind != Kind::Command || !owns(&entry.id));
-        let start = self
-            .search_entries
-            .partition_point(|entry| entry.kind != Kind::Command);
-        self.search_entries
-            .splice(start..start, named(entries.into_iter().collect()));
+        let indexed = Arc::make_mut(&mut self.search_entries);
+        indexed.retain(|entry| entry.kind != Kind::Command || !owns(&entry.id));
+        let start = indexed.partition_point(|entry| entry.kind != Kind::Command);
+        indexed.splice(start..start, named(entries.into_iter().collect()));
         let end = start
-            + self.search_entries[start..]
+            + indexed[start..]
                 .iter()
                 .take_while(|entry| entry.kind == Kind::Command)
                 .count();
-        self.search_entries[start..end]
-            .sort_by(|left, right| caseless_compare(&left.name, &right.name));
+        indexed[start..end].sort_by(|left, right| caseless_compare(&left.name, &right.name));
     }
 
     /// Replaces the scanned application slice after the launcher closes.
     pub fn replace_applications(&mut self, scanned: Self) {
-        self.search_entries
-            .retain(|entry| entry.kind != Kind::Application);
-        self.search_entries.splice(
+        let indexed = Arc::make_mut(&mut self.search_entries);
+        indexed.retain(|entry| entry.kind != Kind::Application);
+        indexed.splice(
             0..0,
-            scanned
-                .search_entries
+            Arc::unwrap_or_clone(scanned.search_entries)
                 .into_iter()
                 .filter(|entry| entry.kind == Kind::Application),
         );
+    }
+
+    pub(super) fn snapshot(&self) -> Weak<Vec<Entry>> {
+        Arc::downgrade(&self.search_entries)
+    }
+
+    pub(super) fn matches_snapshot(&self, snapshot: &Weak<Vec<Entry>>) -> bool {
+        std::ptr::eq(Arc::as_ptr(&self.search_entries), snapshot.as_ptr())
     }
 
     pub fn entries(&self) -> &[Entry] {

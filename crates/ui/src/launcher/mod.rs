@@ -20,9 +20,9 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Paste};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, AppContext, Context, Entity, EventEmitter, Focusable, FontWeight,
-    HighlightStyle, Hsla, KeystrokeEvent, MouseButton, ScrollHandle, SharedString, StyledText,
-    Subscription, Task, TextRun, Window, div, point, prelude::*, px,
+    AnyElement, AnyWindowHandle, App, AppContext, Context, Div, Entity, EventEmitter, Focusable,
+    FontWeight, HighlightStyle, Hsla, KeystrokeEvent, MouseButton, ScrollHandle, SharedString,
+    StyleRefinement, StyledText, Subscription, Task, TextRun, Window, div, point, prelude::*, px,
 };
 use islandcast_core::IconTint;
 use islandcast_core::downloads_extras::{
@@ -35,7 +35,7 @@ use islandcast_core::launcher::edge_dissolve::EdgeDissolve;
 use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::launcher::menu::{self, MenuItem};
 use islandcast_core::launcher::palette::{
-    Effect, Environment, Key, ListItem, MenuKind, MenuView, Palette, Screen, ScrollKind,
+    Effect, Environment, Key, ListItem, MenuView, Palette, Screen, ScrollKind,
 };
 use islandcast_core::launcher::reveal::{self, Edge};
 use islandcast_core::launcher::shortcut::Modifiers;
@@ -131,9 +131,10 @@ const CARD_HEIGHT: f32 = 28.0 * 2.0 + 46.0;
 const PANEL: (f32, f32) = (PANEL_WIDTH as f32, PANEL_HEIGHT as f32);
 /// Long enough that ⌘↵ or ⌘K never flashes the favorites' digits.
 const COMMAND_HOLD_DELAY: Duration = Duration::from_millis(400);
+const EMPTY_FEATURE_SEARCH: &str = "IslandcastEmptyFeatureSearch";
 
 impl Launcher {
-    /// `clock` gives the seconds since the Unix epoch; `version` is shown in the app menu.
+    /// `clock` gives the seconds since the Unix epoch.
     pub fn new(
         palette: Palette,
         images: Images,
@@ -306,7 +307,9 @@ impl Launcher {
         self.sharing_file = sharing;
     }
 
-    pub fn clear_file_images(&self, cx: &mut Context<Self>) {
+    /// Releases transient search resources when the launcher hides.
+    pub fn clear_file_images(&mut self, cx: &mut Context<Self>) {
+        self.root_arguments = Default::default();
         if let Some(icons) = &self.file_icons {
             icons.update(cx, |icons, cx| icons.clear(cx));
         }
@@ -475,7 +478,12 @@ impl Launcher {
     }
 
     fn finish(&mut self, effects: Vec<Effect>, window: &mut Window, cx: &mut Context<Self>) {
+        let invalid_choice = self.invalid_choice_for_open(&effects, cx);
         self.sync(window, cx);
+        if let Some(input) = invalid_choice {
+            input.update(cx, |input, cx| input.focus(window, cx));
+            return;
+        }
         for effect in effects {
             cx.emit(effect);
         }
@@ -491,6 +499,17 @@ impl Launcher {
         }
         // A key disarms hover until the pointer moves again (Tinycast/Palette/PalettePanel.swift:184-193).
         self.disarm_hover(cx);
+        let only_command = gpui_kit::Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        if stroke.modifiers == only_command
+            && stroke.key == "escape"
+            && self.return_to_root(window, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         if self.dialog.is_some() {
             if let Some(picker) = &self.volume_picker
                 && picker.update(cx, |picker, cx| picker.step(&stroke.key, window, cx))
@@ -508,10 +527,6 @@ impl Launcher {
             return;
         }
         // ⌘W hides from every screen (Tinycast/Palette/PaletteWindowController.swift:456-458).
-        let only_command = gpui_kit::Modifiers {
-            platform: true,
-            ..Default::default()
-        };
         if stroke.modifiers == only_command && stroke.key == "w" {
             cx.stop_propagation();
             self.finish(vec![Effect::Hide], window, cx);
@@ -519,7 +534,15 @@ impl Launcher {
         }
         // A feature's own screen owns the keyboard; only a dialog over it comes first.
         if self.page_on_top() {
-            if self.page_closes_on_escape && stroke.key == "escape" {
+            let empty_search = stroke.modifiers == Default::default()
+                && stroke.key == "backspace"
+                && event
+                    .context_stack
+                    .iter()
+                    .any(|context| context.contains(EMPTY_FEATURE_SEARCH));
+            if empty_search {
+                self.back_from_empty_search(window, cx);
+            } else if self.page_closes_on_escape && stroke.key == "escape" {
                 cx.stop_propagation();
                 self.close_page(window, cx);
             }
@@ -584,6 +607,33 @@ impl Launcher {
         if outcome.handled {
             cx.stop_propagation();
             self.finish(outcome.effects, window, cx);
+        }
+    }
+
+    fn return_to_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(page) = &self.page {
+            if page
+                .clone()
+                .downcast::<crate::text_items::TextItems>()
+                .is_ok()
+            {
+                return false;
+            }
+            if let Ok(search) = page.clone().downcast::<crate::file_search::Screen>() {
+                search.update(cx, |_, cx| cx.emit(crate::file_search::Request::Close));
+            }
+        }
+        self.prepare_search(false, window, cx);
+        true
+    }
+
+    fn back_from_empty_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = &self.page else { return };
+        if self.page_closes_on_escape
+            || page.clone().downcast::<crate::clipboard::History>().is_ok()
+        {
+            cx.stop_propagation();
+            self.close_page(window, cx);
         }
     }
 
@@ -711,20 +761,48 @@ pub(crate) fn back_button(images: &mut Images, id: &'static str) -> Button {
         ))
 }
 
+#[derive(gpui_kit::IntoElement)]
+pub(crate) struct PageSearch {
+    frame: Div,
+    input: Entity<InputState>,
+    field: Input,
+}
+
+impl Styled for PageSearch {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.frame.style()
+    }
+}
+
+impl RenderOnce for PageSearch {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let input = self.input.read(cx);
+        self.frame
+            .when(input.value().is_empty() && !input.is_composing(), |frame| {
+                frame.key_context(EMPTY_FEATURE_SEARCH)
+            })
+            .child(self.field)
+    }
+}
+
 pub(crate) fn page_search(
     input: &Entity<InputState>,
     id: &'static str,
     label: &'static str,
-) -> Input {
-    Input::new(input)
-        .id(id)
-        .aria_label(label)
-        .appearance(false)
-        .flex_1()
-        .min_w_0()
-        .h(px(size::HEADER_HEIGHT))
-        .px(px(0.0))
-        .text_size(px(font::SEARCH_FIELD))
+) -> PageSearch {
+    PageSearch {
+        frame: div().flex().flex_1().min_w_0(),
+        input: input.clone(),
+        field: Input::new(input)
+            .id(id)
+            .aria_label(label)
+            .appearance(false)
+            .flex_1()
+            .min_w_0()
+            .h(px(size::HEADER_HEIGHT))
+            .px(px(0.0))
+            .text_size(px(font::SEARCH_FIELD)),
+    }
 }
 
 /// Leave enough space for the text and caret before an inline header accessory.
@@ -1174,7 +1252,7 @@ impl Launcher {
     /// Lays the list out by hand: every height is known, so the fade and the scroll need no
     /// measuring.
     fn list(&mut self, screen: &Screen, selection: usize, cx: &mut Context<Self>) -> AnyElement {
-        let items = screen.list(&self.palette.index);
+        let items = screen.list();
         if items.is_empty() {
             return self.empty_state();
         }
@@ -1182,7 +1260,7 @@ impl Launcher {
         let mut tops = Vec::with_capacity(items.len());
         let mut cursor = HEADER_ZONE + LIST_TOP_PADDING;
         let mut selected_span = None;
-        for item in &items {
+        for item in items {
             let (before, height, after, row) = match item {
                 ListItem::Header { is_first, .. } => {
                     let top = if *is_first {
@@ -1247,7 +1325,8 @@ impl Launcher {
             bottom_distance: f64::from(max_scroll - scrolled),
             can_scroll: max_scroll > 0.0,
         };
-        let entries = self.palette.index.entries().to_vec();
+        let index = self.palette.index.clone();
+        let entries = index.entries();
         let mut children = Vec::with_capacity(items.len());
         for (item, (top, height)) in items.iter().zip(tops) {
             let middle = f64::from(top + height / 2.0 - scrolled);
@@ -1662,11 +1741,9 @@ impl Launcher {
             .bg(theme::menu_surface())
             .border_1()
             .border_color(theme::white(0.12))
-            .shadow_lg();
-        let surface = match menu.kind {
-            MenuKind::App => surface.left(px(spacing::MD)).rounded_bl(attached),
-            MenuKind::Actions => surface.right(px(spacing::MD)).rounded_br(attached),
-        };
+            .shadow_lg()
+            .right(px(spacing::MD))
+            .rounded_br(attached);
         surface
             .child(
                 div()
@@ -1799,18 +1876,19 @@ impl Render for Launcher {
                 .child(self.header(true, window, cx))
                 .into_any_element();
         }
-        let now = (self.clock)();
-        let running = self.running.clone();
-        let version = self.version.clone();
         let environment = Environment {
-            now,
-            running: &running,
-            version: &version,
+            now: (self.clock)(),
+            running: &self.running,
+            version: &self.version,
         };
         let screen = self.palette.screen(environment);
         let selection = self.palette.selection(&screen);
-        let has_actions = self.palette.has_actions(&screen, environment);
+        let has_actions = self.palette.has_actions(&screen);
         let menu = self.palette.menu(environment);
+        if menu.is_none() && self.palette.is_menu_open() {
+            self.palette.close_menu();
+            self.sync(window, cx);
+        }
 
         let list = self
             .emoji_list(cx)

@@ -16,8 +16,10 @@
 
 //! The launcher's state: what is listed, what is highlighted, and what each key does.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 
 use super::aliases::Aliases;
 use super::app_hotkeys::AppHotkeys;
@@ -70,6 +72,7 @@ pub enum Effect {
     AcceptCalculation(Calculation, Action, NumberFormat),
     /// Favorites, visibility or ranking changed and must be stored.
     Save,
+    #[doc(hidden)]
     QuitIslandcast,
     HideAndPopToRoot,
 }
@@ -94,6 +97,7 @@ pub struct Environment<'env> {
     pub now: f64,
     /// Bundle paths of the running applications.
     pub running: &'env HashSet<String>,
+    #[doc(hidden)]
     pub version: &'env str,
 }
 
@@ -122,27 +126,25 @@ pub struct ScrollIntent {
     pub token: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MenuKind {
-    /// ⌘K, at the bottom right.
-    Actions,
-    /// The button at the bottom left.
-    App,
-}
-
 #[derive(Clone, Debug)]
 struct OpenMenu {
-    kind: MenuKind,
+    target: MenuTarget,
     query: String,
     selection: usize,
     /// Sampled on open, so Restart and Quit can't move while the menu is up.
     running: bool,
 }
 
+#[derive(Clone, Debug)]
+enum MenuTarget {
+    Entry(String),
+    File(PathBuf),
+    Calculation,
+}
+
 /// An open menu as the view draws it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuView {
-    pub kind: MenuKind,
     pub content: MenuContent,
     pub selection: usize,
     pub query: String,
@@ -159,7 +161,7 @@ pub enum Row {
 }
 
 /// One line of the list, in the order it is drawn.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListItem {
     Header {
         title: &'static str,
@@ -198,6 +200,7 @@ pub struct Screen {
     suggestion_count: usize,
     match_count: usize,
     rows: Vec<Row>,
+    list: Vec<ListItem>,
 }
 
 impl Screen {
@@ -240,8 +243,8 @@ impl Screen {
     }
 
     /// The pinned favorites followed by the rest, without the card.
-    fn entry_rows(&self) -> Vec<Row> {
-        self.rows[self.lead()..].to_vec()
+    fn entry_rows(&self) -> &[Row] {
+        &self.rows[self.lead()..]
     }
 
     /// False when the selection can't be acted on, which hides the footer pill and swallows ⌘K.
@@ -278,7 +281,11 @@ impl Screen {
     }
 
     /// The headers, the card and the rows in drawing order; empty when nothing is listed.
-    pub fn list(&self, index: &Index) -> Vec<ListItem> {
+    pub fn list(&self) -> &[ListItem] {
+        &self.list
+    }
+
+    fn build_list(&self, index: &Index) -> Vec<ListItem> {
         let mut items = Vec::new();
         let header = |items: &mut Vec<ListItem>, title| {
             let is_first = items.is_empty();
@@ -359,6 +366,54 @@ impl Screen {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct RowPreferences {
+    visibility: Visibility,
+    favorites: Favorites,
+    ranking: RankingStore,
+    aliases: Aliases,
+    hotkeys: AppHotkeys,
+    hotkey_caps: HashMap<String, Vec<String>>,
+    shows_suggestions: bool,
+    sensitivity: SearchSensitivity,
+}
+
+impl RowPreferences {
+    fn snapshot(stores: Stores<'_>) -> Self {
+        Self {
+            visibility: stores.visibility.clone(),
+            favorites: stores.favorites.clone(),
+            ranking: stores.ranking.clone(),
+            aliases: stores.aliases.clone(),
+            hotkeys: stores.hotkeys.clone(),
+            hotkey_caps: stores.hotkey_caps.clone(),
+            shows_suggestions: stores.shows_suggestions,
+            sensitivity: stores.sensitivity,
+        }
+    }
+
+    fn matches(&self, stores: Stores<'_>) -> bool {
+        self.visibility == *stores.visibility
+            && self.favorites == *stores.favorites
+            && self.ranking == *stores.ranking
+            && self.aliases == *stores.aliases
+            && self.hotkeys == *stores.hotkeys
+            && self.hotkey_caps == *stores.hotkey_caps
+            && self.shows_suggestions == stores.shows_suggestions
+            && self.sensitivity == stores.sensitivity
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CachedScreen {
+    query: String,
+    index: Weak<Vec<Entry>>,
+    preferences: RowPreferences,
+    answer_second: i64,
+    number_format: NumberFormat,
+    screen: Arc<Screen>,
+}
+
 /// The launcher: its index, its stores and what the user is doing in it.
 #[derive(Clone, Debug)]
 pub struct Palette {
@@ -389,6 +444,7 @@ pub struct Palette {
     file_home: Option<PathBuf>,
     file_results: Vec<Hit>,
     file_paste_target: Option<String>,
+    cached_screen: RefCell<Option<CachedScreen>>,
 }
 
 impl Palette {
@@ -429,6 +485,7 @@ impl Palette {
             file_home: None,
             file_results: Vec::new(),
             file_paste_target: None,
+            cached_screen: RefCell::new(None),
         }
     }
 
@@ -455,6 +512,9 @@ impl Palette {
 
     /// The highlight, clamped to the rows that exist.
     pub fn selection(&self, screen: &Screen) -> usize {
+        if let Some(selection) = self.menu_selection(screen) {
+            return selection;
+        }
         match screen.rows.len() {
             0 => 0,
             count => self.selection.min(count - 1),
@@ -506,8 +566,11 @@ impl Palette {
 
     /// Updates the platform's regional settings and the quote table used by root search.
     pub fn set_calculator(&mut self, environment: inline::Environment, rates: Option<Rates>) {
-        self.calculator = environment;
-        self.rates = rates;
+        if self.calculator != environment || self.rates != rates {
+            self.calculator = environment;
+            self.rates = rates;
+            self.cached_screen.get_mut().take();
+        }
     }
 
     /// The format the calculator reads and writes: the system's, or English when the General
@@ -529,16 +592,70 @@ impl Palette {
         self.calculator.numbers
     }
 
-    pub fn screen(&self, environment: Environment<'_>) -> Screen {
+    pub fn screen(&self, environment: Environment<'_>) -> Arc<Screen> {
         let stores = self.stores(environment.now);
-        let ordered = self.index.ordered_results(&self.query, stores);
-        let mut results = ordered.entries;
+        let second = environment.now as i64;
+        let number_format = self.number_format();
+        let mut cache = self.cached_screen.borrow_mut();
+        if let Some(cached) = cache.as_mut()
+            && cached.query == self.query
+            && self.index.matches_snapshot(&cached.index)
+            && cached.preferences.matches(stores)
+        {
+            if cached.answer_second == second && cached.number_format == number_format {
+                return cached.screen.clone();
+            }
+            let answer = self.answer_at(second, number_format);
+            if cached.screen.answer != answer {
+                let shape = |value: &Option<Answer>| value.as_ref().map(std::mem::discriminant);
+                if shape(&cached.screen.answer) != shape(&answer) {
+                    return self.cache_screen(&mut cache, stores, second, number_format, answer);
+                }
+                Arc::make_mut(&mut cached.screen).answer = answer;
+            }
+            cached.answer_second = second;
+            cached.number_format = number_format;
+            return cached.screen.clone();
+        }
+        let answer = self.answer_at(second, number_format);
+        self.cache_screen(&mut cache, stores, second, number_format, answer)
+    }
+
+    fn answer_at(&self, second: i64, numbers: NumberFormat) -> Option<Answer> {
+        if self.query.trim().is_empty() {
+            return None;
+        }
         let calculator = inline::Environment {
-            unix_seconds: environment.now as i64,
-            numbers: self.number_format(),
+            unix_seconds: second,
+            numbers,
             ..self.calculator.clone()
         };
-        let answer = inline::answer(&self.query, &calculator, self.rates.as_ref());
+        inline::answer(&self.query, &calculator, self.rates.as_ref())
+    }
+
+    fn cache_screen(
+        &self,
+        cache: &mut Option<CachedScreen>,
+        stores: Stores<'_>,
+        second: i64,
+        number_format: NumberFormat,
+        answer: Option<Answer>,
+    ) -> Arc<Screen> {
+        let screen = Arc::new(self.build_screen(stores, answer));
+        *cache = Some(CachedScreen {
+            query: self.query.clone(),
+            index: self.index.snapshot(),
+            preferences: RowPreferences::snapshot(stores),
+            answer_second: second,
+            number_format,
+            screen: screen.clone(),
+        });
+        screen
+    }
+
+    fn build_screen(&self, stores: Stores<'_>, answer: Option<Answer>) -> Screen {
+        let ordered = self.index.ordered_results(&self.query, stores);
+        let mut results = ordered.entries;
         let pins_favorites = self.query.trim().is_empty();
         let favorite_count = ordered.favorite_count.min(results.len());
         let entries = self.index.entries();
@@ -579,7 +696,7 @@ impl Palette {
         if file_fallback {
             rows.push(Row::FileFallback);
         }
-        Screen {
+        let mut screen = Screen {
             answer,
             pins_favorites,
             pinned,
@@ -593,11 +710,15 @@ impl Palette {
             },
             match_count: ordered.match_count,
             rows,
-        }
+            list: Vec::new(),
+        };
+        screen.list = screen.build_list(&self.index);
+        screen
     }
 
     /// Projects the feature's command when it is enabled.
     pub fn set_file_search(&mut self, home: Option<&Path>) {
+        self.cached_screen.get_mut().take();
         let command = Command::SearchFiles;
         self.file_home = home.map(Path::to_owned);
         self.index.replace_commands(
@@ -610,7 +731,10 @@ impl Palette {
     }
 
     pub fn set_file_results(&mut self, results: Vec<Hit>) {
-        self.file_results = results;
+        if self.file_results != results {
+            self.file_results = results;
+            self.cached_screen.get_mut().take();
+        }
     }
 
     pub fn set_file_paste_target(&mut self, name: Option<String>) {
@@ -637,13 +761,17 @@ impl Palette {
     pub fn reopened(&mut self) {
         self.menu = None;
         self.force_expanded = false;
+        // Sample ranking decay and suggestion expiry again for each launcher session.
+        self.cached_screen.get_mut().take();
     }
 
     /// The search field's text changed.
     pub fn set_query(&mut self, query: &str) {
         if self.query != query {
             query.clone_into(&mut self.query);
+            self.menu = None;
             self.file_results.clear();
+            self.cached_screen.get_mut().take();
             self.land();
         }
     }
@@ -675,7 +803,6 @@ impl Palette {
         let menu = self.menu.as_ref()?;
         let (content, _) = self.filtered_menu(environment)?;
         Some(MenuView {
-            kind: menu.kind,
             content,
             selection: menu.selection,
             query: menu.query.clone(),
@@ -683,16 +810,36 @@ impl Palette {
     }
 
     /// False when ⌘K would open on nothing, which hides the Actions half of the footer group.
-    pub fn has_actions(&self, screen: &Screen, environment: Environment<'_>) -> bool {
-        self.actions(screen, self.selection(screen), false, environment)
-            .is_some()
+    pub fn has_actions(&self, screen: &Screen) -> bool {
+        let selection = self.selection(screen);
+        matches!(
+            screen.row(selection),
+            Some(Row::Entry(_) | Row::File(_) | Row::Calc)
+        ) && screen.has_primary_action(selection)
     }
 
     pub fn key(&mut self, key: Key, modifiers: Modifiers, environment: Environment<'_>) -> Handled {
+        if key == Key::Escape
+            && modifiers
+                == (Modifiers {
+                    command: true,
+                    ..Modifiers::default()
+                })
+        {
+            self.opened();
+            return Handled {
+                handled: true,
+                effects: Vec::new(),
+            };
+        }
         let mut effects = Vec::new();
-        let handled = (self.menu.is_some()
-            && self.menu_key(key, modifiers, environment, &mut effects))
-            || self.palette_key(key, modifiers, environment, &mut effects);
+        let handled = if self.menu.is_some() {
+            self.menu_key(key, modifiers, environment, &mut effects)
+                || (key != Key::Return
+                    && self.palette_key(key, modifiers, environment, &mut effects))
+        } else {
+            self.palette_key(key, modifiers, environment, &mut effects)
+        };
         self.refresh_actions_menu(environment);
         Handled { handled, effects }
     }
@@ -711,37 +858,21 @@ impl Palette {
     /// A right click on a row: the highlight moves there and its actions open.
     pub fn open_row_actions(&mut self, row: usize, environment: Environment<'_>) {
         let screen = self.screen(environment);
-        if row >= screen.rows.len() || !screen.has_primary_action(row) {
+        if matches!(screen.row(row), None | Some(Row::FileFallback))
+            || !screen.has_primary_action(row)
+        {
             return;
         }
+        self.menu = None;
         self.selection = row;
         self.open_actions(&screen, environment);
     }
 
     /// The footer's Actions button, or ⌘K.
     pub fn toggle_actions(&mut self, environment: Environment<'_>) {
-        if self
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.kind == MenuKind::Actions)
-        {
-            self.menu = None;
-        } else {
+        if self.menu.take().is_none() {
             let screen = self.screen(environment);
             self.open_actions(&screen, environment);
-        }
-    }
-
-    /// The button at the bottom left.
-    pub fn toggle_app_menu(&mut self) {
-        if self
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.kind == MenuKind::App)
-        {
-            self.menu = None;
-        } else {
-            self.open(MenuKind::App, false);
         }
     }
 
@@ -783,42 +914,59 @@ impl Palette {
         self.scroll_to(ScrollKind::Follow);
     }
 
-    fn open(&mut self, kind: MenuKind, running: bool) {
+    fn open_actions(&mut self, screen: &Screen, environment: Environment<'_>) {
+        let selection = self.selection(screen);
+        let (target, running) = match screen.row(selection) {
+            Some(Row::Entry(entry)) => {
+                let entry = &self.index.entries()[entry];
+                (
+                    MenuTarget::Entry(entry.id.clone()),
+                    environment.is_running(entry),
+                )
+            }
+            Some(Row::File(file)) => (MenuTarget::File(screen.file(file).path.clone()), false),
+            Some(Row::Calc) if screen.has_primary_action(selection) => {
+                (MenuTarget::Calculation, false)
+            }
+            _ => return,
+        };
         self.menu = Some(OpenMenu {
-            kind,
+            target,
             query: String::new(),
             selection: 0,
             running,
         });
     }
 
-    fn open_actions(&mut self, screen: &Screen, environment: Environment<'_>) {
-        let selection = self.selection(screen);
-        let running = screen
-            .entry(selection)
-            .is_some_and(|entry| environment.is_running(&self.index.entries()[entry]));
-        self.open(MenuKind::Actions, running);
+    fn menu_selection(&self, screen: &Screen) -> Option<usize> {
+        let menu = self.menu.as_ref()?;
+        screen
+            .rows()
+            .iter()
+            .position(|&row| match (&menu.target, row) {
+                (MenuTarget::Entry(id), Row::Entry(entry)) => self.index.entries()[entry].id == *id,
+                (MenuTarget::File(path), Row::File(file)) => screen.file(file).path == *path,
+                (MenuTarget::Calculation, Row::Calc) => true,
+                _ => false,
+            })
+    }
+
+    fn action_selection(&self, screen: &Screen) -> Option<usize> {
+        if self.menu.is_some() {
+            self.menu_selection(screen)
+        } else {
+            Some(self.selection(screen))
+        }
     }
 
     /// An action can remove what the menu was about; never leave an empty menu owning input.
     fn refresh_actions_menu(&mut self, environment: Environment<'_>) {
-        if self
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.kind == MenuKind::Actions)
-            && self.filtered_menu(environment).is_none()
-        {
+        if self.menu.is_some() && self.filtered_menu(environment).is_none() {
             self.menu = None;
         }
     }
 
-    fn actions(
-        &self,
-        screen: &Screen,
-        selection: usize,
-        running: bool,
-        environment: Environment<'_>,
-    ) -> Option<MenuContent> {
+    fn actions(&self, screen: &Screen, selection: usize, running: bool) -> Option<MenuContent> {
         match screen.row(selection)? {
             Row::Calc => match screen.answer()? {
                 Answer::Calculator(result) if screen.has_primary_action(selection) => {
@@ -854,7 +1002,6 @@ impl Palette {
                     can_move_down: position
                         .is_some_and(|position| position + 1 < screen.pinned.len()),
                 };
-                let _ = environment;
                 Some(menu::app_actions(
                     app,
                     running,
@@ -867,13 +1014,9 @@ impl Palette {
 
     fn filtered_menu(&self, environment: Environment<'_>) -> Option<(MenuContent, Option<usize>)> {
         let menu = self.menu.as_ref()?;
-        let content = match menu.kind {
-            MenuKind::App => menu::app_menu(environment.version),
-            MenuKind::Actions => {
-                let screen = self.screen(environment);
-                self.actions(&screen, self.selection(&screen), menu.running, environment)?
-            }
-        };
+        let screen = self.screen(environment);
+        let selection = self.menu_selection(&screen)?;
+        let content = self.actions(&screen, selection, menu.running)?;
         Some(content.matching(&SearchQuery::new(&menu.query)))
     }
 
@@ -907,7 +1050,9 @@ impl Palette {
             }
             Key::Return => {
                 let screen = self.screen(environment);
-                let selection = self.selection(&screen);
+                let Some(selection) = self.menu_selection(&screen) else {
+                    return true;
+                };
                 if command && shift && self.copy_calculation(&screen, selection, effects) {
                     return true;
                 }
@@ -1008,11 +1153,6 @@ impl Palette {
                 true
             }
             Key::Return => {
-                if menu_open && !command && !option {
-                    let row = self.menu.as_ref().map_or(0, |menu| menu.selection);
-                    self.run_menu_item(row, environment, effects);
-                    return true;
-                }
                 let screen = self.screen(environment);
                 let selection = self.selection(&screen);
                 if !command && !option {
@@ -1049,16 +1189,7 @@ impl Palette {
             Key::Character(character) => {
                 let character = character.to_ascii_lowercase();
                 if command && character == 'k' {
-                    let screen = self.screen(environment);
-                    let selection = self.selection(&screen);
-                    if !screen.rows.is_empty()
-                        && screen.has_primary_action(selection)
-                        && self
-                            .actions(&screen, selection, false, environment)
-                            .is_some()
-                    {
-                        self.toggle_actions(environment);
-                    }
+                    self.toggle_actions(environment);
                     return true;
                 }
                 // ⌘, opens Settings, as it does from an application's own menu.
@@ -1165,10 +1296,12 @@ impl Palette {
         let Some(item) = content.items.get(row).filter(|item| item.is_selectable()) else {
             return;
         };
-        // Close first, so the action finds the launcher in its resting state.
-        self.menu = None;
         let screen = self.screen(environment);
-        let selection = self.selection(&screen);
+        let Some(selection) = self.menu_selection(&screen) else {
+            return;
+        };
+        self.selection = selection;
+        self.menu = None;
         match item.action {
             MenuAction::Open | MenuAction::CopyAnswer => {
                 self.activate(&screen, selection, environment, effects);
@@ -1206,9 +1339,6 @@ impl Palette {
             MenuAction::CopyCalculation => {
                 self.copy_calculation(&screen, selection, effects);
             }
-            MenuAction::RunCommand(command) => {
-                effects.push(Effect::RunCommand(command.id().to_owned()));
-            }
             MenuAction::TextItem(action) => {
                 if action == crate::text_items::launcher::ItemAction::Open {
                     self.activate(&screen, selection, environment, effects);
@@ -1224,7 +1354,6 @@ impl Palette {
                     effects.push(Effect::File(hit.clone(), action));
                 }
             }
-            MenuAction::QuitIslandcast => effects.push(Effect::QuitIslandcast),
         }
     }
 
@@ -1352,7 +1481,13 @@ impl Palette {
         effects: &mut Vec<Effect>,
     ) -> bool {
         let screen = self.screen(environment);
-        let selection = self.selection(&screen);
+        let selection = if matches!(shortcut, PaletteShortcut::FavoriteSlot(_)) {
+            self.selection(&screen)
+        } else if let Some(selection) = self.action_selection(&screen) {
+            selection
+        } else {
+            return false;
+        };
         if let Some(ix) = screen.entry(selection) {
             let entry = &self.index.entries()[ix];
             use crate::text_items::launcher::ItemAction;
@@ -1489,7 +1624,10 @@ impl Palette {
         effects: &mut Vec<Effect>,
     ) -> bool {
         let screen = self.screen(environment);
-        let Some(row) = screen.row(self.selection(&screen)) else {
+        let Some(row) = self
+            .action_selection(&screen)
+            .and_then(|selection| screen.row(selection))
+        else {
             return false;
         };
         let Some(index) = screen.favorite_index(row) else {
