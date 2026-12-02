@@ -16,7 +16,7 @@ if (design / "tokens.sha256").read_text() != f"{digest}  tokens.json\n":
 
 tokens = json.loads(raw)
 colors = ("islandSurface", "launcherSurface", "settingsSurface")
-radii = ("launcherRadius", "launcherKeycapRadius", "settingsHighlightRadius")
+radii = ("launcherRadius", "launcherRowRadius", "launcherKeycapRadius", "settingsHighlightRadius")
 motion = ("settingsHighlightFade",)
 if list(tokens) != ["generation", *colors, *radii, *motion]:
     sys.exit("The file must contain only the audited role tokens")
@@ -40,18 +40,23 @@ elif swift.read_text() != mapping:
     sys.exit("The Swift mapping differs from the pinned role tokens")
 
 color_names = r"(?:black|white|gray|red|green|blue|orange|yellow|pink|purple|mint|cyan|brown|teal|indigo)"
-forbidden = re.compile(
-    r'\b(?:Color|NSColor)\s*\(\s*(?:red|white|hue|srgbRed|calibratedRed|deviceRed)\s*:'
-    r'|#[0-9a-fA-F]{6,8}\b'
-    r'|\b(?:Color|NSColor)\s*\.\s*' + color_names + r'\b'
-    r'|\.(?:foregroundStyle|foregroundColor|fill|stroke|tint|background)\(\s*\.'
-    + color_names + r'\b'
-    r'|\b(?:cornerRadius|radius|duration|animationDuration)\s*[:=(]\s*\d'
-    r'|\.(?:easeIn|easeOut|easeInOut|linear)\(\s*duration:\s*\d'
+color_components = (
+    r"(?:red|white|hue|srgbRed|calibratedRed|deviceRed|displayP3Red|calibratedWhite|deviceWhite)"
 )
+number = r"[+-]?(?:\d|\.\d)"
+forbidden = re.compile("|".join((
+    rf"\b(?:Color|NSColor)\s*\(\s*(?:\.\w+\s*,\s*)?{color_components}\s*:",
+    rf"\bColor\s*\(\s*nsColor\s*:\s*\.{color_names}\b",
+    r"#[0-9a-fA-F]{6,8}\b",
+    rf"\b(?:Color|NSColor)\s*\.\s*{color_names}\b",
+    rf"\.(?:foregroundStyle|foregroundColor|fill|stroke|tint|background)\s*\(\s*\.{color_names}\b",
+    rf"\b(?:cornerRadius|radius|duration|animationDuration)\s*[:=(]\s*{number}",
+    rf"\.(?:spring|interactiveSpring|interpolatingSpring)\s*\(\s*response\s*:\s*{number}",
+)))
 for path in sorted(design.parent.rglob("*.swift")):
-    if path.parent == design:
+    if path.is_relative_to(design):
         continue
-    for line, source in enumerate(path.read_text().splitlines(), 1):
-        if forbidden.search(source):
-            sys.exit(f"{path.relative_to(design.parent)}:{line}: use a design role token")
+    source = path.read_text()
+    if match := forbidden.search(source):
+        line = source.count("\n", 0, match.start()) + 1
+        sys.exit(f"{path.relative_to(design.parent)}:{line}: use a design role token")

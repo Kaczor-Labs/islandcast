@@ -44,7 +44,9 @@ final class NativeCore {
     }
 
     nonisolated private static func response(_ handle: OpaquePointer, _ input: [String: Any]) -> Data? {
-        guard let data = try? JSONSerialization.data(withJSONObject: input),
+        var request = input
+        request["version"] = IC_NATIVE_SCHEMA_VERSION
+        guard let data = try? JSONSerialization.data(withJSONObject: request),
               let length = UInt32(exactly: data.count) else { return nil }
         var result = ic_buf()
         let status = data.withUnsafeBytes {

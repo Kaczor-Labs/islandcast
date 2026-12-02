@@ -6,6 +6,15 @@ struct PanelTransition {
     let start: TimeInterval
     let duration: TimeInterval
 
+    static func forMovement(
+        from source: CGRect, to destination: CGRect, at start: TimeInterval,
+        expanded: Bool, animated: Bool, showsAnimations: Bool, reduceMotion: Bool
+    ) -> Self? {
+        guard animated, showsAnimations, !reduceMotion, source != destination else { return nil }
+        let duration = expanded && destination.height >= source.height ? InterfaceDesign.grow : InterfaceDesign.shrink
+        return Self(source: source, destination: destination, start: start, duration: duration)
+    }
+
     func frame(at time: TimeInterval) -> CGRect {
         guard duration > 0 else { return destination }
         let fraction = min(1, max(0, (time - start) / duration))

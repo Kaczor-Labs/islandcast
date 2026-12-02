@@ -233,15 +233,29 @@ final class PanelController: NSObject, NSWindowDelegate {
         editor?.discardComposition()
         surface?.makeFirstResponder(nil)
         if surface?.isKeyWindow == true { surface?.resignKey() }
-        if restoreFocus, let previous, !previous.isTerminated,
-           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
-            if previous.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-                previous.activate()
-            } else if previousWindow?.isVisible == true {
-                previousWindow?.makeKey()
-            }
-        }
+        Self.restoreFocus(
+            requested: restoreFocus, previousPID: previous?.processIdentifier,
+            previousTerminated: previous?.isTerminated ?? false,
+            frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            islandPID: ProcessInfo.processInfo.processIdentifier,
+            savedWindowVisible: previousWindow?.isVisible == true,
+            activate: { previous?.activate() },
+            makeKey: { previousWindow?.makeKey() }
+        )
         move(animated: true)
+    }
+
+    static func restoreFocus(
+        requested: Bool, previousPID: pid_t?, previousTerminated: Bool,
+        frontmostPID: pid_t?, islandPID: pid_t, savedWindowVisible: Bool,
+        activate: () -> Void, makeKey: () -> Void
+    ) {
+        guard requested, let previousPID, !previousTerminated, frontmostPID == islandPID else { return }
+        if previousPID != islandPID {
+            activate()
+        } else if savedWindowVisible {
+            makeKey()
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -322,18 +336,21 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         let open = CGRect(x: resting.midX - size.width / 2, y: resting.maxY - height, width: size.width, height: height)
         let destination = expanded ? open : resting
-        if animated, transition?.destination == destination { return }
         let time = CACurrentMediaTime()
         let current = transition?.frame(at: time) ?? surface.frame
+        let movement = PanelTransition.forMovement(
+            from: current, to: destination, at: time, expanded: expanded, animated: animated,
+            showsAnimations: preferences.animations,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
+        if movement != nil, transition?.destination == destination { return }
         stopFrames()
-        let motion = animated && preferences.animations && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        guard motion, current != destination else {
+        guard let movement else {
             setFrame(destination)
             if !expanded { finishClosing() }
             return
         }
-        let duration = expanded && destination.height >= current.height ? InterfaceDesign.grow : InterfaceDesign.shrink
-        transition = PanelTransition(source: current, destination: destination, start: time, duration: duration)
+        transition = movement
         let link = display.displayLink(target: self, selector: #selector(drawFrame))
         frames = link
         link.add(to: .main, forMode: .common)

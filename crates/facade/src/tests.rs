@@ -50,7 +50,7 @@ fn abi_round_trip_with_filesystem_bytes_and_uninitialized_outputs() {
     unsafe {
         let mut version = MaybeUninit::uninit();
         assert_eq!(ic_abi_version(version.as_mut_ptr()), OK);
-        assert_eq!(version.assume_init(), 3);
+        assert_eq!(version.assume_init(), 4);
         let mut core = MaybeUninit::uninit();
         let bytes = path.as_os_str().as_bytes();
         assert_eq!(
@@ -164,6 +164,7 @@ fn header_constants_match_rust_values() {
         .collect();
     let expected = BTreeMap::from([
         ("ABI_VERSION", i64::from(ABI_VERSION)),
+        ("NATIVE_SCHEMA_VERSION", i64::from(native::SCHEMA_VERSION)),
         ("MAX_FRAME_BYTES", i64::from(MAX_FRAME_BYTES)),
         (
             "MAX_PENDING_EFFECTS",

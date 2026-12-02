@@ -9,9 +9,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    INTERNAL, INVALID_ARGUMENT, INVALID_ENVELOPE, INVALID_UTF8, IcBuf, IcCore, Status, frame,
-    shell::IcDisplay, with_core,
+    INTERNAL, INVALID_ARGUMENT, INVALID_ENVELOPE, INVALID_UTF8, IcBuf, IcCore, Status,
+    UNSUPPORTED_VERSION, frame, shell::IcDisplay, with_core,
 };
+
+pub(super) const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Deserialize)]
+struct Schema {
+    version: u32,
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -112,6 +119,10 @@ unsafe extern "C" fn ic_native_update(
     unsafe {
         with_core(core, |core| {
             let input = str::from_utf8(frame(data, len)?).map_err(|_| INVALID_UTF8)?;
+            let schema: Schema = serde_json::from_str(input).map_err(|_| INVALID_ENVELOPE)?;
+            if schema.version != SCHEMA_VERSION {
+                return Err(UNSUPPORTED_VERSION);
+            }
             let request = serde_json::from_str(input).map_err(|_| INVALID_ENVELOPE)?;
             let response = core.native.update(request, core.data.as_deref())?;
             let bytes = serde_json::to_vec(&response).map_err(|_| INTERNAL)?;

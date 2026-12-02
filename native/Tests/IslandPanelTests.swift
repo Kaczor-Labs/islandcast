@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import XCTest
 
 final class IslandPanelTests: XCTestCase {
@@ -140,5 +141,138 @@ extension IslandPanelTests {
         var event = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
         guard poll(&event, 1, 4_000) == 1 else { throw POSIXError(.ETIMEDOUT) }
         return String(decoding: try FileHandle(fileDescriptor: descriptor).readToEnd() ?? Data(), as: UTF8.self)
+    }
+}
+
+extension IslandPanelTests {
+    func testOpeningAndClosingUseTheContractDurations() {
+        let pill = CGRect(x: 350, y: 680, width: 100, height: 24)
+        let launcher = CGRect(x: 25, y: 229, width: 750, height: 475)
+        let open = PanelTransition.forMovement(from: pill, to: launcher, at: 0, expanded: true,
+                                              animated: true, showsAnimations: true, reduceMotion: false)
+        let close = PanelTransition.forMovement(from: launcher, to: pill, at: 0, expanded: false,
+                                               animated: true, showsAnimations: true, reduceMotion: false)
+        XCTAssertEqual(open?.duration, 0.18)
+        XCTAssertEqual(close?.duration, 0.12)
+        for expanded in [false, true] {
+            let from = expanded ? pill : launcher
+            let to = expanded ? launcher : pill
+            XCTAssertNil(PanelTransition.forMovement(from: from, to: to, at: 0, expanded: expanded,
+                                                     animated: true, showsAnimations: true, reduceMotion: true))
+            XCTAssertNil(PanelTransition.forMovement(from: from, to: to, at: 0, expanded: expanded,
+                                                     animated: true, showsAnimations: false, reduceMotion: false))
+        }
+    }
+
+    @MainActor
+    func testClosingReturnsFocusWithoutTakingItFromAnotherApp() {
+        let islandPID: pid_t = 101
+        var restored: [String] = []
+        func close(previous: pid_t?, frontmost: pid_t?, visible: Bool = true, requested: Bool = true,
+                   terminated: Bool = false) {
+            PanelController.restoreFocus(requested: requested, previousPID: previous, previousTerminated: terminated,
+                                         frontmostPID: frontmost, islandPID: islandPID, savedWindowVisible: visible,
+                                         activate: { restored.append("app") }, makeKey: { restored.append("window") })
+        }
+        close(previous: islandPID, frontmost: islandPID)
+        XCTAssertEqual(restored, ["window"])
+        close(previous: 102, frontmost: islandPID, visible: false)
+        XCTAssertEqual(restored, ["window", "app"])
+        close(previous: islandPID, frontmost: islandPID, visible: false)
+        close(previous: islandPID, frontmost: 102)
+        close(previous: 102, frontmost: islandPID, requested: false)
+        close(previous: 102, frontmost: islandPID, terminated: true)
+        close(previous: nil, frontmost: islandPID)
+        XCTAssertEqual(restored, ["window", "app"])
+    }
+
+    @MainActor
+    func testInactiveClipboardSessionHasNoScheduledTimer() throws {
+        let core = NativeCore()
+        XCTAssertTrue(core.open(dataRoot: []))
+        defer { core.close() }
+        let clipboard = ClipboardMonitor(core: core, changeCount: { 17 })
+        defer { clipboard.stop() }
+        clipboard.setEnabled(true)
+        XCTAssertNil(clipboard.timer)
+        clipboard.sessionWake()
+        let timer = try XCTUnwrap(clipboard.timer)
+        XCTAssertTrue(timer.isValid)
+        XCTAssertEqual(timer.timeInterval, 0.5)
+        XCTAssertEqual(timer.tolerance, 0.1)
+        clipboard.sessionResigned()
+        XCTAssertFalse(timer.isValid)
+        XCTAssertNil(clipboard.timer)
+        clipboard.launcherOpened()
+        XCTAssertNil(clipboard.timer)
+        clipboard.sessionWake()
+        XCTAssertTrue(clipboard.timer?.isValid == true)
+        XCTAssertFalse(clipboard.timer === timer)
+    }
+
+    @MainActor
+    func testIMEEnterDoesNotActivateTheSelectedResult() {
+        let editor = SearchEditor()
+        let enter = NSSelectorFromString("insertNewline:")
+        var activations = 0
+        editor.onCommand = { selector, _ in
+            guard selector == enter else { return false }
+            activations += 1
+            return true
+        }
+        let automatic = NSRange(location: NSNotFound, length: 0)
+        editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: automatic)
+        XCTAssertTrue(editor.hasMarkedText())
+        editor.doCommand(by: enter)
+        XCTAssertEqual(activations, 0)
+        editor.insertText("日本", replacementRange: automatic)
+        XCTAssertFalse(editor.hasMarkedText())
+        XCTAssertEqual(activations, 0)
+        editor.doCommand(by: enter)
+        XCTAssertEqual(activations, 1)
+    }
+
+    @MainActor
+    func testSettingsObservesTheApplicationCatalogueRefresh() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let bundle = root.appendingPathComponent("Fixture.app")
+        let contents = bundle.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let info = try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleIdentifier": "example.fixture", "CFBundleName": "Fixture", "CFBundlePackageType": "APPL"
+        ], format: .xml, options: 0)
+        try info.write(to: contents.appendingPathComponent("Info.plist"))
+        let preferences = Preferences(file: root.appendingPathComponent("settings.json"))
+        preferences.save(["launcherSearchScopes": [root.path]])
+        let core = NativeCore()
+        XCTAssertTrue(core.open(dataRoot: []))
+        defer { core.close() }
+        let launcher = Launcher(core: core, preferences: preferences)
+        launcher.load()
+        let changed = DispatchSemaphore(value: 0)
+        let initial = withObservationTracking {
+            launcher.items("applications", query: "")
+        } onChange: {
+            changed.signal()
+        }
+        XCTAssertTrue(initial.items.isEmpty)
+        await launcher.refreshApplications().value
+        XCTAssertEqual(launcher.items("applications", query: "").items.map(\.title), ["Fixture"])
+        XCTAssertEqual(changed.wait(timeout: .now()), .success)
+    }
+
+    @MainActor
+    func testApplicationIconIsLoadedOncePerPath() {
+        var requests: [String] = []
+        let icons = ApplicationIcons { path in
+            requests.append(path)
+            return NSImage(size: NSSize(width: 16, height: 16))
+        }
+        let first = icons.image(for: "/Applications/Fixture.app")
+        let second = icons.image(for: "/Applications/Other.app")
+        XCTAssertTrue(icons.image(for: "/Applications/Fixture.app") === first)
+        XCTAssertTrue(icons.image(for: "/Applications/Other.app") === second)
+        XCTAssertEqual(requests, ["/Applications/Fixture.app", "/Applications/Other.app"])
     }
 }

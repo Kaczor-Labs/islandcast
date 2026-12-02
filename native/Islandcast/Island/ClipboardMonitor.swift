@@ -11,14 +11,16 @@ final class ClipboardMonitor: NSObject {
 
     let changes = PassthroughSubject<Int, Never>()
     private let core: NativeCore
-    private var timer: Timer?
+    private let changeCount: () -> Int
+    private(set) var timer: Timer?
     private var local: Any?
     private var global: Any?
     private var version: Int?
     private var readPreference: Task<Void, Never>?
 
-    init(core: NativeCore) {
+    init(core: NativeCore, changeCount: @escaping () -> Int = { NSPasteboard.general.changeCount }) {
         self.core = core
+        self.changeCount = changeCount
     }
 
     func start() {
@@ -50,8 +52,8 @@ final class ClipboardMonitor: NSObject {
 
     func launcherOpened() { send("launcher_opened") }
 
-    @objc private func sessionWake() { send("session_wake") }
-    @objc private func sessionResigned() { send("session_resigned") }
+    @objc func sessionWake() { send("session_wake") }
+    @objc func sessionResigned() { send("session_resigned") }
     @objc private func screenWake() { send("screen_wake") }
     @objc private func activity() { send("activity") }
     @objc private func tick() {
@@ -67,7 +69,7 @@ final class ClipboardMonitor: NSObject {
         guard let reply else { return }
         switch reply.action {
         case "baseline":
-            version = NSPasteboard.general.changeCount
+            version = changeCount()
             startTimer(reply)
         case "wake":
             removeMonitors()
@@ -95,7 +97,7 @@ final class ClipboardMonitor: NSObject {
     }
 
     private func check() {
-        let current = NSPasteboard.general.changeCount
+        let current = changeCount()
         guard current != version else { return }
         version = current
         changes.send(current)

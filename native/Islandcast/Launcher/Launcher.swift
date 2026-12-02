@@ -137,10 +137,11 @@ final class Launcher {
         lastClose = ProcessInfo.processInfo.systemUptime
     }
 
-    func refreshApplications() {
-        guard scan == nil else { return }
+    @discardableResult
+    func refreshApplications() -> Task<Void, Never> {
+        if let scan { return scan }
         let roots = scopes
-        scan = Task { [weak self] in
+        let task = Task { [weak self] in
             let catalogue = await Task.detached(priority: .userInitiated) { ApplicationCatalogue.read(roots) }.value
             guard let self else { return }
             self.scan = nil
@@ -164,6 +165,8 @@ final class Launcher {
             _ = self.update("refresh")
             self.catalogueRevision &+= 1
         }
+        scan = task
+        return task
     }
 
     func items(_ category: String, query: String) -> Items {
@@ -332,5 +335,25 @@ private struct ApplicationCatalogue: Encodable, Sendable {
             }
         }
         return found
+    }
+}
+
+@MainActor
+final class ApplicationIcons {
+    static let shared = ApplicationIcons()
+    private let cache = NSCache<NSString, NSImage>()
+    private let load: (String) -> NSImage
+
+    init(load: @escaping (String) -> NSImage = { NSWorkspace.shared.icon(forFile: $0) }) {
+        self.load = load
+        cache.countLimit = 128
+    }
+
+    func image(for path: String) -> NSImage {
+        let key = path as NSString
+        if let image = cache.object(forKey: key) { return image }
+        let image = load(path)
+        cache.setObject(image, forKey: key)
+        return image
     }
 }

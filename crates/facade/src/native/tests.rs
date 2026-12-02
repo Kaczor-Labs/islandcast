@@ -12,7 +12,8 @@ fn native_shell_routes_rules_through_the_c_abi() {
     unsafe {
         let mut core = ptr::null_mut();
         assert_eq!(ic_core_open(ptr::null(), 0, &mut core), OK);
-        let update = |request: Value| {
+        let update = |mut request: Value| {
+            request["version"] = json!(super::SCHEMA_VERSION);
             let input = request.to_string();
             let mut out = IcBuf::default();
             assert_eq!(
@@ -89,5 +90,36 @@ fn native_shell_routes_rules_through_the_c_abi() {
         let settings = update(json!({ "kind": "settings_search", "query": "show animations" }));
         assert_eq!(settings[0]["target"], "Show animations");
         assert_eq!(ic_core_close(core), OK);
+    }
+}
+
+#[test]
+fn native_shell_rejects_missing_and_unsupported_schema_versions() {
+    // SAFETY: Each handle and buffer is used serially and freed once. All
+    // pointers refer to disjoint, initialized storage for their stated ranges.
+    unsafe {
+        let mut core = ptr::null_mut();
+        assert_eq!(ic_core_open(ptr::null(), 0, &mut core), OK);
+        let invoke = |request: &str| {
+            let mut out = IcBuf::default();
+            let status = ic_native_update(
+                core,
+                request.as_ptr(),
+                u32::try_from(request.len()).unwrap(),
+                &mut out,
+            );
+            let has_output = !out.data.is_null() && out.len > 0;
+            assert_eq!(ic_buf_free(out), OK);
+            (status, has_output)
+        };
+        let missing = invoke(r#"{"kind":"clipboard_preference"}"#);
+        let future = invoke(r#"{"version":2,"kind":"clipboard_preference"}"#);
+        let malformed = invoke(r#"{"version":"1","kind":"clipboard_preference"}"#);
+        let current = invoke(r#"{"version":1,"kind":"clipboard_preference"}"#);
+        assert_eq!(ic_core_close(core), OK);
+        assert_eq!(missing, (crate::INVALID_ENVELOPE, false));
+        assert_eq!(future, (crate::UNSUPPORTED_VERSION, false));
+        assert_eq!(malformed, (crate::INVALID_ENVELOPE, false));
+        assert_eq!(current, (OK, true));
     }
 }

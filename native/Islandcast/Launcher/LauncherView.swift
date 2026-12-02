@@ -73,7 +73,7 @@ struct LauncherView: View {
                                 }
                                 .padding(8)
                                 .background(index == menu.selection ? InterfaceDesign.selection : .clear,
-                                            in: RoundedRectangle(cornerRadius: RoleTokens.settingsHighlightRadius))
+                                            in: RoundedRectangle(cornerRadius: RoleTokens.launcherRowRadius))
                             }
                             .buttonStyle(.plain)
                             .disabled(!item.enabled)
@@ -177,7 +177,7 @@ struct LauncherRowView: View {
     var body: some View {
         HStack(spacing: 8) {
             if let path = row.path {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().aspectRatio(contentMode: .fit)
+                Image(nsImage: ApplicationIcons.shared.image(for: path)).resizable().aspectRatio(contentMode: .fit)
                     .frame(width: 28, height: 28)
             } else {
                 Image(systemName: row.symbol ?? "bolt").frame(width: 28)
@@ -196,7 +196,7 @@ struct LauncherRowView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(selected ? InterfaceDesign.selection : .clear, in: RoundedRectangle(cornerRadius: RoleTokens.settingsHighlightRadius))
+        .background(selected ? InterfaceDesign.selection : .clear, in: RoundedRectangle(cornerRadius: RoleTokens.launcherRowRadius))
         .contentShape(Rectangle())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
