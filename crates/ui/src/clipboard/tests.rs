@@ -270,6 +270,13 @@ fn the_filter_menu_searches_again_with_the_chosen_type(cx: &mut TestAppContext) 
         TypeFilter::ALL[1]
     );
 
+    scene.press(cx, "cmd-p");
+    scene.press(cx, "enter");
+    assert!(
+        scene.take().is_empty(),
+        "the active filter must not start another search"
+    );
+
     // Escape closes an open menu and leaves the screen where it is.
     scene.press(cx, "cmd-p");
     scene.press(cx, "escape");

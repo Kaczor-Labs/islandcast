@@ -49,3 +49,39 @@ fn finder_accessibility_runs_on_workers() {
             .is_some_and(|(_, work)| work.contains("mac::finder_accepts_image"))
     );
 }
+
+#[test]
+fn the_same_query_and_filter_can_run_again_after_indexed_search_finishes() {
+    let dispatch = body("handle");
+    assert!(dispatch.contains("requested == &query && *kind == filter"));
+    assert!(dispatch.contains("if !already_requested"));
+
+    let completed = body("search")
+        .split_once("let results = task.await;")
+        .expect("search waits for its worker")
+        .1;
+    let (release, _) = completed
+        .split_once("let screen = clipboard.screen.read(cx);")
+        .expect("search checks whether the results are current");
+    assert!(
+        release.contains("clipboard.indexed_search.take();"),
+        "only an in-flight search may suppress the same query and filter"
+    );
+}
+
+#[test]
+fn failed_quick_look_requests_allow_the_same_entry_to_retry() {
+    let preview = body("file_preview");
+    let (receive, completion) = preview
+        .split_once("cx.update(|cx|")
+        .expect("preview completes on the main thread");
+    assert!(
+        !receive.contains("else { return }"),
+        "a missing or timed-out image must reach cleanup"
+    );
+    let (_, failure) = completion
+        .split_once("} else if")
+        .expect("failed previews have a cleanup path");
+    assert!(failure.contains("*active == id"));
+    assert!(failure.contains("clipboard.file_preview_task.take();"));
+}

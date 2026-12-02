@@ -1144,6 +1144,7 @@ impl Clipboard {
                     let Some(clipboard) = clipboard.upgrade() else {
                         return;
                     };
+                    clipboard.indexed_search.take();
                     let screen = clipboard.screen.read(cx);
                     if !screen.is_shown() || screen.query(cx) != query || screen.filter() != filter
                     {
@@ -1342,15 +1343,25 @@ impl Clipboard {
             let result = receiver.recv().await;
             drop(expiry);
             drop(request);
-            let Ok(Some(png)) = result else { return };
-            let image = cx
-                .background_spawn(async move { decode(png, renderer) })
-                .await;
+            let image = if let Ok(Some(png)) = result {
+                cx.background_spawn(async move { decode(png, renderer) })
+                    .await
+            } else {
+                None
+            };
             cx.update(|cx| {
-                if let (Some(clipboard), Some(image)) = (clipboard.upgrade(), image) {
+                let Some(clipboard) = clipboard.upgrade() else {
+                    return;
+                };
+                if let Some(image) = image {
                     clipboard
                         .screen
                         .update(cx, |screen, cx| screen.set_preview(id, image, cx));
+                } else if matches!(
+                    clipboard.file_preview_task.borrow().as_ref(),
+                    Some((active, _)) if *active == id
+                ) {
+                    clipboard.file_preview_task.take();
                 }
             });
         });

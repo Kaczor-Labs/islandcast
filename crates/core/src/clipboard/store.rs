@@ -677,11 +677,12 @@ impl History {
         })
     }
 
-    /// Reclaims the resident entries removed by a completed background clear.
+    /// Reclaims resident entries and files left after a background clear.
     pub fn finish_clear(&mut self) -> Result<(), HistoryError> {
         if let Some(store) = &mut self.store {
             store.clearing = false;
             store.clean_resident()?;
+            store.clean_deleted()?;
         }
         Ok(())
     }
@@ -891,16 +892,16 @@ impl Store {
         Self::initialize(Self::session_connection(&temp)?, images, Some(temp))
     }
 
-    fn session_connection(directory: &TempDir) -> rusqlite::Result<Connection> {
+    fn session_connection(directory: &TempDir) -> Result<Connection, HistoryError> {
         let name = directory
             .path()
             .file_name()
-            .expect("session directory has a name");
+            .ok_or(HistoryError::InvalidPath)?;
         let uri = format!(
             "file:/islandcast-clipboard-{}?vfs=memdb",
             name.to_string_lossy()
         );
-        Connection::open(uri)
+        Ok(Connection::open(uri)?)
     }
 
     fn worker(&self) -> Result<WorkerConnection, HistoryError> {

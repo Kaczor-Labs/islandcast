@@ -1267,3 +1267,34 @@ fn worker_search_matches_recognized_text_in_disk_and_session_history() -> Result
     }
     Ok(())
 }
+
+#[test]
+fn finishing_background_clear_cleans_images_deleted_after_the_worker() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir()?;
+    let mut history = History::open(dir.path(), 0)?;
+    let clear = history.prepare_clear()?;
+    let image = history.create(
+        captured(Captured::Image {
+            bytes: b"new image".to_vec(),
+            format: Format::Png,
+        }),
+        1,
+    )?[0];
+    let Content::Image(path) = history.entry(image)?.expect("image exists").content else {
+        panic!("expected an owned image");
+    };
+    history.save_thumbnail(image, 64, b"thumbnail")?;
+    let cache = history.thumbnail(image, 64)?.expect("cache path exists").0;
+
+    std::thread::spawn(|| clear.run())
+        .join()
+        .expect("clear worker")?;
+    history.delete(image)?;
+    assert!(path.exists());
+    assert!(cache.exists());
+
+    history.finish_clear()?;
+    assert!(!path.exists());
+    assert!(!cache.exists());
+    Ok(())
+}

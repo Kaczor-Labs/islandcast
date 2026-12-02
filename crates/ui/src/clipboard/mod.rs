@@ -548,8 +548,11 @@ impl History {
                 }
             }
             MenuKind::Filter => {
-                self.filter = TypeFilter::ALL[row];
-                self.search(cx);
+                let next = TypeFilter::ALL[row];
+                if self.filter != next {
+                    self.filter = next;
+                    self.search(cx);
+                }
             }
         }
     }
