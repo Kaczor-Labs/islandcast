@@ -113,13 +113,120 @@ fn native_shell_rejects_missing_and_unsupported_schema_versions() {
             (status, has_output)
         };
         let missing = invoke(r#"{"kind":"clipboard_preference"}"#);
-        let future = invoke(r#"{"version":2,"kind":"clipboard_preference"}"#);
+        let future = invoke(r#"{"version":3,"kind":"clipboard_preference"}"#);
         let malformed = invoke(r#"{"version":"1","kind":"clipboard_preference"}"#);
-        let current = invoke(r#"{"version":1,"kind":"clipboard_preference"}"#);
+        let current = invoke(r#"{"version":2,"kind":"clipboard_preference"}"#);
         assert_eq!(ic_core_close(core), OK);
         assert_eq!(missing, (crate::INVALID_ENVELOPE, false));
         assert_eq!(future, (crate::UNSUPPORTED_VERSION, false));
         assert_eq!(malformed, (crate::INVALID_ENVELOPE, false));
         assert_eq!(current, (OK, true));
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn system_script_catalogue_and_plan_are_headless() {
+    use std::{
+        fs,
+        os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let script = folder.path().join("test-script");
+    fs::write(
+        &script,
+        "#!/bin/sh\n# @islandcast.title Fixture\n# @islandcast.mode compact\nexit 99\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let invalid = folder.path().join("invalid");
+    fs::write(&invalid, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&invalid, fs::Permissions::from_mode(0o700)).unwrap();
+
+    // SAFETY: Each handle and buffer is used serially and freed once.
+    unsafe {
+        let path = folder.path().as_os_str().as_bytes();
+        let mut core = ptr::null_mut();
+        assert_eq!(
+            ic_core_open(path.as_ptr(), path.len().try_into().unwrap(), &mut core),
+            OK
+        );
+        let update = |mut request: Value| {
+            request["version"] = json!(super::SCHEMA_VERSION);
+            let input = request.to_string();
+            let mut out = IcBuf::default();
+            assert_eq!(
+                ic_native_update(
+                    core,
+                    input.as_ptr(),
+                    input.len().try_into().unwrap(),
+                    &mut out
+                ),
+                OK
+            );
+            let result = serde_json::from_slice::<Value>(std::slice::from_raw_parts(
+                out.data,
+                out.len as usize,
+            ))
+            .unwrap();
+            assert_eq!(ic_buf_free(out), OK);
+            result
+        };
+        let result = update(
+            json!({"kind":"system", "feature":"script_commands", "event":"scan", "directory":folder.path()}),
+        );
+        assert_eq!(result["commands"].as_array().unwrap().len(), 1);
+        assert_eq!(result["skipped"], 1);
+        let result = update(
+            json!({"kind":"system", "feature":"script_commands", "event":"prepare", "id":result["commands"][0]["id"], "arguments":{}}),
+        );
+        assert_eq!(result["program"], json!(script));
+        assert_eq!(result["directory"], json!(folder.path()));
+        assert_eq!(ic_core_close(core), OK);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn corrupt_system_journal_refuses_a_write_through_the_c_abi() {
+    use std::{fs, os::unix::ffi::OsStrExt};
+
+    let folder = tempfile::tempdir().unwrap();
+    let journal = folder.path().join(core_rules::mac_tools::JOURNAL_FILE);
+    fs::write(&journal, "damaged").unwrap();
+    let request = json!({
+        "version": super::SCHEMA_VERSION, "kind": "system", "feature": "mac_tools",
+        "event": "set", "id": "mac-tools-path-bar", "enabled": true
+    })
+    .to_string();
+
+    // SAFETY: Each handle and buffer is used serially and freed once.
+    unsafe {
+        let root = folder.path().as_os_str().as_bytes();
+        let mut core = ptr::null_mut();
+        let mut result = IcBuf::default();
+        assert_eq!(
+            ic_core_open(root.as_ptr(), root.len().try_into().unwrap(), &mut core),
+            OK
+        );
+        assert_eq!(
+            ic_native_update(
+                core,
+                request.as_ptr(),
+                request.len().try_into().unwrap(),
+                &mut result
+            ),
+            OK
+        );
+        let bytes = std::slice::from_raw_parts(result.data, result.len as usize);
+        let reply: Value = serde_json::from_slice(bytes).unwrap();
+        assert_eq!(
+            reply["error"],
+            core_rules::mac_tools::Error::CorruptJournal.to_string()
+        );
+        assert_eq!(ic_buf_free(result), OK);
+        assert_eq!(ic_core_close(core), OK);
+    }
+
+    assert_eq!(fs::read_to_string(journal).unwrap(), "damaged");
 }

@@ -22,8 +22,9 @@ fn applications() -> Vec<Process> {
         .filter(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
         .filter_map(|app| {
             let pid = app.processIdentifier();
+            let listed = identity(pid);
             let name = app.localizedName()?.to_string();
-            Some(Process {
+            let process = Process {
                 pid,
                 name,
                 path: app
@@ -33,8 +34,9 @@ fn applications() -> Vec<Process> {
                 bundle_id: app.bundleIdentifier().map(|id| id.to_string()),
                 is_app: true,
                 memory: resident_memory(pid),
-                identity: identity(pid),
-            })
+                identity: listed,
+            };
+            (!app.isTerminated() && identity(pid) == listed).then_some(process)
         })
         .collect()
 }
@@ -68,15 +70,17 @@ fn user_processes() -> Vec<Process> {
                     .and_then(|path| path.rsplit('/').next())
                     .map(str::to_owned)
             })?;
-            Some(Process {
+            let listed = identity_of(&info);
+            let process = Process {
                 pid,
                 name,
                 path,
                 bundle_id: None,
                 is_app: false,
                 memory: resident_memory(pid),
-                identity: Some(identity_of(&info)),
-            })
+                identity: Some(listed),
+            };
+            (identity(pid) == Some(listed)).then_some(process)
         })
         .collect()
 }
@@ -135,29 +139,49 @@ fn text(buffer: &[c_char]) -> Option<String> {
     (!text.is_empty()).then(|| text.into_owned())
 }
 
-/// Sends `signal` to `target`, the process listed as `expected` when that is known. A process
-/// that already ended counts as ended.
+/// Sends a signal only to a process whose identity still matches the listed row.
 ///
 /// # Errors
-///
-/// `NotFound` when another process now holds the pid, else the system's error, such as
-/// `PermissionDenied` for a process another user owns.
+/// Returns an error if the process identity is unknown, the PID was reused, the
+/// target is this process, or the system refuses the signal.
 pub fn send(target: Target, signal: Signal, expected: Option<Identity>) -> io::Result<()> {
-    if expected.is_some_and(|expected| identity(target.pid()) != Some(expected)) {
+    send_checked(
+        target,
+        signal,
+        expected,
+        std::process::id(),
+        identity,
+        |pid, signal| {
+            // SAFETY: The checked target is neither a system process, this process nor a group.
+            if unsafe { libc::kill(pid, signal) } == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        },
+    )
+}
+
+fn send_checked(
+    target: Target,
+    signal: Signal,
+    expected: Option<Identity>,
+    own: u32,
+    identity: impl FnOnce(i32) -> Option<Identity>,
+    kill: impl FnOnce(i32, i32) -> io::Result<()>,
+) -> io::Result<()> {
+    let pid = target.pid();
+    Target::new(pid, own)
+        .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error))?;
+    if expected.is_none_or(|expected| identity(pid) != Some(expected)) {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "the listed process already ended",
+            "the listed process is no longer identifiable",
         ));
     }
-    // SAFETY: kill takes plain integers, and `Target` never holds 0, 1 or a negative group id.
-    if unsafe { libc::kill(target.pid(), signal.number()) } == 0 {
-        return Ok(());
-    }
-    let error = io::Error::last_os_error();
-    if error.raw_os_error() == Some(libc::ESRCH) {
-        Ok(())
-    } else {
-        Err(error)
+    match kill(pid, signal.number()) {
+        Err(error) if error.raw_os_error() != Some(libc::ESRCH) => Err(error),
+        _ => Ok(()),
     }
 }
 
@@ -170,6 +194,48 @@ mod tests {
     use islandcast_core::processes::{Signal, Target};
 
     use super::{identity, send};
+
+    #[test]
+    fn fake_process_table_refuses_unsafe_targets_and_propagates_denial() {
+        use islandcast_core::processes::Identity;
+
+        let target = Target::new(42, 99).unwrap();
+        let process = Identity {
+            started: (1, 0),
+            comm: [0; 16],
+        };
+        let current = |_| Some(process);
+        let never = |_, _| panic!("the signal must not be sent");
+        let run = |expected, own| {
+            super::send_checked(target, Signal::Terminate, expected, own, current, never)
+                .unwrap_err()
+                .kind()
+        };
+        assert_eq!(
+            run(
+                Some(Identity {
+                    started: (2, 0),
+                    ..process
+                }),
+                99
+            ),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(run(None, 99), io::ErrorKind::NotFound);
+        assert_eq!(run(Some(process), 42), io::ErrorKind::PermissionDenied);
+        let refused = super::send_checked(
+            target,
+            Signal::Terminate,
+            Some(process),
+            99,
+            current,
+            |pid, signal| {
+                assert_eq!((pid, signal), (42, Signal::Terminate.number()));
+                Err(io::Error::from_raw_os_error(libc::EPERM))
+            },
+        );
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
 
     #[test]
     fn a_reused_pid_is_not_signalled() {

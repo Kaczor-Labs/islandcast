@@ -32,3 +32,7 @@ The island shows the last level while it is resting, and a report below the laun
 - Schedule the next one-shot deadline reported by brightness and speaker recovery. Display refresh settles for 500 ms, or 3 s after wake. Run hardware transactions on the serial worker and reschedule only when a deadline exists. Call `restore_before_exit` on quit.
 
 The release scope excludes noise control, XDR brightening, keyboard-backlight feedback and automatic feedback for microphone or input-source changes.
+
+## Native host
+
+The native host runs display probes, gamma restoration, monitor speaker commands and CoreAudio operations on one serial queue. Screen and wake notifications feed the core recovery deadlines. The CoreAudio observer tracks the output UID with the numeric ID and refreshes the listener when either changes. Disable restores the owned gamma and quit closes the worker and restores again. The native snapshot reports rows, current output state and level changes. The native volume presets, step commands and Toggle Mute go through the same audio owner. The Music launch blocker and play-key resume remain on the legacy route.

@@ -21,3 +21,7 @@ General lets one physical key hold Control, Option, Command and optionally Shift
 ## Platform coverage
 
 Core rules and HID reconciliation are exercised with fixtures. The Settings example renders fake diagnostic data offscreen. Live hardware events, remaps, permission changes and Secure Input need verification on a Mac with a keyboard.
+
+## Native host
+
+The native host loads the existing preferences and starts the HID runtime, including recovery of its boot-scoped journal. Only the explicit physical-key selection can request Accessibility. The native launcher forwards its effective chord and recording state for Secure Input compatibility. Quit stops the tap, releases any held chord and restores an owned mapping. The native snapshot exposes the status without prompting.

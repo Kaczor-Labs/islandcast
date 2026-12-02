@@ -34,6 +34,12 @@ const DEFAULT_OUTPUT: AudioObjectPropertyAddress = AudioObjectPropertyAddress {
     mElement: 0,
 };
 
+const DEVICE_UID: AudioObjectPropertyAddress = AudioObjectPropertyAddress {
+    mSelector: kAudioDevicePropertyDeviceUID,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: 0,
+};
+
 fn address(selector: u32, element: u32) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress {
         mSelector: selector,
@@ -106,12 +112,7 @@ pub struct CoreAudio;
 
 impl CoreAudio {
     pub(crate) fn output_uid(output: OutputId) -> Option<String> {
-        let property = AudioObjectPropertyAddress {
-            mSelector: kAudioDevicePropertyDeviceUID,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: 0,
-        };
-        let uid = read::<Option<NonNull<CFString>>>(output.0, property)??;
+        let uid = read::<Option<NonNull<CFString>>>(output.0, DEVICE_UID)??;
         // SAFETY: CoreAudio transfers ownership of the returned device UID string.
         Some(unsafe { CFRetained::from_raw(uid) }.to_string())
     }
@@ -245,7 +246,7 @@ pub struct AudioChanges {
     block: Listener,
     active: Arc<AtomicBool>,
     registrations: Vec<(u32, AudioObjectPropertyAddress)>,
-    output: Option<OutputId>,
+    output: Option<(OutputId, Option<String>)>,
 }
 
 impl std::fmt::Debug for AudioChanges {
@@ -281,7 +282,9 @@ impl AudioChanges {
 
     /// Rebinds the device listeners after a default-output notification.
     pub fn refresh(&mut self) {
-        let output = CoreAudio.default_output();
+        let output = CoreAudio
+            .default_output()
+            .map(|id| (id, CoreAudio::output_uid(id)));
         if self.output == output {
             return;
         }
@@ -289,8 +292,9 @@ impl AudioChanges {
             remove(&self.block, device, property);
         }
         self.output = output;
-        if let Some(output) = output {
+        if let Some((output, _)) = self.output {
             for property in [
+                DEVICE_UID,
                 address(VIRTUAL_MAIN, 0),
                 address(
                     kAudioDevicePropertyVolumeScalar,

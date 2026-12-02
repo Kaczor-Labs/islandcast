@@ -28,3 +28,7 @@ The shipped Settings pane keeps cycling, presets, saved multi-window layouts and
 - When enabled, Window Management publishes its built-ins and custom sizes as one launcher category. The category switch and per-row visibility leave shortcuts active. Aliases, visibility, favorites and ranking use the stable action ID. Deleting a custom size removes those references.
 - The Settings page offers the gap, display wrapping and proportions, the custom size editor and a recorder for each action. Editing a binding pauses the active registrations. Escape cancels, Delete clears the binding, and a conflicting binding leaves the previous one in place.
 - The launcher snapshots the previous focus before showing either panel. Running a placement from the launcher closes the panel and restores that focus. A global shortcut with no panel showing resolves the current window.
+
+## Native host
+
+The native launcher snapshots focus before its panel becomes key. The host revalidates the target before asking for Accessibility or placing a window, and uses the core runner for geometry and bounded continuations. It tries a proposed shortcut before changing the store and keeps the installed shortcut if the new one is refused. Disabling the feature cancels its pending placements and unregisters its shortcuts.

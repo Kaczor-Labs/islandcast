@@ -9,6 +9,7 @@ pub mod bluetooth;
 pub mod capture;
 pub mod clipboard;
 pub mod day;
+mod deadline;
 pub mod dictation;
 pub mod downloads_extras;
 mod memory;
@@ -87,6 +88,22 @@ pub mod transcription_server;
 pub use shortcut::{on_command_shortcut, set_command_shortcut};
 /// Above the menu bar (24) and its status items (25), below pop-up menus (101).
 const ISLAND_LEVEL: NSWindowLevel = NSMainMenuWindowLevel + 2;
+
+/// Reports whether AppKit can be called from the current thread.
+pub fn is_main_thread() -> bool {
+    MainThreadMarker::new().is_some()
+}
+
+/// Queues an event after the current native call returns to the main loop.
+pub fn notify_host(name: &'static str) {
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        // SAFETY: Notification delivery is on the main queue and has no borrowed payload.
+        unsafe {
+            NSNotificationCenter::defaultCenter()
+                .postNotificationName_object(&NSString::from_str(name), None);
+        }
+    });
+}
 
 fn main_thread() -> MainThreadMarker {
     MainThreadMarker::new().expect("AppKit is only used on the main thread")
