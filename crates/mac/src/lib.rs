@@ -14,6 +14,7 @@ mod settings_window;
 mod shortcut;
 mod symbols;
 mod system_actions;
+pub mod system_monitor;
 pub mod system_notices;
 pub mod taildrop;
 

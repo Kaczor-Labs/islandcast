@@ -37,10 +37,11 @@ pub enum Command {
     NoiseControlAdaptive,
     NoiseControlOff,
     AiUsage,
+    SystemMonitor,
 }
 
 impl Command {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Settings,
         Self::About,
         Self::Quit,
@@ -65,6 +66,7 @@ impl Command {
         Self::NoiseControlAdaptive,
         Self::NoiseControlOff,
         Self::AiUsage,
+        Self::SystemMonitor,
     ];
 
     /// The entry's id, and the value stored for it.
@@ -94,6 +96,7 @@ impl Command {
             Self::NoiseControlAdaptive => "command:noise-control-adaptive",
             Self::NoiseControlOff => "command:noise-control-off",
             Self::AiUsage => "command:ai-usage",
+            Self::SystemMonitor => "command:system-monitor",
         }
     }
 
@@ -129,6 +132,7 @@ impl Command {
             Self::NoiseControlAdaptive => "Noise Control: Adaptive",
             Self::NoiseControlOff => "Noise Control: Off",
             Self::AiUsage => "AI Usage",
+            Self::SystemMonitor => "System Monitor",
         }
     }
 
@@ -158,6 +162,7 @@ impl Command {
             | Self::NoiseControlAdaptive
             | Self::NoiseControlOff => "airpodspro",
             Self::AiUsage => "chart.bar.fill",
+            Self::SystemMonitor => "gauge.with.dots.needle.67percent",
         }
     }
 
@@ -184,6 +189,7 @@ impl Command {
             | Self::NoiseControlAdaptive
             | Self::NoiseControlOff => IconTint::Gray,
             Self::AiUsage => IconTint::Purple,
+            Self::SystemMonitor => IconTint::Green,
         }
     }
 
@@ -225,6 +231,15 @@ impl Command {
                 "bluetooth",
             ],
             Self::AiUsage => &["agents", "quota", "limits", "claude", "codex"],
+            Self::SystemMonitor => &[
+                "cpu",
+                "memory",
+                "disk",
+                "network",
+                "processes",
+                "activity",
+                "eject",
+            ],
             _ => &[],
         }
     }
@@ -283,7 +298,8 @@ mod tests {
                 "Rename in Finder",
                 "Search Emoji & Symbols",
                 "Search Quicklinks",
-                "Search Snippets"
+                "Search Snippets",
+                "System Monitor"
             ]
         );
         for entry in &entries {

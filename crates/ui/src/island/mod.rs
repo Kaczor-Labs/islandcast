@@ -59,6 +59,8 @@ pub struct Pill {
     bluetooth: Option<islandcast_core::bluetooth::LowBattery>,
     bluetooth_images: Option<crate::images::Images>,
     bluetooth_dismiss: Option<fn(&mut App)>,
+    monitor: Option<islandcast_core::system_monitor::Hot>,
+    monitor_images: Option<crate::images::Images>,
 }
 
 impl Pill {
@@ -85,6 +87,8 @@ impl Pill {
             bluetooth: None,
             bluetooth_images: None,
             bluetooth_dismiss: None,
+            monitor: None,
+            monitor_images: None,
         }
     }
 
@@ -184,6 +188,20 @@ impl Pill {
         }
     }
 
+    /// Shows the System Monitor's warning while nothing else holds the pill.
+    pub fn set_system_badge(
+        &mut self,
+        badge: Option<islandcast_core::system_monitor::Hot>,
+        images: crate::images::Images,
+        cx: &mut Context<Self>,
+    ) {
+        if self.monitor != badge {
+            self.monitor_images.get_or_insert(images);
+            self.monitor = badge;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -229,6 +247,17 @@ impl Render for Pill {
             .as_ref()
             .filter(|_| level.is_none() && archive.is_none() && !notice && script.is_none())
             .map(crate::downloads_extras::island_activity);
+        let monitor = self
+            .monitor
+            .filter(|_| {
+                level.is_none()
+                    && archive.is_none()
+                    && !notice
+                    && script.is_none()
+                    && download.is_none()
+            })
+            .zip(self.monitor_images.as_mut())
+            .map(|(hot, images)| crate::system_monitor::badge(hot, images, cx));
         div()
             .size_full()
             .rounded_full()
@@ -307,6 +336,7 @@ impl Render for Pill {
             .children(bluetooth)
             .children(script)
             .children(download)
+            .children(monitor)
     }
 }
 

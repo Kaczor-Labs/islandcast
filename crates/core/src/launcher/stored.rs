@@ -219,6 +219,7 @@ mod tests {
                 battery_percent: 25,
                 ..Default::default()
             },
+            system_monitor_enabled: true,
         };
         palette.preferences = preferences.clone();
         let json = Stored::of(&palette, Some(DEFAULT_SHORTCUT)).to_json();

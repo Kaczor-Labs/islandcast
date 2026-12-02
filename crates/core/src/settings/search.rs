@@ -615,6 +615,11 @@ pub static ENTRIES: &[Entry] = &[
         Tab::AiUsage,
         &["islandcast", "agents", "quota", "limits", "claude", "codex"],
     ),
+    Entry::row(
+        Anchor::ISLAND,
+        "System Monitor",
+        &["cpu", "memory", "disk", "network", "processes", "eject"],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -1178,6 +1183,7 @@ mod tests {
                 "Low battery",
                 "Low Bluetooth battery",
                 "AI Usage",
+                "System Monitor",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",

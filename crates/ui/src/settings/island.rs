@@ -19,11 +19,15 @@ pub struct SetAppearance(pub Appearance);
 /// The Bluetooth battery notice settings the page asks for.
 pub struct BluetoothNotice(pub bluetooth::Settings);
 
+/// Whether the System Monitor page and its pill warning are on.
+pub struct SystemMonitorEnabled(pub bool);
+
 type Picker = Entity<SelectState<Vec<SharedString>>>;
 
 /// Shows the island's preferences and reports the requested values.
 pub struct Island {
     shows: bool,
+    system_monitor: bool,
     appearance: Appearance,
     displays: Picker,
     size: Picker,
@@ -52,6 +56,7 @@ fn threshold_index(settings: &bluetooth::Settings) -> IndexPath {
             .unwrap_or(THRESHOLDS.len() - 1),
     )
 }
+impl EventEmitter<SystemMonitorEnabled> for Island {}
 
 impl Island {
     pub fn new(
@@ -86,6 +91,7 @@ impl Island {
         );
         Self {
             shows,
+            system_monitor: false,
             appearance,
             displays: picker(
                 DisplayPolicy::ALL,
@@ -135,6 +141,16 @@ impl Island {
             select.set_selected_index(Some(index), window, cx)
         });
         self.bluetooth = settings;
+        cx.notify();
+    }
+
+    pub fn with_system_monitor(mut self, enabled: bool) -> Self {
+        self.system_monitor = enabled;
+        self
+    }
+
+    pub fn set_system_monitor(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.system_monitor = enabled;
         cx.notify();
     }
 
@@ -233,6 +249,22 @@ impl Render for Island {
                     this.update(cx, |_, cx| cx.emit(ShowInCaptures(shows))).ok();
                 },
             ));
+        let this = cx.weak_entity();
+        let label = "System Monitor";
+        let monitor = Row::new(label)
+            .subtitle(
+                "Adds a System page to the launcher and a warning to the island when CPU, \
+                 memory or the startup disk runs hot. Reads only while the page is open.",
+            )
+            .trailing(form::switch(
+                "system-monitor",
+                label,
+                self.system_monitor,
+                move |enabled, _, cx| {
+                    this.update(cx, |_, cx| cx.emit(SystemMonitorEnabled(enabled)))
+                        .ok();
+                },
+            ));
         let popup = |picker: &Picker, id: &'static str, title: &'static str| {
             form::popup(picker, id, title, metrics::FIELD_WIDTH * 2.0, true)
         };
@@ -286,7 +318,7 @@ impl Render for Island {
             notices,
         ));
         let mut sections = vec![
-            form::section(Some("Island"), vec![sharing.build()]),
+            form::section(Some("Island"), vec![sharing.build(), monitor.build()]),
             form::section(
                 Some("Appearance"),
                 vec![displays.build(), size.build(), opacity.build(), reset],
@@ -436,6 +468,33 @@ mod tests {
         cx.update(|cx| page.update(cx, |page, cx| page.set_shows(false, cx)));
         cx.update_window(window, |_, window, cx| {
             window.click("show-in-captures", cx);
+        })
+        .expect("the window is open");
+        assert_eq!(requested.take(), Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn the_system_monitor_switch_starts_off_and_reports_an_intent(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (window, page) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| {
+                        Island::new(true, Appearance::default(), Default::default(), window, cx)
+                    })
+                })
+            })
+            .expect("the window opens");
+        let requested = Rc::new(Cell::new(None));
+        cx.update(|cx| {
+            let requested = requested.clone();
+            cx.subscribe(&page, move |_, change: &SystemMonitorEnabled, _| {
+                requested.set(Some(change.0));
+            })
+            .detach();
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("system-monitor", cx);
         })
         .expect("the window is open");
         assert_eq!(requested.take(), Some(true));

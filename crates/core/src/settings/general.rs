@@ -121,7 +121,10 @@ pub struct Preferences {
     pub island_shows_in_captures: bool,
     #[serde(deserialize_with = "or_default")]
     pub island_appearance: crate::island::Appearance,
+    #[serde(deserialize_with = "or_default")]
     pub system_notices: crate::system_notices::Settings,
+    /// The System page and the closed pill's warning; off until the user turns it on.
+    pub system_monitor_enabled: bool,
 }
 
 impl Default for Preferences {
@@ -134,6 +137,7 @@ impl Default for Preferences {
             island_shows_in_captures: true,
             island_appearance: crate::island::Appearance::default(),
             system_notices: crate::system_notices::Settings::default(),
+            system_monitor_enabled: false,
         }
     }
 }
@@ -150,6 +154,14 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_monitor_is_off_until_turned_on() {
+        let absent: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(!absent.system_monitor_enabled);
+        let on: Preferences = serde_json::from_str(r#"{"systemMonitorEnabled":true}"#).unwrap();
+        assert!(on.system_monitor_enabled);
+    }
 
     #[test]
     fn absent_and_unknown_settings_keep_the_defaults() {
