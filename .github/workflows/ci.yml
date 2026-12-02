@@ -14,6 +14,8 @@ concurrency:
 
 jobs:
   changes:
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 3
     runs-on: ubuntu-24.04
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
@@ -26,11 +28,9 @@ jobs:
       - id: diff
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
-            exit 0
-          fi
+          [[ -n "$BASE_SHA" ]] || exit 0
           if ! GIT_NO_LAZY_FETCH=1 git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA"
           fi
@@ -40,6 +40,8 @@ jobs:
           [[ -s "$paths" ]] || exit 0
           while IFS= read -r -d '' path; do
             case "$path" in
+              # These documents are inputs to the repository invariant tests.
+              AGENTS.md|docs/not-planned.md) exit 0 ;;
               docs/*|*.md|LICENSE) ;;
               *) exit 0 ;;
             esac

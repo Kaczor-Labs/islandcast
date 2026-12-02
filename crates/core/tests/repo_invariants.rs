@@ -1,5 +1,8 @@
 //! The rule files must agree on how the app is built: a native Xcode app over the Rust core.
 
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
 const AGENTS: &str = include_str!("../../../AGENTS.md");
 const NOT_PLANNED: &str = include_str!("../../../docs/not-planned.md");
 const CI: &str = include_str!("../../../.github/workflows/ci.yml");
@@ -90,35 +93,124 @@ fn rule_files_state_the_native_app_boundaries() {
     assert!(missing.is_empty(), "missing rules:\n{}", missing.join("\n"));
 }
 
+fn ci_job(name: &str) -> impl Iterator<Item = &'static str> {
+    let header = format!("  {name}:");
+    let mut lines = CI.lines();
+    assert!(
+        lines.any(|line| line == header),
+        "CI must have a {name} job"
+    );
+    lines.take_while(|line| line.is_empty() || line.starts_with("    "))
+}
+
 #[test]
 fn ci_build_jobs_have_timeouts_and_wait_for_the_docs_check() {
-    for name in ["linux", "macos"] {
-        let header = format!("  {name}:");
-        let settings = CI
-            .lines()
-            .skip_while(|line| *line != header)
-            .skip(1)
-            .take_while(|line| line.is_empty() || line.starts_with("    "))
-            .filter_map(|line| line.strip_prefix("    "))
-            .collect::<Vec<_>>();
+    for name in ["changes", "linux", "macos"] {
+        let job = ci_job(name).collect::<Vec<_>>();
+        let has_setting = |setting| job.contains(&setting);
 
         assert!(
-            settings.contains(&"needs: changes"),
-            "{name} must wait for changes"
-        );
-        assert!(
-            settings.iter().any(|line| {
-                line.starts_with("if: ")
-                    && line.contains("needs.changes.outputs.docs_only != 'true'")
-            }),
-            "{name} must skip docs-only changes"
-        );
-        assert!(
-            settings
-                .iter()
-                .filter_map(|line| line.strip_prefix("timeout-minutes: "))
+            job.iter()
+                .filter_map(|line| line.strip_prefix("    timeout-minutes: "))
                 .any(|value| value.parse::<u16>().is_ok_and(|minutes| minutes > 0)),
             "{name} must have a positive timeout"
+        );
+        if name == "changes" {
+            assert!(
+                has_setting("          filter: blob:none"),
+                "changes must check out history without blobs"
+            );
+            assert!(
+                has_setting("    if: github.event_name == 'pull_request'"),
+                "changes must run only on pull requests"
+            );
+            continue;
+        }
+
+        assert!(
+            has_setting("    needs: changes"),
+            "{name} must wait for changes"
+        );
+        let condition = job
+            .iter()
+            .find_map(|line| line.strip_prefix("    if: "))
+            .unwrap_or_else(|| panic!("{name} must have a job condition"));
+        assert!(
+            condition.contains("!cancelled()"),
+            "{name} must run when changes is skipped unless the workflow is cancelled"
+        );
+        assert!(
+            condition.contains("needs.changes.outputs.docs_only != 'true'"),
+            "{name} must skip docs-only changes"
+        );
+    }
+}
+
+#[test]
+fn ci_docs_skip_preserves_files_included_by_tests() {
+    let script = ci_job("changes")
+        .skip_while(|line| *line != "        run: |")
+        .skip(1)
+        .map_while(|line| line.strip_prefix("          "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let script = format!(
+        r#"
+changed_path=$1
+git() {{
+    case "$1" in
+        cat-file) return 0 ;;
+        diff) printf '%s\0' "$changed_path" ;;
+        *) return 2 ;;
+    esac
+}}
+{script}
+"#
+    );
+    let docs_only = |path: &Path| {
+        let output = Command::new("bash")
+            .args(["-eo", "pipefail", "-c", &script, "ci-docs-check"])
+            .arg(path)
+            .env("BASE_SHA", "base")
+            .env("GITHUB_OUTPUT", "/dev/stdout")
+            .output()
+            .expect("run the workflow's docs check with Bash");
+        assert!(
+            output.status.success(),
+            "docs check failed for {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout == b"docs_only=true\n"
+    };
+
+    assert!(
+        docs_only(Path::new("example.md")),
+        "Markdown should skip CI"
+    );
+    for invocation in include_str!("repo_invariants.rs")
+        .split(concat!("include_", "str!("))
+        .skip(1)
+    {
+        let input = invocation
+            .trim_start()
+            .strip_prefix('"')
+            .and_then(|path| path.split_once('"'))
+            .expect("include_str! must use a relative path literal")
+            .0;
+        let mut path = PathBuf::from("crates/core/tests");
+        for component in Path::new(input).components() {
+            match component {
+                Component::Normal(name) => path.push(name),
+                Component::ParentDir => assert!(path.pop(), "{input} leaves the repository"),
+                Component::CurDir => {}
+                _ => panic!("{input} must be a relative path"),
+            }
+        }
+        assert!(
+            !docs_only(&path),
+            "{} is a test input and must trigger CI",
+            path.display()
         );
     }
 }
