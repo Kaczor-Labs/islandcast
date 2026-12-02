@@ -66,6 +66,15 @@ Work through these in order. The first two categories are where real bugs live.
   B0001 panic on the first frame), systems that read each other's results with no
   order between them, and deferred `Commands` read back before they apply.
 - Destructors that panic, block, or can fail.
+- **GPUI idle wake-ups.** Flag idle timers or polling, observers left registered after
+  hide or close, and redraw requests when state is unchanged.
+- **macOS main thread.** Flag blocking semaphore waits and other synchronous waits on
+  the main thread, including in callbacks and teardown.
+- **Swift/Objective-C FFI.** Require `extern "C"` for every C ABI callback and export,
+  including `libislandcast_core.a`, and `#[repr(C)]` for data structs shared across
+  the boundary. Flag any path that lets a Rust panic escape. For every pointer handed
+  out, require the owner and lifetime, plus the exact free function for owned pointers
+  or an explicit instruction that the caller must never free borrowed pointers.
 
 **Error handling**
 
