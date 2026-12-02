@@ -1,6 +1,7 @@
 @preconcurrency import ApplicationServices
 import AVFoundation
 import CoreGraphics
+import Dispatch
 import Foundation
 
 @MainActor
@@ -37,9 +38,19 @@ final class PrivacyLeases {
         })
     }
 
-    // A freshly constructed descriptor is handed to one task and returned after that task finishes.
+    // The operation owns its fresh request descriptor and returns the reply after it finishes.
     private struct OwnedFinderEvent: @unchecked Sendable {
         let descriptor: NSAppleEventDescriptor
+    }
+
+    private static let finderQueue = DispatchQueue(label: "islandcast.finder-events", qos: .userInitiated)
+
+    private static func onFinderQueue<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            finderQueue.async {
+                continuation.resume(with: Result(catching: operation))
+            }
+        }
     }
 
     private var tokens: [Scope: UUID] = [:]
@@ -50,9 +61,9 @@ final class PrivacyLeases {
     convenience init(finder: FinderAutomation = .system) {
         self.init(requestAccess: { service in
             if service == .finder {
-                return await Task.detached {
+                return (try? await Self.onFinderQueue {
                     finder.access(false) || finder.access(true)
-                }.value
+                }) ?? false
             }
             return await SystemPrivacy.request(service)
         }, authorized: SystemPrivacy.authorized, finder: finder)
@@ -113,10 +124,10 @@ final class PrivacyLeases {
         for (key, value) in parameters { event.setParam(value, forKeyword: key) }
         let request = OwnedFinderEvent(descriptor: event)
         let finder = self.finder
-        let reply = try await Task.detached {
+        let reply = try await Self.onFinderQueue {
             guard finder.access(false) else { throw Failure.accessLost }
             return OwnedFinderEvent(descriptor: try finder.send(request.descriptor))
-        }.value
+        }
         return reply.descriptor
     }
 }

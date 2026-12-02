@@ -1,0 +1,252 @@
+import ServiceManagement
+import SwiftUI
+
+struct SettingsView: View {
+    @Bindable var state: SettingsState
+    let preferences: Preferences
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var searchFocused: Bool
+    @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var loginError: String?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 232)
+            Divider()
+            VStack(spacing: 0) {
+                HStack {
+                    Button(action: state.goBack) { Image(systemName: "chevron.left") }
+                        .help("Back").disabled(!state.canGoBack)
+                    Button(action: state.goForward) { Image(systemName: "chevron.right") }
+                        .help("Forward").disabled(!state.canGoForward)
+                    Text(state.page.rawValue).font(.headline)
+                    Spacer()
+                }
+                .padding()
+                Divider()
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            switch state.page {
+                            case .general: general
+                            case .island: island
+                            case .applications, .actions: catalogue
+                            case .about: about
+                            }
+                            if let warning = preferences.warning { Text(warning).font(.callout) }
+                        }
+                        .frame(maxWidth: 680)
+                        .padding(24)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .task(id: state.jump) {
+                        guard let jump = state.jump else { return }
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        scroll.scrollTo(jump.target, anchor: .center)
+                        state.light(jump, fade: preferences.animations && !reduceMotion)
+                    }
+                }
+            }
+        }
+        .background {
+            InterfaceSurface(fill: RoleTokens.settingsSurface, roundness: 0)
+        }
+        .onChange(of: state.focusRevision) { _, _ in searchFocused = true }
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            TextField("Search Settings", text: $state.query)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
+                .onSubmit {
+                    state.chooseSearchResult()
+                    searchFocused = false
+                }
+                .onMoveCommand { direction in
+                    if direction == .down { state.step(1) }
+                    if direction == .up { state.step(-1) }
+                }
+                .onExitCommand { state.query = "" }
+                .padding(12)
+
+            if state.query.isEmpty {
+                List {
+                    Section("General") {
+                        pageButton(.general)
+                        pageButton(.island)
+                    }
+                    Section("Launcher") {
+                        pageButton(.applications)
+                        pageButton(.actions)
+                    }
+                    Section("Advanced") { pageButton(.about) }
+                }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
+            } else {
+                ScrollViewReader { scroll in
+                    List {
+                        ForEach(Array(state.results.enumerated()), id: \.element.id) { index, result in
+                            Button {
+                                state.open(result)
+                                searchFocused = false
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(result.title)
+                                    Text(result.breadcrumb).font(.caption).foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(index == state.searchIndex ? InterfaceDesign.selection : .clear)
+                            .id(index)
+                        }
+                    }
+                    .scrollContentBackground(.hidden)
+                    .onChange(of: state.searchIndex) { _, index in scroll.scrollTo(index) }
+                }
+            }
+        }
+    }
+
+    private func pageButton(_ page: SettingsPage) -> some View {
+        Button {
+            state.open(page)
+            searchFocused = false
+        } label: {
+            Label(page.rawValue, systemImage: page.icon)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(state.page == page ? InterfaceDesign.selection : .clear)
+    }
+
+    private var general: some View {
+        Group {
+            GroupBox("Global Shortcuts") {
+                row("Show Launcher") {
+                    Button(state.hotKey.recording ? "Press shortcut" : shortcutTitle, action: state.hotKey.begin)
+                }
+                if let error = state.hotKey.error { Text(error).font(.callout) }
+            }
+            GroupBox("General") {
+                Toggle("Launch at login", isOn: Binding(get: { login }, set: setLogin)).jump("Launch at login", state: state)
+                if let loginError { Text(loginError).font(.callout) }
+                Picker("Pop to Root Search", selection: setting("popToRootTimeout", fallback: 0)) {
+                    Text("Immediately").tag(0)
+                    ForEach([5, 15, 30, 60, 90], id: \.self) { Text("After \($0) seconds").tag($0) }
+                }.jump("Pop to Root Search", state: state)
+                Picker("Escape Key Behavior", selection: setting("escapeKeyBehavior", fallback: "navigateBackOrClose")) {
+                    Text("Navigate back or close window").tag("navigateBackOrClose")
+                    Text("Close window and pop to root").tag("closeAndPopToRoot")
+                }.jump("Escape Key Behavior", state: state)
+            }
+            GroupBox("Appearance") {
+                Toggle("Show animations", isOn: setting("animationsEnabled", fallback: true)).jump("Show animations", state: state)
+            }
+            GroupBox("Calculator") {
+                Picker("Number format", selection: setting("calculatorNumberStyle", fallback: "system")) {
+                    Text("System").tag("system")
+                    Text("English").tag("english")
+                }.jump("Number format", state: state)
+            }
+            GroupBox("Search") {
+                Toggle("Show suggestions", isOn: setting("launcherShowsSuggestions", fallback: true))
+                    .jump("Show suggestions", state: state)
+                Picker("Search sensitivity", selection: setting("rootSearchSensitivity", fallback: "medium")) {
+                    Text("Low").tag("low")
+                    Text("Medium").tag("medium")
+                    Text("High").tag("high")
+                }.jump("Search sensitivity", state: state)
+            }
+        }
+    }
+
+    private var shortcutTitle: String {
+        state.hotKey.keycaps.isEmpty ? "Record shortcut" : state.hotKey.keycaps.joined(separator: " ")
+    }
+
+    private var island: some View {
+        Group {
+            GroupBox("Island") {
+                Toggle("Show in screenshots and videos", isOn: setting("islandShowsInCaptures", fallback: true))
+                    .jump("Show in screenshots and videos", state: state)
+            }
+            GroupBox("Appearance") {
+                Picker("Display placement", selection: appearance("displays", fallback: "externalOnly")) {
+                    Text("External displays only").tag("externalOnly")
+                    Text("External, else built-in").tag("externalElseBuiltIn")
+                    Text("Primary display").tag("primaryDisplay")
+                }.jump("Display placement", state: state)
+                Picker("Resting pill size", selection: appearance("size", fallback: "compact")) {
+                    Text("Compact").tag("compact")
+                    Text("Standard").tag("standard")
+                    Text("Wide").tag("wide")
+                }.jump("Resting pill size", state: state)
+                Picker("Resting pill opacity", selection: appearance("opacity", fallback: "balanced")) {
+                    Text("Subtle").tag("subtle")
+                    Text("Balanced").tag("balanced")
+                    Text("Solid").tag("solid")
+                }.jump("Resting pill opacity", state: state)
+                Button("Reset to Defaults") { preferences.save(["islandAppearance": [:]]) }
+                    .jump("Reset to Defaults", state: state)
+            }
+        }
+    }
+
+    private var catalogue: some View {
+        SettingsCatalogue(state: state, preferences: preferences)
+    }
+
+    private var about: some View {
+        GroupBox("Links") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Islandcast").font(.title2)
+                if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String { Text(version) }
+                Link("Source code", destination: URL(string: "https://github.com/Kaczor-Labs/islandcast")!)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .jump("Links", state: state)
+    }
+
+    private func row<Control: View>(_ title: String, @ViewBuilder _ control: () -> Control) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            control()
+        }
+        .jump(title, state: state)
+    }
+
+    private func setLogin(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            loginError = SMAppService.mainApp.status == .requiresApproval ? "Approve Islandcast in Login Items." : nil
+        } catch {
+            loginError = error.localizedDescription
+        }
+        login = SMAppService.mainApp.status == .enabled
+    }
+
+    private func setting<T>(_ key: String, fallback: T) -> Binding<T> {
+        Binding(get: { preferences.values[key] as? T ?? fallback }, set: { preferences.save([key: $0]) })
+    }
+
+    private func appearance(_ key: String, fallback: String) -> Binding<String> {
+        Binding(get: { preferences.appearance[key] as? String ?? fallback }, set: { preferences.setAppearance(key, $0) })
+    }
+}
+
+extension View {
+    func jump(_ title: String, state: SettingsState) -> some View {
+        padding(6)
+            .background(state.highlight == title ? InterfaceDesign.highlight : .clear,
+                        in: RoundedRectangle(cornerRadius: RoleTokens.settingsHighlightRadius))
+            .id(title)
+    }
+}

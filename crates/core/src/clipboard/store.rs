@@ -352,6 +352,13 @@ impl History {
         }
     }
 
+    /// Reads saved clipboard preferences without opening the writable history store.
+    ///
+    /// Defaults apply when the database is absent. An unreadable database returns `None`.
+    pub fn saved_settings(folder: &Path) -> Option<Settings> {
+        Store::saved_settings(folder)
+    }
+
     /// Borrows the current persisted settings.
     pub fn settings(&self) -> &Settings {
         &self.settings
