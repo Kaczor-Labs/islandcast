@@ -29,6 +29,13 @@ pub struct Argument {
     pub required: bool,
 }
 
+impl Argument {
+    /// Whether a supplied value matches the field's choices.
+    pub fn allows_choice(&self, value: &str) -> bool {
+        self.options.is_empty() || self.options.iter().any(|option| option == value)
+    }
+}
+
 /// How to interpret an argument supplied as an empty string.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BlankArgument {
@@ -177,11 +184,14 @@ impl<'a> Template<'a> {
         fields
     }
 
-    /// Collect fields that still need a user-supplied value.
+    /// Collect fields that need a value or were given a value outside their options.
     pub fn missing_arguments(&self, values: &Arguments, blank: BlankArgument) -> Vec<Argument> {
         self.arguments()
             .into_iter()
-            .filter(|field| field.required && supplied(values, &field.name, blank).is_none())
+            .filter(|field| match supplied(values, &field.name, blank) {
+                Some(value) => !field.allows_choice(value),
+                None => field.required,
+            })
             .collect()
     }
 
@@ -195,7 +205,7 @@ impl<'a> Template<'a> {
     /// Substitute the captured values and report the first cursor position in graphemes.
     ///
     /// # Errors
-    /// Returns the ordered missing fields before evaluating any dynamic values.
+    /// Returns fields with missing or invalid values in traversal order before evaluating dynamic values.
     pub fn expand(
         &self,
         context: &TextContext,

@@ -610,6 +610,14 @@ fn quicklink_choices_reject_unlisted_values(cx: &mut TestAppContext) {
         scene.effects.borrow().is_empty(),
         "Actions opened an invalid choice"
     );
+    assert!(!cx.update(|cx| {
+        scene
+            .view
+            .read(cx)
+            .palette()
+            .ranking
+            .has_ranking(CHOICE_LINK)
+    }));
 
     scene.input(cx, "cal");
     scene.press(cx, "enter");
@@ -617,6 +625,14 @@ fn quicklink_choices_reject_unlisted_values(cx: &mut TestAppContext) {
         scene.effects.borrow().last(),
         Some(&Effect::TextItem(CHOICE_LINK.into(), ItemAction::Open))
     );
+    assert!(cx.update(|cx| {
+        scene
+            .view
+            .read(cx)
+            .palette()
+            .ranking
+            .has_ranking(CHOICE_LINK)
+    }));
 }
 
 #[gpui_kit::test]
@@ -653,6 +669,39 @@ fn command_escape_returns_from_a_feature_screen_to_blank_root(cx: &mut TestAppCo
     assert!(!cx.update(|cx| scene.view.read(cx).has_page()));
     assert_eq!(scene.query(cx), "");
     assert!(scene.effects.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn backspace_keeps_clipboard_history_open_during_delete_all(cx: &mut TestAppContext) {
+    use crate::clipboard::{History, Presented, Request};
+    use islandcast_core::clipboard::FileKind;
+
+    let scene = open(cx);
+    let confirmed = Rc::new(std::cell::Cell::new(false));
+    scene.update(cx, |view, window, cx| {
+        let history = cx.new(|cx| History::new(Images::none(), |_| FileKind::Other, window, cx));
+        let confirmed = confirmed.clone();
+        cx.subscribe(&history, move |_, _, request: &Request, _| {
+            if *request == Request::DeleteAll {
+                confirmed.set(true);
+            }
+        })
+        .detach();
+        history.update(cx, |history, cx| {
+            history.present(Presented::default(), window, cx);
+        });
+        view.show_page(history.into(), cx);
+    });
+
+    scene.press(cx, "ctrl-shift-x");
+    scene.press(cx, "backspace");
+    assert!(cx.update(|cx| scene.view.read(cx).has_page()));
+    assert!(!confirmed.get());
+    scene.press(cx, "enter");
+    assert!(confirmed.get());
+
+    scene.press(cx, "backspace");
+    assert!(!cx.update(|cx| scene.view.read(cx).has_page()));
 }
 
 #[gpui_kit::test]

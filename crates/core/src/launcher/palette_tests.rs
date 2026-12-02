@@ -719,6 +719,51 @@ fn return_on_a_root_snippet_pastes_it() {
 }
 
 #[test]
+fn root_quicklink_open_does_not_rank_until_accepted() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    let id = "quicklink:example";
+    palette.index.replace_kind(
+        Kind::Quicklink,
+        vec![Entry::new(id, "Example Search", Kind::Quicklink)],
+    );
+    palette.set_query("example");
+    let outcome = press(&mut palette, Key::Return, BARE, &nothing);
+    assert!(!palette.ranking.has_ranking(id));
+    assert_eq!(
+        outcome.effects,
+        [Effect::TextItem(
+            id.to_owned(),
+            crate::text_items::launcher::ItemAction::Open
+        )]
+    );
+    assert_eq!(palette.confirm_quicklink_open(id, NOW), Some(Effect::Save));
+    assert_eq!(palette.ranking.usage(id, NOW).search_terms, ["example"]);
+}
+
+#[test]
+fn menu_selection_ignores_entries_removed_since_the_screen_was_built() {
+    let nothing = HashSet::new();
+    let environment = environment(&nothing);
+    let mut palette = Palette::new(Index::default());
+    palette.index.replace_kind(
+        Kind::Quicklink,
+        vec![Entry::new(
+            "quicklink:example",
+            "Example Search",
+            Kind::Quicklink,
+        )],
+    );
+    palette.set_query("example");
+    let screen = palette.screen(environment);
+    palette.toggle_actions(environment);
+    assert_eq!(palette.menu_selection(&screen), Some(0));
+
+    palette.index.replace_kind(Kind::Quicklink, Vec::new());
+    assert_eq!(palette.menu_selection(&screen), None);
+}
+
+#[test]
 fn unchanged_screen_reuses_ranked_rows_and_refreshes_after_prefs_change() {
     let nothing = HashSet::new();
     let mut palette = palette();

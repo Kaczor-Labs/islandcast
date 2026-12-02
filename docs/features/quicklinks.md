@@ -13,10 +13,10 @@ Quicklinks are saved destinations with an optional app, icon, shortcut and templ
 
 ## Opening and transfer
 
-- Determine missing arguments before reading selection for the open, except when the shortcut is configured to seed its first free-text argument from selection. A field is optional only when each occurrence has a default. A blank field falls back per occurrence. A one-time default-handler override survives prompting.
+- Determine missing arguments before reading selection for the open, except when the shortcut is configured to seed its first free-text argument from selection. A field is optional only when each occurrence has a default. A blank field falls back per occurrence. A supplied choice must match one of the field's options. A one-time default-handler override survives prompting.
 - Resolve the expanded link as a local path, web address, network address or deeplink. Local paths must still exist. Internal routes dispatch in process and cannot chain another quicklink. A missing configured app enables one retry with the default handler.
 - Copy uses the saved template verbatim. Finder reveal is available for existing local paths without placeholders.
-- Root visits add 100 to the usage score, which halves every ten days down to 1. Keep at most three distinct folded terms, each at most 64 graphemes, for up to 17 days. The category name is never learned.
+- Root opens that pass the launcher’s argument checks add 100 to the usage score, which halves every ten days down to 1. Keep at most three distinct folded terms, each at most 64 graphemes, for up to 17 days. The category name is never learned.
 - Export all authored rows as version 1 JSON with RFC 3339 dates. Write the export to a temporary file beside the chosen destination and replace the destination only after the complete write succeeds. Import that envelope or a bare array with fresh UUIDs. Check both name and destination before consuming either. Report invalid rows separately from duplicates and commit additions together.
 
 ## Scope

@@ -28,7 +28,7 @@ struct Strip {
 
 #[derive(Default)]
 pub(super) struct RootArguments {
-    selected: Option<String>,
+    pub(super) selected: Option<String>,
     had_query: bool,
     drafts: BTreeMap<String, Strip>,
 }
@@ -90,17 +90,17 @@ impl Launcher {
             .flat_map(|strip| &strip.fields)
             .filter_map(|field| {
                 let value = field.input.read(cx).value();
-                (!value.trim().is_empty() && field.allows_choice(&value))
+                (!value.trim().is_empty() && field.argument.allows_choice(&value))
                     .then(|| (field.argument.name.clone(), value.to_string()))
             })
             .collect()
     }
 
-    pub(super) fn invalid_choice_for_open(
+    pub(super) fn invalid_choice_for_open<'a>(
         &self,
-        effects: &[Effect],
+        effects: &'a [Effect],
         cx: &App,
-    ) -> Option<Entity<InputState>> {
+    ) -> Option<(&'a str, Entity<InputState>)> {
         effects.iter().find_map(|effect| {
             let Effect::TextItem(id, ItemAction::Open | ItemAction::DefaultHandler) = effect else {
                 return None;
@@ -108,8 +108,8 @@ impl Launcher {
             let strip = self.root_arguments.drafts.get(id)?;
             strip.fields.iter().find_map(|field| {
                 let value = field.input.read(cx).value();
-                (!value.trim().is_empty() && !field.allows_choice(&value))
-                    .then(|| field.input.clone())
+                (!value.trim().is_empty() && !field.argument.allows_choice(&value))
+                    .then(|| (id.as_str(), field.input.clone()))
             })
         })
     }
@@ -152,7 +152,7 @@ impl Launcher {
                     if value.trim().is_empty() {
                         field.argument.required
                     } else {
-                        !field.allows_choice(&value)
+                        !field.argument.allows_choice(&value)
                     }
                 })
                 .map(|field| field.input.clone())
@@ -205,11 +205,6 @@ impl Launcher {
 }
 
 impl Field {
-    fn allows_choice(&self, value: &str) -> bool {
-        self.argument.options.is_empty()
-            || self.argument.options.iter().any(|option| option == value)
-    }
-
     fn render(&self) -> impl IntoElement {
         div()
             .flex()

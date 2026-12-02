@@ -944,7 +944,11 @@ impl Palette {
             .rows()
             .iter()
             .position(|&row| match (&menu.target, row) {
-                (MenuTarget::Entry(id), Row::Entry(entry)) => self.index.entries()[entry].id == *id,
+                (MenuTarget::Entry(id), Row::Entry(entry)) => self
+                    .index
+                    .entries()
+                    .get(entry)
+                    .is_some_and(|item| item.id == *id),
                 (MenuTarget::File(path), Row::File(file)) => screen.file(file).path == *path,
                 (MenuTarget::Calculation, Row::Calc) => true,
                 _ => false,
@@ -1389,14 +1393,33 @@ impl Palette {
         }
     }
 
-    /// The one funnel a launch runs through: it is what ranking learns from.
+    /// Learn a root Quicklink open after the view has accepted its argument values.
+    pub fn confirm_quicklink_open(&mut self, id: &str, now: f64) -> Option<Effect> {
+        let entry = self
+            .index
+            .entry(id)
+            .filter(|entry| entry.kind == Kind::Quicklink)?;
+        Self::rank_launch(&mut self.ranking, entry, &self.query, now);
+        Some(Effect::Save)
+    }
+
+    fn rank_launch(ranking: &mut RankingStore, entry: &Entry, query: &str, now: f64) {
+        // A query that names the entry's category says nothing about the entry itself.
+        let names_category = Kind::matching(&CategoryQuery::new(query)).contains(&entry.kind);
+        let term = (!names_category).then_some(query);
+        ranking.visit(entry.preference_key(), term, now);
+    }
+
     fn launch(&mut self, entry: usize, environment: Environment<'_>, effects: &mut Vec<Effect>) {
         let app = &self.index.entries()[entry];
-        // A query that names the entry's category says nothing about the entry itself.
-        let names_category = Kind::matching(&CategoryQuery::new(&self.query)).contains(&app.kind);
-        let term = (!names_category).then_some(self.query.as_str());
-        self.ranking
-            .visit(app.preference_key(), term, environment.now);
+        if app.kind == Kind::Quicklink {
+            effects.push(Effect::TextItem(
+                app.id.clone(),
+                crate::text_items::launcher::ItemAction::Open,
+            ));
+            return;
+        }
+        Self::rank_launch(&mut self.ranking, app, &self.query, environment.now);
         // An application opens before the files are written, so ↵ never waits on the disk
         // (Tinycast/Features/Launcher/Model/LauncherRankingStore.swift:154-164). Every other
         // kind saves first: Quit, for one, ends the process before a later effect runs.
@@ -1412,16 +1435,12 @@ impl Palette {
                 }
             }
             Kind::Command | Kind::WindowCommand => effects.push(Effect::RunCommand(app.id.clone())),
-            Kind::Quicklink => effects.push(Effect::TextItem(
-                app.id.clone(),
-                crate::text_items::launcher::ItemAction::Open,
-            )),
             // The launcher always inserts a snippet; the Copy default belongs to Search Snippets.
             Kind::Snippet => effects.push(Effect::TextItem(
                 app.id.clone(),
                 crate::text_items::launcher::ItemAction::Paste,
             )),
-            Kind::Application => {} // Opened above.
+            Kind::Application | Kind::Quicklink => {} // Opened above.
         }
     }
 

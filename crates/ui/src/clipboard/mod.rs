@@ -1230,11 +1230,10 @@ impl History {
                 back_button(&mut self.images, "clipboard-back")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Request::Leave))),
             )
-            .child(page_search(
-                &self.input,
-                "clipboard-search",
-                "Type to filter entries",
-            ))
+            .child(
+                page_search(&self.input, "clipboard-search", "Type to filter entries")
+                    .backspace_navigation(self.dialog.is_none() && self.menu.is_none()),
+            )
             .child(filter)
             .into_any_element()
     }

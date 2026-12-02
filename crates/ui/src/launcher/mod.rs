@@ -41,6 +41,7 @@ use islandcast_core::launcher::reveal::{self, Edge};
 use islandcast_core::launcher::shortcut::Modifiers;
 use islandcast_core::launcher::system_action::SystemAction;
 use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
+use islandcast_core::text_items::launcher::ItemAction;
 
 use crate::images::{Images, Weight};
 use crate::island::COMPACT_HEIGHT;
@@ -478,13 +479,21 @@ impl Launcher {
     }
 
     fn finish(&mut self, effects: Vec<Effect>, window: &mut Window, cx: &mut Context<Self>) {
-        let invalid_choice = self.invalid_choice_for_open(&effects, cx);
-        self.sync(window, cx);
-        if let Some(input) = invalid_choice {
-            input.update(cx, |input, cx| input.focus(window, cx));
+        if let Some((id, input)) = self.invalid_choice_for_open(&effects, cx) {
+            self.sync(window, cx);
+            if self.root_arguments.selected.as_deref() == Some(id) {
+                input.update(cx, |input, cx| input.focus(window, cx));
+            }
             return;
         }
-        for effect in effects {
+        let save = effects.iter().find_map(|effect| match effect {
+            Effect::TextItem(id, ItemAction::Open) => {
+                self.palette.confirm_quicklink_open(id, (self.clock)())
+            }
+            _ => None,
+        });
+        self.sync(window, cx);
+        for effect in save.into_iter().chain(effects) {
             cx.emit(effect);
         }
     }
@@ -766,6 +775,14 @@ pub(crate) struct PageSearch {
     frame: Div,
     input: Entity<InputState>,
     field: Input,
+    backspace_navigation: bool,
+}
+
+impl PageSearch {
+    pub(crate) fn backspace_navigation(mut self, enabled: bool) -> Self {
+        self.backspace_navigation = enabled;
+        self
+    }
 }
 
 impl Styled for PageSearch {
@@ -778,9 +795,10 @@ impl RenderOnce for PageSearch {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let input = self.input.read(cx);
         self.frame
-            .when(input.value().is_empty() && !input.is_composing(), |frame| {
-                frame.key_context(EMPTY_FEATURE_SEARCH)
-            })
+            .when(
+                self.backspace_navigation && input.value().is_empty() && !input.is_composing(),
+                |frame| frame.key_context(EMPTY_FEATURE_SEARCH),
+            )
             .child(self.field)
     }
 }
@@ -793,6 +811,7 @@ pub(crate) fn page_search(
     PageSearch {
         frame: div().flex().flex_1().min_w_0(),
         input: input.clone(),
+        backspace_navigation: true,
         field: Input::new(input)
             .id(id)
             .aria_label(label)
