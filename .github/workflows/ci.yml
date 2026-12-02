@@ -25,9 +25,15 @@ jobs:
       - run: cargo fmt --all --check
       - run: python3 -B scripts/test-release-qualify.py
       - run: python3 -m unittest scripts/test-rollback-rehearsal.py
+      - name: Reject background polling and local paths
+        run: |
+          python3 -B -m unittest scripts/test-repo-guards.py
+          python3 -B scripts/repo-guards.py
       - run: bash crates/facade/tests/check-contract.sh
       - run: cargo clippy -p islandcast-core -p islandcast-facade --all-targets --locked -- -D warnings
       - run: cargo test -p islandcast-core -p islandcast-facade --locked -- --show-output
+      - name: Check core p99 latency
+        run: cargo test --release -p islandcast-core --test adversarial_invariants --locked search_and_calculator_stay_within_latency_budget -- --exact --nocapture
       - run: cargo build -p islandcast-facade --locked
       - run: bash crates/facade/tests/check-symbols.sh
       - run: bash crates/facade/tests/check-symbol-mutations.sh

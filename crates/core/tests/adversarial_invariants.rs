@@ -1,9 +1,13 @@
-//! Seeded adversarial input for every core parser: no panic, no stack overflow, no path that
-//! leaves home when the input stayed under it, and search and calculator latency in budget.
+//! Seeded parser and path invariants, plus a release-mode latency budget.
 
 use std::fmt::Debug;
+#[cfg(not(debug_assertions))]
+use std::fmt::Write as _;
+#[cfg(not(debug_assertions))]
+use std::hint::black_box;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path};
+#[cfg(not(debug_assertions))]
 use std::time::{Duration, Instant};
 
 use islandcast_core::downloads_extras::inline::{
@@ -11,14 +15,18 @@ use islandcast_core::downloads_extras::inline::{
 };
 use islandcast_core::file_search::{Policy, Preferences, abbreviate, expand, typed_location};
 use islandcast_core::fuzzy;
+use islandcast_core::ipc::{self, FrameError, PushEvent};
 use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::launcher::order::{CategoryQuery, Query, Signals, ranked};
 use islandcast_core::launcher::ranking::LauncherUsage;
 use islandcast_core::launcher::search_scopes;
 use islandcast_core::launcher::search_text::SearchSensitivity;
+use islandcast_core::script_commands::card::Card;
+use islandcast_core::script_commands::header::{Header, HeaderError};
 use islandcast_core::text_items::placeholders::{
     Arguments, BlankArgument, DateRequest, DynamicValues, Template, TextContext,
 };
+use islandcast_core::text_items::snippets::{Draft, Error as SnippetError, Snippets};
 
 /// SplitMix64: a fixed seed gives the same cases on every machine.
 struct Rng(u64);
@@ -274,6 +282,104 @@ fn calculator_dates_and_colors_never_panic() {
 }
 
 #[test]
+fn markdown_preserves_the_body_and_rejects_malformed_frontmatter() {
+    let directory = tempfile::tempdir().expect("snippet fixture directory");
+    let library = Snippets::open(directory.path()).expect("open fixture library");
+    let snippet = library
+        .create(&Draft {
+            name: "Fixture".into(),
+            ..Draft::default()
+        })
+        .expect("create fixture snippet");
+    let mut rng = Rng(0x4D41_524B);
+    let nested = deep("> ", "body", "", 10_000);
+    let bodies = std::iter::once(nested).chain((0..256).map(|_| random_text(&mut rng)));
+    for body in bodies {
+        let valid = format!("---\r\nname: \"Fixture\"\r\n---\r\n{body}");
+        std::fs::write(snippet.id.path(), valid).expect("write Markdown");
+        let parsed = library.find(&snippet.id).expect("read valid frontmatter");
+        assert_eq!(parsed.draft.body, body);
+
+        let invalid = format!("---\nname: \"Fixture\"\nenabled: [{body}]\n---\n");
+        std::fs::write(snippet.id.path(), invalid).expect("write malformed Markdown");
+        assert!(matches!(
+            library.find(&snippet.id),
+            Err(SnippetError::Frontmatter { line: 3, .. })
+        ));
+    }
+}
+
+#[test]
+fn script_headers_and_card_json_handle_seeded_and_deep_inputs() {
+    const HEADER: &str = "# @raycast.title Fixture\n# @raycast.mode compact\n";
+    let inputs = corpus(0x5343_5249, 256);
+    survives("script header", &inputs, Header::parse);
+    survives("script argument JSON", &inputs, |input| {
+        Header::parse(&format!("{HEADER}# @raycast.argument1 {input}"))
+    });
+    survives("script card JSON", &inputs, |input| {
+        let card = Card::from_output(input, "Fixture");
+        assert!(
+            card.progress
+                .is_none_or(|value| (0.0..=1.0).contains(&value))
+        );
+        assert!(card.title.chars().count() <= 80);
+        card
+    });
+
+    let nested = deep("[", "0", "]", 10_000);
+    let argument = format!(r#"{{"data":{nested}}}"#);
+    assert_eq!(
+        Header::parse(&format!("{HEADER}# @raycast.argument1 {argument}")),
+        Err(HeaderError::Argument(1))
+    );
+    let card = Card::from_output(
+        &format!(r#"{{"title":"Fixture","actions":{nested}}}"#),
+        "Fallback",
+    );
+    assert!(card.action.is_none());
+    assert!(card.title.starts_with('{'), "expected the text fallback");
+}
+
+#[test]
+fn push_frames_round_trip_or_reject_invalid_boundaries() {
+    let mut rng = Rng(0x5055_5348);
+    for case in 0..512 {
+        let text: String = random_text(&mut rng)
+            .chars()
+            .take(ipc::MAX_ID - 8)
+            .collect();
+        let event = PushEvent::Clear {
+            id: format!("{case}:{text}"),
+        };
+        let line = ipc::encode(&event).expect("encode valid event");
+        assert_eq!(ipc::decode(line.as_bytes()), Ok(event), "frame {case}");
+        assert_eq!(
+            ipc::decode(&[line.as_bytes(), line.as_bytes()].concat()),
+            Err(FrameError::NotOneLine),
+            "combined frame {case}"
+        );
+
+        let garbage: Vec<u8> = (0..rng.below(512))
+            .map(|_| rng.next().to_le_bytes()[0])
+            .collect();
+        let _ = ipc::decode(&garbage);
+    }
+    let nested = deep("[", "0", "]", 7_000);
+    let line = format!(r#"{{"v":1,"event":{nested}}}"#);
+    assert!(line.len() < ipc::MAX_FRAME, "exercise the JSON parser");
+    assert!(matches!(
+        ipc::decode(line.as_bytes()),
+        Err(FrameError::Malformed(_))
+    ));
+    let mut padded = br#"{"v":1,"event":{"kind":"clear_all"}}"#.to_vec();
+    padded.resize(ipc::MAX_FRAME, b' ');
+    assert_eq!(ipc::decode(&padded), Ok(PushEvent::ClearAll));
+    padded.push(b' ');
+    assert_eq!(ipc::decode(&padded), Err(FrameError::TooLarge));
+}
+
+#[test]
 fn search_text_never_panics() {
     let inputs = corpus(0x5EA2_C400, 200);
     let mut rng = Rng(7);
@@ -343,15 +449,19 @@ fn placeholders_never_panic() {
     });
 }
 
-/// True when `path` is `home` or below it, read lexically.
-fn under(path: &Path, home: &Path) -> bool {
-    path.starts_with(home)
+fn stays_within_root(tail: &Path) -> bool {
+    tail.components()
+        .try_fold(0_usize, |depth, component| match component {
+            Component::CurDir => Some(depth),
+            Component::Normal(_) => Some(depth + 1),
+            Component::ParentDir => depth.checked_sub(1),
+            _ => None,
+        })
+        .is_some()
 }
 
-fn climbs(tail: &str) -> bool {
-    Path::new(tail)
-        .components()
-        .any(|component| component == Component::ParentDir)
+fn under(path: &Path, home: &Path) -> bool {
+    path.strip_prefix(home).is_ok_and(stays_within_root)
 }
 
 #[test]
@@ -362,6 +472,10 @@ fn tilde_paths_stay_home_unless_they_climb() {
     std::fs::write(home.join("etc/passwd"), "").expect("home file");
     let home = home.canonicalize().expect("canonical home");
     let home_text = home.to_str().expect("UTF-8 temp dir");
+    assert_eq!(
+        typed_location("~//etc/../etc/passwd", &home),
+        Some((home.join("etc/passwd"), false))
+    );
     let mut inputs = corpus(0x7117_DE00, 1_000);
     let tilded: Vec<String> = inputs.iter().map(|input| format!("~/{input}")).collect();
     inputs.extend(tilded);
@@ -370,6 +484,7 @@ fn tilde_paths_stay_home_unless_they_climb() {
             "~//etc/passwd",
             "~/////etc/passwd",
             "~/////../etc/passwd",
+            "~//etc/../etc/passwd",
             "~/.//./etc",
             "~///",
         ]
@@ -381,7 +496,7 @@ fn tilde_paths_stay_home_unless_they_climb() {
         let scope = search_scopes::expand(input, Some(home_text));
         let located = typed_location(input, &home);
         if let Some(tail) = input.strip_prefix("~/")
-            && !climbs(tail)
+            && stays_within_root(Path::new(tail.trim_start_matches('/')))
         {
             checked.set(checked.get() + 1);
             assert!(
@@ -444,30 +559,39 @@ fn rank(entries: &[Entry], text: &str) -> Vec<usize> {
     )
 }
 
-/// Fastest of `passes` timings of `work`: preemption on a busy runner only ever adds time, so
-/// the minimum is the steadiest estimate of the code's own cost.
-fn fastest(passes: usize, mut work: impl FnMut()) -> Duration {
-    (0..passes)
-        .map(|_| {
+#[cfg(not(debug_assertions))]
+fn measure_p99<T, Output>(inputs: &[T], mut work: impl FnMut(&T) -> Output) -> Duration {
+    const SAMPLES: usize = 1_000;
+    for input in inputs {
+        black_box(work(black_box(input)));
+    }
+    let mut samples: Vec<_> = inputs
+        .iter()
+        .cycle()
+        .take(SAMPLES)
+        .map(|input| {
             let start = Instant::now();
-            work();
+            black_box(work(black_box(input)));
             start.elapsed()
         })
-        .min()
-        .expect("at least one pass")
+        .collect();
+    samples.sort_unstable();
+    samples[(SAMPLES * 99).div_ceil(100) - 1]
 }
 
-/// Debug builds run several times slower than the shipped release build.
-const BUDGET_SCALE: u32 = if cfg!(debug_assertions) { 25 } else { 1 };
-
+#[cfg(not(debug_assertions))]
 #[test]
 fn search_and_calculator_stay_within_latency_budget() {
+    const BUDGET: Duration = Duration::from_millis(1);
+    const SEARCH_ENTRIES: usize = 500;
+    const LARGE_SEARCH_ENTRIES: usize = 2_000;
+    const LARGE_SEARCH_BUDGET: Duration = Duration::from_millis(4);
     let words = [
         "Safari", "Mail", "Notes", "Terminal", "Xcode", "Finder", "Photos", "Music", "Calendar",
         "Preview", "Studio", "Code", "Pro", "Editor", "Viewer", "Manager", "Hub", "Lite",
     ];
     let mut rng = Rng(2_000);
-    let names: Vec<String> = (0..2_000)
+    let names: Vec<String> = (0..LARGE_SEARCH_ENTRIES)
         .map(|position| {
             let first = words[rng.below(words.len())];
             let second = words[rng.below(words.len())];
@@ -478,17 +602,14 @@ fn search_and_calculator_stay_within_latency_budget() {
     let queries: Vec<String> = (0..25)
         .map(|_| {
             let word = words[rng.below(words.len())];
-            word[..1 + rng.below(word.len())].to_lowercase()
+            word[..=rng.below(word.len())].to_lowercase()
         })
         .collect();
-    let search = fastest(3, || {
-        for query in &queries {
-            assert!(rank(&entries, query).len() <= 50);
-        }
-    }) / queries.len() as u32;
+    let search = measure_p99(&queries, |query| rank(&entries[..SEARCH_ENTRIES], query));
+    println!("launcher search ({SEARCH_ENTRIES} entries) p99: {search:?}");
     assert!(
-        search < Duration::from_millis(4) * BUDGET_SCALE,
-        "search over 2,000 entries took {search:?} per query"
+        search < BUDGET,
+        "launcher search over {SEARCH_ENTRIES} entries p99 was {search:?}, budget {BUDGET:?}"
     );
 
     let env = environment("Europe/Warsaw");
@@ -497,9 +618,10 @@ fn search_and_calculator_stay_within_latency_budget() {
     let sums: Vec<String> = (0..100)
         .map(|_| {
             let mut sum = format!("{}", rng.below(1_000));
-            for _ in 0..rng.below(6) {
+            for _ in 0..=rng.below(5) {
                 sum.push_str(operators[rng.below(operators.len())]);
-                sum.push_str(&format!("({}.{})", rng.below(1_000), rng.below(100)));
+                write!(sum, "({}.{})", rng.below(1_000), rng.below(100))
+                    .expect("write into the expression");
             }
             if rng.below(4) == 0 {
                 sum.push_str(" usd to eur");
@@ -507,13 +629,17 @@ fn search_and_calculator_stay_within_latency_budget() {
             sum
         })
         .collect();
-    let calculator = fastest(3, || {
-        for sum in &sums {
-            let _ = calculate(sum, &env, Some(&rates));
-        }
-    }) / sums.len() as u32;
+    let calculator = measure_p99(&sums, |sum| calculate(sum, &env, Some(&rates)));
+    println!("inline calculator p99: {calculator:?}");
     assert!(
-        calculator < Duration::from_millis(1) * BUDGET_SCALE,
-        "calculator took {calculator:?} per query"
+        calculator < BUDGET,
+        "inline calculator p99 was {calculator:?}, budget {BUDGET:?}"
+    );
+
+    let large_search = measure_p99(&queries, |query| rank(&entries, query));
+    println!("launcher search ({LARGE_SEARCH_ENTRIES} entries) p99: {large_search:?}");
+    assert!(
+        large_search < LARGE_SEARCH_BUDGET,
+        "launcher search over {LARGE_SEARCH_ENTRIES} entries p99 was {large_search:?}, budget {LARGE_SEARCH_BUDGET:?}"
     );
 }
