@@ -54,7 +54,7 @@ pub(super) fn http(
 }
 
 #[derive(Clone, Copy)]
-enum Body {
+pub(super) enum Body {
     Full(usize),
     PdfSignature,
 }
@@ -140,7 +140,7 @@ fn http_captured(
     Ok(response)
 }
 
-fn pinned(
+pub(super) fn pinned(
     url: &Url,
     deadline: Instant,
     body: Body,

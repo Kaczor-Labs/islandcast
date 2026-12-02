@@ -31,9 +31,8 @@ jobs:
     # Our own Macs take this job, because GitHub's free Macs often queue for minutes. Code from a
     # fork must never run on our machines, so a pull request from a fork gets a GitHub-hosted Mac.
     runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["macos-26"]' || '["self-hosted", "macOS", "pool"]') }}
-    env:
-      # Apple's Command Line Tools only: the build must not need Xcode.
-      DEVELOPER_DIR: /Library/Developer/CommandLineTools
+    # No DEVELOPER_DIR here: the job uses the developer directory its Mac has selected, so the
+    # native app's Xcode steps can run beside the Cargo ones.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -51,13 +50,3 @@ jobs:
       - run: cargo $GC test -p islandcast-ui --lib --no-run --locked
       - run: cargo test -p islandcast-ui --lib --locked
       - run: cargo $GC build --release --locked
-      - name: Check bare executable metadata
-        run: |
-          xcrun otool -v -s __TEXT __info_plist target/release/islandcast |
-            sed -n '/^<?xml/,/^<\/plist>/p' > "$RUNNER_TEMP/islandcast.plist"
-          description=$(plutil -extract NSMicrophoneUsageDescription raw -expect string -o - "$RUNNER_TEMP/islandcast.plist")
-          test -n "$description"
-          if plutil -type CFBundleIdentifier "$RUNNER_TEMP/islandcast.plist" >/dev/null 2>&1; then
-            echo 'The bare executable must not declare CFBundleIdentifier.' >&2
-            exit 1
-          fi

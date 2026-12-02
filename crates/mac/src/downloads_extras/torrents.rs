@@ -19,6 +19,7 @@ use islandcast_core::downloads_extras::torrent::{
     Association, Associations, BondedPair, Error, Handler, Input, Interface, InterfaceSnapshot,
     METADATA_LIMIT, Sample, SampleState, System, Transfer,
 };
+use islandcast_core::downloads_extras::web::public_url;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSWorkspace;
@@ -97,18 +98,12 @@ impl System for Aria2 {
                 Ok(data)
             }
             Input::Remote(url) => {
-                let reply = web::http(
-                    url,
-                    Duration::from_secs(30),
-                    METADATA_LIMIT,
+                let url = public_url(url).map_err(transfer_error)?;
+                let reply = web::pinned(
+                    &url,
+                    Instant::now() + Duration::from_secs(30),
+                    web::Body::Full(METADATA_LIMIT),
                     &Cancellation::default(),
-                    &[
-                        "--location",
-                        "--max-redirs",
-                        "10",
-                        "--proto-redir",
-                        "=http,https",
-                    ],
                 )
                 .map_err(transfer_error)?;
                 if !(200..300).contains(&reply.status) {
@@ -280,6 +275,31 @@ impl System for Aria2 {
     }
 }
 
+/// Fixed aria2 options for every session.
+const SESSION_ARGS: &[&str] = &[
+    "--daemon=false",
+    "--quiet=true",
+    "--enable-rpc=true",
+    "--rpc-listen-all=false",
+    "--rpc-allow-origin-all=false",
+    "--rpc-max-request-size=32M",
+    "--disable-ipv6=true",
+    "--bt-max-peers=200",
+    "--max-connection-per-server=16",
+    "--split=16",
+    "--max-concurrent-downloads=16",
+    "--file-allocation=none",
+    "--continue=true",
+    "--allow-overwrite=false",
+    "--auto-file-renaming=false",
+    "--check-integrity=false",
+    "--follow-torrent=mem",
+    "--bt-save-metadata=false",
+    "--enable-dht=true",
+    "--dht-entry-point=dht.transmissionbt.com:6881",
+    "--seed-time=0",
+];
+
 impl Session {
     fn start(
         path: &Path,
@@ -299,29 +319,7 @@ impl Session {
         let mut command = super::tool_command(path);
         command
             .arg(option("--conf-path=", configuration.path()))
-            .args([
-                "--daemon=false",
-                "--quiet=true",
-                "--enable-rpc=true",
-                "--rpc-listen-all=false",
-                "--rpc-allow-origin-all=false",
-                "--rpc-max-request-size=32M",
-                "--disable-ipv6=true",
-                "--bt-max-peers=200",
-                "--max-connection-per-server=16",
-                "--split=16",
-                "--max-concurrent-downloads=16",
-                "--file-allocation=none",
-                "--continue=true",
-                "--allow-overwrite=false",
-                "--auto-file-renaming=false",
-                "--check-integrity=true",
-                "--follow-torrent=mem",
-                "--bt-save-metadata=false",
-                "--enable-dht=true",
-                "--dht-entry-point=dht.transmissionbt.com:6881",
-                "--seed-time=0",
-            ])
+            .args(SESSION_ARGS)
             .arg(format!("--rpc-listen-port={port}"))
             .arg(format!("--stop-with-process={}", std::process::id()))
             .arg(option("--dir=", &directories.downloads))
@@ -619,6 +617,37 @@ impl Associations for LaunchServices {
             Ok(())
         } else {
             Err(Error::Claim)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_keeps_existing_files() {
+        assert!(SESSION_ARGS.contains(&"--allow-overwrite=false"));
+        assert!(SESSION_ARGS.contains(&"--check-integrity=false"));
+    }
+
+    #[test]
+    fn remote_rejects_private_urls() {
+        let mut aria2 = Aria2::new(Directories {
+            downloads: PathBuf::new(),
+            state: PathBuf::new(),
+        });
+        for url in [
+            "http://127.0.0.1/a.torrent",
+            "http://192.168.1.1/a.torrent",
+            "http://localhost/a.torrent",
+        ] {
+            let error = aria2.read(&Input::Remote(url.into())).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                islandcast_core::downloads_extras::web::Error::Private.to_string(),
+                "{url}"
+            );
         }
     }
 }

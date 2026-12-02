@@ -2,10 +2,7 @@
 
 Decided, so do not propose or build these.
 
-- A clear-glass or refraction look. The island's surface is the system's frosted blur.
-- Anything that needs Xcode to build. Apple's Command Line Tools are enough.
+- A glass, blur or refraction effect of our own. Glass is the system's native material, never a hand-made one.
+- An Xcode dependency in the Rust crates. They build with Cargo alone; only the native app is an Xcode project.
 - A crate, trait, config layer, async runtime or plugin system before real code needs it twice.
-- A look of our own. The launcher and Settings follow Tinycast's look. A GPUI Kit component is used where its theme or options can match it, and the smallest custom view is written where none can.
-- Languages other than English. The interface is English only.
-- A light mode or an appearance setting. Islandcast is dark only.
-- A Window mode setting or Compact Shortcuts, though Tinycast 0.17.0 has both. A fresh or reset launcher opens as the compact bar, and the bar holds only the search field.
+- Custom components, a theme of our own or a design system, until the owner decides the design. The native app uses stock SwiftUI and AppKit controls and is dark, with native glass on macOS 26 and newer and solid surfaces on older systems down to macOS 14.
