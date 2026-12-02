@@ -7,7 +7,6 @@
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use core_foundation::url::CFURL;
 use islandcast_core::taildrop::{CLI_PATHS, Failure, Output, System};
@@ -15,10 +14,12 @@ use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStat
 
 mod process;
 
+pub use process::Cancellation;
+
 const REQUIREMENT: &str = r#"anchor apple generic and (identifier "io.tailscale.ipn.macsys" or identifier "io.tailscale.ipn.macos") and (certificate leaf[field.1.2.840.113635.100.6.1.9] or certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "W5364U7YZB")"#;
 
 #[derive(Debug)]
-pub struct Live<'a>(pub &'a AtomicBool);
+pub struct Live<'a>(pub &'a Cancellation);
 
 impl System for Live<'_> {
     fn cli(&self) -> Option<&'static str> {
@@ -52,7 +53,7 @@ impl System for Live<'_> {
     }
 
     fn run(&self, tool: &str, args: &[OsString]) -> Result<Output, Failure> {
-        process::run(tool, args, || self.check_cancelled())
+        process::run(tool, args, self.0)
     }
 
     fn finder_selection(&self) -> Result<Vec<String>, Failure> {
@@ -73,10 +74,6 @@ impl System for Live<'_> {
     }
 
     fn check_cancelled(&self) -> Result<(), Failure> {
-        if self.0.load(Ordering::Acquire) {
-            Err(Failure::Cancelled)
-        } else {
-            Ok(())
-        }
+        self.0.check()
     }
 }

@@ -1,16 +1,15 @@
 // Ported from Tinycast, Archives/Service/ArchiveProcess.swift,
 // fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b, AGPL-3.0-or-later.
 
-use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::collections::VecDeque;
+use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process_group};
 
-use super::Error;
+use super::{Engine, Error, listing};
 
 #[derive(Clone, Debug, Default)]
 pub struct Cancellation(Arc<Mutex<CancelState>>);
@@ -40,7 +39,11 @@ impl Cancellation {
     }
 
     pub(super) fn check(&self) -> Result<(), Error> {
-        self.before_publish(|| Ok(()))
+        if self.is_cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 
     /// Publication and cancellation have a single order, even when they race.
@@ -48,12 +51,8 @@ impl Cancellation {
         &self,
         publish: impl FnOnce() -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let stopped = self.0.lock().expect("archive cancellation lock poisoned");
-        if stopped.cancelled {
-            Err(Error::Cancelled)
-        } else {
-            publish()
-        }
+        self.check()?;
+        publish()
     }
 
     fn spawn(&self, command: &mut Command) -> Result<(Child, ProcessGroup<'_>), Error> {
@@ -106,15 +105,25 @@ impl ResultText {
 
 const MAX_LISTING: u64 = 64 << 20;
 
-pub(super) fn run(
+pub(super) fn run(command: Command, cancel: &Cancellation) -> Result<ResultText, Error> {
+    run_with_listing(command, cancel, None).map(|(result, _)| result)
+}
+
+pub(super) fn list(
+    command: Command,
+    cancel: &Cancellation,
+    engine: Engine,
+    size: u64,
+) -> Result<(ResultText, Result<(), Error>), Error> {
+    run_with_listing(command, cancel, Some((engine, size)))
+}
+
+fn run_with_listing(
     mut command: Command,
     cancel: &Cancellation,
-    listing: bool,
-) -> Result<ResultText, Error> {
-    const MAX_DIAGNOSTIC: u64 = 64 << 10;
+    listing: Option<(Engine, u64)>,
+) -> Result<(ResultText, Result<(), Error>), Error> {
     cancel.check()?;
-    let mut output = tempfile::tempfile()?;
-    let mut errors = tempfile::tempfile()?;
     let directory = std::path::Path::new(command.get_program()).parent();
     let inherited = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
     if let Ok(path) = std::env::join_paths(
@@ -140,63 +149,76 @@ pub(super) fn run(
     let (mut child, registered) = cancel.spawn(
         command
             .stdin(Stdio::null())
-            .stdout(output.try_clone()?)
-            .stderr(errors.try_clone()?),
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
     )?;
-    let status = wait_for_exit(&mut child, listing.then_some(&output))?;
-    drop(registered);
-    cancel.check()?;
-    let output = if listing {
-        if output.metadata()?.len() > MAX_LISTING {
+    let mut stdout = Diagnostic::new(child.stdout.take().expect("piped stdout"));
+    let mut stderr = Diagnostic::new(child.stderr.take().expect("piped stderr"));
+    std::thread::scope(|scope| {
+        let errors = scope.spawn(move || {
+            io::copy(&mut stderr, &mut io::sink())?;
+            Ok::<_, io::Error>(stderr.text())
+        });
+        let mut input = (&mut stdout).take(listing.map_or(u64::MAX, |_| MAX_LISTING + 1));
+        let validated = listing.map_or(Ok(()), |(engine, size)| {
+            listing::validate_reader(engine, io::BufReader::new(&mut input), size)
+        });
+        let drained = io::copy(&mut input, &mut io::sink());
+        let too_long = input.limit() == 0;
+        if (too_long || drained.is_err())
+            && let Some(group) = Pid::from_raw(child.id() as i32)
+        {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
+        // On SIGINT, HatchZip may still be saving an in-place extraction checkpoint.
+        let status = child.wait();
+        drop(registered);
+        cancel.check()?;
+        if too_long {
             return Err(Error::Listing);
         }
-        output.seek(SeekFrom::Start(0))?;
-        let mut bytes = Vec::new();
-        output.take(MAX_LISTING).read_to_end(&mut bytes)?;
-        String::from_utf8(bytes).map_err(|_| Error::Listing)?
-    } else {
-        tail(&mut output, MAX_DIAGNOSTIC)?
-    };
-    Ok(ResultText {
-        status: status.code().unwrap_or(-1),
-        output,
-        errors: tail(&mut errors, MAX_DIAGNOSTIC)?,
+        drained?;
+        let errors = errors.join().expect("diagnostic reader panicked")?;
+        Ok((
+            ResultText {
+                status: status?.code().unwrap_or(-1),
+                output: stdout.text(),
+                errors,
+            },
+            validated,
+        ))
     })
 }
 
-fn wait_for_exit(child: &mut Child, listing: Option<&File>) -> Result<ExitStatus, Error> {
-    let Some(output) = listing else {
-        // On SIGINT, HatchZip may still be saving an in-place extraction checkpoint.
-        return child.wait().map_err(Into::into);
-    };
-    let group = Pid::from_raw(child.id() as i32);
-    let error = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) => {}
-            Err(error) => break error.into(),
-        }
-        if output
-            .metadata()
-            .is_ok_and(|metadata| metadata.len() > MAX_LISTING)
-        {
-            break Error::Listing;
-        }
-        std::thread::sleep(Duration::from_millis(40));
-    };
-    if let Some(group) = group {
-        let _ = kill_process_group(group, Signal::KILL);
-    }
-    let _ = child.wait();
-    Err(error)
+const MAX_DIAGNOSTIC: usize = 64 << 10;
+
+struct Diagnostic<R> {
+    reader: R,
+    tail: VecDeque<u8>,
 }
 
-fn tail(file: &mut File, max: u64) -> io::Result<String> {
-    let length = file.metadata()?.len().min(max);
-    file.seek(SeekFrom::End(-(length as i64)))?;
-    let mut bytes = Vec::new();
-    file.take(max).read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+impl<R> Diagnostic<R> {
+    fn new(reader: R) -> Self {
+        Self {
+            reader,
+            tail: VecDeque::new(),
+        }
+    }
+
+    fn text(&mut self) -> String {
+        String::from_utf8_lossy(self.tail.make_contiguous()).into_owned()
+    }
+}
+
+impl<R: Read> Read for Diagnostic<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = self.reader.read(buffer)?;
+        let bytes = &buffer[count.saturating_sub(MAX_DIAGNOSTIC)..count];
+        let overflow = (self.tail.len() + bytes.len()).saturating_sub(MAX_DIAGNOSTIC);
+        self.tail.drain(..overflow);
+        self.tail.extend(bytes);
+        Ok(count)
+    }
 }
 
 #[cfg(test)]
@@ -204,8 +226,20 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use std::os::fd::OwnedFd;
     use std::os::unix::net::UnixStream;
+    use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn publication_does_not_hold_the_cancellation_lock() {
+        let cancel = Cancellation::default();
+        cancel
+            .before_publish(|| {
+                assert!(cancel.0.try_lock().is_ok());
+                Ok(())
+            })
+            .unwrap();
+    }
 
     #[test]
     fn cancelling_interrupts_the_child_and_lets_it_finish_saving() {
@@ -236,7 +270,7 @@ read -r line"#,
         line.clear();
         let stdin = child.stdin.take().unwrap();
         std::thread::scope(|scope| {
-            let waiting = scope.spawn(|| wait_for_exit(&mut child, None));
+            let waiting = scope.spawn(|| child.wait());
             cancel.cancel();
             let saved = output.read_line(&mut line);
             drop(stdin);

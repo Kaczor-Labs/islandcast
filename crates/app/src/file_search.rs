@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, SystemTime};
@@ -455,6 +455,28 @@ fn build(
     }));
 }
 
+#[derive(Default)]
+struct WatchUpdate {
+    items: Option<usize>,
+    recent_changed: bool,
+    rebuild: bool,
+}
+
+impl WatchUpdate {
+    fn record(&mut self, change: Change) {
+        match change {
+            Change::Updated {
+                items,
+                recent_changed,
+            } => {
+                self.items = Some(items);
+                self.recent_changed |= recent_changed;
+            }
+            Change::Rebuild => self.rebuild = true,
+        }
+    }
+}
+
 fn finish_build(island: &Rc<Island>, generation: u64, index: Option<Index>, cx: &mut AsyncApp) {
     let mut state = island.file_search.status.borrow_mut();
     if state.generation != generation {
@@ -465,33 +487,39 @@ fn finish_build(island: &Rc<Island>, generation: u64, index: Option<Index>, cx: 
         task.detach();
     }
     if let Some(index) = index {
-        let (tx, events) = async_channel::unbounded();
+        let (tx, events) = async_channel::bounded(1);
+        let updates = Arc::new(Mutex::new(WatchUpdate::default()));
         let items = index.items();
         let built_at = index.built_at();
-        state.watcher = index.watch(move |change| {
-            let _ = tx.try_send(change);
+        state.watcher = index.watch({
+            let updates = updates.clone();
+            move |change| {
+                let mut pending = updates.lock().expect("file watcher update lock");
+                pending.record(change);
+                let _ = tx.try_send(());
+            }
         });
         state.index = Some(index);
         state.status = Status::Ready { items, built_at };
         let weak = Rc::downgrade(island);
         state.events = Some(cx.spawn(async move |cx| {
-            while let Ok(change) = events.recv().await {
+            while events.recv().await.is_ok() {
                 let Some(island) = weak.upgrade() else { return };
-                match change {
-                    Change::Rebuild => {
-                        if island.file_search.status.borrow().build.is_none() {
-                            let prefs = cx.update(|cx| preferences(&island, cx));
-                            build(&island, &prefs, true, Duration::ZERO, cx);
-                        }
-                    }
-                    Change::Updated { items, .. } => {
-                        let mut state = island.file_search.status.borrow_mut();
-                        if let Status::Ready { items: count, .. } = &mut state.status {
-                            *count = items;
-                        }
+                let change =
+                    std::mem::take(&mut *updates.lock().expect("file watcher update lock"));
+                if change.rebuild && island.file_search.status.borrow().build.is_none() {
+                    let prefs = cx.update(|cx| preferences(&island, cx));
+                    build(&island, &prefs, true, Duration::ZERO, cx);
+                    continue;
+                }
+                if let Some(items) = change.items {
+                    let mut state = island.file_search.status.borrow_mut();
+                    if let Status::Ready { items: count, .. } = &mut state.status
+                        && (*count != items || change.recent_changed)
+                    {
+                        *count = items;
                         drop(state);
-                        // Recent rows stay as the seed for the next open, which searches
-                        // again and replaces them, so the list does not open empty.
+                        // The next open replaces the cached Recent rows with a fresh search.
                         publish(&island, cx);
                     }
                 }
@@ -1159,4 +1187,28 @@ fn record(island: &Rc<Island>, start: bool, cx: &mut AsyncApp) {
         publish(island, cx);
     }
     island.file_search.recorder.replace(capture);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Change, WatchUpdate};
+
+    #[test]
+    fn watcher_coalesces_counts_and_keeps_pending_flags() {
+        let mut pending = WatchUpdate::default();
+        pending.record(Change::Updated {
+            items: 10,
+            recent_changed: true,
+        });
+        pending.record(Change::Rebuild);
+        pending.record(Change::Updated {
+            items: 12,
+            recent_changed: false,
+        });
+        let change = std::mem::take(&mut pending);
+        assert_eq!(change.items, Some(12));
+        assert!(change.recent_changed && change.rebuild);
+        assert!(pending.items.is_none());
+        assert!(!pending.recent_changed && !pending.rebuild);
+    }
 }
