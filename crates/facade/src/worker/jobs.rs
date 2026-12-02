@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -69,14 +68,14 @@ fn speech(bytes: &[u8], control: &Control) -> io::Result<Vec<u8>> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Tool<'a> {
-    executable: &'a str,
+struct Tool {
+    executable: String,
     arguments: Vec<String>,
 }
 
 fn tools(bytes: &[u8], control: &Control) -> io::Result<Vec<u8>> {
-    let tool: Tool<'_> = serde_json::from_slice(bytes).map_err(io::Error::other)?;
-    if !Path::new(OsStr::new(tool.executable)).is_absolute() {
+    let tool: Tool = serde_json::from_slice(bytes).map_err(io::Error::other)?;
+    if !Path::new(&tool.executable).is_absolute() {
         return Err(input("expected an absolute tool executable"));
     }
     if control.cancelled() {

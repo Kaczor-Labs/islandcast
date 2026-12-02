@@ -192,7 +192,8 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
         "executable": "/bin/sh",
         "arguments": ["-c", "echo $$ > \"$1\"; exec /bin/sleep 600", "sh", marker]
     })
-    .to_string();
+    .to_string()
+    .replace('/', "\\/");
     let (host, worker) = sockets();
     let runner = thread::spawn(move || {
         let mut group = 0;
