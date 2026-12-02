@@ -2,6 +2,17 @@
 
 A small frosted pill at the top centre of the first external display. Its bottom edge sits on the menu bar's bottom edge. It stays there on every Space, has no Dock icon and never takes the keyboard. Click it and it grows into the [launcher](launcher.md); right-click it to quit. With no external display connected it is hidden.
 
+## Appearance
+
+The Island settings page stores `islandAppearance` in settings.json. Unknown or missing values fall back to the defaults, which match the original pill.
+
+- **Display placement**: External displays only (default) shows the pill on the first external display and hides it without one. External, else built-in falls back to the primary display when no external display is connected. Primary display always uses the first display the system lists, built-in or external.
+- **Resting pill size**: Compact 96 × 24 points (default), Standard 116 × 26, Wide 140 × 28.
+- **Resting pill opacity**: the tint's alpha. Subtle 0.45, Balanced 0.60 (default), Solid 0.82.
+- **Reset to Defaults** restores all three.
+
+On a built-in display the pill hangs just below the menu bar, clear of the camera housing. Download and archive activity can widen the pill but never narrow it below the chosen size. A change moves the pill at once, from a task of its own.
+
 Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (the pill and the surface that grows out of it), the panels in `crates/mac`.
 
 ## Invariants

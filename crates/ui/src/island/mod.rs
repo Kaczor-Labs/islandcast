@@ -9,6 +9,8 @@ use gpui_kit::{
     div, prelude::*, px, transparent_black,
 };
 
+use islandcast_core::island::Appearance;
+
 use crate::theme;
 
 #[cfg(test)]
@@ -44,6 +46,7 @@ pub struct Pill {
     archive: Option<crate::archives::Notice>,
     archive_images: Option<crate::images::Images>,
     archive_action: Option<fn(&mut App)>,
+    appearance: Appearance,
 }
 
 impl Pill {
@@ -60,7 +63,20 @@ impl Pill {
             archive: None,
             archive_images: None,
             archive_action: None,
+            appearance: Appearance::default(),
         }
+    }
+
+    pub fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
+        if self.appearance != appearance {
+            self.appearance = appearance;
+            cx.notify();
+        }
+    }
+
+    /// The resting tint's alpha.
+    pub fn tint(&self) -> f32 {
+        self.appearance.opacity.tint_alpha()
     }
 
     pub fn with_level_indicator(
@@ -104,7 +120,6 @@ impl Pill {
     }
 }
 
-const PILL_TINT: f32 = 0.6;
 const PILL_EDGE: f32 = 0.25;
 /// The open surface's edge, the highlight a sheet of glass has.
 const PANEL_EDGE: f32 = 0.12;
@@ -129,7 +144,7 @@ impl Render for Pill {
         div()
             .size_full()
             .rounded_full()
-            .bg(theme::black(PILL_TINT))
+            .bg(theme::black(self.tint()))
             .border(px(0.5))
             .border_color(theme::white(PILL_EDGE))
             .on_mouse_down(
@@ -199,6 +214,7 @@ type OutlineHandler = dyn Fn(Outline, &mut App);
 pub struct Morph {
     content: AnyView,
     pill: (f32, f32),
+    pill_tint: f32,
     panel: (f32, f32),
     phase: Phase,
     reported: Option<Outline>,
@@ -220,6 +236,7 @@ impl Morph {
         Self {
             content,
             pill,
+            pill_tint: Appearance::default().opacity.tint_alpha(),
             panel,
             phase: Phase::Closed,
             reported: None,
@@ -242,6 +259,14 @@ impl Morph {
     /// Applies the app-wide motion preference alongside macOS Reduce Motion.
     pub fn set_animations_enabled(&mut self, enabled: bool) {
         self.animations_enabled = enabled;
+    }
+
+    /// Grows out of, and shrinks back into, a pill of `appearance`.
+    pub fn set_pill(&mut self, appearance: Appearance) {
+        let size = appearance.size;
+        self.pill = (size.width() as f32, size.height() as f32);
+        self.pill_tint = appearance.opacity.tint_alpha();
+        self.reported = None;
     }
 
     /// Height of the surface at the end of the morph.
@@ -396,7 +421,7 @@ impl Render for Morph {
                 .w(px(part.width))
                 .h(px(part.height))
                 .rounded(px(part.radius))
-                .bg(theme::black(blend(PILL_TINT, theme::panel_scrim().a)))
+                .bg(theme::black(blend(self.pill_tint, theme::panel_scrim().a)))
                 .border(px(blend(0.5, 1.0)))
                 .border_color(theme::white(blend(PILL_EDGE, PANEL_EDGE)))
         };

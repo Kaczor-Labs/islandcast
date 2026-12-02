@@ -556,6 +556,35 @@ pub static ENTRIES: &[Entry] = &[
         "Show in screenshots and videos",
         &["screen recording", "screen sharing", "capture", "hide"],
     ),
+    Entry::row(
+        Anchor::ISLAND_APPEARANCE,
+        "Display placement",
+        &[
+            "island", "pill", "monitor", "external", "built-in", "primary", "screen",
+        ],
+    ),
+    Entry::row(
+        Anchor::ISLAND_APPEARANCE,
+        "Resting pill size",
+        &["island", "width", "height", "compact", "standard", "wide"],
+    ),
+    Entry::row(
+        Anchor::ISLAND_APPEARANCE,
+        "Resting pill opacity",
+        &[
+            "island",
+            "tint",
+            "transparency",
+            "subtle",
+            "balanced",
+            "solid",
+        ],
+    ),
+    Entry::row(
+        Anchor::ISLAND_APPEARANCE,
+        "Reset to Defaults",
+        &["island", "appearance", "pill", "placement"],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -937,6 +966,28 @@ mod tests {
     }
 
     #[test]
+    fn island_appearance_rows_are_found_by_what_they_change() {
+        for (query, title) in [
+            ("island appearance", "Display placement"),
+            ("placement", "Display placement"),
+            ("built-in display", "Display placement"),
+            ("pill size", "Resting pill size"),
+            ("pill opacity", "Resting pill opacity"),
+            ("island transparency", "Resting pill opacity"),
+            ("island reset", "Reset to Defaults"),
+        ] {
+            let entry = found(query)
+                .into_iter()
+                .find(|entry| entry.title() == title);
+            assert_eq!(
+                entry.and_then(|entry| entry.anchor()),
+                Some(Anchor::ISLAND_APPEARANCE),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
     fn a_page_outranks_its_own_rows() {
         let clipboard = found("clipboard");
         assert_eq!(clipboard[0].tab(), Tab::Clipboard);
@@ -1037,6 +1088,10 @@ mod tests {
             [
                 "Island",
                 "Show in screenshots and videos",
+                "Display placement",
+                "Resting pill size",
+                "Resting pill opacity",
+                "Reset to Defaults",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",

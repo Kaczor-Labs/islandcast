@@ -39,6 +39,33 @@ fn a_left_click_opens_and_a_right_click_asks_for_the_menu(cx: &mut TestAppContex
     assert_eq!(clicks.borrow().as_slice(), ["open", "menu"]);
 }
 
+#[gpui_kit::test]
+fn the_pill_redraws_only_for_a_new_appearance(cx: &mut TestAppContext) {
+    use islandcast_core::island::{Appearance, PillOpacity};
+
+    let window = cx.open_window(size(px(PILL.0), px(PILL.1)), |_, _| {
+        Pill::new(|_| {}, |_| {})
+    });
+    let pill = window.root(cx).expect("the pill window is open");
+    let notified = Rc::new(Cell::new(0));
+    cx.update(|cx| {
+        let notified = notified.clone();
+        cx.observe(&pill, move |_, _| notified.set(notified.get() + 1))
+            .detach();
+    });
+    assert_eq!(cx.read_entity(&pill, |pill, _| pill.tint()), 0.60);
+
+    let solid = Appearance {
+        opacity: PillOpacity::Solid,
+        ..Appearance::default()
+    };
+    pill.update(cx, |pill, cx| pill.set_appearance(solid, cx));
+    assert_eq!(cx.read_entity(&pill, |pill, _| pill.tint()), 0.82);
+    pill.update(cx, |pill, cx| pill.set_appearance(solid, cx));
+    cx.run_until_parked();
+    assert_eq!(notified.get(), 1);
+}
+
 struct Blank;
 
 impl Render for Blank {
