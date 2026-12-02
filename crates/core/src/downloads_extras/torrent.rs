@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -40,6 +41,27 @@ impl Interface {
                     && !ip.is_link_local()
                     && ip.octets()[0] < 224
             })
+    }
+}
+
+/// Interface data shared by active bonded jobs for one second.
+#[derive(Debug, Default)]
+pub struct InterfaceSnapshot {
+    scanned: Option<Instant>,
+    interfaces: Vec<Interface>,
+}
+
+impl InterfaceSnapshot {
+    /// Scans on demand and returns the latest snapshot without copying it.
+    pub fn read(&mut self, now: Instant, scan: impl FnOnce() -> Vec<Interface>) -> &[Interface] {
+        if self
+            .scanned
+            .is_none_or(|scanned| now.duration_since(scanned) >= Duration::from_secs(1))
+        {
+            self.interfaces = scan();
+            self.scanned = Some(now);
+        }
+        &self.interfaces
     }
 }
 
@@ -353,6 +375,8 @@ pub enum Error {
     Claim,
     #[error("{0}")]
     Transfer(String),
+    #[error("{0}")]
+    Rpc(String),
 }
 
 /// Data submitted to the aria2 session after validation.
@@ -397,6 +421,8 @@ pub trait System {
     fn sample(&mut self, gid: &str) -> Result<Option<Sample>, Error>;
     /// Cancels one transfer without removing partial files.
     fn cancel(&mut self, gid: &str);
+    /// Releases an obsolete result from the engine.
+    fn release(&mut self, gid: &str);
     /// Stops the session.
     fn stop(&mut self);
     /// Returns normalized Downloads paths it could quarantine or confirm as safe.
@@ -577,14 +603,22 @@ impl Torrents {
             };
             let sample = match system.sample(gid) {
                 Ok(Some(sample)) => sample,
-                Ok(None) => continue,
-                Err(error) => {
+                Ok(None) if now.saturating_sub(job.last_activity) < STALL_SECONDS => continue,
+                other => {
+                    let error = other.err().unwrap_or(Error::Stalled);
+                    if matches!(error, Error::Rpc(_) | Error::Stalled) {
+                        system.cancel(gid);
+                        system.release(gid);
+                    }
                     notices.push(failed(&job.metadata.name, &error));
                     job.state = State::Failed(error);
+                    job.bonded = false;
+                    job.speed = 0;
                     continue;
                 }
             };
             if let SampleState::Follow(next) = sample.state {
+                system.release(gid);
                 job.gid = Some(next);
                 job.last_activity = now;
                 continue;
@@ -632,6 +666,7 @@ impl Torrents {
                 }
             }
             if !job.state.active() {
+                system.release(gid);
                 job.bonded = false;
                 job.speed = 0;
             }
@@ -649,8 +684,10 @@ impl Torrents {
         {
             if let Some(gid) = &job.gid {
                 system.cancel(gid);
+                system.release(gid);
             }
             job.state = State::Cancelled;
+            job.speed = 0;
             job.bonded = false;
         }
         self.stop_if_idle(system);
@@ -901,6 +938,7 @@ mod tests {
         sample: Option<Sample>,
         ids: Vec<String>,
         cancelled: Vec<String>,
+        released: Vec<String>,
     }
     impl System for Fake {
         fn read(&mut self, _input: &Input) -> Result<Vec<u8>, Error> {
@@ -920,6 +958,9 @@ mod tests {
         fn cancel(&mut self, gid: &str) {
             self.cancelled.push(gid.into());
         }
+        fn release(&mut self, gid: &str) {
+            self.released.push(gid.into());
+        }
         fn stop(&mut self) {
             self.stops += 1;
         }
@@ -933,6 +974,41 @@ mod tests {
         fn pair_is_live(&self, _pair: &BondedPair) -> bool {
             false
         }
+    }
+
+    #[test]
+    fn missing_rpc_status_releases_stalled_transfer() {
+        let mut session = Torrents::default();
+        let mut fake = Fake::default();
+        session
+            .submit(&mut fake, &Input::clipboard(MAGNET), true, 10)
+            .unwrap();
+        assert!(session.poll(&mut fake, 609).is_empty());
+        assert_eq!(session.poll(&mut fake, 610).len(), 1);
+        assert!(session.activity().is_none());
+        assert_eq!(fake.cancelled, ["meta"]);
+        assert_eq!(fake.stops, 1);
+    }
+
+    #[test]
+    fn obsolete_magnet_metadata_and_terminal_results_are_released() {
+        let mut session = Torrents::default();
+        let mut fake = Fake::default();
+        session
+            .submit(&mut fake, &Input::clipboard(MAGNET), true, 0)
+            .unwrap();
+        fake.sample = Some(Sample {
+            state: SampleState::Follow("real".into()),
+            ..Sample::default()
+        });
+        session.poll(&mut fake, 1);
+        assert_eq!(fake.released, ["meta"]);
+        fake.sample = Some(Sample {
+            state: SampleState::Finished,
+            ..Sample::default()
+        });
+        session.poll(&mut fake, 2);
+        assert_eq!(fake.released, ["meta", "real"]);
     }
 
     #[test]
@@ -973,6 +1049,32 @@ mod tests {
         assert!(session.poll(&mut fake, 604).is_empty());
         assert_eq!(fake.starts, 2);
         assert_eq!(fake.stops, 2);
+    }
+
+    #[test]
+    fn interface_snapshot_reuses_results_until_the_next_second() {
+        use std::time::{Duration, Instant};
+        let mut snapshot = InterfaceSnapshot::default();
+        let now = Instant::now();
+        let interface = || Interface {
+            name: "en0".into(),
+            wifi: true,
+            hardware_port: "Wi-Fi".into(),
+            addresses: vec![],
+        };
+        assert_eq!(snapshot.read(now, || vec![interface()])[0].name, "en0");
+        assert_eq!(
+            snapshot.read(now + Duration::from_millis(999), || panic!(
+                "rescanned too soon"
+            ))[0]
+                .name,
+            "en0"
+        );
+        assert!(
+            snapshot
+                .read(now + Duration::from_secs(1), Vec::new)
+                .is_empty()
+        );
     }
 
     #[test]

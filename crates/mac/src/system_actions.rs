@@ -74,10 +74,6 @@ pub fn run_system_action(
     previous_app_pid: Option<i32>,
     quit_targets: &[i32],
 ) -> Result<Option<Feedback>, Failure> {
-    if let Some(volume) = action.volume() {
-        set_volume(volume)?;
-        return Ok(None);
-    }
     match action {
         SystemAction::LockScreen => lock_screen()?,
         SystemAction::Sleep => run_process(arguments::PMSET, arguments::SLEEP)?,
@@ -131,7 +127,6 @@ pub fn run_system_action(
             let on = toggle_bluetooth()?;
             return Ok(toggle_feedback(on, "Bluetooth On", "Bluetooth Off"));
         }
-        SystemAction::ToggleMute => toggle_mute()?,
         SystemAction::ToggleMicrophoneMute => return toggle_microphone_mute(),
         SystemAction::OpenTrash => {
             let trash = std::env::var("HOME").unwrap_or_default() + "/.Trash";
@@ -163,15 +158,18 @@ pub fn run_system_action(
                 _ => feedback("Notifications Dismissed", false),
             });
         }
-        SystemAction::Volume0
-        | SystemAction::Volume25
-        | SystemAction::Volume50
-        | SystemAction::Volume75
-        | SystemAction::Volume100 => {}
         SystemAction::PlayPause | SystemAction::NextTrack | SystemAction::PreviousTrack => {
             return Err(failure("Run transport commands on the main thread."));
         }
-        SystemAction::VolumeUp | SystemAction::VolumeDown | SystemAction::SetVolume => {
+        SystemAction::ToggleMute
+        | SystemAction::Volume0
+        | SystemAction::Volume25
+        | SystemAction::Volume50
+        | SystemAction::Volume75
+        | SystemAction::Volume100
+        | SystemAction::VolumeUp
+        | SystemAction::VolumeDown
+        | SystemAction::SetVolume => {
             return Err(failure("Use the display and sound audio owner."));
         }
     }
@@ -459,11 +457,7 @@ const fn four(code: &[u8; 4]) -> u32 {
 const SYSTEM_OBJECT: u32 = 1;
 const ELEMENT_MAIN: u32 = 0;
 const SCOPE_GLOBAL: u32 = four(b"glob");
-const SCOPE_OUTPUT: u32 = four(b"outp");
-const DEFAULT_OUTPUT_DEVICE: u32 = four(b"dOut");
-const VOLUME_SCALAR: u32 = four(b"volm");
 const MUTE: u32 = four(b"mute");
-const PREFERRED_STEREO_CHANNELS: u32 = four(b"dch2");
 
 #[link(name = "CoreAudio", kind = "framework")]
 unsafe extern "C" {
@@ -526,121 +520,6 @@ fn write<Value: Copy>(device: u32, address: &AudioAddress, value: Value) -> i32 
             (&raw const value).cast(),
         )
     }
-}
-
-fn volume_address(element: u32) -> AudioAddress {
-    AudioAddress {
-        selector: VOLUME_SCALAR,
-        scope: SCOPE_OUTPUT,
-        element,
-    }
-}
-
-const MUTE_ADDRESS: AudioAddress = AudioAddress {
-    selector: MUTE,
-    scope: SCOPE_OUTPUT,
-    element: ELEMENT_MAIN,
-};
-
-const NO_SOFTWARE_VOLUME: &str = "The current audio output does not support software volume.";
-
-fn default_output_device() -> Result<u32, Failure> {
-    let address = AudioAddress {
-        selector: DEFAULT_OUTPUT_DEVICE,
-        scope: SCOPE_GLOBAL,
-        element: ELEMENT_MAIN,
-    };
-    read(SYSTEM_OBJECT, &address, 0_u32)
-        .filter(|&device| device != 0)
-        .ok_or_else(|| failure("No audio output device is available."))
-}
-
-/// The master control when the device has one, else its stereo pair.
-fn volume_elements(device: u32) -> Result<Vec<u32>, Failure> {
-    if has(device, &volume_address(ELEMENT_MAIN)) {
-        return Ok(vec![ELEMENT_MAIN]);
-    }
-    let stereo = AudioAddress {
-        selector: PREFERRED_STEREO_CHANNELS,
-        scope: SCOPE_OUTPUT,
-        element: ELEMENT_MAIN,
-    };
-    let channels = read(device, &stereo, [1_u32, 2]).unwrap_or([1, 2]);
-    let elements: Vec<u32> = channels
-        .into_iter()
-        .filter(|&channel| has(device, &volume_address(channel)))
-        .collect();
-    if elements.is_empty() {
-        return Err(failure(NO_SOFTWARE_VOLUME));
-    }
-    Ok(elements)
-}
-
-/// Averaged across channels without a master, so a pair reads as one level.
-fn current_volume(device: u32) -> Result<f32, Failure> {
-    let elements = volume_elements(device)?;
-    let mut total = 0.0;
-    for &element in &elements {
-        total += read(device, &volume_address(element), 0.0_f32)
-            .ok_or_else(|| failure(NO_SOFTWARE_VOLUME))?;
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a device has one or two volume elements"
-    )]
-    Ok(total / elements.len() as f32)
-}
-
-fn set_volume(requested: f32) -> Result<(), Failure> {
-    let device = default_output_device()?;
-    let value = requested.clamp(0.0, 1.0);
-    for element in volume_elements(device)? {
-        let address = volume_address(element);
-        let mut settable = 0_u8;
-        // SAFETY: both pointers outlive the call.
-        let status =
-            unsafe { AudioObjectIsPropertySettable(device, &raw const address, &raw mut settable) };
-        if status != 0 || settable == 0 {
-            return Err(failure(
-                "The current audio output volume is controlled externally.",
-            ));
-        }
-        let status = write(device, &address, value);
-        if status != 0 {
-            return Err(failure(format!(
-                "macOS could not change the output volume (error {status})."
-            )));
-        }
-    }
-    if value > 0.0 {
-        // Best effort, as in the source: the level is already set.
-        let _ = set_muted(false, device);
-    }
-    Ok(())
-}
-
-/// What to restore after a device without a mute control was parked at zero.
-static LAST_NON_ZERO_VOLUME: Mutex<f32> = Mutex::new(0.5);
-
-fn last_non_zero_volume() -> std::sync::MutexGuard<'static, f32> {
-    LAST_NON_ZERO_VOLUME.lock().expect("lock poisoned")
-}
-
-fn toggle_mute() -> Result<(), Failure> {
-    let device = default_output_device()?;
-    if has(device, &MUTE_ADDRESS)
-        && let Some(muted) = read(device, &MUTE_ADDRESS, 0_u32)
-    {
-        return set_muted(muted == 0, device);
-    }
-    // No mute control: park the volume at zero and restore it afterwards.
-    let current = current_volume(device)?;
-    if current > 0.0 {
-        *last_non_zero_volume() = current;
-        return set_volume(0.0);
-    }
-    let restored = *last_non_zero_volume();
-    set_volume(restored)
 }
 
 // The coordinator ignores a second press while the microphone is acknowledging the first.
@@ -725,26 +604,6 @@ fn toggle_microphone_mute() -> Result<Option<Feedback>, Failure> {
     Err(failure(
         "The microphone did not confirm the mute change. Try again.",
     ))
-}
-
-fn set_muted(muted: bool, device: u32) -> Result<(), Failure> {
-    if !has(device, &MUTE_ADDRESS) {
-        if !muted {
-            return Ok(());
-        }
-        let current = current_volume(device)?;
-        if current > 0.0 {
-            *last_non_zero_volume() = current;
-        }
-        return set_volume(0.0);
-    }
-    let status = write(device, &MUTE_ADDRESS, u32::from(muted));
-    if status != 0 {
-        return Err(failure(format!(
-            "macOS could not change mute state (error {status})."
-        )));
-    }
-    Ok(())
 }
 
 pub(crate) fn mounted_volumes() -> Vec<Retained<NSURL>> {

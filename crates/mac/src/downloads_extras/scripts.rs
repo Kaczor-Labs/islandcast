@@ -18,14 +18,57 @@ pub struct Shell {
 }
 
 impl Shell {
-    /// Reads the current user's home and configured shell from the process environment.
+    /// Reads the user's home and prefers the environment shell over the account shell.
     pub fn current() -> io::Result<Self> {
+        Self::with_shell(env::var_os("SHELL").map(PathBuf::from))
+    }
+
+    fn with_shell(configured: Option<PathBuf>) -> io::Result<Self> {
         let home = env::home_dir()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory unavailable"))?;
         Ok(Self {
             home,
-            shell: env::var_os("SHELL").map(PathBuf::from),
+            shell: configured
+                .filter(|path| path.is_absolute())
+                .or_else(account_shell),
         })
+    }
+}
+
+fn account_shell() -> Option<PathBuf> {
+    use std::{ffi::CStr, mem::MaybeUninit, os::unix::ffi::OsStrExt};
+
+    let mut record = MaybeUninit::<libc::passwd>::uninit();
+    let mut result = std::ptr::null_mut();
+    let mut buffer = vec![0; 1024];
+    loop {
+        // SAFETY: the record, result pointer and buffer are writable and valid for the call.
+        let status = unsafe {
+            libc::getpwuid_r(
+                libc::getuid(),
+                record.as_mut_ptr(),
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                &mut result,
+            )
+        };
+        if status == libc::ERANGE && buffer.len() < 64 * 1024 {
+            buffer.resize(buffer.len() * 2, 0);
+            continue;
+        }
+        if status != 0 || result.is_null() {
+            return None;
+        }
+        // SAFETY: a successful lookup initialized the record; pw_shell refers to the live buffer.
+        let shell = unsafe { record.assume_init().pw_shell };
+        if shell.is_null() {
+            return None;
+        }
+        // SAFETY: getpwuid_r supplies a null-terminated shell path on success.
+        let path = Path::new(std::ffi::OsStr::from_bytes(
+            unsafe { CStr::from_ptr(shell) }.to_bytes(),
+        ));
+        return path.is_absolute().then(|| path.to_owned());
     }
 }
 
@@ -95,4 +138,22 @@ pub fn execute(run: &Run, line: impl FnMut(&str)) -> (Exit, Vec<u8>) {
         Err(error) => Exit::Start(error.to_string()),
     };
     (exit, result.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_login_environment_uses_the_account_shell() {
+        let expected = account_shell().expect("the test account has a shell");
+        assert_eq!(
+            Shell::with_shell(None).unwrap().shell(),
+            Some(expected.as_path())
+        );
+        assert_eq!(
+            Shell::with_shell(Some("/bin/zsh".into())).unwrap().shell(),
+            Some(Path::new("/bin/zsh"))
+        );
+    }
 }

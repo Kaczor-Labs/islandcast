@@ -5,7 +5,7 @@ mod tools;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc::{self, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{AnyView, App, AppContext, ClipboardItem, Context, Entity, Global, Task, Window};
@@ -451,7 +451,18 @@ impl Runtime {
 
     fn command(&mut self, command: Builtin, cx: &mut Context<Self>) {
         if !command.enabled(&self.settings) {
-            self.error(format!("{} is off", command.metadata().0), cx);
+            let notice = Notice {
+                text: format!("{} is off", command.metadata().0),
+                failure: true,
+            };
+            if matches!(
+                command,
+                Builtin::Password | Builtin::ShortLink | Builtin::AirDrop
+            ) {
+                self.small_result(notice, cx);
+            } else {
+                self.result(notice, cx);
+            }
             return;
         }
         match command {
@@ -785,14 +796,33 @@ impl Runtime {
         .detach();
     }
 
+    fn queue_mut(&mut self, kind: QueueKind) -> (&mut Queue, &mut Store) {
+        let queue = match kind {
+            QueueKind::Downloads => &mut self.regular,
+            QueueKind::Distill => &mut self.distill,
+        };
+        (queue, &mut self.store)
+    }
+
+    fn flush_queue(&mut self, kind: QueueKind, cx: &mut Context<Self>) -> Result<(), StoreError> {
+        let (queue, store) = self.queue_mut(kind);
+        for (notice, reveal) in queue.flush_completed(store)? {
+            self.reveal_result(notice, reveal, cx);
+        }
+        Ok(())
+    }
+
     fn pump(&mut self, cx: &mut Context<Self>) {
         for kind in [QueueKind::Downloads, QueueKind::Distill] {
-            let queue = if kind == QueueKind::Downloads {
-                &mut self.regular
-            } else {
-                &mut self.distill
+            if let Err(error) = self.flush_queue(kind, cx) {
+                self.error(error, cx);
+                continue;
+            }
+            let (queue, store) = match kind {
+                QueueKind::Downloads => (&mut self.regular, &mut self.store),
+                QueueKind::Distill => (&mut self.distill, &mut self.store),
             };
-            match queue.start(&mut self.store, &self.settings) {
+            match queue.start(store, &self.settings) {
                 Ok(runs) => {
                     for run in runs {
                         self.worker(kind, run, cx);
@@ -804,94 +834,142 @@ impl Runtime {
     }
 
     fn worker(&self, kind: QueueKind, run: queue::Run, cx: &mut Context<Self>) {
-        enum Update {
-            Progress(queue::Progress),
-            Model(Option<ModelProgress>),
-            Done(queue::Outcome),
+        #[derive(Default)]
+        struct Updates {
+            progress: Option<queue::Progress>,
+            model: Option<Option<ModelProgress>>,
+            outcome: Option<queue::Outcome>,
         }
-        let (send, receive) = mpsc::channel();
+
+        let (send, receive) = async_channel::bounded(1);
+        let pending = Arc::new(Mutex::new(Updates::default()));
+        let updates = pending.clone();
         let dirs = self.directories.clone();
         let model = self.model.clone();
         let access = self.speech.clone();
         let work = run.clone();
         cx.background_spawn(async move {
-            let progress = send.clone();
-            let speech = ManagedParakeet::new(model, access, move |data| {
-                let _ = progress.send(Update::Model(data));
-            });
-            let mut system = Downloads { speech };
-            let outcome = media::execute(&work, &dirs, &mut system, |data| {
-                let _ = send.send(Update::Progress(data));
-            });
-            let _ = send.send(Update::Done(outcome));
+            let outcome = {
+                let model_updates = updates.clone();
+                let model_signal = send.clone();
+                let speech = ManagedParakeet::new(model, access, move |data| {
+                    model_updates
+                        .lock()
+                        .expect("download updates poisoned")
+                        .model = Some(data);
+                    let _ = model_signal.try_send(());
+                });
+                let mut system = Downloads { speech };
+                media::execute(&work, &dirs, &mut system, |data| {
+                    updates.lock().expect("download updates poisoned").progress = Some(data);
+                    let _ = send.try_send(());
+                })
+            };
+            updates.lock().expect("download updates poisoned").outcome = Some(outcome);
+            let _ = send.try_send(());
         })
         .detach();
         cx.spawn(async move |runtime, cx| {
             loop {
-                cx.background_executor().timer(UPDATE_INTERVAL).await;
-                let mut progress = None;
-                let mut model = None;
-                let outcome = loop {
-                    match receive.try_recv() {
-                        Ok(Update::Progress(value)) => progress = Some(value),
-                        Ok(Update::Model(value)) => model = Some(value),
-                        Ok(Update::Done(outcome)) => break Some(outcome),
-                        Err(TryRecvError::Empty) => break None,
-                        Err(TryRecvError::Disconnected) => {
-                            break Some(queue::Outcome::Failed("Download worker stopped".into()));
-                        }
-                    }
-                };
-                if progress.is_none() && model.is_none() && outcome.is_none() {
-                    continue;
+                let closed = receive.recv().await.is_err();
+                if !closed {
+                    cx.background_executor().timer(UPDATE_INTERVAL).await;
                 }
-                let done = outcome.is_some();
-                let applied = runtime.update(cx, |runtime, cx| {
-                    let queue = if kind == QueueKind::Downloads {
-                        &mut runtime.regular
-                    } else {
-                        &mut runtime.distill
-                    };
-                    if let Some(progress) = progress
-                        && let Err(error) = queue.progress(&mut runtime.store, &run, progress)
-                    {
-                        runtime.error(error, cx);
+                let Updates {
+                    progress,
+                    model,
+                    outcome,
+                } = std::mem::take(&mut *pending.lock().expect("download updates poisoned"));
+                let outcome = outcome.or_else(|| {
+                    closed.then(|| queue::Outcome::Failed("Download worker stopped".into()))
+                });
+                let Some(outcome) = outcome else {
+                    if progress.is_none() && model.is_none() {
+                        continue;
                     }
-                    if let Some(model) = model {
-                        runtime
-                            .model_jobs
-                            .retain(|(active, _)| !active.cancellation.same(&run.cancellation));
-                        if let Some(progress) = model {
-                            runtime.model_jobs.push((run.clone(), progress));
-                        }
-                    }
-                    if let Some(outcome) = outcome {
-                        runtime
-                            .model_jobs
-                            .retain(|(active, _)| !active.cancellation.same(&run.cancellation));
-                        let queue = if kind == QueueKind::Downloads {
-                            &mut runtime.regular
-                        } else {
-                            &mut runtime.distill
-                        };
-                        match queue.complete(&mut runtime.store, &run, outcome, now()) {
-                            Ok(notices) => {
-                                for (notice, reveal) in notices {
-                                    runtime.reveal_result(notice, reveal, cx);
+                    if runtime
+                        .update(cx, |runtime, cx| {
+                            if let Some(progress) = progress {
+                                runtime.queue_mut(kind).0.progress(&run, progress);
+                            }
+                            if let Some(model) = model {
+                                runtime.model_jobs.retain(|(active, _)| {
+                                    !active.cancellation.same(&run.cancellation)
+                                });
+                                if let Some(progress) = model {
+                                    runtime.model_jobs.push((run.clone(), progress));
                                 }
                             }
-                            Err(error) => runtime.error(error, cx),
-                        }
-                        runtime.pump(cx);
+                            runtime.publish_queue_progress(kind, model.is_some(), cx);
+                        })
+                        .is_err()
+                    {
+                        break;
                     }
+                    continue;
+                };
+
+                let completed = runtime.update(cx, |runtime, cx| {
+                    runtime
+                        .model_jobs
+                        .retain(|(active, _)| !active.cancellation.same(&run.cancellation));
+                    let (queue, store) = runtime.queue_mut(kind);
+                    let saved = match queue.complete(store, &run, outcome, now()) {
+                        Ok(notices) => {
+                            for (notice, reveal) in notices {
+                                runtime.reveal_result(notice, reveal, cx);
+                            }
+                            runtime.pump(cx);
+                            true
+                        }
+                        Err(error) => {
+                            runtime.error(error, cx);
+                            false
+                        }
+                    };
                     runtime.publish(cx);
+                    saved
                 });
-                if done || applied.is_err() {
-                    break;
+                if matches!(completed, Ok(false)) {
+                    for delay in [1, 2, 4] {
+                        cx.background_executor()
+                            .timer(Duration::from_secs(delay))
+                            .await;
+                        let retry = runtime.update(cx, |runtime, cx| {
+                            if runtime.flush_queue(kind, cx).is_err() {
+                                return false;
+                            }
+                            runtime.pump(cx);
+                            runtime.publish(cx);
+                            true
+                        });
+                        if !matches!(retry, Ok(false)) {
+                            break;
+                        }
+                    }
                 }
+                break;
             }
         })
         .detach();
+    }
+
+    fn publish_queue_progress(&self, kind: QueueKind, model_changed: bool, cx: &mut Context<Self>) {
+        let snapshot = cx.global_mut::<Snapshot>();
+        match kind {
+            QueueKind::Downloads => {
+                snapshot.downloads = self.regular.list(&self.store).unwrap_or_default();
+            }
+            QueueKind::Distill => {
+                snapshot.distill = self.distill.distill_list(&self.store).unwrap_or_default();
+            }
+        }
+        if model_changed {
+            snapshot.model_progress = self.model_progress();
+            snapshot.model_installed =
+                islandcast_mac::downloads_extras::parakeet::installed(&self.model);
+        }
+        self.update_pill(cx);
     }
 
     fn publish(&self, cx: &mut Context<Self>) {
@@ -906,7 +984,7 @@ impl Runtime {
                         .live_logs
                         .get(&row.id)
                         .cloned()
-                        .or_else(|| self.desktop.scripts.output(row.id).map(str::to_owned)),
+                        .or_else(|| self.desktop.scripts.output(row.id)),
                 )
             })
             .collect();
@@ -1016,6 +1094,13 @@ impl Runtime {
         );
     }
 
+    fn small_result(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        self.pause_notice_clock(cx);
+        self.notices.push_small_tool(notice);
+        self.update_pill(cx);
+        self.update_notice_clock(cx);
+    }
+
     fn result(&mut self, notice: Notice, cx: &mut Context<Self>) {
         self.reveal_result(notice, None, cx);
     }
@@ -1068,6 +1153,8 @@ impl Runtime {
     }
 
     fn shutdown(&mut self) {
+        let _ = self.regular.flush_completed(&mut self.store);
+        let _ = self.distill.flush_completed(&mut self.store);
         let _ = self.regular.stop(&mut self.store, now());
         let _ = self.distill.stop(&mut self.store, now());
         self.rate_cancellation.cancel();

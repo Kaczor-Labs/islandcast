@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use regex::Regex;
@@ -281,7 +281,7 @@ pub struct Run {
 #[derive(Debug, Default)]
 pub struct Scripts {
     active: BTreeMap<Id, (u64, Cancellation)>,
-    outputs: BTreeMap<Id, String>,
+    outputs: BTreeMap<Id, Arc<str>>,
     attempt: u64,
 }
 
@@ -442,9 +442,9 @@ impl Scripts {
         self.active.contains_key(&id)
     }
 
-    /// Reads the last captured output, including an empty result.
-    pub fn output(&self, id: Id) -> Option<&str> {
-        self.outputs.get(&id).map(String::as_str)
+    /// Shares the last captured output, including an empty result.
+    pub fn output(&self, id: Id) -> Option<Arc<str>> {
+        self.outputs.get(&id).cloned()
     }
 
     /// Checks that a progress event still belongs to the running attempt.
@@ -487,7 +487,7 @@ impl Scripts {
             Exit::Start(error) => format!("{name} could not start: {error}"),
             Exit::Cancelled => return None,
         };
-        self.outputs.insert(run.id, output);
+        self.outputs.insert(run.id, output.into());
         Some(Notice { text, failure })
     }
 }
@@ -633,7 +633,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(report.text, "List files failed (exit 2): last");
-        assert_eq!(runtime.output(row.id), Some("first\nlast\n"));
+        assert_eq!(runtime.output(row.id).as_deref(), Some("first\nlast\n"));
+        let first = runtime.output(row.id).unwrap();
+        let second = runtime.output(row.id).unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
         let run = runtime.run(&row, &settings, &Env).unwrap();
         runtime.delete(&mut store, row.id).unwrap();
         assert!(run.cancellation.is_cancelled());

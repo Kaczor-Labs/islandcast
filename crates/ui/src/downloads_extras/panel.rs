@@ -622,7 +622,7 @@ impl Panel {
         let controls = Row::new(title)
             .trailing(Button::new("copy-log").label("Copy Log").small().on_click({
                 let log = log.clone();
-                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(log.clone()))
+                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(log.to_string()))
             }))
             .trailing(
                 Button::new("script-run-control")

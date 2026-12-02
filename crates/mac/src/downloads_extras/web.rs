@@ -3,6 +3,7 @@
 use std::io;
 use std::net::ToSocketAddrs;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use islandcast_core::downloads_extras::Cancellation;
@@ -49,40 +50,75 @@ pub(super) fn http(
     cancel: &Cancellation,
     extra: &[&str],
 ) -> Result<Response, Error> {
+    http_captured(url, timeout, Body::Full(cap), cancel, extra)
+}
+
+#[derive(Clone, Copy)]
+enum Body {
+    Full(usize),
+    PdfSignature,
+}
+
+fn http_captured(
+    url: &str,
+    timeout: Duration,
+    body: Body,
+    cancel: &Cancellation,
+    extra: &[&str],
+) -> Result<Response, Error> {
     let headers = NamedTempFile::new()?;
+    let mut command = Command::new("/usr/bin/curl");
+    command
+        .args([
+            "--disable",
+            "--globoff",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--proto",
+            "=http,https",
+            "--max-time",
+            &format!("{:.3}", timeout.as_secs_f64()),
+            "--dump-header",
+        ])
+        .arg(headers.path());
+    let capture = match body {
+        Body::Full(cap) => {
+            command.args(["--max-filesize", &cap.to_string()]);
+            process::Capture::Limited(cap)
+        }
+        Body::PdfSignature => {
+            command.args(["--no-buffer", "--range", "0-4"]);
+            process::Capture::Prefix(5)
+        }
+    };
     let result = process::run(
-        Command::new("/usr/bin/curl")
-            .args([
-                "--disable",
-                "--globoff",
-                "--silent",
-                "--show-error",
-                "--noproxy",
-                "*",
-                "--proto",
-                "=http,https",
-                "--max-time",
-                &format!("{:.3}", timeout.as_secs_f64()),
-                "--max-filesize",
-                &cap.to_string(),
-                "--dump-header",
-            ])
-            .arg(headers.path())
-            .args(extra)
-            .args(["--", url]),
+        command.args(extra).args(["--", url]),
         timeout,
         cancel,
-        process::Capture::Limited(cap),
+        capture,
         |_| {},
     );
-    let status = result.status?;
-    if !status.success() {
-        return Err(match status.code() {
-            Some(28) => process::Error::Timeout.into(),
-            Some(63) => process::Error::Limit.into(),
-            _ => web::Error::Rendering(String::from_utf8_lossy(&result.stderr).trim().to_owned())
-                .into(),
-        });
+    match result.status {
+        Err(process::Error::Limit) if matches!(body, Body::PdfSignature) => {
+            if cancel.is_cancelled() {
+                return Err(process::Error::Cancelled.into());
+            }
+        }
+        status => {
+            let status = status?;
+            if !status.success() {
+                return Err(match status.code() {
+                    Some(28) => process::Error::Timeout.into(),
+                    Some(63) => process::Error::Limit.into(),
+                    _ => web::Error::Rendering(
+                        String::from_utf8_lossy(&result.stderr).trim().to_owned(),
+                    )
+                    .into(),
+                });
+            }
+        }
     }
     let raw = std::fs::read_to_string(headers.path())?;
     let mut response = Response {
@@ -107,9 +143,8 @@ pub(super) fn http(
 fn pinned(
     url: &Url,
     deadline: Instant,
-    cap: usize,
+    body: Body,
     cancel: &Cancellation,
-    options: &[&str],
 ) -> Result<Response, Error> {
     let host = url.host_str().ok_or(web::Error::Address)?;
     let port = url.port_or_known_default().ok_or(web::Error::Address)?;
@@ -129,9 +164,35 @@ fn pinned(
     let timeout = deadline
         .checked_duration_since(Instant::now())
         .ok_or(web::Error::Timeout)?;
-    let mut args = vec!["--resolve", &pin, "--compressed"];
-    args.extend(options);
-    http(url.as_str(), timeout, cap, cancel, &args)
+    http_captured(
+        url.as_str(),
+        timeout,
+        body,
+        cancel,
+        &["--resolve", &pin, "--compressed"],
+    )
+}
+
+#[derive(Default)]
+struct LookupSlots(AtomicUsize);
+
+struct LookupSlot<'a>(&'a LookupSlots);
+
+impl LookupSlots {
+    fn reserve(&self, limit: usize) -> Option<LookupSlot<'_>> {
+        self.0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |active| {
+                (active < limit).then_some(active + 1)
+            })
+            .ok()?;
+        Some(LookupSlot(self))
+    }
+}
+
+impl Drop for LookupSlot<'_> {
+    fn drop(&mut self) {
+        self.0.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 pub(super) fn resolve(
@@ -140,9 +201,19 @@ pub(super) fn resolve(
     deadline: Instant,
     cancel: &Cancellation,
 ) -> Result<Vec<std::net::IpAddr>, Error> {
+    static LOOKUPS: LookupSlots = LookupSlots(AtomicUsize::new(0));
+
+    if cancel.is_cancelled() {
+        return Err(process::Error::Cancelled.into());
+    }
+    if Instant::now() >= deadline {
+        return Err(web::Error::Timeout.into());
+    }
+    let slot = LOOKUPS.reserve(32).ok_or(web::Error::Unresolved)?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     let name = host.to_owned();
     std::thread::Builder::new().spawn(move || {
+        let _slot = slot;
         let result = (name.as_str(), port)
             .to_socket_addrs()
             .map(|addresses| addresses.map(|address| address.ip()).collect::<Vec<_>>());
@@ -192,7 +263,7 @@ pub(super) fn article(source: &str, cancel: &Cancellation) -> Result<Article, Er
     if let Some(endpoint) = web::x_endpoint(&source) {
         let deadline = Instant::now() + Duration::from_secs(20);
         let url = web::public_url(&endpoint)?;
-        let reply = pinned(&url, deadline, TOOL_OUTPUT_LIMIT, cancel, &[])?;
+        let reply = pinned(&url, deadline, Body::Full(TOOL_OUTPUT_LIMIT), cancel)?;
         if reply.status == 404 {
             return Err(web::Error::EmptyPost.into());
         }
@@ -209,9 +280,8 @@ pub(super) fn article(source: &str, cancel: &Cancellation) -> Result<Article, Er
         let probe = pinned(
             &loaded,
             Instant::now() + Duration::from_secs(10),
-            4096,
+            Body::PdfSignature,
             cancel,
-            &["--range", "0-4"],
         );
         match probe {
             Ok(probe) => (200..300).contains(&probe.status) && probe.body.starts_with(b"%PDF-"),
@@ -257,6 +327,55 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn pdf_probe_reads_only_the_signature_when_the_server_ignores_range() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut headers = BufReader::new(&stream);
+                loop {
+                    let mut line = String::new();
+                    headers.read_line(&mut line).unwrap();
+                    assert!(!line.is_empty());
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n%PDF-"
+                ).unwrap();
+                let mut remaining = [0; 1];
+                use std::io::Read;
+                assert_eq!(stream.read(&mut remaining).unwrap(), 0);
+            });
+            let response = http_captured(
+                &format!("http://{address}/article"),
+                Duration::from_secs(5),
+                Body::PdfSignature,
+                &Cancellation::default(),
+                &[],
+            )
+            .unwrap();
+            assert_eq!(response.status, 200);
+            assert_eq!(response.body, b"%PDF-");
+            server.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn dns_lookup_slots_remain_charged_until_the_worker_releases_them() {
+        let slots = LookupSlots::default();
+        let running = slots.reserve(1).unwrap();
+        assert!(slots.reserve(1).is_none());
+        drop(running);
+        assert!(slots.reserve(1).is_some());
+    }
 
     #[test]
     fn curl_requests_a_literal_url_with_brackets() {

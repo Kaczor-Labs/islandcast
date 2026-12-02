@@ -258,11 +258,59 @@ struct Data {
 }
 
 #[cfg(feature = "storage")]
+#[derive(Debug)]
+struct Active {
+    attempt: u64,
+    cancellation: Cancellation,
+    kind: JobKind,
+    progress: Progress,
+    retired: bool,
+}
+
+#[cfg(feature = "storage")]
+#[derive(Debug)]
+struct Completed {
+    job: Job,
+    outcome: Outcome,
+    time: i64,
+}
+
+#[cfg(feature = "storage")]
+impl Completed {
+    fn apply(&self, data: &mut Data) -> bool {
+        let Some(job) = data
+            .jobs
+            .iter_mut()
+            .find(|job| job.id == self.job.id && matches!(job.state, State::Running(_)))
+        else {
+            return false;
+        };
+        job.completed = (!matches!(self.outcome, Outcome::Hold(_))).then_some(self.time);
+        job.state = match &self.outcome {
+            Outcome::Saved(path) => State::Saved(path.clone()),
+            Outcome::Failed(error) => State::Failed(error.clone()),
+            Outcome::Hold(reason) => State::Held(Some(reason.clone())),
+            Outcome::Cancelled => State::Cancelled,
+        };
+        if let Outcome::Hold(reason) = &self.outcome {
+            for job in &mut data.jobs {
+                if job.kind == self.job.kind && matches!(job.state, State::Waiting) {
+                    job.state = State::Held(Some(reason.clone()));
+                }
+            }
+        }
+        prune(data, self.time);
+        true
+    }
+}
+
+#[cfg(feature = "storage")]
 /// A regular or Distill queue with one runtime owner and persisted rows.
 #[derive(Debug)]
 pub struct Queue {
     kind: QueueKind,
-    active: BTreeMap<JobId, (u64, Cancellation)>,
+    active: BTreeMap<JobId, Active>,
+    completed: Vec<Completed>,
     attempt: u64,
     batch: HashSet<JobId>,
     saved: Vec<PathBuf>,
@@ -299,6 +347,7 @@ impl Queue {
         Ok(Self {
             kind,
             active: BTreeMap::new(),
+            completed: Vec::new(),
             attempt: 0,
             batch: HashSet::new(),
             saved: Vec::new(),
@@ -313,10 +362,18 @@ impl Queue {
 
     /// Lists saved queue records in arrival order.
     pub fn list(&self, store: &Store) -> Result<Vec<Job>, StoreError> {
-        Ok(store
-            .read::<Data>(self.kind.key())?
-            .unwrap_or_default()
-            .jobs)
+        let mut data = store.read::<Data>(self.kind.key())?.unwrap_or_default();
+        for completion in &self.completed {
+            completion.apply(&mut data);
+        }
+        for job in &mut data.jobs {
+            if matches!(job.state, State::Running(_))
+                && let Some(active) = self.active.get(&job.id).filter(|active| !active.retired)
+            {
+                job.state = State::Running(active.progress.clone());
+            }
+        }
+        Ok(data.jobs)
     }
 
     /// Applies a download command and returns its immediate result for the launcher.
@@ -459,7 +516,7 @@ impl Queue {
             QueueKind::Downloads => settings.downloads,
             QueueKind::Distill => settings.distill,
         };
-        if !enabled {
+        if !enabled || !self.completed.is_empty() {
             return Ok(Vec::new());
         }
         let maximum = if self.kind == QueueKind::Downloads {
@@ -470,9 +527,10 @@ impl Queue {
         let mut attempt = self.attempt;
         let (jobs, runs) = store.update::<Data, _>(self.kind.key(), |data| {
             let mut free = maximum - self.active.len().min(maximum);
-            let mut transcript = data.jobs.iter().any(|job| {
-                job.kind == JobKind::Transcript && matches!(job.state, State::Running(_))
-            });
+            let mut transcript = self
+                .active
+                .values()
+                .any(|run| run.kind == JobKind::Transcript);
             let work = data
                 .jobs
                 .iter()
@@ -485,6 +543,7 @@ impl Queue {
                     break;
                 }
                 if !matches!(job.state, State::Waiting)
+                    || self.active.contains_key(&job.id)
                     || (job.kind == JobKind::Transcript && transcript)
                 {
                     continue;
@@ -505,32 +564,31 @@ impl Queue {
         self.attempt = attempt;
         self.batch.extend(jobs);
         for run in &runs {
-            self.active
-                .insert(run.job.id, (run.attempt, run.cancellation.clone()));
+            self.active.insert(
+                run.job.id,
+                Active {
+                    attempt: run.attempt,
+                    cancellation: run.cancellation.clone(),
+                    kind: run.job.kind,
+                    progress: Progress::default(),
+                    retired: false,
+                },
+            );
         }
         Ok(runs)
     }
 
-    /// Records a worker's latest progress if its attempt is still current.
-    pub fn progress(
-        &self,
-        store: &mut Store,
-        run: &Run,
-        progress: Progress,
-    ) -> Result<(), StoreError> {
-        if self.current(run) {
-            store.update::<Data, _>(self.kind.key(), |data| {
-                if let Some(job) = data.jobs.iter_mut().find(|job| job.id == run.job.id) {
-                    job.state = State::Running(progress);
-                }
-                Ok(())
-            })?;
+    /// Updates the visible progress without touching the durable queue.
+    pub fn progress(&mut self, run: &Run, progress: Progress) {
+        if let Some(active) = self.active.get_mut(&run.job.id)
+            && active.attempt == run.attempt
+            && !active.retired
+        {
+            active.progress = progress;
         }
-        Ok(())
     }
 
-    /// Records an outcome, holds matching waiting jobs when needed and returns new notices, each
-    /// with the file a click reveals: the saved file of a one-file summary, nothing otherwise.
+    /// Releases the worker and saves its outcome, retaining it if storage fails.
     pub fn complete(
         &mut self,
         store: &mut Store,
@@ -538,47 +596,57 @@ impl Queue {
         outcome: Outcome,
         now: i64,
     ) -> Result<Vec<(Notice, Option<PathBuf>)>, StoreError> {
-        if !self.current(run) {
+        let Some(active) = self.active.get(&run.job.id) else {
+            return Ok(Vec::new());
+        };
+        if active.attempt != run.attempt {
             return Ok(Vec::new());
         }
-        let pending = store.update::<Data, _>(self.kind.key(), |data| {
-            for job in &mut data.jobs {
-                if job.id == run.job.id {
-                    job.completed = (!matches!(outcome, Outcome::Hold(_))).then_some(now);
-                    job.state = match &outcome {
-                        Outcome::Saved(path) => State::Saved(path.clone()),
-                        Outcome::Failed(error) => State::Failed(error.clone()),
-                        Outcome::Hold(reason) => State::Held(Some(reason.clone())),
-                        Outcome::Cancelled => State::Cancelled,
-                    };
-                } else if let Outcome::Hold(reason) = &outcome
-                    && job.kind == run.job.kind
-                    && matches!(job.state, State::Waiting)
-                {
-                    job.state = State::Held(Some(reason.clone()));
-                }
-            }
-            prune(data, now);
-            Ok(has_pending(data))
-        })?;
+        if !active.retired {
+            self.completed.push(Completed {
+                job: run.job.clone(),
+                outcome,
+                time: now,
+            });
+        }
         self.active.remove(&run.job.id);
+        self.flush_completed(store)
+    }
+
+    /// Retries durable writes for exited workers and returns notices after the commit.
+    pub fn flush_completed(
+        &mut self,
+        store: &mut Store,
+    ) -> Result<Vec<(Notice, Option<PathBuf>)>, StoreError> {
+        if self.completed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (applied, pending) = store.update::<Data, _>(self.kind.key(), |data| {
+            let applied: Vec<_> = self.completed.iter().map(|item| item.apply(data)).collect();
+            Ok((applied, has_pending(data)))
+        })?;
         let mut notices = Vec::new();
-        match outcome {
-            Outcome::Saved(path) => self.saved.push(path),
-            Outcome::Failed(error) | Outcome::Hold(error) => notices.push((
-                Notice {
-                    text: format!("{} · {error}", shorten(&run.job.title, 40)),
-                    failure: true,
-                },
-                None,
-            )),
-            Outcome::Cancelled => notices.push((
-                Notice {
-                    text: "Cancelled".into(),
-                    failure: false,
-                },
-                None,
-            )),
+        for (item, applied) in self.completed.drain(..).zip(applied) {
+            if !applied {
+                continue;
+            }
+            match item.outcome {
+                Outcome::Saved(path) => self.saved.push(path),
+                Outcome::Failed(error) | Outcome::Hold(error) => notices.push((
+                    Notice {
+                        text: format!("{} · {error}", shorten(&item.job.title, 40)),
+                        failure: true,
+                    },
+                    None,
+                )),
+                Outcome::Cancelled => notices.push((
+                    Notice {
+                        text: "Cancelled".into(),
+                        failure: false,
+                    },
+                    None,
+                )),
+            }
         }
         if !pending {
             if let Some(path) = self.saved.first() {
@@ -613,7 +681,9 @@ impl Queue {
         let stopped = store.update::<Data, _>(self.kind.key(), |data| {
             let mut stopped = has_pending(data);
             for job in &mut data.jobs {
-                if matches!(job.state, State::Running(_)) {
+                if matches!(job.state, State::Running(_))
+                    && !self.completed.iter().any(|item| item.job.id == job.id)
+                {
                     job.state = State::Interrupted;
                     job.completed = Some(now);
                     stopped = true;
@@ -622,6 +692,11 @@ impl Queue {
             Ok(stopped)
         });
         self.cancel_workers();
+        if stopped.is_ok() {
+            for active in self.active.values_mut() {
+                active.retired = true;
+            }
+        }
         Ok(stopped?.then(|| Notice {
             text: "Stopped".into(),
             failure: false,
@@ -757,8 +832,9 @@ impl Queue {
                 data.jobs.retain(|job| job.id != id);
                 Ok(())
             })?;
-            if let Some((_, cancellation)) = self.active.remove(&id) {
-                cancellation.cancel();
+            if let Some(active) = self.active.get_mut(&id) {
+                active.retired = true;
+                active.cancellation.cancel();
             }
             self.batch.remove(&id);
         }
@@ -779,17 +855,11 @@ impl Queue {
     }
 
     fn cancel_workers(&mut self) {
-        for (_, cancellation) in std::mem::take(&mut self.active).into_values() {
-            cancellation.cancel();
+        for active in self.active.values() {
+            active.cancellation.cancel();
         }
         self.batch.clear();
         self.saved.clear();
-    }
-
-    fn current(&self, run: &Run) -> bool {
-        self.active
-            .get(&run.job.id)
-            .is_some_and(|(attempt, _)| *attempt == run.attempt)
     }
 }
 
@@ -848,6 +918,114 @@ mod tests {
             ["https://example.com/a", "HTTPS://Example.com/e"]
         );
         assert!(links("custom:https://example.com/a").is_empty());
+    }
+
+    #[test]
+    fn completed_worker_releases_slot_before_storage_recovers() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        let mut queue = Queue::open(&mut store, QueueKind::Distill, 1).unwrap();
+        let settings = Settings::default();
+        queue
+            .enqueue(
+                &mut store,
+                JobKind::Distill,
+                "https://a.com https://b.com",
+                1,
+            )
+            .unwrap();
+        queue.release_distill(&mut store).unwrap();
+        let run = queue.start(&mut store, &settings).unwrap().remove(0);
+
+        let blocker =
+            rusqlite::Connection::open(directory.path().join("downloads-extras.sqlite3")).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(
+            queue
+                .complete(&mut store, &run, Outcome::Saved("a.md".into()), 2)
+                .is_err()
+        );
+        assert!(queue.active.is_empty());
+        assert_eq!(
+            queue.list(&store).unwrap()[0].state,
+            State::Saved("a.md".into())
+        );
+        blocker.execute_batch("ROLLBACK").unwrap();
+
+        queue.flush_completed(&mut store).unwrap();
+        assert_eq!(
+            queue.start(&mut store, &settings).unwrap()[0].job.source,
+            "https://b.com"
+        );
+        drop(queue);
+        let queue = Queue::open(&mut store, QueueKind::Distill, 3).unwrap();
+        assert_eq!(
+            queue.list(&store).unwrap()[0].state,
+            State::Saved("a.md".into())
+        );
+    }
+
+    #[test]
+    fn cancelled_distill_keeps_its_slot_until_worker_exits() {
+        for remove in [true, false] {
+            let mut store = Store::memory();
+            let mut queue = Queue::open(&mut store, QueueKind::Distill, 1).unwrap();
+            let settings = Settings::default();
+            queue
+                .enqueue(
+                    &mut store,
+                    JobKind::Distill,
+                    "https://a.com https://b.com",
+                    1,
+                )
+                .unwrap();
+            queue.release_distill(&mut store).unwrap();
+            let run = queue.start(&mut store, &settings).unwrap().remove(0);
+            if remove {
+                queue.remove(&mut store, run.job.id).unwrap();
+            } else {
+                queue.stop(&mut store, 2).unwrap();
+            }
+            assert!(run.cancellation.is_cancelled());
+            assert!(queue.start(&mut store, &settings).unwrap().is_empty());
+            assert!(
+                queue
+                    .complete(&mut store, &run, Outcome::Saved("late.md".into()), 3)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(
+                queue.start(&mut store, &settings).unwrap()[0].job.source,
+                "https://b.com"
+            );
+            assert!(
+                queue
+                    .list(&store)
+                    .unwrap()
+                    .iter()
+                    .all(|job| !matches!(job.state, State::Saved(_)))
+            );
+        }
+    }
+
+    #[test]
+    fn worker_progress_updates_visible_rows_without_writing_the_database() {
+        let mut store = Store::memory();
+        let mut queue = Queue::open(&mut store, QueueKind::Distill, 1).unwrap();
+        let settings = Settings::default();
+        queue
+            .enqueue(&mut store, JobKind::Distill, "https://a.com", 1)
+            .unwrap();
+        queue.release_distill(&mut store).unwrap();
+        let run = queue.start(&mut store, &settings).unwrap().remove(0);
+        let progress = Progress::from_bytes(50, Some(100), None);
+        queue.progress(&run, progress.clone());
+        assert_eq!(
+            queue.list(&store).unwrap()[0].state,
+            State::Running(progress)
+        );
+        let stored = store.read::<Data>("distill").unwrap().unwrap();
+        assert_eq!(stored.jobs[0].state, State::Running(Progress::default()));
     }
 
     #[test]

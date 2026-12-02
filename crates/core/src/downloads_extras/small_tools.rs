@@ -24,6 +24,8 @@ pub enum Error {
     NoClipboardLink,
     #[error("TinyURL did not return a short link.")]
     InvalidReply,
+    #[error("Could not shorten the link with TinyURL.")]
+    ShortenFailed,
     #[error("Could not copy to the clipboard.")]
     Clipboard,
     #[error("Allow Automation access to read the browser's address.")]
@@ -154,28 +156,76 @@ pub struct Operation {
 }
 
 /// A single current Small Tools operation and its result ownership.
-#[derive(Debug, Default)]
-pub struct Operations(Operation);
+#[derive(Debug)]
+pub struct Operations<T = ()> {
+    current: Operation,
+    attachment: Option<T>,
+}
 
-impl Operations {
+impl<T> Default for Operations<T> {
+    fn default() -> Self {
+        Self {
+            current: Operation::default(),
+            attachment: None,
+        }
+    }
+}
+
+impl<T> Operations<T> {
+    /// Keeps a platform resource with its current operation.
+    pub fn attach(&mut self, operation: &Operation, resource: T) {
+        if self.is_current(operation) {
+            self.attachment = Some(resource);
+        }
+    }
+
+    /// Releases the native resource after the current operation completes.
+    pub fn detach(&mut self, operation: &Operation) {
+        if self.is_current(operation) {
+            self.attachment = None;
+        }
+    }
+
     /// Cancels the previous operation and reserves the current worker token.
     pub fn start(&mut self) -> Operation {
         self.stop();
-        self.0 = Operation {
-            generation: self.0.generation.wrapping_add(1),
+        self.current = Operation {
+            generation: self.current.generation.wrapping_add(1),
             cancellation: Cancellation::default(),
         };
-        self.0.clone()
+        self.current.clone()
     }
 
     /// Cancels the operation and invalidates its eventual result.
     pub fn stop(&mut self) {
-        self.0.cancellation.cancel();
+        self.current.cancellation.cancel();
+        self.attachment = None;
+    }
+
+    /// Copies the vetted link only while this operation still owns the foreground result.
+    pub fn complete_short_link(
+        &self,
+        operation: &Operation,
+        result: Result<String, Error>,
+        system: &mut impl System,
+    ) -> Option<Notice> {
+        if !self.is_current(operation) {
+            return None;
+        }
+        let result = result.and_then(|link| {
+            system.copy(&link, ClipboardVisibility::Ordinary)?;
+            Ok("Short Link Copied".into())
+        });
+        self.complete(operation, result)
+    }
+
+    fn is_current(&self, operation: &Operation) -> bool {
+        self.current.generation == operation.generation && !operation.cancellation.is_cancelled()
     }
 
     /// Returns the notice only while the result still belongs to the current operation.
     pub fn complete(&self, operation: &Operation, result: Result<String, Error>) -> Option<Notice> {
-        if self.0.generation != operation.generation || operation.cancellation.is_cancelled() {
+        if !self.is_current(operation) {
             return None;
         }
         Some(match result {
@@ -191,7 +241,7 @@ impl Operations {
     }
 }
 
-impl Drop for Operations {
+impl<T> Drop for Operations<T> {
     fn drop(&mut self) {
         self.stop();
     }
@@ -227,7 +277,7 @@ impl Operation {
         }
     }
 
-    /// Finds, cleans, shortens and copies the first eligible link.
+    /// Finds, cleans and shortens the first eligible link for foreground completion.
     pub fn shorten_link(&self, system: &mut impl System) -> Result<String, Error> {
         self.check()?;
         let link = match system.clipboard().as_deref().and_then(first_link) {
@@ -240,11 +290,14 @@ impl Operation {
         .ok_or(Error::NoLink)?;
         let request = tinyurl_request(&link).ok_or(Error::NoLink)?;
         self.check()?;
-        let (status, body) = system.shorten(&request, &self.cancellation)?;
-        let value = tinyurl_reply(status, &body)?;
+        let (status, body) = system
+            .shorten(&request, &self.cancellation)
+            .map_err(|error| match error {
+                Error::Cancelled | Error::NoLink => error,
+                _ => Error::ShortenFailed,
+            })?;
         self.check()?;
-        system.copy(value, ClipboardVisibility::Ordinary)?;
-        Ok("Short Link Copied".into())
+        tinyurl_reply(status, &body).map(str::to_owned)
     }
 }
 
@@ -348,6 +401,33 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct Shortener {
+        error: Option<Error>,
+        copied: Vec<String>,
+    }
+
+    impl System for Shortener {
+        fn clipboard(&mut self) -> Option<String> {
+            Some("https://example.com".into())
+        }
+        fn copy(&mut self, value: &str, _visibility: ClipboardVisibility) -> Result<(), Error> {
+            self.copied.push(value.into());
+            Ok(())
+        }
+        fn browser_url(&mut self, _cancellation: &Cancellation) -> Result<Option<String>, Error> {
+            panic!("the clipboard contains a link")
+        }
+        fn shorten(
+            &mut self,
+            _request: &str,
+            _cancellation: &Cancellation,
+        ) -> Result<(u16, Vec<u8>), Error> {
+            self.error
+                .map_or_else(|| Ok((200, b"https://tinyurl.com/example".to_vec())), Err)
+        }
+    }
+
     #[test]
     fn clean_url_writes_only_a_changed_address() {
         let operation = Operation::default();
@@ -398,8 +478,61 @@ mod tests {
     }
 
     #[test]
-    fn superseded_and_cancelled_workers_do_not_post() {
+    fn stopping_small_tools_releases_the_attached_resource() {
         let mut operations = Operations::default();
+        let retained = std::rc::Rc::new(());
+        let live = std::rc::Rc::downgrade(&retained);
+        let operation = operations.start();
+        operations.attach(&operation, retained);
+        assert!(live.upgrade().is_some());
+        operations.stop();
+        assert!(operation.cancellation.is_cancelled());
+        assert!(live.upgrade().is_none());
+    }
+
+    #[test]
+    fn shortening_leaves_clipboard_writes_to_the_current_operation() {
+        let mut operations = Operations::<()>::default();
+        let mut system = Shortener::default();
+        let old = operations.start();
+        let result = old.shorten_link(&mut system).unwrap();
+        assert!(system.copied.is_empty());
+        let current = operations.start();
+        assert!(
+            operations
+                .complete_short_link(&old, Ok(result), &mut system)
+                .is_none()
+        );
+        assert!(system.copied.is_empty());
+
+        let result = current.shorten_link(&mut system);
+        let notice = operations
+            .complete_short_link(&current, result, &mut system)
+            .unwrap();
+        assert_eq!(notice.text, "Short Link Copied");
+        assert_eq!(system.copied, ["https://tinyurl.com/example"]);
+    }
+
+    #[test]
+    fn tinyurl_network_errors_name_the_service_and_preserve_cancellation() {
+        let operation = Operation::default();
+        for error in [Error::Timeout, Error::Unavailable, Error::Cancelled] {
+            let mut system = Shortener {
+                error: Some(error),
+                ..Shortener::default()
+            };
+            let result = operation.shorten_link(&mut system).unwrap_err();
+            if error == Error::Cancelled {
+                assert_eq!(result, Error::Cancelled);
+            } else {
+                assert!(result.to_string().contains("TinyURL"), "{result}");
+            }
+        }
+    }
+
+    #[test]
+    fn superseded_and_cancelled_workers_do_not_post() {
+        let mut operations = Operations::<()>::default();
         let old = operations.start();
         let new = operations.start();
         assert!(old.cancellation.is_cancelled());
