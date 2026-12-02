@@ -102,8 +102,10 @@ fn duck_on(audio: &mut impl Device, folder: &Path) -> Option<Ducking> {
     {
         saved.ducked = settled.get();
         if save(folder, &path, &saved).is_none() {
-            audio.set_volume(output, control, original);
-            let _ = std::fs::remove_file(path);
+            // A refused restore keeps the first snapshot, so the next launch retries it.
+            if audio.set_volume(output, control, original) {
+                let _ = std::fs::remove_file(path);
+            }
             return None;
         }
     }
