@@ -138,7 +138,7 @@ pub fn typed_location(location: &str, home: &Path) -> Option<(PathBuf, bool)> {
     let path = if location == "~" {
         home.to_owned()
     } else if let Some(tail) = location.strip_prefix("~/") {
-        home.join(tail)
+        home.join(tail.trim_start_matches('/'))
     } else {
         PathBuf::from(location)
     };
@@ -316,5 +316,10 @@ mod tests {
             "a trailing slash needs a folder"
         );
         assert_eq!(typed_location("~", &dir), Some((dir.clone(), true)));
+        assert_eq!(
+            typed_location("~//Report.txt", &dir),
+            Some((dir.join("Report.txt"), false)),
+            "extra slashes after ~ stay rooted under home"
+        );
     }
 }

@@ -251,9 +251,10 @@ impl Invocation {
 fn expand(value: &str, home: &Path) -> PathBuf {
     match value {
         "~" => home.to_owned(),
-        value => value
-            .strip_prefix("~/")
-            .map_or_else(|| PathBuf::from(value), |rest| home.join(rest)),
+        value => value.strip_prefix("~/").map_or_else(
+            || PathBuf::from(value),
+            |rest| home.join(rest.trim_start_matches('/')),
+        ),
     }
 }
 
@@ -585,6 +586,11 @@ mod tests {
             Invocation::prepare(&row, &Env),
             Err(RunError::Folder("~/Missing".into()))
         );
+        row.draft.folder = "~//Work".into();
+        row.draft.script = "~//A B/it's.sh".into();
+        let invocation = Invocation::prepare(&row, &Env).unwrap();
+        assert_eq!(invocation.folder, Path::new("/home/test/Work"));
+        assert_eq!(invocation.body, "exec '/home/test/A B/it'\\''s.sh'");
     }
 
     #[test]

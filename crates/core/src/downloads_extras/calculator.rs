@@ -11,11 +11,25 @@ use super::expression::{self, Parser, Quantity, Token};
 use super::inline::{Calculation, Environment, NumberFormat, Rates, Value, numeric_display};
 use super::units::{self, Unit};
 
+const MAX_EVALUATE_DEPTH: usize = 8;
+
 pub(super) fn evaluate(
     query: &str,
     env: &Environment,
     rates: Option<&Rates>,
 ) -> Option<Calculation> {
+    evaluate_depth(query, env, rates, 0)
+}
+
+fn evaluate_depth(
+    query: &str,
+    env: &Environment,
+    rates: Option<&Rates>,
+    depth: usize,
+) -> Option<Calculation> {
+    if depth >= MAX_EVALUATE_DEPTH {
+        return None;
+    }
     let lower = query.to_lowercase();
     for lead in [
         "what is ",
@@ -30,8 +44,8 @@ pub(super) fn evaluate(
         // (Tinycast/Features/Calculator/Model/CalcEngine.swift:124 and :85).
         if lower.starts_with(lead) {
             let asked = query[lead.len()..].trim_start();
-            if let Some(answer) =
-                super::inline::text_card(asked).or_else(|| evaluate(asked, env, rates))
+            if let Some(answer) = super::inline::text_card(asked)
+                .or_else(|| evaluate_depth(asked, env, rates, depth + 1))
             {
                 return Some(answer);
             }
@@ -95,8 +109,8 @@ pub(super) fn evaluate(
         return Some(answer);
     }
     if query.contains('(')
-        && let Some(evaluated) = inline_phrases(query, env, rates)
-        && let Some(mut answer) = evaluate(&evaluated, env, rates)
+        && let Some(evaluated) = inline_phrases(query, env, rates, depth + 1)
+        && let Some(mut answer) = evaluate_depth(&evaluated, env, rates, depth + 1)
     {
         answer.expression = echo(query);
         return Some(answer);
@@ -104,7 +118,15 @@ pub(super) fn evaluate(
     None
 }
 
-fn inline_phrases(query: &str, env: &Environment, rates: Option<&Rates>) -> Option<String> {
+fn inline_phrases(
+    query: &str,
+    env: &Environment,
+    rates: Option<&Rates>,
+    depth: usize,
+) -> Option<String> {
+    if depth >= MAX_EVALUATE_DEPTH {
+        return None;
+    }
     let mut rewritten = query.to_owned();
     let mut from = 0;
     let mut modified = false;
@@ -118,7 +140,7 @@ fn inline_phrases(query: &str, env: &Environment, rates: Option<&Rates>) -> Opti
                 && !matches!(tokens.last(), Some(Token::Op('+' | '-' | '*' | '/' | '^')))
         });
         if attempt
-            && let Some(answer) = evaluate(inner, env, rates)
+            && let Some(answer) = evaluate_depth(inner, env, rates, depth)
             && let Value::Answer {
                 copy, chainable, ..
             } = answer.value
@@ -134,9 +156,13 @@ fn inline_phrases(query: &str, env: &Environment, rates: Option<&Rates>) -> Opti
             } else {
                 format!("({copy})")
             };
-            from = start + number.len();
-            rewritten.replace_range(start..=end, &number);
-            modified = true;
+            if number != rewritten[start..=end] {
+                from = start + number.len();
+                rewritten.replace_range(start..=end, &number);
+                modified = true;
+            } else {
+                from = end + 1;
+            }
         } else {
             from = end + 1;
         }

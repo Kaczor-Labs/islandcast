@@ -136,11 +136,10 @@ pub fn expand(value: &str, home: &Path) -> PathBuf {
     if value == "~" {
         return home.to_owned();
     }
-    normalize(
-        &value
-            .strip_prefix("~/")
-            .map_or_else(|| PathBuf::from(value), |tail| home.join(tail)),
-    )
+    normalize(&value.strip_prefix("~/").map_or_else(
+        || PathBuf::from(value),
+        |tail| home.join(tail.trim_start_matches('/')),
+    ))
 }
 
 pub fn abbreviate(path: &Path, home: &Path) -> String {
@@ -272,5 +271,11 @@ mod tests {
         assert!(!preferences.ignore_patterns().contains(&".git".into()));
         preferences.add_ignore(".git");
         assert_eq!(preferences.ignore_patterns(), DEFAULT_IGNORES);
+    }
+
+    #[test]
+    fn expand_keeps_extra_leading_slashes_under_home() {
+        let home = PathBuf::from("/Users/example");
+        assert_eq!(expand("~//Documents", &home), home.join("Documents"));
     }
 }
