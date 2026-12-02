@@ -22,6 +22,12 @@ pub fn pill_text(ringing: &Ringing) -> String {
     format!("Alarm {}", ringing.time())
 }
 
+/// The pill's width while an alarm rings: its line and the padding around it.
+pub fn pill_width(ringing: &Ringing) -> f64 {
+    (28.0 + 7.0 * pill_text(ringing).chars().count() as f64)
+        .clamp(islandcast_core::island::PILL_WIDTH, 460.0)
+}
+
 pub(crate) fn pill_badge(ringing: &Ringing) -> gpui_kit::Div {
     div()
         .flex()

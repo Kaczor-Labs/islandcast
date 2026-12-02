@@ -367,6 +367,39 @@ fn islandcast_pages(cx: &mut TestAppContext) -> Vec<Off> {
 
     let asked = Rc::new(Cell::new(0));
     let (window, page) = open(cx, |window, cx| {
+        cx.new(|cx| {
+            let day = island::DayValues {
+                settings: islandcast_core::day::DaySettings {
+                    enabled: false,
+                    ..Default::default()
+                },
+                calendar: islandcast_core::day::agenda::CalendarAccess {
+                    authorized: false,
+                    ..Default::default()
+                },
+            };
+            island::Island::new(
+                true,
+                Default::default(),
+                Default::default(),
+                day,
+                window,
+                cx,
+            )
+        })
+    });
+    cx.update(|cx| page.update(cx, |page, cx| page.set_alarms(true, true, cx)));
+    count::<_, island::DayChange>(cx, &page, &asked);
+    pages.push(Off {
+        page: "Island",
+        window,
+        asked,
+        switch: "day-enabled".into(),
+        governed: ids(&["day-city", "day-symbols", "day-calendar-access"]),
+    });
+
+    let asked = Rc::new(Cell::new(0));
+    let (window, page) = open(cx, |window, cx| {
         let mut settings = islandcast_core::keyboard_mouse::Settings::default();
         settings.set_switch(
             islandcast_core::keyboard_mouse::Feature::QuitProtection,
@@ -622,7 +655,7 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
     pages.extend(launcher_pages(cx));
     pages.extend(clipboard_pages(cx));
     pages.extend(islandcast_pages(cx));
-    assert_eq!(pages.len(), 26, "every feature switch is walked");
+    assert_eq!(pages.len(), 27, "every feature switch is walked");
     let mut took_keys = Vec::new();
     let mut took_clicks = Vec::new();
 

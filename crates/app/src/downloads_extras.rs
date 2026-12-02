@@ -1173,7 +1173,7 @@ fn now() -> i64 {
 
 /// The first active slot holds the pill, in the order the pill draws, and hides the ones after
 /// it. Activity widens the pill, never narrows it below the resting width.
-fn active_pill_width(slots: [Option<f64>; 8]) -> f64 {
+fn active_pill_width(slots: [Option<f64>; 9]) -> f64 {
     let rest = islandcast_core::island::PILL_WIDTH;
     slots
         .into_iter()
@@ -1188,6 +1188,7 @@ impl Island {
         mut frame: islandcast_core::Rect,
     ) -> islandcast_core::Rect {
         let width = active_pill_width([
+            self.alarm_pill_width.get(),
             self.archive_pill_width.get(),
             self.system_pill_width.get(),
             self.bluetooth_pill_width.get(),
@@ -1235,13 +1236,27 @@ mod tests {
         let short = Some(PILL_WIDTH - 10.0);
         let hidden = Some(300.0);
         assert_eq!(
-            active_pill_width([short, None, None, None, None, None, hidden, None]),
+            active_pill_width([None, short, None, None, None, None, None, hidden, None]),
             PILL_WIDTH
         );
         assert_eq!(
-            active_pill_width([None, None, None, None, None, None, hidden, short]),
+            active_pill_width([None, None, None, None, None, None, None, hidden, short]),
             300.0
         );
-        assert_eq!(active_pill_width([None; 8]), PILL_WIDTH);
+        assert_eq!(active_pill_width([None; 9]), PILL_WIDTH);
+    }
+
+    #[test]
+    fn a_ringing_alarm_widens_the_pill_over_downloads_and_music() {
+        let alarm = Some(PILL_WIDTH + 20.0);
+        let wider = Some(PILL_WIDTH + 200.0);
+        assert_eq!(
+            active_pill_width([alarm, None, None, None, None, None, None, None, None]),
+            PILL_WIDTH + 20.0
+        );
+        assert_eq!(
+            active_pill_width([alarm, None, None, None, None, None, None, wider, wider]),
+            PILL_WIDTH + 20.0
+        );
     }
 }

@@ -3,6 +3,7 @@
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::Disableable;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::button::Button;
@@ -168,8 +169,8 @@ impl Island {
         let on_return = |field: &Entity<InputState>,
                          change: fn(String) -> DayChange,
                          cx: &mut Context<Self>| {
-            cx.subscribe(field, move |_, field, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
+            cx.subscribe(field, move |page, field, event: &InputEvent, cx| {
+                if page.day.settings.enabled && matches!(event, InputEvent::PressEnter { .. }) {
                     cx.emit(change(field.read(cx).value().to_string()));
                 }
             })
@@ -279,6 +280,7 @@ impl Island {
     fn day_rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let this = cx.weak_entity();
         let DayValues { settings, calendar } = &self.day;
+        let on = settings.enabled;
         let label = "Day in the Island";
         let enabled = Row::new(label)
             .subtitle(
@@ -294,7 +296,11 @@ impl Island {
                 },
             ));
         let field = |state: &Entity<InputState>, id: &'static str| {
-            Input::new(state).id(id).small().w(px(FIELD_WIDTH))
+            Input::new(state)
+                .id(id)
+                .small()
+                .w(px(FIELD_WIDTH))
+                .disabled(!on)
         };
         let city = Row::new("City")
             .subtitle(settings.place.as_ref().map_or_else(
@@ -325,10 +331,10 @@ impl Island {
                     .label("Grant Access…")
                     .small()
                     .outline()
+                    .disabled(!on)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DayChange::GrantCalendarAccess))),
             );
         }
-        let on = settings.enabled;
         let mut rows = vec![enabled.build(), form::gated(on, city.build())];
         rows.extend(error);
         rows.push(form::gated(on, symbols.build()));

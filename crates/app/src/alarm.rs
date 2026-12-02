@@ -118,8 +118,7 @@ fn update(cx: &mut App, change: impl FnOnce(&mut Runtime, &mut Context<Runtime>)
 
 /// A click on the ringing alarm opens the Alarms page, where it is snoozed or dismissed.
 fn click_pill(cx: &mut App) {
-    // The pill is mid-update while its click runs, and the runtime redraws it.
-    cx.defer(|cx| update(cx, Runtime::open_page));
+    update(cx, Runtime::open_page);
 }
 
 impl Runtime {
@@ -223,6 +222,7 @@ impl Runtime {
 
     fn publish(&mut self, cx: &mut Context<Self>) {
         let ringing = self.ringing();
+        let width = ringing.as_ref().map(islandcast_ui::alarm::pill_width);
         if let Some(page) = self.page.as_ref().and_then(WeakEntity::upgrade) {
             let (list, ringing) = (self.alarms.list().to_vec(), ringing.clone());
             page.update(cx, |page, cx| page.set_alarms(list, ringing, cx));
@@ -230,6 +230,15 @@ impl Runtime {
         self.island
             .pill_view
             .update(cx, |pill, cx| pill.set_alarm(ringing, click_pill, cx));
+        if self.island.alarm_pill_width.replace(width) != width {
+            let island = self.island.clone();
+            cx.spawn(async move |_, cx| {
+                if island.pill.is_visible() {
+                    island.place_now(cx);
+                }
+            })
+            .detach();
+        }
     }
 
     fn page_is_shown(&self, cx: &App) -> bool {

@@ -20,6 +20,6 @@ Code: `crates/core/src/alarm` (what a typed alarm means, when each alarm rings n
 - An alarm rings once at its time. A one-off alarm stays ringing until Snooze or Dismiss; Dismiss turns it off. A repeating alarm keeps its next day while it rings. Snooze rings it again 5 minutes later. When several are due at once the earliest rings and the others count as dismissed.
 - Ringing and snoozes live in memory. A restart arms every enabled alarm for its next time after the start.
 - The ring plays the system's Glass sound once, unless Play a sound is off.
-- The pill shows one thing at a time, in this order: a level being shown, a ringing alarm, an archive notice, a download. A click goes to what the pill shows.
+- The pill shows one thing at a time. A ringing alarm comes right after a level being shown and before everything else. See the [pill order](island.md#invariants). A click goes to what the pill shows.
 - The file `alarms.json` in the data folder holds both switches and the list. It is replaced in one step through a temporary file. Each alarm is read on its own: an impossible time or a repeated id is dropped, and the list is cut to 32.
 - The Island Alarms switch on the Island settings page starts on. Turning it off dismisses a ringing alarm, closes the Alarms page and takes the alarms' launcher rows away. Turning it back on skips the times that passed while it was off.
