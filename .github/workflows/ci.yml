@@ -61,7 +61,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # Keep the legacy Cargo build cache on the macOS runners.
+          clean: false
       - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: if command -v cargo-gc >/dev/null; then echo "GC=gc" >> "$GITHUB_ENV"; fi
+      - run: cargo $GC clippy --workspace --all-targets --locked -- -D warnings
+      # Use cargo-gc to build test binaries and plain Cargo to run them.
+      - run: cargo $GC test -p islandcast-ui --lib --no-run --locked
+      - run: cargo test -p islandcast-ui --lib --locked
+      - run: cargo $GC test -p islandcast-mac --lib --no-run --locked
+      - run: 'cargo test -p islandcast-mac --lib --locked backup::'
+      - run: cargo $GC build --release --locked
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Build native app
         run: |
