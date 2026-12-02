@@ -61,8 +61,9 @@ const OPTION_COMMAND: Modifiers = Modifiers {
 fn names(palette: &Palette, running: &HashSet<String>) -> Vec<String> {
     let screen = palette.screen(environment(running));
     screen
-        .list(&palette.index)
-        .into_iter()
+        .list()
+        .iter()
+        .copied()
         .map(|item| match item {
             ListItem::Header { title, .. } => format!("# {title}"),
             ListItem::Card { .. } => "card".to_owned(),
@@ -102,7 +103,7 @@ fn an_empty_query_lists_one_section_per_kind() {
     assert_eq!(listed.len(), 6 + system_action_entries().len());
     let screen = palette.screen(environment(&nothing));
     assert!(matches!(
-        screen.list(&palette.index)[0],
+        screen.list()[0],
         ListItem::Header { is_first: true, .. }
     ));
     assert_eq!(
@@ -340,7 +341,6 @@ fn the_actions_menu_filters_moves_and_runs() {
     let menu = palette
         .menu(environment(&running))
         .expect("⌘K opens the actions");
-    assert_eq!(menu.kind, MenuKind::Actions);
     assert_eq!(menu.content.header.as_deref(), Some("Calendar"));
     assert!(
         menu.content
@@ -447,38 +447,11 @@ fn command_return_reveals_an_application_only() {
 }
 
 #[test]
-fn the_app_menu_quits_islandcast() {
+fn command_comma_opens_settings_from_actions() {
     let nothing = HashSet::new();
     let mut palette = palette();
-    palette.toggle_app_menu();
-    let menu = palette.menu(environment(&nothing)).expect("open");
-    assert_eq!(menu.content.header.as_deref(), Some("Islandcast v1.0"));
-    assert_eq!(
-        palette.activate_menu_item(2, environment(&nothing)),
-        [Effect::QuitIslandcast]
-    );
-    assert!(!palette.is_menu_open());
-}
-
-#[test]
-fn the_app_menu_and_command_comma_open_settings() {
-    let nothing = HashSet::new();
-    let mut palette = palette();
-    palette.toggle_app_menu();
-    assert_eq!(
-        palette.activate_menu_item(0, environment(&nothing)),
-        [Effect::RunCommand("command:about".to_owned())]
-    );
-    palette.toggle_app_menu();
-    assert_eq!(
-        palette.activate_menu_item(1, environment(&nothing)),
-        [Effect::RunCommand("command:settings".to_owned())]
-    );
-    let command = Modifiers {
-        command: true,
-        ..Modifiers::default()
-    };
-    palette.toggle_app_menu();
+    let command = COMMAND;
+    palette.toggle_actions(environment(&nothing));
     let handled = palette.key(Key::Character(','), command, environment(&nothing));
     assert!(handled.handled);
     assert_eq!(
@@ -776,4 +749,120 @@ fn a_hidden_application_leaves_search_but_keeps_its_alias_and_hot_key() {
     assert_eq!(palette.aliases.alias("com.example.mail"), Some("ml"));
     let listed = palette.settings_items(Kind::Application, "mail", NOW);
     assert_eq!(listed.len(), 1, "Settings still lists the hidden row");
+}
+
+#[test]
+fn root_quicklink_open_does_not_rank_until_accepted() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    let id = "quicklink:example";
+    palette.index.replace_kind(
+        Kind::Quicklink,
+        vec![Entry::new(id, "Example Search", Kind::Quicklink)],
+    );
+    palette.set_query("example");
+    let outcome = press(&mut palette, Key::Return, BARE, &nothing);
+    assert!(!palette.ranking.has_ranking(id));
+    assert_eq!(
+        outcome.effects,
+        [Effect::TextItem(
+            id.to_owned(),
+            crate::text_items::launcher::ItemAction::Open
+        )]
+    );
+    assert_eq!(palette.confirm_quicklink_open(id, NOW), Some(Effect::Save));
+    assert_eq!(palette.ranking.usage(id, NOW).search_terms, ["example"]);
+}
+
+#[test]
+fn menu_selection_ignores_entries_removed_since_the_screen_was_built() {
+    let nothing = HashSet::new();
+    let environment = environment(&nothing);
+    let mut palette = Palette::new(Index::default());
+    palette.index.replace_kind(
+        Kind::Quicklink,
+        vec![Entry::new(
+            "quicklink:example",
+            "Example Search",
+            Kind::Quicklink,
+        )],
+    );
+    palette.set_query("example");
+    let screen = palette.screen(environment);
+    palette.toggle_actions(environment);
+    assert_eq!(palette.menu_selection(&screen), Some(0));
+
+    palette.index.replace_kind(Kind::Quicklink, Vec::new());
+    assert_eq!(palette.menu_selection(&screen), None);
+}
+
+#[test]
+fn unchanged_screen_reuses_ranked_rows_and_refreshes_after_prefs_change() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    palette.set_query("mail");
+    let first = palette.screen(environment(&nothing));
+    let later = Environment {
+        now: NOW + 0.1,
+        ..environment(&nothing)
+    };
+    let second = palette.screen(later);
+    assert!(std::ptr::eq(first.rows(), second.rows()));
+    assert!(std::ptr::eq(first.list(), second.list()));
+    assert!(std::ptr::eq(
+        palette.index.entries(),
+        palette.index.clone().entries()
+    ));
+
+    palette
+        .visibility
+        .set_item_visible(false, "com.example.mail");
+    assert!(palette.screen(later).rows().is_empty());
+    palette.visibility = Visibility::default();
+    assert_eq!(selected(&palette, &nothing), "Mail");
+}
+
+#[test]
+fn actions_stay_with_the_same_entry_across_reordering_and_removal() {
+    let nothing = HashSet::new();
+    let env = environment(&nothing);
+    let mut palette = palette();
+    palette.toggle_actions(env);
+    palette.favorites.toggle("com.example.mail");
+    assert_eq!(
+        palette.menu(env).unwrap().content.header.as_deref(),
+        Some("Calendar")
+    );
+    assert!(
+        palette
+            .activate_menu_item(0, env)
+            .contains(&Effect::Launch("/Applications/Calendar.app".into()))
+    );
+
+    palette.toggle_actions(env);
+    assert_eq!(
+        palette.menu(env).unwrap().content.header.as_deref(),
+        Some("Calendar")
+    );
+    palette.index.replace_applications(Index::new(
+        vec![application("Mail"), application("Notes")],
+        vec![],
+    ));
+    assert!(palette.activate_menu_item(0, env).is_empty());
+    assert!(!palette.is_menu_open());
+}
+
+#[test]
+fn command_escape_pops_to_the_root_without_hiding() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    palette.set_query("mail");
+    palette.toggle_actions(environment(&nothing));
+    palette.set_menu_query("open", environment(&nothing));
+    let result = press(&mut palette, Key::Escape, COMMAND, &nothing);
+    assert!(result.handled);
+    assert!(result.effects.is_empty());
+    assert!(!palette.is_menu_open());
+    assert!(palette.query().is_empty());
+    assert!(palette.is_compact());
 }

@@ -431,6 +431,30 @@ fn shared_arguments_are_case_sensitive_and_defaults_are_per_occurrence() {
 }
 
 #[test]
+fn template_rejects_unknown_choices_even_for_fields_with_defaults() {
+    let template = Template::quicklink(
+        "/{argument name=Required options=one,two}/{argument name=Optional options=left,right default=left}",
+    );
+    let fields = template.arguments();
+    let mut values = Arguments::from([
+        ("Required".into(), "three".into()),
+        ("Optional".into(), "Left".into()),
+    ]);
+    let blank = BlankArgument::UseDefault;
+    let expand = |values: &Arguments| {
+        template.expand(&TextContext::default(), values, blank, &Values::default())
+    };
+
+    assert_eq!(template.missing_arguments(&values, blank), fields);
+    assert_eq!(expand(&values), Err(fields));
+    values.insert("Required".into(), "two".into());
+    values.insert("Optional".into(), " ".into());
+    assert_eq!(expand(&values).unwrap().text, "/two/left");
+    values.insert("Optional".into(), "right".into());
+    assert_eq!(expand(&values).unwrap().text, "/two/right");
+}
+
+#[test]
 fn nested_snippets_resolve_name_before_keyword_and_keep_first_cursor() {
     let temp = tempfile::tempdir().unwrap();
     let library = Snippets::open(temp.path()).unwrap();
@@ -459,9 +483,11 @@ fn nested_snippets_resolve_name_before_keyword_and_keep_first_cursor() {
         .unwrap();
     let fields = run.run(&Arguments::new()).unwrap_err();
     assert_eq!(fields[0].options, ["one", "two"]);
-    let args = Arguments::from([("num".into(), String::new())]);
+    let blank = Arguments::from([("num".into(), String::new())]);
+    assert_eq!(run.run(&blank), Err(fields));
+    let args = Arguments::from([("num".into(), "one".into())]);
     let expanded = run.run(&args).unwrap();
-    assert_eq!(expanded.text, "👩‍💻clip{snippet name=\"Root\"} selected !");
+    assert_eq!(expanded.text, "👩‍💻clipone{snippet name=\"Root\"} selected !");
     assert_eq!(expanded.cursor, Some(5));
 }
 

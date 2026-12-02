@@ -10,7 +10,8 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable, Keystroke, Window, div, prelude::*, px,
 };
-use islandcast_core::launcher::palette::{Environment, Palette};
+use islandcast_core::launcher::palette::{Effect, Environment, Palette};
+use islandcast_core::text_items::launcher::ItemAction;
 use islandcast_core::text_items::placeholders::{Argument, Arguments};
 
 use super::{Input, InputState, Launcher, Weight, font, size, spacing, theme};
@@ -27,12 +28,18 @@ struct Strip {
 
 #[derive(Default)]
 pub(super) struct RootArguments {
-    selected: Option<String>,
+    pub(super) selected: Option<String>,
+    had_query: bool,
     drafts: BTreeMap<String, Strip>,
 }
 
 impl Launcher {
     pub(super) fn sync_root_arguments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let has_query = !self.palette.query().is_empty();
+        if self.palette.is_compact() || (!has_query && self.root_arguments.had_query) {
+            self.root_arguments.drafts.clear();
+        }
+        self.root_arguments.had_query = has_query;
         let environment = Environment {
             now: (self.clock)(),
             running: &self.running,
@@ -83,9 +90,28 @@ impl Launcher {
             .flat_map(|strip| &strip.fields)
             .filter_map(|field| {
                 let value = field.input.read(cx).value();
-                (!value.trim().is_empty()).then(|| (field.argument.name.clone(), value.to_string()))
+                (!value.trim().is_empty() && field.argument.allows_choice(&value))
+                    .then(|| (field.argument.name.clone(), value.to_string()))
             })
             .collect()
+    }
+
+    pub(super) fn invalid_choice_for_open<'a>(
+        &self,
+        effects: &'a [Effect],
+        cx: &App,
+    ) -> Option<(&'a str, Entity<InputState>)> {
+        effects.iter().find_map(|effect| {
+            let Effect::TextItem(id, ItemAction::Open | ItemAction::DefaultHandler) = effect else {
+                return None;
+            };
+            let strip = self.root_arguments.drafts.get(id)?;
+            strip.fields.iter().find_map(|field| {
+                let value = field.input.read(cx).value();
+                (!value.trim().is_empty() && !field.argument.allows_choice(&value))
+                    .then(|| (id.as_str(), field.input.clone()))
+            })
+        })
     }
 
     pub(super) fn argument_strip(&mut self) -> Option<AnyElement> {
@@ -122,7 +148,12 @@ impl Launcher {
                 .fields
                 .iter()
                 .find(|field| {
-                    field.argument.required && field.input.read(cx).value().trim().is_empty()
+                    let value = field.input.read(cx).value();
+                    if value.trim().is_empty() {
+                        field.argument.required
+                    } else {
+                        !field.argument.allows_choice(&value)
+                    }
                 })
                 .map(|field| field.input.clone())
         });

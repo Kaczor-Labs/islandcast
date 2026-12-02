@@ -10,12 +10,10 @@
 // Changed in the port: a row names its action instead of holding a closure, so the launcher
 // runs it and a test can read it. Section titles inside a menu, loading rows and row details
 // are left out, because no Islandcast menu has them. So are the rows for deep links,
-// uninstalling, quicklinks, snippets and extensions, which Islandcast does not have. The app
-// menu, from Tinycast/Palette/RootPaletteView.swift, keeps About, Settings and Quit.
+// uninstalling, quicklinks, snippets and extensions, which Islandcast does not have.
 
 //! What the launcher's menus hold, how typing filters them and how tall they open.
 
-use super::command::Command;
 use super::index::{Entry, Kind};
 use crate::downloads_extras::inline::{Calculation, ColorFormat, Swatch, Value};
 use crate::fuzzy;
@@ -36,9 +34,6 @@ pub enum MenuAction {
     PutAnswerInSearchBar,
     CopyCalculation,
     CopyColor(ColorFormat),
-    /// One of the launcher's own commands: Settings or About.
-    RunCommand(Command),
-    QuitIslandcast,
     TextItem(crate::text_items::launcher::ItemAction),
     File(crate::file_search::Action),
 }
@@ -391,33 +386,6 @@ pub fn color_actions(swatch: &Swatch) -> MenuContent {
     }
 }
 
-/// The rows behind the button at the bottom left.
-pub fn app_menu(version: &str) -> MenuContent {
-    MenuContent {
-        header: Some(format!("Islandcast v{version}")),
-        items: vec![
-            MenuItem::new(
-                Command::About.name(),
-                "info.circle",
-                MenuAction::RunCommand(Command::About),
-            ),
-            MenuItem::new(
-                "Settings",
-                "gearshape",
-                MenuAction::RunCommand(Command::Settings),
-            )
-            .shortcut("⌘,"),
-            MenuItem::new(
-                "Quit Islandcast",
-                "rectangle.portrait.and.arrow.right",
-                MenuAction::QuitIslandcast,
-            )
-            .section()
-            .destructive(),
-        ],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,9 +467,5 @@ mod tests {
         assert_eq!(content, 23.0 + 9.0 * 36.0 + 6.0 + 2.0 * 16.5);
         assert!(viewport < content);
         assert!(viewport <= (5.5_f64 * 37.0).round() + 23.0);
-        let short = app_menu("1.0");
-        let (content, viewport) = short.list_extent(0.5);
-        // Header 23, three rows of 36, one gap of 1 and one section break of 16.5.
-        assert_eq!((content, viewport), (148.5, 148.5));
     }
 }

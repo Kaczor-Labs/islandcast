@@ -564,3 +564,180 @@ fn a_command_row_spells_the_hot_key_its_feature_reported(cx: &mut TestAppContext
     scene.update(cx, |view, _, cx| view.set_emoji_shortcut(None, None, cx));
     assert_eq!(caps(cx, emoji), None);
 }
+
+const CHOICE_LINK: &str = "quicklink:choice";
+
+fn open_quicklink_with_choices(cx: &mut TestAppContext) -> Scene {
+    use islandcast_core::text_items::placeholders::Argument;
+
+    let scene = open(cx);
+    scene.update(cx, |view, _, _| {
+        let mut link = Entry::new(CHOICE_LINK, "Example Search", Kind::Quicklink);
+        link.arguments.push(Argument {
+            name: "Scope".into(),
+            options: vec!["local".into(), "remote".into()],
+            default: Some("local".into()),
+            required: false,
+        });
+        view.palette_mut()
+            .index
+            .replace_kind(Kind::Quicklink, vec![link]);
+    });
+    scene.input(cx, "example");
+    scene.press(cx, "tab");
+    scene
+}
+
+#[gpui_kit::test]
+fn quicklink_choices_reject_unlisted_values(cx: &mut TestAppContext) {
+    use islandcast_core::text_items::launcher::ItemAction;
+
+    let scene = open_quicklink_with_choices(cx);
+    scene.input(cx, "lo");
+    scene.press(cx, "enter");
+    assert!(scene.effects.borrow().is_empty());
+    assert!(cx.update(|cx| {
+        scene
+            .view
+            .read(cx)
+            .quicklink_arguments(CHOICE_LINK, cx)
+            .is_empty()
+    }));
+    scene.press(cx, "escape");
+    scene.press(cx, "cmd-k");
+    scene.press(cx, "enter");
+    assert!(
+        scene.effects.borrow().is_empty(),
+        "Actions opened an invalid choice"
+    );
+    assert!(!cx.update(|cx| {
+        scene
+            .view
+            .read(cx)
+            .palette()
+            .ranking
+            .has_ranking(CHOICE_LINK)
+    }));
+
+    scene.input(cx, "cal");
+    scene.press(cx, "enter");
+    assert_eq!(
+        scene.effects.borrow().last(),
+        Some(&Effect::TextItem(CHOICE_LINK.into(), ItemAction::Open))
+    );
+    assert!(cx.update(|cx| {
+        scene
+            .view
+            .read(cx)
+            .palette()
+            .ranking
+            .has_ranking(CHOICE_LINK)
+    }));
+}
+
+#[gpui_kit::test]
+fn quicklink_drafts_are_released_on_hide_and_clear(cx: &mut TestAppContext) {
+    let scene = open_quicklink_with_choices(cx);
+    let values = |cx: &mut TestAppContext| {
+        cx.update(|cx| scene.view.read(cx).quicklink_arguments(CHOICE_LINK, cx))
+    };
+    scene.input(cx, "local");
+    assert_eq!(values(cx).get("Scope").map(String::as_str), Some("local"));
+    scene.update(cx, |view, _, cx| view.clear_file_images(cx));
+    assert!(values(cx).is_empty(), "hiding kept the draft");
+
+    scene.update(cx, |view, window, cx| {
+        view.present_preserving_search(window, cx)
+    });
+    scene.press(cx, "tab");
+    scene.input(cx, "remote");
+    assert_eq!(values(cx).get("Scope").map(String::as_str), Some("remote"));
+    scene.press(cx, "escape");
+    scene.press(cx, "escape");
+    assert!(values(cx).is_empty(), "clearing the search kept the draft");
+}
+
+#[gpui_kit::test]
+fn command_escape_returns_from_a_feature_screen_to_blank_root(cx: &mut TestAppContext) {
+    let scene = open(cx);
+    scene.input(cx, "mail");
+    scene.update(cx, |view, _, cx| {
+        let page = cx.new(|_| gpui_kit::Empty);
+        view.show_page(page.into(), cx);
+    });
+    scene.press(cx, "cmd-escape");
+    assert!(!cx.update(|cx| scene.view.read(cx).has_page()));
+    assert_eq!(scene.query(cx), "");
+    assert!(scene.effects.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn backspace_keeps_clipboard_history_open_during_delete_all(cx: &mut TestAppContext) {
+    use crate::clipboard::{History, Presented, Request};
+    use islandcast_core::clipboard::FileKind;
+
+    let scene = open(cx);
+    let confirmed = Rc::new(std::cell::Cell::new(false));
+    scene.update(cx, |view, window, cx| {
+        let history = cx.new(|cx| History::new(Images::none(), |_| FileKind::Other, window, cx));
+        let confirmed = confirmed.clone();
+        cx.subscribe(&history, move |_, _, request: &Request, _| {
+            if *request == Request::DeleteAll {
+                confirmed.set(true);
+            }
+        })
+        .detach();
+        history.update(cx, |history, cx| {
+            history.present(Presented::default(), window, cx);
+        });
+        view.show_page(history.into(), cx);
+    });
+
+    scene.press(cx, "ctrl-shift-x");
+    scene.press(cx, "backspace");
+    assert!(cx.update(|cx| scene.view.read(cx).has_page()));
+    assert!(!confirmed.get());
+    scene.press(cx, "enter");
+    assert!(confirmed.get());
+
+    scene.press(cx, "backspace");
+    assert!(!cx.update(|cx| scene.view.read(cx).has_page()));
+}
+
+#[gpui_kit::test]
+fn backspace_in_a_feature_search_edits_text_before_returning(cx: &mut TestAppContext) {
+    use gpui_kit::component::input::InputState;
+
+    struct Page(Entity<InputState>);
+
+    impl gpui_kit::Render for Page {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl IntoElement {
+            super::page_search(&self.0, "feature-search", "Search")
+        }
+    }
+
+    let scene = open(cx);
+    scene.input(cx, "mail");
+    scene.update(cx, |view, window, cx| {
+        let search = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value("a", window, cx);
+            input.focus(window, cx);
+            input
+        });
+        let page = cx.new(|_| Page(search));
+        view.show_page_closed_by_escape(page.into(), cx);
+    });
+    scene.press(cx, "backspace");
+    assert!(cx.update(|cx| scene.view.read(cx).has_page()));
+    scene.press(cx, "shift-backspace");
+    assert!(cx.update(|cx| scene.view.read(cx).has_page()));
+    scene.press(cx, "backspace");
+    assert!(!cx.update(|cx| scene.view.read(cx).has_page()));
+    assert_eq!(scene.query(cx), "mail");
+    assert!(scene.effects.borrow().is_empty());
+}
