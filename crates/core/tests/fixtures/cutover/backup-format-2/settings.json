@@ -1,0 +1,46 @@
+{
+  "favoriteApps": [
+    "org.example.fixture"
+  ],
+  "hiddenLauncherItems": [],
+  "hiddenLauncherKinds": [],
+  "launcherAliases": {
+    "command:clipboard-history": "Synthetic History"
+  },
+  "launcherShowsSuggestions": false,
+  "launcherSearchScopes": null,
+  "rootSearchSensitivity": null,
+  "hotkey.togglePalette": {
+    "chord": null
+  },
+  "hotkey.app": {},
+  "fileSearch": {
+    "enabled": false,
+    "show_in_launcher": false,
+    "include_hidden": false,
+    "scopes": [
+      "~"
+    ],
+    "added_ignores": [],
+    "removed_defaults": []
+  },
+  "fileSearchShortcut": null,
+  "popToRootTimeout": 0,
+  "escapeKeyBehavior": "navigateBackOrClose",
+  "calculatorNumberStyle": "system",
+  "animationsEnabled": true,
+  "islandShowsInCaptures": true,
+  "islandAppearance": {
+    "displays": "externalOnly",
+    "size": "compact",
+    "opacity": "balanced"
+  },
+  "systemNotices": {
+    "diskEnabled": true,
+    "diskFloorGb": 20,
+    "batteryEnabled": true,
+    "batteryPercent": 15
+  },
+  "systemMonitorEnabled": false,
+  "musicPlayerEnabled": false
+}

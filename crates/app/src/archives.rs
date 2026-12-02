@@ -1181,6 +1181,11 @@ impl Runtime {
 mod tests {
     use super::*;
 
+    #[test]
+    fn uses_the_legacy_archive_journal_name() {
+        assert_eq!(JOURNAL, "archives.json");
+    }
+
     fn password_job() -> Job {
         let mut job = Job::new("locked.zip".into(), false);
         job.needs_password = true;
