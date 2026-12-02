@@ -39,6 +39,8 @@ regex = "1"
 scraper = { version = "0.24", default-features = false }
 ego-tree = "0.10"
 sha1 = "0.11"
+memchr = "2"
+subtle = "2"
 url = "2"
 time = { version = "0.3", optional = true, features = ["formatting", "parsing"] }
 percent-encoding = "2"

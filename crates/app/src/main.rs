@@ -9,6 +9,7 @@ mod hyper_key;
 mod push;
 mod text_items;
 mod timer;
+mod transcription_server;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::fs;
@@ -107,6 +108,10 @@ fn data_folder() -> Option<PathBuf> {
     Some(PathBuf::from(home).join("Library/Application Support/Islandcast"))
 }
 
+fn speech_models(home: &Path) -> PathBuf {
+    home.join("Library/Caches/Islandcast/Speech")
+}
+
 fn read(file: &str) -> Option<String> {
     std::fs::read_to_string(data_folder()?.join(file)).ok()
 }
@@ -202,6 +207,8 @@ fn start(cx: &mut App) {
     Theme::update(cx, |theme| theme.cursor_blink = CursorBlink::steady());
     islandcast_mac::install_romanization();
     let display_sound = display_sound::Feature::start(cx);
+    let speech = islandcast_core::downloads_extras::speech_use::SpeechUse::default();
+    transcription_server::setup(speech.clone(), cx);
 
     // Bound once every window exists; the views' callbacks reach the island through it.
     let island: Rc<OnceCell<Rc<Island>>> = Rc::new(OnceCell::new());
@@ -552,7 +559,7 @@ fn start(cx: &mut App) {
     window_management::wire(&bound, cx);
     capture::setup(&bound, cx);
     timer::setup(&bound, cx);
-    downloads_extras::setup(&bound, cx);
+    downloads_extras::setup(&bound, speech, cx);
     archives::setup(&bound, cx);
     script_commands::setup(&bound, cx);
     system_notices::setup(&bound, cx);
@@ -715,6 +722,7 @@ fn open_settings(
             panes.extend(ai_usage::panes(window, cx));
             panes.extend(clipboard::panes(window, cx));
             panes.extend(downloads_extras::panes(window, cx));
+            panes.push((Tab::Transcription, transcription_server::pane(window, cx)));
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
             let _ = views.set((
                 view.clone(),

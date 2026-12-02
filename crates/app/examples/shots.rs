@@ -432,6 +432,17 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                 ];
                 panes.extend(text_items::panes(window, cx));
                 panes.extend(downloads_extras::panes(window, cx));
+                panes.push((
+                    Tab::Transcription,
+                    cx.new(|cx| {
+                        islandcast_ui::transcription_server::Page::new(
+                            Default::default(),
+                            window,
+                            cx,
+                        )
+                    })
+                    .into(),
+                ));
                 let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
                 slot.set(Some(general));
                 cx.new(|_| Stage::settings(view.into()))
@@ -446,7 +457,11 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
             .expect("the window is open");
         capture(cx, window, folder, name);
     };
+    act(cx, "11-settings-transcription.png", &|window, cx| {
+        choose_tab(window, cx, "transcription");
+    });
     act(cx, "11a-settings-hyper-diagnostics.png", &|window, cx| {
+        choose_tab(window, cx, "general");
         general.update(cx, |general, cx| {
             general.set_hyper_key(hyper_snapshot(true), window, cx);
             general

@@ -28,6 +28,7 @@ pub enum Tab {
     Emoji,
     Capture,
     Downloads,
+    Transcription,
     SmallTools,
     MacTools,
     Backup,
@@ -35,7 +36,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::General,
         Self::Island,
         Self::AiUsage,
@@ -53,6 +54,7 @@ impl Tab {
         Self::Emoji,
         Self::Capture,
         Self::Downloads,
+        Self::Transcription,
         Self::SmallTools,
         Self::MacTools,
         Self::Backup,
@@ -85,6 +87,7 @@ impl Tab {
             Self::Clipboard => "clipboard",
             Self::ClipboardFiles => "clipboard-files",
             Self::Downloads => "downloads",
+            Self::Transcription => "transcription",
             Self::SmallTools => "small-tools",
             Self::MacTools => "mac-tools",
             Self::ScriptCommands => "script-commands",
@@ -111,6 +114,7 @@ impl Tab {
             Self::Clipboard => "Clipboard",
             Self::ClipboardFiles => "Clipboard & Files",
             Self::Downloads => "Downloads",
+            Self::Transcription => "Transcription",
             Self::SmallTools => "Small Tools",
             Self::MacTools => "Mac Tools",
             Self::ScriptCommands => "Script Commands",
@@ -137,6 +141,7 @@ impl Tab {
             Self::Clipboard => "list.clipboard.fill",
             Self::ClipboardFiles => "doc.on.clipboard.fill",
             Self::Downloads => "arrow.down.circle.fill",
+            Self::Transcription => "waveform",
             Self::SmallTools => "wrench.and.screwdriver.fill",
             Self::MacTools => "hammer.fill",
             Self::ScriptCommands => "terminal.fill",
@@ -159,6 +164,7 @@ impl Tab {
             Self::Snippets => IconTint::Brown,
             Self::Clipboard | Self::ClipboardFiles => IconTint::Indigo,
             Self::Downloads => IconTint::Cyan,
+            Self::Transcription => IconTint::Indigo,
             Self::SmallTools | Self::MacTools => IconTint::Gray,
             Self::ScriptCommands => IconTint::Graphite,
             Self::Island => IconTint::Gray,
@@ -216,6 +222,7 @@ impl Section {
                 Tab::Emoji,
                 Tab::Capture,
                 Tab::Downloads,
+                Tab::Transcription,
                 Tab::SmallTools,
                 Tab::MacTools,
             ],

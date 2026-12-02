@@ -902,6 +902,17 @@ pub static ENTRIES: &[Entry] = &[
             "transcription",
         ],
     ),
+    Entry::pane(
+        Tab::Transcription,
+        &[
+            "share local transcription with other apps",
+            "server",
+            "port",
+            "token",
+            "openai",
+            "parakeet",
+        ],
+    ),
     Entry::pane(Tab::SmallTools, &["islandcast", "addons"]),
     Entry::row(
         Anchor::SMALL_TOOLS,
@@ -989,7 +1000,7 @@ mod tests {
     use super::*;
 
     /// Islandcast's own pages, in the order the index lists them.
-    const OWN: [Tab; 10] = [
+    const OWN: [Tab; 11] = [
         Tab::Island,
         Tab::AiUsage,
         Tab::KeyboardMouse,
@@ -997,6 +1008,7 @@ mod tests {
         Tab::Capture,
         Tab::ClipboardFiles,
         Tab::Downloads,
+        Tab::Transcription,
         Tab::SmallTools,
         Tab::ScriptCommands,
         Tab::MacTools,
@@ -1283,6 +1295,7 @@ mod tests {
                 "Torrents",
                 "Disable Automatic iPhone Backups",
                 "Parakeet Ultra",
+                "Transcription",
                 "Small Tools",
                 "Small Tools",
                 "Calculator History",
