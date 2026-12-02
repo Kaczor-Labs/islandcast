@@ -86,7 +86,7 @@ impl Island {
 
     fn show_system_notice(self: &Rc<Self>, cx: &mut App) {
         let notice = self.system_notices.borrow().notice(unix_now());
-        let width = notice.map_or(PILL_WIDTH, |notice| {
+        let width = notice.map(|notice| {
             (50.0 + 7.0 * notice.text().chars().count() as f64).clamp(PILL_WIDTH, 460.0)
         });
         let weak = Rc::downgrade(self);

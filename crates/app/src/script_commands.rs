@@ -7,7 +7,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{AnyView, App, AppContext, Context, Entity, Global, Task};
-use islandcast_core::island::PILL_WIDTH;
 use islandcast_core::launcher::palette::Effect;
 use islandcast_core::script_commands::{
     self, Card, Catalog, ENTRY_PREFIX, Mode, Presentation, Tone,
@@ -251,7 +250,7 @@ impl Runtime {
     }
 
     fn refresh_pill(&self, cx: &mut Context<Self>) {
-        let width = self.card.as_ref().map_or(PILL_WIDTH, Card::pill_width);
+        let width = self.card.as_ref().map(Card::pill_width);
         let card = self.card.clone();
         let island = self.island.clone();
         island.pill_view.update(cx, |pill, cx| {

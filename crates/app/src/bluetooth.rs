@@ -169,10 +169,7 @@ fn apply(cx: &mut App) {
             runtime.wake = timer;
         }
     });
-    let width = notice.as_ref().map_or(
-        islandcast_core::island::PILL_WIDTH,
-        islandcast_ui::bluetooth::pill_width,
-    );
+    let width = notice.as_ref().map(islandcast_ui::bluetooth::pill_width);
     island.pill_view.update(cx, |pill, cx| {
         pill.set_bluetooth_notice(notice, dismiss, images(), cx)
     });

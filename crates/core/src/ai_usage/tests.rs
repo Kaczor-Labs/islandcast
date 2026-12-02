@@ -203,35 +203,16 @@ fn search_folders_add_installer_folders_once() {
 
 #[cfg(unix)]
 mod cli {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
 
-    fn script(dir: &Path, name: &str, body: &str) {
-        let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("writes");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ai_usage")
     }
 
     #[test]
     fn fetch_reads_each_cli_and_reports_its_failures() {
-        let dir = tempfile::tempdir().expect("a temporary folder");
-        let dirs = [dir.path(), Path::new("/bin"), Path::new("/usr/bin")].map(Path::to_owned);
-        script(
-            dir.path(),
-            "agy",
-            "printf 'Gemini Models\\tWeekly Limit Remaining\\t92%%\\t2026-12-06T15:25:30Z\\n'",
-        );
-        script(
-            dir.path(),
-            "claude",
-            r#"read a; read b; printf '{"type":"control_response","response":{"subtype":"success","request_id":"2","response":{"rate_limits_available":true,"subscription_type":"%s","rate_limits":{"five_hour":{"utilization":40,"resets_at":"2026-12-01T05:00:00Z"}}}}}\n' "$CLAUDE_CONFIG_DIR"; exec sleep 5"#,
-        );
-        script(
-            dir.path(),
-            "codex",
-            "read a; read b; read c; echo 'not json'; echo '{\"id\":2,\"result\":{}}'",
-        );
+        let dir = fixtures();
+        let dirs = [dir.as_path(), Path::new("/bin"), Path::new("/usr/bin")].map(Path::to_owned);
         let now = 1_000;
 
         let agy = fetch(
@@ -258,7 +239,6 @@ mod cli {
         let codex = fetch(&account(Provider::Codex, "X"), &dirs, None, TIMEOUT, now);
         assert!(matches!(codex, Err(Error::Target(_))), "{codex:?}");
 
-        script(dir.path(), "grok", "read a; read b; exec sleep 30");
         let grok = fetch(
             &account(Provider::Grok, "G"),
             &dirs,
@@ -271,20 +251,15 @@ mod cli {
 
     #[test]
     fn resolve_needs_an_executable_file() {
-        let dir = tempfile::tempdir().expect("a temporary folder");
-        let plain = dir.path().join("plain");
-        std::fs::write(&plain, "").expect("writes");
-        let dirs = [dir.path().to_owned()];
+        let dir = fixtures();
+        let plain = dir.join("plain");
+        let dirs = [dir.clone()];
         assert!(matches!(resolve("plain", &dirs), Err(Error::Missing(_))));
         assert!(matches!(resolve(" ", &dirs), Err(Error::Missing(_))));
         assert!(matches!(
             resolve(&plain.display().to_string(), &dirs),
             Err(Error::Missing(_))
         ));
-        script(dir.path(), "run", "true");
-        assert_eq!(
-            resolve("run", &dirs).expect("found"),
-            dir.path().join("run")
-        );
+        assert_eq!(resolve("run", &dirs).expect("found"), dir.join("run"));
     }
 }

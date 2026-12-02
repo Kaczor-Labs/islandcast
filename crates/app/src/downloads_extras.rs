@@ -1084,30 +1084,32 @@ fn now() -> i64 {
     islandcast::now() as i64
 }
 
+/// The first active slot holds the pill, in the order the pill draws, and hides the ones after
+/// it. Activity widens the pill, never narrows it below the resting width.
+fn active_pill_width(slots: [Option<f64>; 8]) -> f64 {
+    let rest = islandcast_core::island::PILL_WIDTH;
+    slots
+        .into_iter()
+        .flatten()
+        .next()
+        .map_or(rest, |width| width.max(rest))
+}
+
 impl Island {
     pub(super) fn download_pill_frame(
         &self,
         mut frame: islandcast_core::Rect,
     ) -> islandcast_core::Rect {
-        // The first activity that shows holds the pill, in the order the pill draws. A countdown
-        // always has a width; the others count only when wider than the resting pill.
-        // Activity widens the pill, never narrows it below its chosen size.
-        let rest = islandcast_core::island::PILL_WIDTH;
-        let wide = |width: f64| (width > rest).then_some(width);
-        let width = [
-            wide(self.archive_pill_width.get()),
-            wide(self.system_pill_width.get()),
-            wide(self.bluetooth_pill_width.get()),
-            wide(self.script_pill_width.get()),
+        let width = active_pill_width([
+            self.archive_pill_width.get(),
+            self.system_pill_width.get(),
+            self.bluetooth_pill_width.get(),
+            self.script_pill_width.get(),
             self.timer_pill_width.get(),
-            wide(super::push::pill_width()),
-            wide(self.download_pill_width.get()),
-            wide(self.music.pill_width()),
-        ]
-        .into_iter()
-        .flatten()
-        .next()
-        .unwrap_or(rest)
+            super::push::pill_width(),
+            self.download_pill_width.get(),
+            self.music.pill_width(),
+        ])
         .max(frame.width);
         frame.x -= (width - frame.width) / 2.0;
         frame.width = width;
@@ -1115,14 +1117,12 @@ impl Island {
     }
 
     fn set_download_activity(self: &Rc<Self>, activity: Option<IslandActivity>, cx: &mut App) {
-        let width = activity
-            .as_ref()
-            .map_or(islandcast_core::island::PILL_WIDTH, |item| {
-                (28.0
-                    + 7.0 * item.text.chars().count() as f64
-                    + if item.fraction.is_some() { 41.0 } else { 0.0 })
-                .clamp(islandcast_core::island::PILL_WIDTH, 460.0)
-            });
+        let width = activity.as_ref().map(|item| {
+            (28.0
+                + 7.0 * item.text.chars().count() as f64
+                + if item.fraction.is_some() { 41.0 } else { 0.0 })
+            .clamp(islandcast_core::island::PILL_WIDTH, 460.0)
+        });
         self.pill_view
             .update(cx, |pill, cx| pill.set_download_activity(activity, cx));
         if self.download_pill_width.replace(width) != width {
@@ -1134,5 +1134,27 @@ impl Island {
             })
             .detach();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use islandcast_core::island::PILL_WIDTH;
+
+    use super::active_pill_width;
+
+    #[test]
+    fn a_short_active_item_keeps_hidden_items_from_widening_the_pill() {
+        let short = Some(PILL_WIDTH - 10.0);
+        let hidden = Some(300.0);
+        assert_eq!(
+            active_pill_width([short, None, None, None, None, None, hidden, None]),
+            PILL_WIDTH
+        );
+        assert_eq!(
+            active_pill_width([None, None, None, None, None, None, hidden, short]),
+            300.0
+        );
+        assert_eq!(active_pill_width([None; 8]), PILL_WIDTH);
     }
 }

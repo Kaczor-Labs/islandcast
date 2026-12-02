@@ -920,7 +920,7 @@ impl Runtime {
                     failed: false,
                 })
             });
-        let width = notice.as_ref().map_or(PILL_WIDTH, |notice| {
+        let width = notice.as_ref().map(|notice| {
             let spinner = if notice.running { 28.0 } else { 0.0 };
             (50.0 + 7.0 * notice.text.chars().count() as f64 + spinner).clamp(PILL_WIDTH, 460.0)
         });

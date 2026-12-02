@@ -208,7 +208,7 @@ impl Render for SettingsSection {
             battery.build(),
             threshold.build(),
         ];
-        form::section(Some("Notices"), rows)
+        form::rows(rows)
     }
 }
 

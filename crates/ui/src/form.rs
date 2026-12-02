@@ -309,23 +309,31 @@ impl RenderOnce for Page {
     }
 }
 
+/// Rows with a hairline between each two, for a view that joins another section's card.
+pub fn rows(rows: Vec<AnyElement>) -> AnyElement {
+    let last = rows.len().saturating_sub(1);
+    div()
+        .flex()
+        .flex_col()
+        .children(rows.into_iter().enumerate().map(|(index, row)| {
+            div()
+                .flex()
+                .flex_col()
+                .child(row)
+                .when(index < last, |this| {
+                    this.child(
+                        div()
+                            .mx(px(metrics::ROW_PADDING))
+                            .h(px(theme::size::HAIRLINE))
+                            .bg(theme::separator()),
+                    )
+                })
+        }))
+        .into_any_element()
+}
+
 /// A titled group of rows on one card, with a hairline between each two rows.
 pub fn section(header: Option<&str>, rows: Vec<AnyElement>) -> AnyElement {
-    let last = rows.len().saturating_sub(1);
-    let rows = rows.into_iter().enumerate().map(|(index, row)| {
-        div()
-            .flex()
-            .flex_col()
-            .child(row)
-            .when(index < last, |this| {
-                this.child(
-                    div()
-                        .mx(px(metrics::ROW_PADDING))
-                        .h(px(theme::size::HAIRLINE))
-                        .bg(theme::separator()),
-                )
-            })
-    });
     div()
         .flex()
         .flex_col()
@@ -350,7 +358,7 @@ pub fn section(header: Option<&str>, rows: Vec<AnyElement>) -> AnyElement {
                 .border_1()
                 .border_color(theme::white(0.06))
                 .overflow_hidden()
-                .children(rows),
+                .child(self::rows(rows)),
         )
         .into_any_element()
 }

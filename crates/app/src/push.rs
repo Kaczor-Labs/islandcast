@@ -119,12 +119,12 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
     .detach();
 }
 
-/// How wide the resting pill grows for the pushed badge.
-pub(crate) fn pill_width() -> f64 {
+/// How wide the resting pill grows for the pushed badge, or `None` while no badge shows.
+pub(crate) fn pill_width() -> Option<f64> {
     PUSH.with(|slot| {
-        slot.borrow().as_ref().map_or(PILL_WIDTH, |push| {
-            badge_width(push.board.borrow().badge().as_ref(), PILL_WIDTH)
-        })
+        let push = slot.borrow().clone()?;
+        let badge = push.board.borrow().badge()?;
+        Some(badge_width(Some(&badge), PILL_WIDTH))
     })
 }
 

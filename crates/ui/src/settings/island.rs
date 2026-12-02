@@ -210,7 +210,7 @@ impl Island {
         }
     }
 
-    /// Shows the low disk and low battery settings under the Island section.
+    /// Shows the low disk and low battery rows first in the Notices section.
     pub fn attach_notices(&mut self, view: gpui_kit::AnyView) {
         self.notices = Some(view);
     }
@@ -510,10 +510,13 @@ impl Render for Island {
                 vec![displays.build(), size.build(), opacity.build(), reset],
             ),
         ];
-        sections.extend(self.notices.clone().map(IntoElement::into_any_element));
+        let notices = self.notices.clone().map(IntoElement::into_any_element);
         sections.push(form::section(
-            Some("Island Notices"),
-            vec![battery.build(), threshold.build()],
+            Some("Notices"),
+            notices
+                .into_iter()
+                .chain([battery.build(), threshold.build()])
+                .collect(),
         ));
         sections.push(form::section(Some("Day"), self.day_rows(cx)));
         form::page("settings-island", &self.scroll, sections)

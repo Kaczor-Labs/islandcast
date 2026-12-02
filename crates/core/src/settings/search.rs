@@ -611,15 +611,9 @@ pub static ENTRIES: &[Entry] = &[
         &["power", "charge", "notice", "alert"],
     ),
     Entry::row(
-        Anchor::ISLAND,
+        Anchor::ISLAND_NOTICES,
         "Low Bluetooth battery",
-        &[
-            "island notices",
-            "headphones",
-            "airpods",
-            "mouse",
-            "keyboard",
-        ],
+        &["notices", "headphones", "airpods", "mouse", "keyboard"],
     ),
     Entry::row(
         Anchor::ISLAND_DAY,
@@ -1102,6 +1096,18 @@ mod tests {
                 entry.and_then(|entry| entry.anchor()),
                 Some(Anchor::ISLAND_APPEARANCE),
                 "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_notice_row_sits_under_the_one_notices_heading() {
+        for title in ["Low disk space", "Low battery", "Low Bluetooth battery"] {
+            let entry = ENTRIES.iter().find(|entry| entry.title() == title);
+            assert_eq!(
+                entry.and_then(Entry::anchor),
+                Some(Anchor::ISLAND_NOTICES),
+                "{title}"
             );
         }
     }

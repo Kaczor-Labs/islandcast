@@ -51,6 +51,10 @@ const TIMER_INVENTORY: &[(&str, usize)] = &[
     ("crates/mac/src/taildrop/process.rs", 3),
     ("crates/mac/src/text_items/watch.rs", 3),
     ("crates/mac/src/window_management/space.rs", 1),
+    ("crates/ui/src/launcher/mod.rs", 1),
+    ("crates/ui/src/launcher/settings.rs", 1),
+    ("crates/ui/src/settings/mod.rs", 2),
+    ("crates/ui/src/system_monitor/mod.rs", 1),
 ];
 
 /// SHA-1 of private words, lowercase, so this public file does not name them.
@@ -167,7 +171,7 @@ fn background_timers_match_the_inventory() {
         r"thread::sleep\b|recv_timeout\b|wait_timeout|park_timeout\b|\.timer\(|Timer::(?:after|interval)\b|mac::after\(|timerWithTimeInterval|scheduledTimerWithTimeInterval|CFRunLoopTimer|CVDisplayLink|CADisplayLink|dispatch_after\b",
     )
     .expect("timer pattern");
-    let found: BTreeMap<String, usize> = ["crates/app", "crates/mac"]
+    let found: BTreeMap<String, usize> = ["crates/app", "crates/mac", "crates/ui"]
         .into_iter()
         .flat_map(|dir| files(&root, dir))
         .filter(|(path, _)| {
@@ -186,7 +190,7 @@ fn background_timers_match_the_inventory() {
         .collect();
     assert!(
         found == expected,
-        "timers in crates/app or crates/mac changed. If the change keeps the app asleep while \
+        "timers in crates/app, crates/mac or crates/ui changed. If the change keeps the app asleep while \
          idle, replace TIMER_INVENTORY in {THIS_FILE} with:\n{table}"
     );
 }

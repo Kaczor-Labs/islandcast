@@ -10,7 +10,6 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{AnyView, App, AppContext, AsyncApp, Entity, Task};
-use islandcast_core::island::PILL_WIDTH;
 use islandcast_core::music::{Command, Control, PlaybackState, Player, Report, Source};
 use islandcast_mac::music::{self as platform, Announcements};
 use islandcast_ui::music::{Page, line_width};
@@ -31,7 +30,7 @@ pub(crate) struct Music {
     announcements: RefCell<Option<(Announcements, Task<()>)>>,
     page: OnceCell<Entity<Page>>,
     ticker: RefCell<Option<Task<()>>>,
-    pill_width: Cell<f64>,
+    pill_width: Cell<Option<f64>>,
 }
 
 impl Default for Music {
@@ -41,14 +40,14 @@ impl Default for Music {
             announcements: RefCell::default(),
             page: OnceCell::new(),
             ticker: RefCell::default(),
-            pill_width: Cell::new(PILL_WIDTH),
+            pill_width: Cell::new(None),
         }
     }
 }
 
 impl Music {
-    /// The closed pill's width for the playing line, or the resting width.
-    pub(crate) fn pill_width(&self) -> f64 {
+    /// The closed pill's width for the playing line, or `None` while nothing plays.
+    pub(crate) fn pill_width(&self) -> Option<f64> {
         self.pill_width.get()
     }
 }
@@ -114,7 +113,7 @@ fn refresh(island: &Rc<Island>, cx: &mut App) {
         let player = island.music.player.borrow();
         (player.closed_summary(), player.now_playing().cloned())
     };
-    let width = summary.as_ref().map_or(PILL_WIDTH, line_width);
+    let width = summary.as_ref().map(line_width);
     let open = {
         let island = Rc::downgrade(island);
         move |cx: &mut App| {
@@ -147,7 +146,10 @@ fn tick(island: &Rc<Island>, cx: &mut App) {
         return;
     };
     let visible = island.launcher.is_visible()
-        && island.view.read(cx).shows_page(page.entity_id())
+        && {
+            let view = island.view.read(cx);
+            view.shows_page(page.entity_id()) && view.page_on_top()
+        }
         && page.read(cx).is_playing();
     if !visible {
         island.music.ticker.replace(None);
@@ -163,7 +165,9 @@ fn tick(island: &Rc<Island>, cx: &mut App) {
             let Some(island) = weak.upgrade() else { return };
             let page_id = page.entity_id();
             let visible = island.launcher_is_open(cx)
-                && island.view.update(cx, |view, _| view.shows_page(page_id));
+                && island
+                    .view
+                    .update(cx, |view, _| view.shows_page(page_id) && view.page_on_top());
             if !visible || !page.update(cx, |page, _| page.is_playing()) {
                 island.music.ticker.replace(None);
                 return;

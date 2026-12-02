@@ -113,3 +113,16 @@ fn a_newline_counts_toward_the_wire_frame_limit() {
     drop(server);
     let _ = writer.join();
 }
+
+#[test]
+fn a_frame_from_a_closed_peer_reads_at_once() {
+    let (mut client, mut server) = UnixStream::pair().expect("a pair");
+    let line = ipc::encode(&notice()).expect("encodes");
+    client
+        .write_all(line.trim_end().as_bytes())
+        .expect("writes");
+    drop(client);
+    let started = Instant::now();
+    assert_eq!(read_frame(&mut server, CLIENT_DEADLINE), Ok(notice()));
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
