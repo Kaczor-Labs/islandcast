@@ -20,6 +20,7 @@ final class Island: NSObject, NSApplicationDelegate {
         }
         system.start()
         system.summonLauncher = { [weak self] in self?.panel.toggle() }
+        system.reportProblem = { [weak self] message in self?.launcher.error = message }
         launcher.willOpen = { [weak self] in self?.system.launcherOpening() }
         launcher.runWindowAction = { [weak self] id in self?.system.runWindow(id) }
         launcher.runNoiseControl = { [weak self] id in self?.system.runNoiseControl(id) }

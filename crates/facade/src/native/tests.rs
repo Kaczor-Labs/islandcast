@@ -230,3 +230,81 @@ fn corrupt_system_journal_refuses_a_write_through_the_c_abi() {
 
     assert_eq!(fs::read_to_string(journal).unwrap(), "damaged");
 }
+
+#[cfg(target_os = "macos")]
+pub(super) unsafe fn system_request(
+    core: *mut crate::IcCore,
+    mut request: Value,
+) -> (crate::Status, Value) {
+    request["version"] = json!(super::SCHEMA_VERSION);
+    request["kind"] = json!("system");
+    let input = request.to_string();
+    let mut out = IcBuf::default();
+    // SAFETY: The caller owns the live handle and both byte buffers outlive the call.
+    let status = unsafe {
+        ic_native_update(
+            core,
+            input.as_ptr(),
+            input.len().try_into().unwrap(),
+            &mut out,
+        )
+    };
+    let reply = if out.data.is_null() {
+        Value::Null
+    } else {
+        // SAFETY: The response points to its initialized bytes until ic_buf_free.
+        serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len as usize) })
+            .unwrap()
+    };
+    // SAFETY: The buffer is still owned by this test.
+    assert_eq!(unsafe { ic_buf_free(out) }, OK);
+    (status, reply)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn process_snapshot_refuses_a_stale_generation_through_the_abi() {
+    use std::process::{Child, Command, Stdio};
+
+    struct Fixture(Child);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            let _ = self.0.wait();
+        }
+    }
+
+    let mut child = Fixture(
+        Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    // SAFETY: This test exclusively owns the handle and closes it on this thread.
+    unsafe {
+        let mut core = ptr::null_mut();
+        assert_eq!(ic_core_open(ptr::null(), 0, &mut core), OK);
+        let (status, snapshot) =
+            system_request(core, json!({"feature":"processes","event":"snapshot"}));
+        assert_eq!(status, OK);
+        let pid = child.0.id();
+        assert!(
+            snapshot["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["pid"] == pid && row["can_signal"] == true)
+        );
+        let generation = snapshot["generation"].as_u64().unwrap();
+        let (status, result) = system_request(
+            core,
+            json!({
+                "feature":"processes","event":"signal","pid":pid,"generation":generation-1,"force":true
+            }),
+        );
+        assert_eq!(ic_core_close(core), OK);
+        assert_eq!(status, OK);
+        assert!(result["error"].is_string(), "{result}");
+        assert!(child.0.try_wait().unwrap().is_none());
+    }
+}

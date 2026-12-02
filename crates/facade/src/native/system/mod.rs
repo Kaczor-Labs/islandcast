@@ -108,14 +108,22 @@ impl Host {
         {
             return Err(INVALID_ARGUMENT);
         }
+        if self.started
+            && matches!(
+                &input,
+                Input::MacTools(_) | Input::Processes(_) | Input::ScriptCommands(_)
+            )
+        {
+            return Err(INVALID_ARGUMENT);
+        }
         Ok(match input {
             Input::Lifecycle(Lifecycle::Start) => {
                 let Some(data) = data else {
                     return Err(INVALID_ARGUMENT);
                 };
                 if !self.started {
-                    if RUNNING.replace(true) {
-                        return Ok(error("System adapters already have an owner."));
+                    if let Err(problem) = claim_owner() {
+                        return Ok(problem);
                     }
                     self.started = true;
                     self.bluetooth.start(data);
@@ -155,6 +163,13 @@ impl Drop for Host {
     }
 }
 
+fn claim_owner() -> Result<(), Value> {
+    if RUNNING.replace(true) {
+        return Err(error("System adapters already have an owner."));
+    }
+    Ok(())
+}
+
 fn error(message: impl std::fmt::Display) -> Value {
     json!({ "error": message.to_string() })
 }
@@ -167,4 +182,74 @@ fn save(data: &Path, file: &str, bytes: &[u8]) -> std::io::Result<()> {
     temporary.as_file().sync_all()?;
     temporary.persist(data.join(file))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lifecycle_start_refuses_a_worker_thread() {
+        use crate::{OK, ic_core_close, ic_core_open, native::tests::system_request};
+        use std::{os::unix::ffi::OsStrExt, ptr};
+
+        assert!(!is_main_thread());
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().as_os_str().as_bytes();
+        // SAFETY: The handle is exclusively owned by this test thread.
+        unsafe {
+            let mut core = ptr::null_mut();
+            assert_eq!(
+                ic_core_open(data.as_ptr(), data.len().try_into().unwrap(), &mut core),
+                OK
+            );
+            // Reserve the owner so even a missing thread guard cannot start observers.
+            RUNNING.set(true);
+            let result = system_request(core, json!({"feature":"lifecycle","event":"start"}));
+            RUNNING.set(false);
+            assert_eq!(ic_core_close(core), OK);
+            assert_eq!(result, (INVALID_ARGUMENT, Value::Null));
+        }
+    }
+
+    #[test]
+    fn closing_a_live_handle_refuses_a_worker_thread() {
+        use crate::{OK, ic_core_close, ic_core_open};
+        use std::ptr;
+
+        assert!(!is_main_thread());
+        // SAFETY: The handle is exclusively owned by this test thread. The started
+        // flag simulates an active handle without creating any platform observers.
+        unsafe {
+            let mut core = ptr::null_mut();
+            assert_eq!(ic_core_open(ptr::null(), 0, &mut core), OK);
+            (*core).native.system.started = true;
+            assert_eq!(ic_core_close(core), INVALID_ARGUMENT);
+            (*core).native.system.started = false;
+            assert_eq!(ic_core_close(core), OK);
+        }
+    }
+
+    #[test]
+    fn a_reserved_owner_is_not_replaced() {
+        RUNNING.set(true);
+        assert!(claim_owner().is_err());
+        assert!(RUNNING.replace(false));
+        assert!(claim_owner().is_ok());
+        assert!(RUNNING.replace(false));
+    }
+
+    #[test]
+    fn blocking_requests_refuse_the_live_handle() {
+        let mut host = Host::default();
+        host.started = true;
+        for request in [
+            json!({"feature":"mac_tools","event":"undo"}),
+            json!({"feature":"processes","event":"close"}),
+            json!({"feature":"script_commands","event":"scan"}),
+        ] {
+            let input = serde_json::from_value(request.clone()).unwrap();
+            assert_eq!(host.update(input, None), Err(INVALID_ARGUMENT), "{request}");
+        }
+    }
 }

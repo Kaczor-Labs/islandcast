@@ -96,11 +96,23 @@ pub fn is_main_thread() -> bool {
 
 /// Queues an event after the current native call returns to the main loop.
 pub fn notify_host(name: &'static str) {
+    post_host_notification(name, None);
+}
+
+/// Queues a main-thread event carrying a diagnostic as the notification object.
+pub fn notify_host_message(name: &'static str, message: String) {
+    post_host_notification(name, Some(message));
+}
+
+fn post_host_notification(name: &'static str, message: Option<String>) {
     dispatch2::DispatchQueue::main().exec_async(move || {
-        // SAFETY: Notification delivery is on the main queue and has no borrowed payload.
+        let message = message.as_deref().map(NSString::from_str);
+        // SAFETY: Notification delivery is on the main queue. Both strings live through delivery.
         unsafe {
-            NSNotificationCenter::defaultCenter()
-                .postNotificationName_object(&NSString::from_str(name), None);
+            NSNotificationCenter::defaultCenter().postNotificationName_object(
+                &NSString::from_str(name),
+                message.as_deref().map(NSString::as_ref),
+            );
         }
     });
 }

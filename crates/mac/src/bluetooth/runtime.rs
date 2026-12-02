@@ -35,6 +35,30 @@ struct State {
     deadline: Option<Deadline>,
 }
 
+impl State {
+    fn wake_is_due(&self, now: Duration) -> bool {
+        self.battery.watch.next_wake().is_some_and(|at| at <= now)
+    }
+
+    fn begin_read(&mut self) -> bool {
+        if self.reading {
+            self.refresh_pending = true;
+            return false;
+        }
+        self.reading = true;
+        true
+    }
+
+    fn finish_read(&mut self, accessories: Vec<Accessory>) -> bool {
+        self.reading = false;
+        if std::mem::take(&mut self.refresh_pending) {
+            return true;
+        }
+        self.battery.accessories = accessories;
+        false
+    }
+}
+
 struct Live {
     state: Mutex<State>,
     changed: Box<dyn Fn() + Send + Sync>,
@@ -85,10 +109,7 @@ impl Runtime {
                         .state
                         .lock()
                         .expect("Bluetooth state lock poisoned")
-                        .battery
-                        .watch
-                        .next_wake()
-                        .is_some_and(|at| at <= timer::now());
+                        .wake_is_due(timer::now());
                     if due {
                         live.refresh();
                     }
@@ -156,13 +177,13 @@ impl Drop for Runtime {
 
 impl Live {
     fn refresh(self: &Arc<Self>) {
-        {
-            let mut state = self.state.lock().expect("Bluetooth state lock poisoned");
-            if state.reading {
-                state.refresh_pending = true;
-                return;
-            }
-            state.reading = true;
+        let should_read = self
+            .state
+            .lock()
+            .expect("Bluetooth state lock poisoned")
+            .begin_read();
+        if !should_read {
+            return;
         }
         if !any_connected() {
             self.complete(&[]);
@@ -184,17 +205,11 @@ impl Live {
 
     fn complete(self: &Arc<Self>, hid: &[(String, u8)]) {
         let accessories = accessories(hid);
-        let again = {
-            let mut state = self.state.lock().expect("Bluetooth state lock poisoned");
-            state.reading = false;
-            if state.refresh_pending {
-                state.refresh_pending = false;
-                true
-            } else {
-                state.battery.accessories = accessories;
-                false
-            }
-        };
+        let again = self
+            .state
+            .lock()
+            .expect("Bluetooth state lock poisoned")
+            .finish_read(accessories);
         if again {
             self.refresh();
         } else {
@@ -224,6 +239,34 @@ mod tests {
     use islandcast_core::bluetooth::Levels;
 
     use super::*;
+
+    #[test]
+    fn waking_only_refreshes_a_due_dismissal() {
+        let mut state = State::default();
+        assert!(!state.wake_is_due(Duration::ZERO));
+        state.battery.accessories.push(Accessory {
+            id: "fixture".into(),
+            name: "Earbuds".into(),
+            connected: true,
+            levels: Levels::from_reported(0, 20, 85, 1),
+        });
+        state.battery.update(Duration::ZERO);
+        state.battery.watch.dismiss("fixture", Duration::ZERO);
+        let deadline = state.battery.watch.next_wake().unwrap();
+        assert!(!state.wake_is_due(deadline - Duration::from_secs(1)));
+        assert!(state.wake_is_due(deadline));
+    }
+
+    #[test]
+    fn a_new_event_coalesces_with_the_read_in_flight() {
+        let mut state = State::default();
+        assert!(state.begin_read());
+        assert!(!state.begin_read());
+        assert!(!state.begin_read());
+        assert!(state.finish_read(Vec::new()));
+        assert!(state.begin_read());
+        assert!(!state.finish_read(Vec::new()));
+    }
 
     #[test]
     fn accessory_events_keep_hysteresis_across_disconnects() {

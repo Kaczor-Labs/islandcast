@@ -16,19 +16,29 @@ final class SystemAdapters: NSObject {
         let finish: @MainActor @Sendable (String?) -> Void
     }
 
-    private let core: NativeCore
+    private let response: @MainActor ([String: Any]) -> Data?
     private var audioQueue: [AudioCommand] = []
     private var pendingAudio: (id: UInt64, command: AudioCommand)?
     private var running = false
     var summonLauncher: () -> Void = {}
+    var reportProblem: (String) -> Void = { _ in }
 
-    init(core: NativeCore) {
-        self.core = core
+    convenience init(core: NativeCore) {
+        self.init(response: core.response)
+    }
+
+    init(response: @escaping @MainActor ([String: Any]) -> Data?) {
+        self.response = response
+    }
+
+    private func update<T: Decodable>(_ request: [String: Any]) -> T? {
+        guard let data = response(request) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
     }
 
     func start() {
         guard !running else { return }
-        let started: Bool? = core.update(request("lifecycle", "start"))
+        let started: Bool? = update(request("lifecycle", "start"))
         guard started == true else { return }
         running = true
         let notifications = NotificationCenter.default
@@ -36,26 +46,30 @@ final class SystemAdapters: NSObject {
                                   name: Notification.Name("IslandcastDisplaySoundChanged"), object: nil)
         notifications.addObserver(self, selector: #selector(hyperSummoned),
                                   name: Notification.Name("IslandcastHyperKeySummon"), object: nil)
+        notifications.addObserver(self, selector: #selector(problemReceived(_:)),
+                                  name: Notification.Name("IslandcastHyperKeyProblem"), object: nil)
+        notifications.addObserver(self, selector: #selector(problemReceived(_:)),
+                                  name: Notification.Name("IslandcastDisplaySoundProblem"), object: nil)
     }
 
     func stop() {
         guard running else { return }
         running = false
         NotificationCenter.default.removeObserver(self)
-        _ = core.response(request("lifecycle", "stop"))
+        _ = response(request("lifecycle", "stop"))
         pendingAudio = nil
         audioQueue.removeAll()
     }
 
     func refreshPermissions() {
         guard running else { return }
-        _ = core.response(request("lifecycle", "refresh_permissions"))
+        _ = response(request("lifecycle", "refresh_permissions"))
     }
 
     func launcherOpening() {
         guard running else { return }
-        _ = core.response(request("window_management", "capture_focus"))
-        _ = core.response(request("bluetooth", "refresh"))
+        _ = response(request("window_management", "capture_focus"))
+        _ = response(request("bluetooth", "refresh"))
     }
 
     func launcherShortcut(_ chord: LauncherChord?, recording: Bool) {
@@ -65,8 +79,8 @@ final class SystemAdapters: NSObject {
            let object = try? JSONSerialization.jsonObject(with: data) {
             encoded = object
         }
-        _ = core.response(request("hyper_key", "launcher_shortcut", ["chord": encoded, "recording": recording]))
-        _ = core.response(request("window_management", "pause_shortcuts", ["paused": recording]))
+        _ = response(request("hyper_key", "launcher_shortcut", ["chord": encoded, "recording": recording]))
+        _ = response(request("window_management", "pause_shortcuts", ["paused": recording]))
     }
 
     func runVolume(_ id: String, finish: @escaping @MainActor @Sendable (String?) -> Void) -> Bool {
@@ -92,7 +106,7 @@ final class SystemAdapters: NSObject {
     }
 
     func runWindow(_ id: String) {
-        _ = core.response(request("window_management", "run", ["id": id, "from_launcher": true]))
+        _ = response(request("window_management", "run", ["id": id, "from_launcher": true]))
     }
 
     func runNoiseControl(_ id: String) -> String? {
@@ -104,7 +118,7 @@ final class SystemAdapters: NSObject {
         case "command:noise-control-adaptive": mode = 4
         default: return "Unknown noise control mode."
         }
-        guard let reply: Reply = core.update(request("bluetooth", "noise_control", ["mode": mode])) else {
+        guard let reply: Reply = update(request("bluetooth", "noise_control", ["mode": mode])) else {
             return "Bluetooth is unavailable."
         }
         return reply.error
@@ -113,7 +127,7 @@ final class SystemAdapters: NSObject {
     private func dispatchAudio() {
         while pendingAudio == nil, !audioQueue.isEmpty {
             let command = audioQueue.removeFirst()
-            let reply: Reply? = core.update(command.request)
+            let reply: Reply? = update(command.request)
             if let id = reply?.id {
                 pendingAudio = (id, command)
             } else {
@@ -124,7 +138,7 @@ final class SystemAdapters: NSObject {
 
     @objc private func audioChanged() {
         guard let pendingAudio else { return }
-        let snapshot: AudioSnapshot? = core.update(request("display_sound", "snapshot"))
+        let snapshot: AudioSnapshot? = update(request("display_sound", "snapshot"))
         guard let result = snapshot?.audio_command, result.id == pendingAudio.id else { return }
         self.pendingAudio = nil
         pendingAudio.command.finish(result.error)
@@ -133,6 +147,10 @@ final class SystemAdapters: NSObject {
 
     @objc private func hyperSummoned() {
         if running { summonLauncher() }
+    }
+
+    @objc private func problemReceived(_ notification: Notification) {
+        if running, let message = notification.object as? String { reportProblem(message) }
     }
 
     private func request(_ feature: String, _ event: String, _ fields: [String: Any] = [:]) -> [String: Any] {

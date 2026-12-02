@@ -146,12 +146,14 @@ impl Host {
             Input::Configure { settings } => {
                 {
                     let mut state = owner.borrow_mut();
-                    if let Err(problem) = state.store.set_settings(settings) {
+                    let State {
+                        store,
+                        runner,
+                        continuations,
+                        ..
+                    } = &mut *state;
+                    if let Err(problem) = configure(store, settings, runner, continuations) {
                         return error(problem);
-                    }
-                    if !settings.enabled {
-                        state.runner.cancel_pending();
-                        state.continuations.clear();
                     }
                 }
                 State::refresh_shortcuts(owner).map_or_else(error, |()| json!(true))
@@ -393,6 +395,20 @@ impl State {
     }
 }
 
+fn configure<W: std::fmt::Debug + PartialEq, T>(
+    store: &WindowStore,
+    settings: Settings,
+    runner: &mut WindowRunner<W>,
+    continuations: &mut Vec<(Wakeup, T)>,
+) -> Result<(), StoreError> {
+    store.set_settings(settings)?;
+    if !settings.enabled {
+        runner.cancel_pending();
+        continuations.clear();
+    }
+    Ok(())
+}
+
 fn commit_binding<T>(
     store: &mut WindowStore,
     id: ActionId,
@@ -434,6 +450,118 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn conflict_is_rejected_before_registration() {
+        let mut store = WindowStore::in_memory().unwrap();
+        let owner = ActionId::BuiltIn(BuiltIn::LeftHalf);
+        let id = ActionId::BuiltIn(BuiltIn::RightHalf);
+        let shortcut = Shortcut::Chord(Chord {
+            key_code: 18,
+            modifiers: Modifiers {
+                command: true,
+                ..Modifiers::default()
+            },
+        });
+        store.set_shortcut(owner, Some(shortcut), &[]).unwrap();
+        assert_eq!(
+            commit_binding::<()>(&mut store, id, Some(shortcut), |_| panic!(
+                "conflict reached the registrar"
+            )),
+            Err(StoreError::ShortcutConflict {
+                owner: BuiltIn::LeftHalf.title().into()
+            }
+            .to_string()),
+        );
+    }
+
+    #[test]
+    fn disabling_windows_cancels_pending_movement() {
+        use core_rules::Rect;
+        use core_rules::window_management::{ExitFullscreen, Screen, WindowBackend, WindowState};
+
+        struct FullscreenWindow;
+
+        impl WindowBackend for FullscreenWindow {
+            type Window = ();
+            type Focus = ();
+            type ResizeGuard = ();
+
+            fn target(&mut self, _: Option<&()>) -> Option<()> {
+                Some(())
+            }
+            fn screens(&mut self) -> Vec<Screen> {
+                let frame = Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1200.0,
+                    height: 800.0,
+                };
+                vec![Screen {
+                    frame,
+                    visible: frame,
+                }]
+            }
+            fn state(&mut self, _: &()) -> Option<WindowState> {
+                Some(WindowState {
+                    frame: self.frame(&())?,
+                    can_move: true,
+                    fullscreen: Some(true),
+                })
+            }
+            fn can_resize(&mut self, _: &()) -> bool {
+                true
+            }
+            fn frame(&mut self, _: &()) -> Option<Rect> {
+                Some(Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1200.0,
+                    height: 800.0,
+                })
+            }
+            fn fullscreen_during_transition(&mut self, _: &()) -> Option<bool> {
+                Some(false)
+            }
+            fn exit_fullscreen(&mut self, _: &()) -> ExitFullscreen {
+                ExitFullscreen::Accepted
+            }
+            fn prepare_resize(&mut self, _: &()) {}
+            fn set_position(&mut self, _: &(), _: f64, _: f64) -> bool {
+                panic!("no placement is due")
+            }
+            fn set_size(&mut self, _: &(), _: f64, _: f64) {
+                panic!("no placement is due")
+            }
+        }
+
+        let store = WindowStore::in_memory().unwrap();
+        let mut settings = Settings {
+            enabled: true,
+            ..Settings::default()
+        };
+        store.set_settings(settings).unwrap();
+        let mut runner = WindowRunner::default();
+        let mut backend = FullscreenWindow;
+        let action = Invocation::Action(ActionId::BuiltIn(BuiltIn::LeftHalf));
+        let RunOutcome::Pending(wake) = runner
+            .run(&store, &mut backend, None, action, || Duration::ZERO)
+            .unwrap()
+        else {
+            panic!("fullscreen placement did not arm a continuation");
+        };
+        let mut scheduled = vec![(wake, ())];
+        configure(&store, settings, &mut runner, &mut scheduled).unwrap();
+        assert_eq!(scheduled, [(wake, ())]);
+        settings.enabled = false;
+        configure(&store, settings, &mut runner, &mut scheduled).unwrap();
+        assert!(scheduled.is_empty());
+        assert_eq!(
+            runner.resume(&mut backend, wake, || wake.at),
+            RunOutcome::Ignored
+        );
+        assert!(!store.settings().unwrap().enabled);
+    }
 
     #[test]
     fn refused_registration_preserves_the_saved_chord() {

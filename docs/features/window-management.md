@@ -31,4 +31,4 @@ The shipped Settings pane keeps cycling, presets, saved multi-window layouts and
 
 ## Native host
 
-The native launcher snapshots focus before its panel becomes key. The host revalidates the target before asking for Accessibility or placing a window, and uses the core runner for geometry and bounded continuations. It tries a proposed shortcut before changing the store and keeps the installed shortcut if the new one is refused. Disabling the feature cancels its pending placements and unregisters its shortcuts.
+The native launcher snapshots focus before its panel becomes key. The host revalidates the target before asking for Accessibility or placing a window, and uses the core runner for geometry and bounded continuations. Launcher commands and Carbon hotkeys share the same one-second per-message Accessibility timeout, with half a second during fullscreen confirmation. It tries a proposed shortcut before changing the store and keeps the installed shortcut if the new one is refused. Disabling the feature cancels its pending placements and unregisters its shortcuts.

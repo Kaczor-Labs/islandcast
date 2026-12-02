@@ -5,7 +5,9 @@ use core_rules::{
     hyper_key::{self, PREFERENCES_FILE_NAME, PhysicalKey, Preferences, Status},
     keyboard_mouse::{Feature, QuitMode, Settings, Store, Switch},
 };
-use islandcast_mac::{hyper_key as hyper, keyboard_mouse as keyboard, notify_host};
+use islandcast_mac::{
+    hyper_key as hyper, keyboard_mouse as keyboard, notify_host, notify_host_message,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -56,7 +58,7 @@ impl Host {
             data,
             self.hyper_settings,
             || notify_host("IslandcastHyperKeyChanged"),
-            |_| notify_host("IslandcastHyperKeyChanged"),
+            |message| notify_host_message("IslandcastHyperKeyProblem", message),
             || notify_host("IslandcastHyperKeySummon"),
         );
         if let Ok(store) = Store::open(data)
@@ -171,14 +173,7 @@ impl Host {
 
     fn apply_keyboard(&mut self) {
         let settings = self.keyboard_settings;
-        let enabled = Feature::ALL.into_iter().any(|feature| {
-            if feature == Feature::QuitProtection {
-                settings.protects_quit()
-            } else {
-                settings.switch(feature) == Switch::On
-            }
-        });
-        if !enabled {
+        if !any_enabled(settings) {
             self.keyboard = None;
         } else if let Some(runtime) = &self.keyboard {
             runtime.apply_settings(settings);
@@ -186,6 +181,16 @@ impl Host {
             self.keyboard = keyboard::Runtime::start(settings).ok();
         }
     }
+}
+
+fn any_enabled(settings: Settings) -> bool {
+    Feature::ALL.into_iter().any(|feature| {
+        if feature == Feature::QuitProtection {
+            settings.protects_quit()
+        } else {
+            settings.switch(feature) == Switch::On
+        }
+    })
 }
 
 fn feature_id(feature: Feature) -> &'static str {
@@ -211,5 +216,21 @@ fn hyper_status(status: Status) -> Value {
         Status::Blocked(app) => json!({"kind":"blocked","app":app}),
         Status::RemapUnavailable => json!({"kind":"remap_unavailable"}),
         Status::Paused => json!({"kind":"paused"}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_stays_idle_when_all_switches_are_off() {
+        let mut settings = Settings::all_off();
+        assert!(!any_enabled(settings));
+        for feature in Feature::ALL {
+            settings.set_switch(feature, Switch::On);
+            assert!(any_enabled(settings), "{feature:?}");
+            settings.set_switch(feature, Switch::Off);
+        }
     }
 }

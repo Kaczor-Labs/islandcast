@@ -3,7 +3,7 @@ use std::path::Path;
 use core_rules::display_sound::{
     AudioAction, Direction, DisplayId, Fraction, Level, Preferences, Switch, Toggle,
 };
-use islandcast_mac::{display_sound as mac, notify_host};
+use islandcast_mac::{display_sound as mac, notify_host, notify_host_message};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -77,8 +77,10 @@ impl Host {
             options,
             speakers,
             move |speaker| {
-                if let Ok(prefs) = Preferences::open(&data) {
-                    let _ = prefs.write_speaker(speaker);
+                if let Err(problem) =
+                    Preferences::open(&data).and_then(|prefs| prefs.write_speaker(speaker))
+                {
+                    notify_host_message("IslandcastDisplaySoundProblem", problem.to_string());
                 }
             },
             || notify_host("IslandcastDisplaySoundChanged"),

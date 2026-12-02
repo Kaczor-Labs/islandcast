@@ -19,3 +19,5 @@ Code: `crates/core/src/processes` (the rules), `crates/mac/src/processes` (snaps
 ## Native host
 
 The native process adapter assigns a generation to each on-demand snapshot. It accepts a signal only for a row from the current generation with a readable identity, then compares it to the process still at that PID. Closing the page invalidates the remembered rows. The host returns a refused signal to its caller and schedules no sampling.
+
+The former legacy fallback that signalled a PID without a readable identity is left out. A row without an identity remains visible but cannot receive a signal.

@@ -1035,6 +1035,7 @@ type Sleeper = (f64, Box<dyn FnOnce() + Send>);
 struct QuitFake {
     clock: f64,
     uptime_reads: usize,
+    scheduled_wakes: usize,
     frontmost: Option<QuitTarget>,
     terminate_fails: bool,
     terminated: Vec<i32>,
@@ -1111,7 +1112,11 @@ impl QuitRig {
             sleep: Box::new({
                 let (fake, sleepers) = (fake.clone(), sleepers.clone());
                 move |span: Duration, work| {
-                    let deadline = fake.lock().unwrap().clock + span.as_secs_f64();
+                    let deadline = {
+                        let mut fake = fake.lock().unwrap();
+                        fake.scheduled_wakes += 1;
+                        fake.clock + span.as_secs_f64()
+                    };
                     sleepers.lock().unwrap().push((deadline, work));
                     let sleepers = sleepers.clone();
                     Box::new(move || sleepers.lock().unwrap().retain(|(at, _)| *at != deadline))
@@ -1388,6 +1393,13 @@ fn quit_module_uses_one_wake_at_the_confirmation_deadline() {
         .map(|(at, _)| *at)
         .collect();
     assert_eq!(deadlines, [100.8], "hold schedules its deadline once");
+    rig.front_app.fire();
+    rig.drain();
+    assert_eq!(
+        rig.fake().scheduled_wakes,
+        1,
+        "an unchanged deadline is not rescheduled"
+    );
     rig.advance(100.79);
     assert!(rig.terminated().is_empty(), "the hold is still pending");
     rig.advance(100.8);

@@ -246,7 +246,7 @@ pub struct AudioChanges {
     block: Listener,
     active: Arc<AtomicBool>,
     registrations: Vec<(u32, AudioObjectPropertyAddress)>,
-    output: Option<(OutputId, Option<String>)>,
+    output: Option<OutputIdentity>,
 }
 
 impl std::fmt::Debug for AudioChanges {
@@ -255,6 +255,12 @@ impl std::fmt::Debug for AudioChanges {
             .field("output", &self.output)
             .finish_non_exhaustive()
     }
+}
+
+type OutputIdentity = (OutputId, Option<String>);
+
+fn needs_rebind(old: Option<&OutputIdentity>, new: Option<&OutputIdentity>) -> bool {
+    old != new
 }
 
 impl AudioChanges {
@@ -285,7 +291,7 @@ impl AudioChanges {
         let output = CoreAudio
             .default_output()
             .map(|id| (id, CoreAudio::output_uid(id)));
-        if self.output == output {
+        if !needs_rebind(self.output.as_ref(), output.as_ref()) {
             return;
         }
         for (device, property) in self.registrations.drain(1..) {
@@ -347,5 +353,21 @@ impl Drop for AudioChanges {
         for (device, property) in self.registrations.drain(..) {
             remove(&self.block, device, property);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reused_output_id_rebinds_when_uid_changes() {
+        let old = (OutputId(12), Some("old".into()));
+        let new = (OutputId(12), Some("new".into()));
+        assert!(needs_rebind(Some(&old), Some(&new)));
+        assert!(!needs_rebind(Some(&old), Some(&old)));
+        assert!(needs_rebind(Some(&old), None));
+        assert!(needs_rebind(None, Some(&new)));
+        assert!(!needs_rebind(None, None));
     }
 }

@@ -94,12 +94,33 @@ pub struct Runtime {
     audio_watch: Rc<RefCell<Option<AudioChanges>>>,
     keys: Rc<RefCell<MediaKeys<ReplayKey>>>,
     tap: Rc<RefCell<Option<KeyTap>>>,
-    _workspace: WorkspaceEvents,
+    _workspace: Option<WorkspaceEvents>,
 }
 
 impl Runtime {
     /// Starts the serial hardware owner and installs observers on the main thread.
     pub fn start(
+        options: Options,
+        speaker_levels: BTreeMap<String, SpeakerLevel>,
+        save_speaker: impl Fn(&SpeakerChange) + Send + Sync + 'static,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        let mut runtime = Self::new(options, speaker_levels, save_speaker, changed);
+        runtime._workspace = Some(WorkspaceEvents::watch_displays({
+            let weak = Arc::downgrade(&runtime.owner);
+            move |event| {
+                if let Some(owner) = weak.upgrade() {
+                    owner.epoch.fetch_add(1, Ordering::AcqRel);
+                    owner.display(DisplayJob::Workspace(event));
+                }
+            }
+        }));
+        AUDIO_WATCH.set(Rc::downgrade(&runtime.audio_watch));
+        runtime.configure(options);
+        runtime
+    }
+
+    fn new(
         options: Options,
         speaker_levels: BTreeMap<String, SpeakerLevel>,
         save_speaker: impl Fn(&SpeakerChange) + Send + Sync + 'static,
@@ -121,26 +142,14 @@ impl Runtime {
             changed: Box::new(changed),
             save_speaker: Box::new(save_speaker),
         });
-        let workspace = WorkspaceEvents::watch_displays({
-            let weak = Arc::downgrade(&owner);
-            move |event| {
-                if let Some(owner) = weak.upgrade() {
-                    owner.epoch.fetch_add(1, Ordering::AcqRel);
-                    owner.display(DisplayJob::Workspace(event));
-                }
-            }
-        });
-        let mut runtime = Self {
+        Self {
             owner,
             options,
             audio_watch: Rc::default(),
             keys: Rc::default(),
             tap: Rc::default(),
-            _workspace: workspace,
-        };
-        AUDIO_WATCH.set(Rc::downgrade(&runtime.audio_watch));
-        runtime.configure(options);
-        runtime
+            _workspace: None,
+        }
     }
 
     /// Applies saved display options and restores owned gamma when brightness is disabled.
@@ -500,5 +509,19 @@ impl Owner {
                 (owner.changed)();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_the_runtime_closes_the_worker_with_an_owner_still_alive() {
+        let runtime = Runtime::new(Options::default(), BTreeMap::new(), |_| {}, || {});
+        let owner = runtime.owner.clone();
+        assert_eq!(owner.displays.transact(|_, _| true), Some(true));
+        drop(runtime);
+        assert_eq!(owner.displays.transact(|_, _| true), None);
     }
 }
