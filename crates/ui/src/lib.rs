@@ -4,6 +4,7 @@ pub mod archives;
 pub mod capture;
 pub mod form;
 pub mod images;
+pub mod ipc;
 pub mod island;
 pub mod launcher;
 pub mod settings;

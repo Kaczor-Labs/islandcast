@@ -14,6 +14,7 @@ pub mod emoji;
 pub mod file_search;
 pub mod fuzzy;
 pub mod hyper_key;
+pub mod ipc;
 pub mod island;
 pub mod keyboard_mouse;
 pub mod launcher;

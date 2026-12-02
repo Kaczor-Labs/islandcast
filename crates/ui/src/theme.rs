@@ -34,6 +34,8 @@ pub mod radius {
 }
 
 pub mod size {
+    /// The widest the closed island grows for a pushed badge.
+    pub const BADGE_MAX_WIDTH: f32 = 320.0;
     pub const HEADER_HEIGHT: f32 = 36.0;
     pub const HEADER_ICON_SLOT: f32 = 22.0;
     pub const HEADER_PADDING: f32 = 10.0;

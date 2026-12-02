@@ -44,6 +44,8 @@ pub struct Pill {
     archive: Option<crate::archives::Notice>,
     archive_images: Option<crate::images::Images>,
     archive_action: Option<fn(&mut App)>,
+    push_badge: Option<islandcast_core::ipc::Badge>,
+    push_action: Option<fn(&mut App)>,
 }
 
 impl Pill {
@@ -60,6 +62,8 @@ impl Pill {
             archive: None,
             archive_images: None,
             archive_action: None,
+            push_badge: None,
+            push_action: None,
         }
     }
 
@@ -98,6 +102,21 @@ impl Pill {
         }
     }
 
+    /// Shows what local tools pushed while nothing else takes the pill. A click on an alert
+    /// count runs `action`, which opens the Waiting page.
+    pub fn set_push_badge(
+        &mut self,
+        badge: Option<islandcast_core::ipc::Badge>,
+        action: fn(&mut App),
+        cx: &mut Context<Self>,
+    ) {
+        self.push_action = Some(action);
+        if self.push_badge != badge {
+            self.push_badge = badge;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -126,6 +145,11 @@ impl Render for Pill {
             .as_ref()
             .filter(|_| level.is_none() && archive.is_none())
             .map(crate::downloads_extras::island_activity);
+        let push = self
+            .push_badge
+            .as_ref()
+            .filter(|_| level.is_none() && archive.is_none() && download.is_none())
+            .map(crate::ipc::island_badge);
         div()
             .size_full()
             .rounded_full()
@@ -137,6 +161,19 @@ impl Render for Pill {
                 cx.listener(|pill, _, _, cx| {
                     if pill.archive.is_some()
                         && let Some(action) = pill.archive_action
+                        && pill
+                            .level_indicator
+                            .as_ref()
+                            .is_none_or(|level| !level.read(cx).is_showing(cx))
+                    {
+                        action(cx);
+                    } else if pill.archive.is_none()
+                        && pill.download_activity.is_none()
+                        && matches!(
+                            pill.push_badge,
+                            Some(islandcast_core::ipc::Badge::Alerts(_))
+                        )
+                        && let Some(action) = pill.push_action
                         && pill
                             .level_indicator
                             .as_ref()
@@ -168,6 +205,7 @@ impl Render for Pill {
             .children(level)
             .children(archive)
             .children(download)
+            .children(push)
     }
 }
 
