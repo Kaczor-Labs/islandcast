@@ -1,6 +1,6 @@
 //! Static checks over the workspace's `crates/` tree that every pull request must keep.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,56 +11,52 @@ use sha1::{Digest, Sha1};
 /// or polling loop changes a count here, so its pull request has to say why the app may wake
 /// while idle (`docs/features/island.md` keeps the idle measurement).
 const TIMER_INVENTORY: &[(&str, usize)] = &[
-    ("crates/app/examples/clipboard/shots.rs", 1),
-    ("crates/app/examples/shots.rs", 5),
-    ("crates/app/src/archives.rs", 2),
-    ("crates/app/src/capture.rs", 2),
-    ("crates/app/src/capture/recording.rs", 2),
-    ("crates/app/src/clipboard.rs", 6),
+    ("crates/app/src/archives.rs", 1),
+    ("crates/app/src/capture.rs", 1),
+    ("crates/app/src/capture/recording.rs", 1),
+    ("crates/app/src/clipboard.rs", 8),
     ("crates/app/src/clipboard/taildrop.rs", 1),
-    ("crates/app/src/display_sound.rs", 5),
-    ("crates/app/src/downloads_extras.rs", 4),
-    ("crates/app/src/downloads_extras/tools.rs", 5),
-    ("crates/app/src/file_search.rs", 2),
-    ("crates/app/src/hyper_key.rs", 2),
-    ("crates/app/src/main.rs", 2),
-    ("crates/app/src/text_items/activation.rs", 7),
-    ("crates/app/src/window_management.rs", 4),
-    ("crates/mac/src/archives.rs", 2),
-    ("crates/mac/src/backup/archive.rs", 2),
-    ("crates/mac/src/capture/recording.rs", 6),
-    ("crates/mac/src/clipboard/access.rs", 9),
-    ("crates/mac/src/clipboard/files.rs", 3),
-    ("crates/mac/src/clipboard/keys.rs", 2),
+    ("crates/app/src/display_sound.rs", 4),
+    ("crates/app/src/downloads_extras.rs", 3),
+    ("crates/app/src/downloads_extras/tools.rs", 4),
+    ("crates/app/src/file_search.rs", 1),
+    ("crates/app/src/hyper_key.rs", 1),
+    ("crates/app/src/main.rs", 1),
+    ("crates/app/src/text_items/activation.rs", 5),
+    ("crates/app/src/window_management.rs", 3),
+    ("crates/mac/src/archives.rs", 1),
+    ("crates/mac/src/capture/recording.rs", 4),
+    ("crates/mac/src/clipboard/access.rs", 2),
+    ("crates/mac/src/clipboard/files.rs", 1),
     ("crates/mac/src/clipboard/monitor.rs", 2),
     ("crates/mac/src/display_sound/audio.rs", 1),
-    ("crates/mac/src/display_sound/display_hardware.rs", 2),
-    ("crates/mac/src/display_sound/keys.rs", 1),
-    ("crates/mac/src/downloads_extras/calculator.rs", 1),
-    ("crates/mac/src/downloads_extras/desktop.rs", 1),
-    ("crates/mac/src/downloads_extras/model_download.rs", 2),
-    ("crates/mac/src/downloads_extras/process.rs", 5),
-    ("crates/mac/src/downloads_extras/proxy.rs", 5),
-    ("crates/mac/src/downloads_extras/renderer.rs", 4),
-    ("crates/mac/src/downloads_extras/torrents.rs", 8),
-    ("crates/mac/src/downloads_extras/web.rs", 11),
-    ("crates/mac/src/file_search/crawler.rs", 1),
-    ("crates/mac/src/hyper_key/observers.rs", 1),
-    ("crates/mac/src/keyboard_mouse/quit_protection.rs", 1),
-    ("crates/mac/src/keyboard_mouse/tests.rs", 1),
-    ("crates/mac/src/system_actions.rs", 6),
-    ("crates/mac/src/taildrop/process.rs", 5),
-    ("crates/mac/src/text_items/keyword.rs", 1),
-    ("crates/mac/src/text_items/transfer.rs", 7),
-    ("crates/mac/src/text_items/watch.rs", 5),
-    ("crates/mac/src/window_management/space.rs", 2),
+    ("crates/mac/src/display_sound/display_hardware.rs", 1),
+    ("crates/mac/src/downloads_extras/model_download.rs", 1),
+    ("crates/mac/src/downloads_extras/process.rs", 3),
+    ("crates/mac/src/downloads_extras/proxy.rs", 1),
+    ("crates/mac/src/downloads_extras/renderer.rs", 1),
+    ("crates/mac/src/downloads_extras/torrents.rs", 2),
+    ("crates/mac/src/downloads_extras/web.rs", 2),
+    ("crates/mac/src/system_actions.rs", 3),
+    ("crates/mac/src/taildrop/process.rs", 3),
+    ("crates/mac/src/text_items/watch.rs", 3),
+    ("crates/mac/src/window_management/space.rs", 1),
 ];
 
 /// SHA-1 of private words, lowercase, so this public file does not name them.
-const PRIVATE_WORD_HASHES: &[&str] = &[
-    "d88f743101f85bebe8fbce12587ad2d38b7adc99",
-    "90fb792ec144de47d541be308d36843deece49c5",
-    "81506e60eee71dc76c4134679bb4df3d66491c5e",
+const PRIVATE_WORD_HASHES: [[u8; 20]; 3] = [
+    [
+        0xd8, 0x8f, 0x74, 0x31, 0x01, 0xf8, 0x5b, 0xeb, 0xe8, 0xfb, 0xce, 0x12, 0x58, 0x7a, 0xd2,
+        0xd3, 0x8b, 0x7a, 0xdc, 0x99,
+    ],
+    [
+        0x90, 0xfb, 0x79, 0x2e, 0xc1, 0x44, 0xde, 0x47, 0xd5, 0x41, 0xbe, 0x30, 0x8d, 0x36, 0x84,
+        0x3d, 0xee, 0xce, 0x49, 0xc5,
+    ],
+    [
+        0x81, 0x50, 0x6e, 0x60, 0xee, 0xe7, 0x1d, 0xc7, 0x6c, 0x41, 0x34, 0x67, 0x9b, 0xb4, 0xdf,
+        0x3d, 0x66, 0x49, 0x1c, 0x5e,
+    ],
 ];
 
 /// Made-up account names that tests and fixtures may put after `/Users/` or `/home/`.
@@ -107,32 +103,31 @@ fn files(root: &Path, dir: &str) -> Vec<(String, String)> {
     found
 }
 
-fn hex_sha1(word: &str) -> String {
-    Sha1::digest(word.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 #[test]
 fn crates_name_no_private_machine_person_or_project() {
     let root = workspace();
-    let tokens = Regex::new(r"[A-Za-z0-9]+").expect("token pattern");
     let accounts = Regex::new(r"/(?:Users|home)/([A-Za-z0-9_.-]+)").expect("account pattern");
     let cited = Regex::new(r"Tinycast/Features/Notchcast/[^\s)]*").expect("citation pattern");
     let notchcast = Regex::new(r"(?i)notchcast").expect("name pattern");
     let mut leaks = BTreeSet::new();
+    let mut clean: HashSet<Vec<u8>> = HashSet::new();
     for (path, text) in files(&root, "crates") {
         if path == THIS_FILE {
             continue;
         }
-        let words: BTreeSet<String> = tokens
-            .find_iter(&text)
-            .map(|word| word.as_str().to_lowercase())
-            .collect();
-        for word in words {
-            if PRIVATE_WORD_HASHES.contains(&hex_sha1(&word).as_str()) {
-                leaks.insert(format!("{path}: private word (SHA-1 {})", hex_sha1(&word)));
+        let lower = text.to_ascii_lowercase();
+        for word in lower.as_bytes().split(|byte| !byte.is_ascii_alphanumeric()) {
+            if word.is_empty() || clean.contains(word) {
+                continue;
+            }
+            let digest = Sha1::digest(word);
+            if let Some(index) = PRIVATE_WORD_HASHES
+                .iter()
+                .position(|hash| hash == digest.as_slice())
+            {
+                leaks.insert(format!("{path}: private word #{index}"));
+            } else {
+                clean.insert(word.to_vec());
             }
         }
         for account in accounts.captures_iter(&text) {
@@ -142,7 +137,7 @@ fn crates_name_no_private_machine_person_or_project() {
             }
         }
         // The source's own folder may be cited; the name is not ours to use anywhere else.
-        if notchcast.is_match(&cited.replace_all(&text, "")) {
+        if lower.contains("notchcast") && notchcast.is_match(&cited.replace_all(&text, "")) {
             leaks.insert(format!(
                 "{path}: Notchcast outside a Tinycast source citation"
             ));
@@ -159,13 +154,15 @@ fn crates_name_no_private_machine_person_or_project() {
 fn background_timers_match_the_inventory() {
     let root = workspace();
     let timers = Regex::new(
-        r"Duration::from_(?:millis|secs|secs_f32|secs_f64|micros|nanos)\b|thread::sleep\b|recv_timeout\b|\.timer\(|Timer::after\b|timerWithTimeInterval",
+        r"thread::sleep\b|recv_timeout\b|wait_timeout|park_timeout\b|\.timer\(|Timer::(?:after|interval)\b|mac::after\(|timerWithTimeInterval|scheduledTimerWithTimeInterval|CFRunLoopTimer|CVDisplayLink|CADisplayLink|dispatch_after\b",
     )
     .expect("timer pattern");
     let found: BTreeMap<String, usize> = ["crates/app", "crates/mac"]
         .into_iter()
         .flat_map(|dir| files(&root, dir))
-        .filter(|(path, _)| path.ends_with(".rs"))
+        .filter(|(path, _)| {
+            path.ends_with(".rs") && !path.contains("/examples/") && !path.ends_with("/tests.rs")
+        })
         .map(|(path, text)| (path, timers.find_iter(&text).count()))
         .filter(|&(_, count)| count > 0)
         .collect();

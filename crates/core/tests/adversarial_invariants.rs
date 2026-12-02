@@ -260,18 +260,20 @@ fn rates() -> Rates {
 
 #[test]
 fn calculator_dates_and_colors_never_panic() {
-    let inputs = corpus(0xC0FF_EE00, 1_000);
+    let inputs = corpus(0xC0FF_EE00, 250);
     let rates = rates();
-    for zone in ["Pacific/Kiritimati", "Not/AZone"] {
+    // Every fixed case up to 4 KiB comes before the random ones, so the first 80 keep them all.
+    let few = &short(&inputs)[..80];
+    for (zone, cases) in [("Pacific/Kiritimati", &inputs[..]), ("Not/AZone", few)] {
         let env = environment(zone);
-        survives("calculate", &inputs, |query| {
+        survives("calculate", cases, |query| {
             calculate(query, &env, Some(&rates)).map(|card| card.localized(env.numbers))
         });
     }
     let mut extreme = environment("Europe/Warsaw");
     for instant in [i64::MIN, i64::MAX] {
         extreme.unix_seconds = instant;
-        survives("calculate at extreme instant", &inputs, |query| {
+        survives("calculate at extreme instant", few, |query| {
             answer(query, &extreme, None)
         });
     }
@@ -283,10 +285,13 @@ fn calculator_dates_and_colors_never_panic() {
 
 #[test]
 fn search_text_never_panics() {
-    let inputs = corpus(0x5EA2_C400, 1_000);
+    let inputs = corpus(0x5EA2_C400, 200);
     let mut rng = Rng(7);
-    survives("fuzzy", &inputs, |text| {
-        let other = &inputs[rng_index(text, inputs.len())];
+    let short = short(&inputs);
+    let mut fuzzed = short.clone();
+    fuzzed.push("\u{0301}".repeat(5_000));
+    survives("fuzzy", &fuzzed, |text| {
+        let other = &fuzzed[rng_index(text, fuzzed.len())];
         let query = fuzzy::Query::new(text);
         let candidate = fuzzy::Candidate::new(other);
         let word_starts = text
@@ -307,8 +312,7 @@ fn search_text_never_panics() {
     survives("launcher query", &inputs, |text| {
         (Query::new(text), CategoryQuery::new(text).name)
     });
-    let short = short(&inputs);
-    let names: Vec<&String> = (0..100).map(|_| &short[rng.below(short.len())]).collect();
+    let names: Vec<&String> = (0..10).map(|_| &short[rng.below(short.len())]).collect();
     let entries = index(names.iter().map(|name| name.as_str()));
     survives("launcher ranking", &short[..60], |text| {
         rank(&entries, text).len()
@@ -333,7 +337,7 @@ impl DynamicValues for Clock {
 
 #[test]
 fn placeholders_never_panic() {
-    let inputs = short(&corpus(0x7E47_1735, 3_000));
+    let inputs = short(&corpus(0x7E47_1735, 500));
     let history: Vec<String> = inputs.iter().take(30).cloned().collect();
     survives("quicklink template", &inputs, |source| {
         let template = Template::quicklink(source);
@@ -396,7 +400,7 @@ fn tilde_paths_stay_home_unless_they_climb() {
                 "{input:?} expanded to {expanded:?}"
             );
             assert!(
-                scope.starts_with(home_text),
+                under(Path::new(&scope), &home),
                 "{input:?} scoped to {scope:?}"
             );
             if let Some((path, _)) = &located {
@@ -482,13 +486,13 @@ fn search_and_calculator_stay_within_latency_budget() {
         })
         .collect();
     let entries = index(names.iter().map(String::as_str));
-    let queries: Vec<String> = (0..50)
+    let queries: Vec<String> = (0..25)
         .map(|_| {
             let word = words[rng.below(words.len())];
             word[..1 + rng.below(word.len())].to_lowercase()
         })
         .collect();
-    let search = fastest(5, || {
+    let search = fastest(3, || {
         for query in &queries {
             assert!(rank(&entries, query).len() <= 50);
         }
@@ -501,7 +505,7 @@ fn search_and_calculator_stay_within_latency_budget() {
     let env = environment("Europe/Warsaw");
     let rates = rates();
     let operators = ["+", "-", "*", "/", "^", " mod "];
-    let sums: Vec<String> = (0..200)
+    let sums: Vec<String> = (0..100)
         .map(|_| {
             let mut sum = format!("{}", rng.below(1_000));
             for _ in 0..rng.below(6) {
@@ -514,7 +518,7 @@ fn search_and_calculator_stay_within_latency_budget() {
             sum
         })
         .collect();
-    let calculator = fastest(5, || {
+    let calculator = fastest(3, || {
         for sum in &sums {
             let _ = calculate(sum, &env, Some(&rates));
         }

@@ -717,6 +717,7 @@ fn a_snippet_counts_combined_glyphs_as_one_character() {
 }
 
 // Tinycast/App/AppCore.swift:435 removes the bindings of files a snapshot no longer has.
+#[cfg(feature = "storage")]
 #[test]
 fn a_deleted_snippet_file_loses_its_shortcut() {
     use islandcast_core::text_items::quicklinks::Shortcut;

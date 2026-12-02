@@ -251,9 +251,10 @@ impl Invocation {
 fn expand(value: &str, home: &Path) -> PathBuf {
     match value {
         "~" => home.to_owned(),
-        value => value
-            .strip_prefix("~/")
-            .map_or_else(|| PathBuf::from(value), |rest| home.join(rest)),
+        value => value.strip_prefix("~/").map_or_else(
+            || PathBuf::from(value),
+            |rest| home.join(rest.trim_start_matches('/')),
+        ),
     }
 }
 
@@ -522,6 +523,14 @@ mod tests {
         fn is_executable(&self, path: &Path) -> bool {
             path == self.home().join("A B/it's.sh")
         }
+    }
+
+    #[test]
+    fn a_tilde_path_with_extra_slashes_stays_under_home() {
+        assert_eq!(
+            expand("~//etc/passwd", Env.home()),
+            Path::new("/home/test/etc/passwd")
+        );
     }
 
     #[test]
