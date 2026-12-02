@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
+use std::ops::Range;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,8 @@ use islandcast_core::file_search::Policy;
 
 use super::ignores::Ignores;
 
-const BUFFER_SIZE: usize = 256 * 1024;
+const CRAWL_BUFFER: usize = 256 * 1024;
+const WATCH_BUFFER: usize = 64 * 1024;
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
 const DIR_MNTSTATUS_TRIGGER: u32 = 2;
 const VDIR: u32 = 2;
@@ -58,6 +60,74 @@ pub(super) struct Child {
     pub prior: i32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ListedChild<'a> {
+    pub name: &'a str,
+    pub directory: bool,
+    pub modified: u32,
+    pub prior: i32,
+}
+
+impl ListedChild<'_> {
+    pub fn into_owned(self) -> Child {
+        Child {
+            name: self.name.to_owned(),
+            directory: self.directory,
+            modified: self.modified,
+            prior: self.prior,
+        }
+    }
+}
+
+impl Child {
+    pub fn view(&self) -> ListedChild<'_> {
+        ListedChild {
+            name: &self.name,
+            directory: self.directory,
+            modified: self.modified,
+            prior: self.prior,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct DirectoryListing {
+    names: String,
+    entries: Vec<(Range<usize>, bool, u32, i32)>,
+}
+
+impl DirectoryListing {
+    pub fn push(&mut self, child: ListedChild<'_>) {
+        let start = self.names.len();
+        self.names.push_str(child.name);
+        self.entries.push((
+            start..self.names.len(),
+            child.directory,
+            child.modified,
+            child.prior,
+        ));
+    }
+
+    pub fn sort(&mut self) {
+        let names = &self.names;
+        self.entries
+            .sort_unstable_by(|left, right| names[left.0.clone()].cmp(&names[right.0.clone()]));
+        self.entries
+            .dedup_by(|left, right| names[left.0.clone()] == names[right.0.clone()]);
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = ListedChild<'_>> {
+        self.entries
+            .iter()
+            .map(|(range, directory, modified, prior)| ListedChild {
+                name: &self.names[range.clone()],
+                directory: *directory,
+                modified: *modified,
+                prior: *prior,
+            })
+    }
+}
+
 pub(super) struct Lister {
     buffer: Vec<u8>,
     ignores: Ignores,
@@ -65,13 +135,40 @@ pub(super) struct Lister {
 
 impl Lister {
     pub fn new(policy: &Policy) -> Self {
+        Self::with_buffer(policy, CRAWL_BUFFER)
+    }
+
+    pub fn watch(policy: &Policy) -> Self {
+        Self::with_buffer(policy, WATCH_BUFFER)
+    }
+
+    fn with_buffer(policy: &Policy, bytes: usize) -> Self {
         Self {
-            buffer: vec![0; BUFFER_SIZE],
+            buffer: vec![0; bytes],
             ignores: Ignores::new(policy),
         }
     }
 
-    pub fn list(&mut self, folder: &Path, policy: &Policy) -> io::Result<Vec<Child>> {
+    pub fn list(&mut self, folder: &Path, policy: &Policy) -> io::Result<DirectoryListing> {
+        let mut children = DirectoryListing::default();
+        self.scan(folder, policy, |child| children.push(child))?;
+        children.sort();
+        Ok(children)
+    }
+
+    fn list_for_crawl(&mut self, folder: &Path, policy: &Policy) -> io::Result<Vec<Child>> {
+        let mut children = Vec::new();
+        self.scan(folder, policy, |child| children.push(child.into_owned()))?;
+        children.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        Ok(children)
+    }
+
+    fn scan(
+        &mut self,
+        folder: &Path,
+        policy: &Policy,
+        mut add: impl FnMut(ListedChild<'_>),
+    ) -> io::Result<()> {
         let _no_downloads = NoMaterialization::enter();
         let directory = OpenOptions::new()
             .read(true)
@@ -91,7 +188,6 @@ impl Lister {
             forkattr: 0,
         };
         let parent_prior = policy.directory_prior(folder);
-        let mut children = Vec::new();
         loop {
             // SAFETY: The descriptor is open and both pointers address writable storage for
             // the complete Darwin request and bounded output buffer.
@@ -145,16 +241,15 @@ impl Lister {
                 } else {
                     parent_prior
                 };
-                children.push(Child {
-                    name: name.to_owned(),
+                add(ListedChild {
+                    name,
                     directory,
                     modified,
                     prior,
                 });
             }
         }
-        children.sort_unstable_by(|left, right| left.name.cmp(&right.name));
-        Ok(children)
+        Ok(())
     }
 }
 
@@ -238,7 +333,7 @@ pub(super) fn crawl(policy: &Policy, roots: Vec<PathBuf>) -> HashMap<PathBuf, Ve
                         state.busy += 1;
                         path
                     };
-                    let children = lister.list(&path, policy).unwrap_or_default();
+                    let children = lister.list_for_crawl(&path, policy).unwrap_or_default();
                     let mut state = crawl.lock().expect("file crawl lock");
                     let pending = children
                         .iter()
@@ -262,4 +357,31 @@ pub(super) fn crawl(policy: &Policy, roots: Vec<PathBuf>) -> HashMap<PathBuf, Ve
     let state = crawl.into_inner().expect("file crawl lock");
     let _ = writeln!(io::stdout(), "{}", state.count);
     state.listings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use islandcast_core::file_search::Preferences;
+
+    #[test]
+    fn watcher_retains_a_smaller_scanner_and_listing_names_share_one_buffer() {
+        let policy = Policy::new(&Preferences::default(), "/".into());
+        assert_eq!(Lister::watch(&policy).buffer.len(), 64 * 1024);
+        let mut listing = DirectoryListing::default();
+        for name in ["three", "one"] {
+            listing.push(ListedChild {
+                name,
+                directory: false,
+                modified: 0,
+                prior: 0,
+            });
+        }
+        listing.sort();
+        assert_eq!(
+            listing.iter().map(|entry| entry.name).collect::<Vec<_>>(),
+            ["one", "three"]
+        );
+        assert_eq!(listing.names, "threeone");
+    }
 }

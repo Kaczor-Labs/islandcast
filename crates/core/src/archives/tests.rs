@@ -192,6 +192,15 @@ fn listings_tell_folders_from_files_in_every_engine() {
     ));
 }
 
+#[test]
+fn listing_rejects_excess_retained_prefix_data() {
+    let name = "folder/".repeat(2_500) + "item";
+    assert!(matches!(
+        listing::validate(Engine::HatchZip, &hatch_listing(&[&name]), 500),
+        Err(Error::Listing)
+    ));
+}
+
 fn hatch_listing(names: &[&str]) -> String {
     let mut listing = String::new();
     for name in names {

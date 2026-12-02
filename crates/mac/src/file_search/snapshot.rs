@@ -13,9 +13,10 @@ use memmap2::Mmap;
 
 use super::crawler::Child;
 
-const MAGIC: &[u8; 8] = b"ICFILES2";
+const MAGIC: &[u8; 8] = b"ICFILES3";
 const HEADER: usize = 48;
-const ROW_SIZE: usize = 24;
+const ROW_SIZE: usize = 13;
+const FOLDER_SIZE: usize = 12;
 const NAME_RECORD: usize = 12;
 
 pub(super) struct Snapshot {
@@ -23,6 +24,8 @@ pub(super) struct Snapshot {
     roots: usize,
     rows: usize,
     names: usize,
+    folders: usize,
+    folder_offset: usize,
     name_offset: usize,
     bytes_offset: usize,
     pub event: u64,
@@ -36,14 +39,13 @@ pub(super) struct Row {
     pub parent: u32,
     pub first_child: u32,
     pub child_count: u32,
-    pub directory: bool,
+    pub folder: Option<usize>,
     pub prior: i32,
 }
 
 impl Row {
-    pub fn children(self) -> Range<usize> {
-        let start = self.first_child as usize;
-        start..start + self.child_count as usize
+    pub fn directory(self) -> bool {
+        self.folder.is_some()
     }
 }
 
@@ -61,39 +63,32 @@ impl Snapshot {
         let roots = u32_at(&data, 32) as usize;
         let rows = u32_at(&data, 36) as usize;
         let names = u32_at(&data, 40) as usize;
-        let name_offset = HEADER.checked_add(rows.checked_mul(ROW_SIZE)?)?;
+        let folders = u32_at(&data, 44) as usize;
+        let folder_offset = HEADER.checked_add(rows.checked_mul(ROW_SIZE)?)?;
+        let name_offset = folder_offset.checked_add(folders.checked_mul(FOLDER_SIZE)?)?;
         let bytes_offset = name_offset.checked_add(names.checked_mul(NAME_RECORD)?)?;
-        if roots == 0 || roots > rows || names == 0 || bytes_offset > data.len() {
+        if roots == 0
+            || roots > folders
+            || folders > rows
+            || names == 0
+            || names > rows
+            || bytes_offset >= data.len()
+            || u32_at(&data, name_offset + (names - 1) * NAME_RECORD) as usize
+                != data.len() - bytes_offset
+        {
             return None;
         }
-        let snapshot = Self {
+        Some(Self {
             data,
             roots,
             rows,
             names,
+            folders,
+            folder_offset,
             name_offset,
             bytes_offset,
             event,
             built_at,
-        };
-        snapshot.valid().then_some(snapshot)
-    }
-
-    fn valid(&self) -> bool {
-        let mut previous_end = 0;
-        for id in 0..self.names {
-            let end = self.name_end(id);
-            if end <= previous_end || self.bytes_offset + end > self.data.len() {
-                return false;
-            }
-            previous_end = end;
-        }
-        (0..self.rows).all(|index| {
-            let row = self.row(index);
-            (row.name as usize) < self.names
-                && row.children().end <= self.rows
-                && (index < self.roots || (row.parent as usize) < index)
-                && (row.child_count == 0 || row.children().start > index)
         })
     }
 
@@ -104,18 +99,55 @@ impl Snapshot {
         0..self.names
     }
 
-    pub fn row(&self, index: usize) -> Row {
-        let offset = HEADER + index * ROW_SIZE;
-        let flags = self.data[offset + 20];
-        Row {
-            name: u32_at(&self.data, offset),
-            modified: u32_at(&self.data, offset + 4),
-            parent: u32_at(&self.data, offset + 8),
-            first_child: u32_at(&self.data, offset + 12),
-            child_count: u32_at(&self.data, offset + 16),
-            directory: flags & 1 != 0,
-            prior: i32::from((flags >> 1) & 3),
+    pub fn folder_count(&self) -> usize {
+        self.folders
+    }
+
+    pub fn row(&self, index: usize) -> Option<Row> {
+        if index >= self.rows {
+            return None;
         }
+        let offset = HEADER + index * ROW_SIZE;
+        let flags = self.data[offset + 12];
+        let name = u32_at(&self.data, offset);
+        let parent = u32_at(&self.data, offset + 4);
+        let value = u32_at(&self.data, offset + 8);
+        let folder = (flags & 1 != 0).then_some(value as usize);
+        if name as usize >= self.names
+            || parent as usize >= self.folders
+            || folder.is_some_and(|folder| folder >= self.folders)
+        {
+            return None;
+        }
+        Some(Row {
+            name,
+            modified: if folder.is_some() { 0 } else { value },
+            parent,
+            folder,
+            prior: i32::from((flags >> 1) & 3),
+            ..Row::default()
+        })
+    }
+
+    fn folder_row(&self, folder: usize) -> usize {
+        u32_at(&self.data, self.folder_offset + folder * FOLDER_SIZE) as usize
+    }
+
+    pub fn children(&self, index: usize, row: Row) -> Range<usize> {
+        let Some(folder) = row.folder else {
+            return 0..0;
+        };
+        let offset = self.folder_offset + folder * FOLDER_SIZE;
+        let start = u32_at(&self.data, offset + 4) as usize;
+        let count = u32_at(&self.data, offset + 8) as usize;
+        if self.folder_row(folder) == index
+            && start > index
+            && let Some(end) = start.checked_add(count)
+            && end <= self.rows
+        {
+            return start..end;
+        }
+        0..0
     }
 
     fn name_end(&self, id: usize) -> usize {
@@ -125,52 +157,73 @@ impl Snapshot {
     pub fn name_mask(&self, id: usize) -> u64 {
         u64_at(&self.data, self.name_offset + id * NAME_RECORD + 4)
     }
-    pub fn name(&self, id: u32) -> &str {
+    pub fn name(&self, id: u32) -> Option<&str> {
         let id = id as usize;
+        if id >= self.names {
+            return None;
+        }
         let start = if id == 0 { 0 } else { self.name_end(id - 1) };
         let end = self.name_end(id);
-        std::str::from_utf8(&self.data[self.bytes_offset + start..self.bytes_offset + end])
-            .unwrap_or("")
+        let bytes = self.data[self.bytes_offset..].get(start..end)?;
+        std::str::from_utf8(bytes)
+            .ok()
+            .filter(|name| !name.is_empty())
     }
 
-    pub fn roots(&self) -> Vec<PathBuf> {
+    pub fn roots(&self) -> Option<Vec<PathBuf>> {
         (0..self.roots)
-            .map(|index| PathBuf::from(self.name(self.row(index).name)))
+            .map(|index| {
+                let row = self.row(index)?;
+                let root = PathBuf::from(self.name(row.name)?);
+                (row.folder == Some(index) && self.folder_row(index) == index && root.is_absolute())
+                    .then_some(root)
+            })
             .collect()
     }
 
-    pub fn path(&self, mut index: usize) -> PathBuf {
+    pub fn path(&self, mut index: usize) -> Option<PathBuf> {
         let mut names = Vec::new();
         while index >= self.roots {
-            let row = self.row(index);
-            names.push(self.name(row.name));
-            index = row.parent as usize;
+            let row = self.row(index)?;
+            let name = self.name(row.name)?;
+            if Path::new(name).file_name()? != name {
+                return None;
+            }
+            names.push(name);
+            let parent = self.folder_row(row.parent as usize);
+            if parent >= index || self.row(parent)?.folder != Some(row.parent as usize) {
+                return None;
+            }
+            index = parent;
         }
-        let mut path = PathBuf::from(self.name(self.row(index).name));
+        let mut path = PathBuf::from(self.name(self.row(index)?.name)?);
+        if !path.is_absolute() {
+            return None;
+        }
         path.extend(names.into_iter().rev());
-        path
+        Some(path)
     }
 
     pub fn find(&self, path: &Path) -> Option<usize> {
         let (mut index, tail) = (0..self.roots).find_map(|root| {
-            path.strip_prefix(self.name(self.row(root).name))
+            path.strip_prefix(self.name(self.row(root)?.name)?)
                 .ok()
                 .map(|tail| (root, tail))
         })?;
         for component in tail.iter() {
-            let entries = self.row(index).children();
+            let entries = self.children(index, self.row(index)?);
             let mut lower = entries.start;
             let mut upper = entries.end;
             while lower < upper {
                 let at = (lower + upper) / 2;
-                if self.name(self.row(at).name).as_bytes() < component.as_encoded_bytes() {
+                if self.name(self.row(at)?.name)?.as_bytes() < component.as_encoded_bytes() {
                     lower = at + 1;
                 } else {
                     upper = at;
                 }
             }
             if lower == entries.end
-                || self.name(self.row(lower).name).as_bytes() != component.as_encoded_bytes()
+                || self.name(self.row(lower)?.name)?.as_bytes() != component.as_encoded_bytes()
             {
                 return None;
             }
@@ -186,6 +239,7 @@ struct Layout {
     names: Vec<u8>,
     ends: Vec<(u32, u64)>,
     rows: Vec<Row>,
+    folders: Vec<usize>,
 }
 
 impl Layout {
@@ -201,6 +255,10 @@ impl Layout {
             id
         };
         let index = self.rows.len();
+        if row.directory() {
+            row.folder = Some(self.folders.len());
+            self.folders.push(index);
+        }
         self.rows.push(row);
         Ok(index)
     }
@@ -220,7 +278,7 @@ pub(super) fn write(
         let index = layout.append(
             name,
             Row {
-                directory: true,
+                folder: Some(0),
                 prior: policy.prior(root),
                 ..Row::default()
             },
@@ -241,8 +299,8 @@ pub(super) fn write(
                 child.name,
                 Row {
                     modified: child.modified,
-                    parent: narrow(index)?,
-                    directory: child.directory,
+                    parent: narrow(layout.rows[index].folder.expect("listed directory"))?,
+                    folder: child.directory.then_some(0),
                     prior: child.prior,
                     ..Row::default()
                 },
@@ -265,22 +323,26 @@ pub(super) fn write(
         narrow(roots.len())?,
         narrow(layout.rows.len())?,
         narrow(layout.ends.len())?,
-        0,
+        narrow(layout.folders.len())?,
     ] {
         output.write_all(&value.to_le_bytes())?;
     }
-    for row in layout.rows {
-        for value in [
-            row.name,
-            row.modified,
-            row.parent,
-            row.first_child,
-            row.child_count,
-        ] {
+    for row in &layout.rows {
+        let value = match row.folder {
+            Some(folder) => narrow(folder)?,
+            None => row.modified,
+        };
+        for value in [row.name, row.parent, value] {
             output.write_all(&value.to_le_bytes())?;
         }
-        let flags = u8::from(row.directory) | ((row.prior as u8) << 1);
-        output.write_all(&[flags, 0, 0, 0])?;
+        let flags = u8::from(row.directory()) | ((row.prior as u8) << 1);
+        output.write_all(&[flags])?;
+    }
+    for index in layout.folders {
+        let row = layout.rows[index];
+        for value in [narrow(index)?, row.first_child, row.child_count] {
+            output.write_all(&value.to_le_bytes())?;
+        }
     }
     for (end, mask) in layout.ends {
         output.write_all(&end.to_le_bytes())?;
@@ -316,4 +378,54 @@ fn u64_at(bytes: &[u8], offset: usize) -> u64 {
             .try_into()
             .expect("validated index offset"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_rows_are_compact_and_bad_sections_are_rejected_on_open() {
+        use islandcast_core::file_search::Preferences;
+        use std::fs;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().to_owned();
+        let path = root.join("index.bin");
+        let policy = Policy::new(&Preferences::default(), root.clone());
+        let name = "report";
+        let listing = vec![Child {
+            name: name.into(),
+            directory: false,
+            modified: 1,
+            prior: 2,
+        }];
+        write(
+            &path,
+            &policy,
+            std::slice::from_ref(&root),
+            HashMap::from([(root.clone(), listing)]),
+            0,
+        )
+        .unwrap();
+
+        let mut bytes = fs::read(&path).unwrap();
+        assert_eq!(
+            bytes.len(),
+            HEADER + 2 * 13 + FOLDER_SIZE + 2 * NAME_RECORD + root.as_os_str().len() + name.len()
+        );
+        let snapshot = Snapshot::open(&path, &policy).unwrap();
+        assert_eq!(snapshot.path(1), Some(root.join(name)));
+        drop(snapshot);
+
+        bytes[HEADER + ROW_SIZE..][..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        fs::write(&path, &bytes).unwrap();
+        let snapshot = Snapshot::open(&path, &policy).unwrap();
+        assert!(snapshot.row(1).is_none());
+        drop(snapshot);
+
+        bytes[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
+        fs::write(&path, bytes).unwrap();
+        assert!(Snapshot::open(&path, &policy).is_none());
+    }
 }

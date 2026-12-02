@@ -1,7 +1,7 @@
 // Ported from Tinycast v0.17.0 (c2690533874e22df6bef89e8288b2e4e246bc258), AGPL-3.0-or-later.
 // Tinycast/Features/FileSearch/Service/FileIndex.swift.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -12,27 +12,64 @@ use std::sync::{
 use islandcast_core::file_search::{Filter, Hit, Policy, Query, Ranking, typed_location};
 use objc2::rc::autoreleasepool;
 
-use super::crawler::{Child, Lister, NoMaterialization};
+use super::crawler::{Child, DirectoryListing, ListedChild, Lister, NoMaterialization};
 use super::snapshot::Snapshot;
 use super::watcher::{Events, Watcher};
 use super::workspace::TypeFilter;
 
 const REBUILD_THRESHOLD: usize = 100_000;
 
-type Children = BTreeMap<String, Child>;
+type Children = Vec<Arc<Child>>;
+
+fn child_named<'a>(children: &'a Children, name: &str) -> Option<&'a Arc<Child>> {
+    children
+        .binary_search_by(|child| child.name.as_str().cmp(name))
+        .ok()
+        .map(|at| &children[at])
+}
+
+#[derive(Default)]
+struct RemovedRows {
+    words: HashMap<usize, u64>,
+    len: usize,
+}
+
+impl RemovedRows {
+    fn contains(&self, index: usize) -> bool {
+        self.words
+            .get(&(index / 64))
+            .is_some_and(|word| word & (1 << (index % 64)) != 0)
+    }
+
+    fn insert(&mut self, index: usize) {
+        let word = self.words.entry(index / 64).or_default();
+        let bit = 1 << (index % 64);
+        self.len += usize::from(*word & bit == 0);
+        *word |= bit;
+    }
+
+    fn extend(&mut self, other: Self) {
+        for (index, word) in other.words {
+            let current = self.words.entry(index).or_default();
+            self.len += (word & !*current).count_ones() as usize;
+            *current |= word;
+        }
+    }
+}
 
 #[derive(Default)]
 struct Overlay {
-    removed: HashSet<usize>,
+    removed: RemovedRows,
     folders: BTreeMap<PathBuf, Children>,
     count: usize,
 }
 
 #[derive(Default)]
 struct OverlayDiff {
-    removed: HashSet<usize>,
+    removed: RemovedRows,
     folders: BTreeMap<PathBuf, Option<Children>>,
     recent_changed: bool,
+    work: usize,
 }
 
 impl OverlayDiff {
@@ -44,25 +81,41 @@ impl OverlayDiff {
     }
 
     fn is_removed(&self, live: &Overlay, index: usize) -> bool {
-        self.removed.contains(&index) || live.removed.contains(&index)
+        self.removed.contains(index) || live.removed.contains(index)
     }
 
-    fn remove_tree(&mut self, live: &Overlay, snapshot: &Snapshot, index: usize) {
-        let mut pending = vec![index];
-        while let Some(index) = pending.pop() {
-            if live.removed.contains(&index) || !self.removed.insert(index) {
+    fn spend(&mut self, amount: usize) -> Option<()> {
+        self.work = self
+            .work
+            .checked_add(amount)
+            .filter(|&work| work <= REBUILD_THRESHOLD)?;
+        Some(())
+    }
+
+    fn remove_tree(&mut self, live: &Overlay, snapshot: &Snapshot, index: usize) -> Option<()> {
+        let mut pending = Vec::from_iter(std::iter::once(index..index + 1));
+        while let Some(block) = pending.last_mut() {
+            let Some(index) = block.next() else {
+                pending.pop();
+                continue;
+            };
+            if self.is_removed(live, index) {
                 continue;
             }
-            let row = snapshot.row(index);
-            if row.directory {
-                pending.extend(row.children());
-            } else if row.prior == 2 {
-                self.recent_changed = true;
+            self.spend(1)?;
+            self.removed.insert(index);
+            if let Some(row) = snapshot.row(index) {
+                if row.directory() {
+                    pending.push(snapshot.children(index, row));
+                } else if row.prior == 2 {
+                    self.recent_changed = true;
+                }
             }
         }
+        Some(())
     }
 
-    fn remove_live_tree(&mut self, live: &Overlay, path: &Path) {
+    fn remove_live_tree(&mut self, live: &Overlay, path: &Path) -> Option<()> {
         let paths: BTreeSet<_> = live
             .folders
             .range(path.to_owned()..)
@@ -79,11 +132,13 @@ impl OverlayDiff {
         for folder in paths {
             if let Some(children) = self.folder(live, &folder) {
                 self.recent_changed |= children
-                    .values()
+                    .iter()
                     .any(|child| !child.directory && child.prior == 2);
+                self.spend(1)?;
                 self.folders.insert(folder, None);
             }
         }
+        Some(())
     }
 }
 
@@ -108,7 +163,7 @@ pub enum Change {
 impl Index {
     pub fn load(path: &Path, policy: Policy) -> Option<Self> {
         let snapshot = Snapshot::open(path, &policy)?;
-        let roots = snapshot.roots();
+        let roots = snapshot.roots()?;
         Some(Self(Arc::new(IndexData {
             snapshot,
             policy,
@@ -120,7 +175,7 @@ impl Index {
 
     pub fn items(&self) -> usize {
         let live = self.0.live.read().expect("file overlay lock");
-        self.0.snapshot.entries().len() - live.removed.len() + live.count
+        self.0.snapshot.entries().len() - live.removed.len + live.count
     }
 
     pub fn built_at(&self) -> u64 {
@@ -154,18 +209,21 @@ impl Index {
         let mut lister = data.lister.lock().expect("file directory lister lock");
         let diff = self.diff(folders, |folder| {
             lister
-                .get_or_insert_with(|| Lister::new(&data.policy))
+                .get_or_insert_with(|| Lister::watch(&data.policy))
                 .list(folder, &data.policy)
         });
-        self.merge(diff)
+        match diff {
+            Some(diff) => self.merge(diff),
+            None => Some(Change::Rebuild),
+        }
     }
 
     /// Computes the changes for an event batch, reading only the affected overlay entries.
     fn diff(
         &self,
         folders: BTreeMap<PathBuf, bool>,
-        mut list: impl FnMut(&Path) -> io::Result<Vec<Child>>,
-    ) -> OverlayDiff {
+        mut list: impl FnMut(&Path) -> io::Result<DirectoryListing>,
+    ) -> Option<OverlayDiff> {
         let data = &self.0;
         let snapshot = &data.snapshot;
         let mut diff = OverlayDiff::default();
@@ -173,12 +231,13 @@ impl Index {
             let (base, in_overlay) = {
                 let live = data.live.read().expect("file overlay lock");
                 let base = snapshot.find(&folder).filter(|&index| {
-                    snapshot.row(index).directory && !diff.is_removed(&live, index)
+                    snapshot.row(index).is_some_and(|row| row.directory())
+                        && !diff.is_removed(&live, index)
                 });
                 let in_overlay = folder
                     .parent()
                     .and_then(|parent| diff.folder(&live, parent))
-                    .and_then(|entries| entries.get(folder.file_name()?.to_str()?))
+                    .and_then(|entries| child_named(entries, folder.file_name()?.to_str()?))
                     .is_some_and(|child| child.directory);
                 (base, in_overlay)
             };
@@ -190,71 +249,110 @@ impl Index {
                 let Ok(listed) = list(&folder) else {
                     continue;
                 };
-                let mut updated: BTreeMap<_, _> = listed
-                    .into_iter()
-                    .map(|entry| (entry.name.clone(), entry))
-                    .collect();
                 let live = data.live.read().expect("file overlay lock");
-                if let Some(base) = base {
-                    for index in snapshot.row(base).children() {
+                let previous = diff.folder(&live, &folder);
+                let remaining = REBUILD_THRESHOLD - diff.work;
+                let mut listed = listed.iter().peekable();
+                let mut updated = Children::new();
+                let mut previous_rows = previous.into_iter().flatten().peekable();
+                let mut add = |entry: ListedChild<'_>| {
+                    if updated.len() == remaining {
+                        return None;
+                    }
+                    while previous_rows
+                        .peek()
+                        .is_some_and(|row| row.name.as_str() < entry.name)
+                    {
+                        previous_rows.next();
+                    }
+                    let child = previous_rows
+                        .peek()
+                        .filter(|row| row.view() == entry)
+                        .map_or_else(|| Arc::new(entry.into_owned()), |row| Arc::clone(row));
+                    updated.push(child);
+                    Some(())
+                };
+                let mut removed = Vec::new();
+                if let Some((base, row)) = base.and_then(|base| Some((base, snapshot.row(base)?))) {
+                    for index in snapshot.children(base, row) {
                         if diff.is_removed(&live, index) {
                             continue;
                         }
-                        let row = snapshot.row(index);
-                        let name = snapshot.name(row.name);
-                        let current = updated.get(name);
+                        let row = snapshot.row(index)?;
+                        let name = snapshot.name(row.name)?;
+                        while listed.peek().is_some_and(|entry| entry.name < name) {
+                            add(listed.next().expect("peeked directory entry"))?;
+                        }
                         if !recursive
-                            && current.is_some_and(|item| {
-                                item.directory == row.directory
-                                    && (row.directory
+                            && listed.peek().is_some_and(|entry| {
+                                entry.name == name
+                                    && entry.directory == row.directory()
+                                    && (row.directory()
                                         || row.prior != 2
-                                        || row.modified == item.modified)
+                                        || row.modified == entry.modified)
                             })
                         {
-                            updated.remove(name);
-                            continue;
-                        }
-                        diff.remove_tree(&live, snapshot, index);
-                        if row.directory {
-                            diff.remove_live_tree(&live, &folder.join(name));
+                            listed.next();
+                        } else {
+                            if removed.len() == remaining {
+                                return None;
+                            }
+                            removed.push((index, row.directory().then_some(name)));
                         }
                     }
                 }
-                let previous = diff.folder(&live, &folder);
+                for child in listed {
+                    add(child)?;
+                }
+
                 let mut removed_folders = Vec::new();
                 let mut recent_changed = false;
-                for (name, entry) in previous.into_iter().flatten() {
-                    let current = updated.get(name);
-                    if entry.directory && (recursive || !current.is_some_and(|item| item.directory))
+                let mut current = updated.iter().peekable();
+                for entry in previous.into_iter().flatten() {
+                    while current.peek().is_some_and(|row| row.name < entry.name) {
+                        current.next();
+                    }
+                    let replacement = current.peek().filter(|row| row.name == entry.name);
+                    if entry.directory
+                        && (recursive || !replacement.is_some_and(|row| row.directory))
                     {
-                        removed_folders.push(folder.join(name));
+                        removed_folders.push(folder.join(&entry.name));
                     }
                     if !entry.directory
                         && entry.prior == 2
-                        && current.is_none_or(|current| current.directory)
+                        && replacement.is_none_or(|row| row.directory)
                     {
                         recent_changed = true;
                     }
                 }
-                recent_changed |= updated.values().any(|child| {
+                recent_changed |= updated.iter().any(|child| {
                     !child.directory
                         && child.prior == 2
-                        && previous.and_then(|entries| entries.get(&child.name)) != Some(child)
+                        && previous
+                            .and_then(|rows| child_named(rows, &child.name))
+                            .is_none_or(|row| !Arc::ptr_eq(row, child))
                 });
-                // Keep even an empty live directory marked so a duplicate event needn't walk it.
+                // An empty overlay directory still marks a subtree that has already been listed.
                 let updated =
                     (in_overlay || !updated.is_empty() || base.is_none()).then_some(updated);
                 let folder_changed = previous != updated.as_ref();
+                for (index, directory) in removed {
+                    diff.remove_tree(&live, snapshot, index)?;
+                    if let Some(name) = directory {
+                        diff.remove_live_tree(&live, &folder.join(name))?;
+                    }
+                }
                 for path in removed_folders {
-                    diff.remove_live_tree(&live, &path);
+                    diff.remove_live_tree(&live, &path)?;
                 }
                 diff.recent_changed |= recent_changed;
-                for child in updated.iter().flat_map(|children| children.values()) {
-                    if child.directory {
-                        let path = folder.join(&child.name);
-                        if diff.folder(&live, &path).is_none() {
-                            pending.push((path, None, false));
-                        }
+                if folder_changed {
+                    diff.spend(1 + updated.as_ref().map_or(0, Vec::len))?;
+                }
+                for child in updated.iter().flatten().filter(|child| child.directory) {
+                    let path = folder.join(&child.name);
+                    if diff.folder(&live, &path).is_none() {
+                        pending.push((path, None, false));
                     }
                 }
                 if folder_changed {
@@ -262,33 +360,40 @@ impl Index {
                 }
             }
         }
-        diff
+        Some(diff)
     }
 
     fn merge(&self, diff: OverlayDiff) -> Option<Change> {
         let data = &self.0;
         let mut live = data.live.write().expect("file overlay lock");
-        let before = (live.count, live.removed.len());
-        live.removed.extend(diff.removed);
-        for (folder, children) in diff.folders {
-            let old = if let Some(children) = children {
-                live.count += children.len();
-                live.folders.insert(folder, children)
-            } else {
-                live.folders.remove(&folder)
-            };
-            if let Some(old) = old {
-                live.count -= old.len();
+        let before = (live.count, live.removed.len);
+        let mut count = live.count;
+        let mut folders = live.folders.len();
+        for (folder, children) in &diff.folders {
+            if let Some(old) = live.folders.get(folder) {
+                count -= old.len();
+                folders -= 1;
+            }
+            if let Some(children) = children {
+                count += children.len();
+                folders += 1;
             }
         }
-        if live.removed.len() + live.count > REBUILD_THRESHOLD {
+        if live.removed.len + diff.removed.len + count + folders > REBUILD_THRESHOLD {
             return Some(Change::Rebuild);
         }
-        (diff.recent_changed || before != (live.count, live.removed.len())).then(|| {
-            Change::Updated {
-                items: data.snapshot.entries().len() - live.removed.len() + live.count,
-                recent_changed: diff.recent_changed,
+        live.removed.extend(diff.removed);
+        for (folder, children) in diff.folders {
+            if let Some(children) = children {
+                live.folders.insert(folder, children);
+            } else {
+                live.folders.remove(&folder);
             }
+        }
+        live.count = count;
+        (diff.recent_changed || before != (live.count, live.removed.len)).then(|| Change::Updated {
+            items: data.snapshot.entries().len() - live.removed.len + live.count,
+            recent_changed: diff.recent_changed,
         })
     }
 
@@ -300,9 +405,15 @@ impl Index {
         let data = &self.0;
         let mut types = TypeFilter::new(filter);
         let query = Query::prepare(text);
+        if cancelled.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
         let location = query
             .as_ref()
             .and_then(|query| direct(query, &data.policy.home, &mut types));
+        if cancelled.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
         if query.as_ref().is_some_and(|query| !query.has_terms()) {
             return location.into_iter().collect();
         }
@@ -315,49 +426,63 @@ impl Index {
                 if cancelled.load(Ordering::Relaxed) {
                     return Vec::new();
                 }
-                let row = snapshot.row(index);
-                if row.prior == 2
-                    && !row.directory
-                    && !live.removed.contains(&index)
-                    && types.accepts(snapshot.name(row.name), false)
+                if !live.removed.contains(index)
+                    && let Some(row) = snapshot.row(index)
+                    && row.prior == 2
+                    && !row.directory()
+                    && snapshot
+                        .name(row.name)
+                        .is_some_and(|name| types.accepts(name, false))
                 {
-                    ranking.recent(row.modified, || snapshot.path(index));
+                    ranking.recent(row.modified, || snapshot.path(index).unwrap_or_default());
                 }
             }
             for (folder, children) in &live.folders {
-                for child in children
-                    .values()
-                    .filter(|child| child.prior == 2 && !child.directory)
-                {
-                    if types.accepts(&child.name, false) {
+                for child in children {
+                    if cancelled.load(Ordering::Relaxed) {
+                        return Vec::new();
+                    }
+                    if child.prior == 2 && !child.directory && types.accepts(&child.name, false) {
                         ranking.recent(child.modified, || folder.join(&child.name));
                     }
                 }
             }
-            return ranking.finish(&data.policy.home, None);
+            return finish(ranking, &data.policy.home, None, cancelled);
         };
         let mut names = Vec::with_capacity(snapshot.name_ids().len());
         for id in snapshot.name_ids() {
             if cancelled.load(Ordering::Relaxed) {
                 return Vec::new();
             }
-            names
-                .push(query.name_match_with_mask(snapshot.name(id as u32), snapshot.name_mask(id)));
+            names.push(
+                snapshot
+                    .name(id as u32)
+                    .map_or_else(Default::default, |name| {
+                        query.name_match_with_mask(name, snapshot.name_mask(id))
+                    }),
+            );
         }
         for index in snapshot.entries() {
             if cancelled.load(Ordering::Relaxed) {
                 return Vec::new();
             }
-            let row = snapshot.row(index);
-            if let Some(score) = names[row.name as usize].score
-                && !live.removed.contains(&index)
-                && types.accepts(snapshot.name(row.name), row.directory)
+            if !live.removed.contains(index)
+                && let Some(row) = snapshot.row(index)
+                && let Some(score) = names[row.name as usize].score
+                && snapshot
+                    .name(row.name)
+                    .is_some_and(|name| types.accepts(name, row.directory()))
             {
-                ranking.name(score, row.prior, row.directory, || snapshot.path(index));
+                ranking.name(score, row.prior, row.directory(), || {
+                    snapshot.path(index).unwrap_or_default()
+                });
             }
         }
         for (folder, children) in &live.folders {
-            for child in children.values() {
+            for child in children {
+                if cancelled.load(Ordering::Relaxed) {
+                    return Vec::new();
+                }
                 let matched = live_names
                     .entry(child.name.as_str())
                     .or_insert_with(|| query.name_match(&child.name));
@@ -372,26 +497,32 @@ impl Index {
         }
         let every = query.folder_mask();
         if every != 0 && ranking.has_room_for_folders() {
-            let mut inherited = vec![0; snapshot.entries().end];
+            let mut inherited = vec![0; snapshot.folder_count()];
             for index in snapshot.entries() {
                 if cancelled.load(Ordering::Relaxed) {
                     return Vec::new();
                 }
-                if live.removed.contains(&index) {
+                if live.removed.contains(index) {
                     continue;
                 }
-                let row = snapshot.row(index);
-                let m = names[row.name as usize];
+                let Some(row) = snapshot.row(index) else {
+                    continue;
+                };
+                let matched = names[row.name as usize];
                 let terms = inherited[row.parent as usize];
-                if row.directory {
-                    inherited[index] = terms | m.word_starts;
+                if let Some(folder) = row.folder {
+                    inherited[folder] = terms | matched.word_starts;
                 }
-                if let Some(score) = m.folder_score
-                    && m.score.is_none()
-                    && m.held | terms == every
-                    && types.accepts(snapshot.name(row.name), row.directory)
+                if let Some(score) = matched.folder_score
+                    && matched.score.is_none()
+                    && matched.held | terms == every
+                    && snapshot
+                        .name(row.name)
+                        .is_some_and(|name| types.accepts(name, row.directory()))
                 {
-                    ranking.folder(score, row.prior, row.directory, || snapshot.path(index));
+                    ranking.folder(score, row.prior, row.directory(), || {
+                        snapshot.path(index).unwrap_or_default()
+                    });
                 }
             }
             for (folder, children) in &live.folders {
@@ -413,7 +544,10 @@ impl Index {
                 if terms == 0 {
                     continue;
                 }
-                for child in children.values() {
+                for child in children {
+                    if cancelled.load(Ordering::Relaxed) {
+                        return Vec::new();
+                    }
                     let m = live_names[child.name.as_str()];
                     if let Some(score) = m.folder_score
                         && m.score.is_none()
@@ -427,8 +561,22 @@ impl Index {
                 }
             }
         }
-        ranking.finish(&data.policy.home, location)
+        finish(ranking, &data.policy.home, location, cancelled)
     }
+}
+
+fn finish(
+    ranking: Ranking,
+    home: &Path,
+    location: Option<Hit>,
+    cancelled: &AtomicBool,
+) -> Vec<Hit> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    let mut hits = ranking.finish(home, location);
+    hits.retain(|hit| !hit.path.as_os_str().is_empty());
+    hits
 }
 
 pub(super) fn direct(query: &Query, home: &Path, types: &mut TypeFilter) -> Option<Hit> {
@@ -446,6 +594,41 @@ mod tests {
     use crate::file_search::snapshot;
     use islandcast_core::file_search::Preferences;
     use std::fs;
+
+    fn empty_index(scope: &Path) -> Index {
+        let policy = Policy::new(&Preferences::default(), scope.to_owned());
+        let path = scope.join("index.bin");
+        snapshot::write(&path, &policy, &[scope.to_owned()], HashMap::new(), 0).unwrap();
+        Index::load(&path, policy).unwrap()
+    }
+
+    #[test]
+    fn a_cancelled_search_skips_an_exact_path() {
+        let fixture = tempfile::tempdir().unwrap();
+        let index = empty_index(fixture.path());
+        assert!(
+            !index
+                .search("~", Filter::All, &AtomicBool::new(false))
+                .is_empty()
+        );
+        assert!(
+            index
+                .search("~", Filter::All, &AtomicBool::new(true))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_oversized_diff_stays_private() {
+        let fixture = tempfile::tempdir().unwrap();
+        let index = empty_index(fixture.path());
+        let mut diff = OverlayDiff::default();
+        for index in 0..=REBUILD_THRESHOLD {
+            diff.removed.insert(index);
+        }
+        assert!(matches!(index.merge(diff), Some(Change::Rebuild)));
+        assert_eq!(index.0.live.read().unwrap().removed.len, 0);
+    }
 
     #[test]
     fn a_live_directory_diff_replaces_a_subtree_and_replays_idempotently() {
@@ -478,17 +661,19 @@ mod tests {
         let folders = || BTreeMap::from([(scope.clone(), false)]);
         let mut lister = Lister::new(&index.0.policy);
         let mut listed = Vec::new();
-        let diff = index.diff(folders(), |folder| {
-            assert!(
-                index.0.live.try_write().is_ok(),
-                "listing must release the overlay lock for {}",
-                folder.display()
-            );
-            assert_eq!(get("before draft")[0].path, before.join("Draft.md"));
-            assert!(get("after draft").is_empty());
-            listed.push(folder.to_owned());
-            lister.list(folder, &index.0.policy)
-        });
+        let diff = index
+            .diff(folders(), |folder| {
+                assert!(
+                    index.0.live.try_write().is_ok(),
+                    "listing must release the overlay lock for {}",
+                    folder.display()
+                );
+                assert_eq!(get("before draft")[0].path, before.join("Draft.md"));
+                assert!(get("after draft").is_empty());
+                listed.push(folder.to_owned());
+                lister.list(folder, &index.0.policy)
+            })
+            .unwrap();
         assert_eq!(listed, [scope.clone(), after.clone()]);
         assert_eq!(index.items(), 2);
         assert!(matches!(
@@ -517,6 +702,24 @@ mod tests {
         ));
         assert!(get("after draft").is_empty());
         assert_eq!(get("")[0].path, final_path.join("Draft.md"));
+        let name_before = {
+            let live = index.0.live.read().unwrap();
+            live.folders[&final_path][0].clone()
+        };
+        fs::write(final_path.join("Addendum.md"), b"additional notes").unwrap();
+        assert!(matches!(
+            index.apply(Events::Folders(BTreeMap::from([(
+                final_path.clone(),
+                false
+            )]))),
+            Some(Change::Updated {
+                items: 3,
+                recent_changed: true
+            })
+        ));
+        let live = index.0.live.read().unwrap();
+        assert!(Arc::ptr_eq(&name_before, &live.folders[&final_path][1]));
+        drop(live);
         cancel.store(true, Ordering::Relaxed);
         assert!(get("draft").is_empty());
     }

@@ -1,12 +1,18 @@
 // Ported from Tinycast, Archives/Model/{ArchiveListing,ArchiveSafety}.swift,
 // fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b, AGPL-3.0-or-later.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::io::{BufRead, Read};
+use std::mem::size_of;
 
 use serde::Deserialize;
+use serde::de::{SeqAccess, Visitor};
 use unicode_normalization::UnicodeNormalization;
 
 use super::{Engine, Error};
+
+const MAX_RETAINED: usize = 8 << 20;
+const MAX_RECORD: usize = 256 << 10;
 
 const EXPANSION_FLOOR: u64 = 5_000_000_000;
 const EXPANSION_RATIO: u64 = 1000;
@@ -29,12 +35,43 @@ struct Listing {
     entries: Vec<Item>,
     expanded: Option<u64>,
     compressed: Option<u64>,
+    retained: usize,
 }
 
+impl Listing {
+    fn push(&mut self, item: Item) -> Result<(), Error> {
+        retain(
+            &mut self.retained,
+            item.path.capacity()
+                + item.hard_link.as_ref().map_or(0, String::capacity)
+                + 2 * size_of::<Item>(),
+        )?;
+        self.entries.push(item);
+        Ok(())
+    }
+}
+
+fn retain(total: &mut usize, bytes: usize) -> Result<(), Error> {
+    *total = total
+        .checked_add(bytes)
+        .filter(|&sum| sum <= MAX_RETAINED)
+        .ok_or(Error::Listing)?;
+    Ok(())
+}
+
+#[cfg(test)]
 pub(super) fn validate(engine: Engine, output: &str, size: u64) -> Result<(), Error> {
-    let listing = match engine {
-        Engine::HatchZip => hatchzip(output)?,
-        Engine::Bsdtar => bsdtar(output)?,
+    validate_reader(engine, output.as_bytes(), size)
+}
+
+pub(super) fn validate_reader(
+    engine: Engine,
+    mut output: impl BufRead,
+    size: u64,
+) -> Result<(), Error> {
+    let mut listing = match engine {
+        Engine::HatchZip => hatchzip(&mut output)?,
+        Engine::Bsdtar => bsdtar(&mut output)?,
         Engine::Unar => lsar(output)?,
         _ => return Err(Error::Listing),
     };
@@ -53,55 +90,84 @@ pub(super) fn validate(engine: Engine, output: &str, size: u64) -> Result<(), Er
         )));
     }
 
-    let mut paths = Vec::with_capacity(listing.entries.len());
-    let mut links = HashSet::new();
-    let mut files = HashSet::new();
-    // (folder, link) per output path. Repeated files are allowed, as a tar update writes them.
-    let mut kinds = HashMap::new();
-    for item in &listing.entries {
+    // An explicit item carries its kind. An implicit folder only carries its spelling.
+    struct PathEntry<'a> {
+        kind: Option<(bool, bool)>,
+        original: Option<&'a str>,
+    }
+    let mut paths: HashMap<String, PathEntry<'_>> = HashMap::new();
+    for item in &mut listing.entries {
         let path = safe_path(&item.path)?;
         let key = fold(&path);
         let kind = (item.directory, item.symlink || item.hard_link.is_some());
-        if let Some(other) = kinds.insert(key.clone(), kind)
-            && (other != kind || kind.1)
-        {
-            return Err(Error::Unsafe(format!(
-                "{} is listed twice as different items.",
-                item.path
-            )));
+        if let Some(entry) = paths.get(&key) {
+            if entry.kind != Some(kind) || kind.1 {
+                return Err(Error::Unsafe(format!(
+                    "{} is listed twice as different items.",
+                    item.path
+                )));
+            }
+        } else {
+            retain(
+                &mut listing.retained,
+                key.capacity() + 2 * size_of::<(String, PathEntry<'_>)>(),
+            )?;
+            paths.insert(
+                key,
+                PathEntry {
+                    kind: Some(kind),
+                    original: None,
+                },
+            );
         }
-        if kind.1 {
-            links.insert(key);
-        } else if !item.directory {
-            files.insert(key);
-        }
-        paths.push(path);
+        item.path = path;
     }
-    let mut folded = HashMap::new();
-    for (item, path) in listing.entries.iter().zip(paths) {
+    for item in &listing.entries {
         if let Some(target) = &item.hard_link {
-            let target = safe_path(target)?;
-            if prefixes(&target).any(|prefix| links.contains(&fold(prefix))) {
+            let target = fold(&safe_path(target)?);
+            if prefixes(&target).any(|prefix| {
+                paths
+                    .get(prefix)
+                    .is_some_and(|entry| entry.kind.is_some_and(|kind| kind.1))
+            }) {
                 return Err(Error::Unsafe(format!(
                     "{} is inside a linked folder.",
                     item.path
                 )));
             }
         }
-        for prefix in prefixes(&path) {
-            let key = fold(prefix);
-            if prefix != path && files.contains(&key) {
-                return Err(Error::Unsafe(format!(
-                    "{prefix} is both a file and a folder."
-                )));
+        let folded = fold(&item.path);
+        for (prefix, key) in prefixes(&item.path).zip(prefixes(&folded)) {
+            let Some(entry) = paths.get_mut(key) else {
+                retain(
+                    &mut listing.retained,
+                    key.len() + 2 * size_of::<(String, PathEntry<'_>)>(),
+                )?;
+                paths.insert(
+                    key.to_owned(),
+                    PathEntry {
+                        kind: None,
+                        original: Some(prefix),
+                    },
+                );
+                continue;
+            };
+            if prefix != item.path
+                && let Some((directory, link)) = entry.kind
+            {
+                if link {
+                    return Err(Error::Unsafe(format!(
+                        "{} is inside a linked folder.",
+                        item.path
+                    )));
+                }
+                if !directory {
+                    return Err(Error::Unsafe(format!(
+                        "{prefix} is both a file and a folder."
+                    )));
+                }
             }
-            if prefix != path && links.contains(&key) {
-                return Err(Error::Unsafe(format!(
-                    "{} is inside a linked folder.",
-                    item.path
-                )));
-            }
-            if let Some(other) = folded.insert(key, prefix.to_owned())
+            if let Some(other) = entry.original.replace(prefix)
                 && prefix != other
             {
                 return Err(Error::Unsafe(format!(
@@ -142,20 +208,39 @@ fn safe_path(path: &str) -> Result<String, Error> {
     Err(Error::Unsafe(format!("{path} {reason}")))
 }
 
-fn hatchzip(output: &str) -> Result<Listing, Error> {
+fn line<'a>(output: &mut impl BufRead, record: &'a mut String) -> Result<Option<&'a str>, Error> {
+    record.clear();
+    let length = output
+        .take((MAX_RECORD + 1) as u64)
+        .read_line(record)
+        .map_err(|_| Error::Listing)?;
+    if length > MAX_RECORD {
+        return Err(Error::Listing);
+    }
+    Ok((length != 0).then(|| {
+        record.strip_suffix('\n').map_or(record.as_str(), |line| {
+            line.strip_suffix('\r').unwrap_or(line)
+        })
+    }))
+}
+
+fn hatchzip(output: &mut impl BufRead) -> Result<Listing, Error> {
     let mut listing = Listing::default();
-    let mut lines = output.lines().enumerate().peekable();
-    while let Some((index, line)) = lines.next() {
+    let mut record = String::new();
+    let mut first = true;
+    while let Some(line) = line(output, &mut record)? {
+        let header = std::mem::replace(&mut first, false);
         if line.starts_with(|character: char| character.is_ascii_digit()) {
-            let parts: Vec<_> = line.split(", ").collect();
-            if let [count, expanded, compressed] = parts.as_slice()
+            let mut parts = line.split(", ");
+            if let (Some(count), Some(expanded), Some(compressed), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
                 && count
                     .split_whitespace()
                     .next()
                     .and_then(|n| n.parse::<usize>().ok())
                     == Some(listing.entries.len())
                 && let Some(expanded) = expanded.strip_suffix(" uncompressed")
-                && lines.peek().is_none()
+                && output.fill_buf()?.is_empty()
             {
                 listing.expanded = byte_count(expanded);
                 listing.compressed = byte_count(compressed);
@@ -169,7 +254,7 @@ fn hatchzip(output: &str) -> Result<Listing, Error> {
             .strip_prefix("  ")
             .filter(|path| !path.is_empty())
             .ok_or(Error::Listing)?;
-        if index == 0 && size.trim() == "Size" && path == "Name" {
+        if header && size.trim() == "Size" && path == "Name" {
             continue;
         }
         let mut item = Item {
@@ -190,7 +275,7 @@ fn hatchzip(output: &str) -> Result<Listing, Error> {
             path
         };
         item.path = path.to_owned();
-        listing.entries.push(item);
+        listing.push(item)?;
     }
     Err(Error::Listing)
 }
@@ -209,9 +294,10 @@ fn byte_count(text: &str) -> Option<u64> {
     Some((count * factor) as u64)
 }
 
-fn bsdtar(output: &str) -> Result<Listing, Error> {
+fn bsdtar(output: &mut impl BufRead) -> Result<Listing, Error> {
     let mut listing = Listing::default();
-    for line in output.lines() {
+    let mut record = String::new();
+    while let Some(line) = line(output, &mut record)? {
         let mut fields = line.trim_start();
         let mut mode = "";
         let mut size = 0;
@@ -237,22 +323,22 @@ fn bsdtar(output: &str) -> Result<Listing, Error> {
         if path.is_empty() || !mode.starts_with(['-', 'd', 'l', 'h']) {
             return Err(Error::Listing);
         }
-        listing.entries.push(Item {
+        listing.push(Item {
             path: path.to_owned(),
             size,
             directory: mode.starts_with('d'),
             symlink,
             hard_link,
-        });
+        })?;
     }
     Ok(listing)
 }
 
-fn lsar(output: &str) -> Result<Listing, Error> {
+fn lsar(output: impl Read) -> Result<Listing, Error> {
     #[derive(Deserialize)]
     struct Document {
         #[serde(rename = "lsarContents")]
-        contents: Vec<Entry>,
+        contents: Entries,
     }
     #[derive(Deserialize)]
     struct Entry {
@@ -272,25 +358,84 @@ fn lsar(output: &str) -> Result<Listing, Error> {
         Bool(bool),
         Int(i64),
     }
-    let set = |flag: Option<Flag>| match flag {
-        Some(Flag::Bool(value)) => value,
-        Some(Flag::Int(value)) => value != 0,
-        None => false,
-    };
-    let document: Document = serde_json::from_str(output).map_err(|_| Error::Listing)?;
-    let entries = document
-        .contents
-        .into_iter()
-        .map(|entry| Item {
-            path: entry.path,
-            size: entry.size.unwrap_or_default(),
-            directory: set(entry.directory),
-            symlink: set(entry.link),
-            hard_link: None,
-        })
-        .collect();
-    Ok(Listing {
-        entries,
-        ..Listing::default()
+    struct Entries(Listing);
+
+    impl<'de> Deserialize<'de> for Entries {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct Contents;
+
+            impl<'de> Visitor<'de> for Contents {
+                type Value = Entries;
+
+                fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    formatter.write_str("archive entries")
+                }
+
+                fn visit_seq<A: SeqAccess<'de>>(
+                    self,
+                    mut sequence: A,
+                ) -> Result<Entries, A::Error> {
+                    let mut listing = Listing::default();
+                    while let Some(entry) = sequence.next_element::<Entry>()? {
+                        listing
+                            .push(Item {
+                                path: entry.path,
+                                size: entry.size.unwrap_or_default(),
+                                directory: set(entry.directory),
+                                symlink: set(entry.link),
+                                hard_link: None,
+                            })
+                            .map_err(serde::de::Error::custom)?;
+                    }
+                    Ok(Entries(listing))
+                }
+            }
+
+            deserializer.deserialize_seq(Contents)
+        }
+    }
+
+    fn set(flag: Option<Flag>) -> bool {
+        match flag {
+            Some(Flag::Bool(value)) => value,
+            Some(Flag::Int(value)) => value != 0,
+            None => false,
+        }
+    }
+
+    let document: Document = serde_json::from_reader(JsonStrings {
+        reader: output,
+        length: None,
+        escaped: false,
     })
+    .map_err(|_| Error::Listing)?;
+    Ok(document.contents.0)
+}
+
+// Bound the JSON reader's scratch buffer even when one string spans multiple reads.
+struct JsonStrings<R> {
+    reader: R,
+    length: Option<usize>,
+    escaped: bool,
+}
+
+impl<R: Read> Read for JsonStrings<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.reader.read(bytes)?;
+        for &byte in &bytes[..count] {
+            match self.length {
+                Some(_) if byte == b'"' && !self.escaped => self.length = None,
+                Some(length) if length == MAX_RECORD => {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                Some(length) => {
+                    self.length = Some(length + 1);
+                    self.escaped = byte == b'\\' && !self.escaped;
+                }
+                None if byte == b'"' => self.length = Some(0),
+                None => {}
+            }
+        }
+        Ok(count)
+    }
 }

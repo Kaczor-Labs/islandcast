@@ -98,7 +98,7 @@ impl Tools {
                 }
             }
         }
-        let result = process::run(command, cancel, false)?;
+        let result = process::run(command, cancel)?;
         if result.status != 0 {
             return Err(Error::Tool(result.detail("Compression failed.")));
         }
@@ -223,13 +223,13 @@ impl Tools {
                 if route.engine == Engine::HatchZip {
                     set_password(&mut command, password.as_deref());
                 }
-                let result = process::run(command, work.cancel, true)?;
+                let (result, validated) = process::list(command, work.cancel, route.engine, size)?;
                 if route.engine == Engine::HatchZip && result.status == 5 {
                     password = work.password(&mut attempts)?;
                     continue;
                 }
                 check_result(route.engine, &result)?;
-                listing::validate(route.engine, &result.output, size)?;
+                validated?;
                 break;
             }
         }
@@ -285,7 +285,7 @@ impl Tools {
                 Engine::Bsdtar => {
                     let mut command = Command::new(&extractor);
                     command.arg("-xf").arg(archive).arg("-C").arg(&work.staging);
-                    process::run(command, work.cancel, false)?
+                    process::run(command, work.cancel)?
                 }
                 Engine::Unar => {
                     let mut command = Command::new(&extractor);
@@ -294,7 +294,7 @@ impl Tools {
                         .arg(&work.staging)
                         .args(["-D", "-q"])
                         .arg(archive);
-                    process::run(command, work.cancel, false)?
+                    process::run(command, work.cancel)?
                 }
                 _ => {
                     if matches!(route.stem.as_str(), "." | "..") {
@@ -307,7 +307,7 @@ impl Tools {
                         .arg(archive)
                         .arg(work.staging.join(&route.stem))
                         .arg(listing::output_blocks(size).to_string());
-                    process::run(command, work.cancel, false)?
+                    process::run(command, work.cancel)?
                 }
             };
             match (route.engine, result.status) {
@@ -385,7 +385,7 @@ impl Tools {
             .arg(staging)
             .args(flags);
         set_password(&mut command, password);
-        process::run(command, cancel, false)
+        process::run(command, cancel)
     }
 
     fn find(self, tool: &'static str, install: &'static str) -> Result<PathBuf, Error> {
