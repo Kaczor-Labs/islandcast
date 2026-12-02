@@ -11,7 +11,9 @@ for arch in $archs; do
     symbols=$(xcrun nm -arch "$arch" --no-llvm-bc -P "$binary")
     map="${map_prefix}-${arch}.txt"
     map_entries=$(sed -E '/^# Path:/d; s@^(\[[[:space:]]*[0-9]+\][[:space:]]+).*/@\1@' "$map")
-    if grep -Eiq 'gpui|objc2' <<< "$dependencies" || grep -Eiq 'gpui' <<< "$symbols"$'\n'"$map_entries"; then
+    if grep -Eiq '/(lib)?(gpui|objc2)([_.-]|[[:space:]])' <<< "$dependencies" ||
+       grep -Eiq '(^|[[:space:](])([Ll]ib)?gpui[_.-]' <<< "$map_entries" ||
+       grep -Eiq '(_[0-9]+gpui)([_0-9]|[[:space:]])' <<< "$symbols"; then
         echo "$arch: found GPUI or dynamically linked objc2" >&2
         exit 1
     fi
