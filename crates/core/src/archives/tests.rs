@@ -517,6 +517,91 @@ fn failed_workers_remove_partial_outputs() {
 }
 
 #[test]
+fn cancellation_while_recording_an_in_place_answer_does_not_publish_staging() {
+    let folder = tempfile::tempdir().unwrap();
+    let archive = folder.path().join("nospace.zip");
+    fs::write(&archive, b"archive with resource forks").unwrap();
+    let existing = folder.path().join("notes.txt");
+    fs::write(&existing, b"existing output").unwrap();
+    let job = Job::new(archive.clone(), false);
+    let cancel = Cancellation::default();
+    let mut tools = Tools::new(test_tools, copy, placement::exclusive);
+    tools.run = |command, _| {
+        let args: Vec<_> = command.get_args().collect();
+        let status = if args[0] == "extract" {
+            assert!(args.contains(&std::ffi::OsStr::new("--keep-archive")));
+            fs::write(Path::new(args[3]).join("notes.txt"), b"incomplete").unwrap();
+            3
+        } else {
+            0
+        };
+        Ok(process::ResultText {
+            status,
+            output: String::new(),
+            errors: String::new(),
+        })
+    };
+    let end = tools.extract(&job, None, &cancel, |question| {
+        match question {
+            Question::InPlace(_) => {}
+            Question::InPlaceChanged(true) => cancel.cancel(),
+            _ => panic!("unexpected archive question: {question:?}"),
+        }
+        Some(String::new())
+    });
+    assert!(matches!(end.result, Err(Error::Cancelled)));
+    assert!(end.salvaged.is_none());
+    assert!(!job.staging().exists());
+    assert_eq!(fs::read(archive).unwrap(), b"archive with resource forks");
+    assert_eq!(fs::read(existing).unwrap(), b"existing output");
+    assert_eq!(left_in(folder.path()), ["nospace.zip", "notes.txt"]);
+}
+
+#[test]
+fn zip_cancellation_during_write_leaves_no_output_and_retry_keeps_fork_bytes() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("report.txt");
+    let fork = b"fake resource fork bytes";
+    fs::write(&source, fork).unwrap();
+    let existing = folder.path().join("report.txt.zip");
+    fs::write(&existing, b"previous archive").unwrap();
+    let plan = CompressionPlan::new(Format::Zip, vec![source.clone()]).unwrap();
+    let mut tools = Tools::new(test_tools, copy, placement::exclusive);
+    tools.run = |command, cancel| {
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args[2], "--sequesterRsrc");
+        fs::write(args[4], b"partial ZIP").unwrap();
+        cancel.cancel();
+        Ok(process::ResultText {
+            status: 1,
+            output: String::new(),
+            errors: String::new(),
+        })
+    };
+    assert!(matches!(
+        tools.compress(&plan, &Cancellation::default()),
+        Err(Error::Cancelled)
+    ));
+    assert_eq!(left_in(folder.path()), ["report.txt", "report.txt.zip"]);
+
+    tools.run = |command, _| {
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args[2], "--sequesterRsrc");
+        fs::copy(args[3], args[4]).unwrap();
+        Ok(process::ResultText {
+            status: 0,
+            output: String::new(),
+            errors: String::new(),
+        })
+    };
+    let output = tools.compress(&plan, &Cancellation::default()).unwrap();
+    assert_eq!(output, folder.path().join("report.txt 2.zip"));
+    assert_eq!(fs::read(output).unwrap(), fork);
+    assert_eq!(fs::read(source).unwrap(), fork);
+    assert_eq!(fs::read(existing).unwrap(), b"previous archive");
+}
+
+#[test]
 fn a_missing_in_place_archive_keeps_files_already_extracted() {
     let dir = tempfile::tempdir().unwrap();
     let archive = dir.path().join("Trip.zip");

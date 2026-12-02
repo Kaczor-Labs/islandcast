@@ -1,6 +1,8 @@
 //! The pure key rules of Hide with Command-M and Show Desktop with F3.
 
-use islandcast_core::keyboard_mouse::{EventFlags, hide_command_m, show_desktop, tap_policy};
+use islandcast_core::keyboard_mouse::{
+    EventFlags, RuntimeSupport, hide_command_m, show_desktop, tap_policy,
+};
 
 #[test]
 fn show_desktop_accepts_the_mission_control_key_and_f3_in_standard_mode() {
@@ -26,6 +28,49 @@ fn show_desktop_accepts_the_mission_control_key_and_f3_in_standard_mode() {
         assert!(
             !show_desktop::acts(160, flags, false),
             "modified F3 passes: {flags:?}"
+        );
+    }
+}
+
+#[test]
+fn missing_runtime_symbols_keep_the_desktop_and_trackpad_unchanged() {
+    use show_desktop::{KeyDecision, KeyPhase};
+
+    let supported = RuntimeSupport::from_symbols([Some(())]);
+    let unsupported = RuntimeSupport::from_symbols([None::<()>]);
+    assert_eq!(supported, RuntimeSupport::Available);
+    assert_eq!(unsupported, RuntimeSupport::Unsupported);
+    let desktop = |code, phase, support| {
+        show_desktop::key_down(code, EventFlags::default(), false, phase, support)
+    };
+    assert_eq!(
+        desktop(160, KeyPhase::Initial, supported),
+        KeyDecision::Toggle
+    );
+    assert_eq!(
+        desktop(160, KeyPhase::Initial, unsupported),
+        KeyDecision::Consume
+    );
+    assert_eq!(
+        desktop(160, KeyPhase::Repeat, supported),
+        KeyDecision::Consume
+    );
+    assert_eq!(
+        desktop(99, KeyPhase::Initial, unsupported),
+        KeyDecision::Pass
+    );
+
+    let trackpad = [Some(()); 5];
+    assert_eq!(
+        RuntimeSupport::from_symbols(trackpad),
+        RuntimeSupport::Available
+    );
+    for missing in 0..trackpad.len() {
+        let mut incomplete = trackpad;
+        incomplete[missing] = None;
+        assert_eq!(
+            RuntimeSupport::from_symbols(incomplete),
+            RuntimeSupport::Unsupported
         );
     }
 }

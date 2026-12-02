@@ -370,6 +370,11 @@ impl Capture {
         self.secret_prompt = false;
     }
 
+    #[cfg(feature = "storage")]
+    pub(super) fn secret_prompt_is_open(&self) -> bool {
+        self.secret_prompt
+    }
+
     /// Returns a ticket that becomes stale when capture or a secret prompt interrupts work.
     pub fn image_ticket(&self) -> u64 {
         self.epoch
