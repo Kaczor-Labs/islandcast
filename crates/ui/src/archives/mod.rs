@@ -22,7 +22,7 @@ pub struct Notice {
 
 pub(crate) fn activity(notice: &Notice, images: &mut crate::images::Images) -> gpui_kit::Div {
     let color = if notice.failed {
-        gpui_kit::rgb(0xff9a94).into()
+        theme::destructive()
     } else {
         theme::text_primary()
     };

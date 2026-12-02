@@ -1134,9 +1134,20 @@ fn epoch_instant(number: f64, milliseconds: bool) -> Option<DateTime<Utc>> {
     if !(-62_135_596_800.0..253_402_300_800.0).contains(&seconds) {
         return None;
     }
-    let whole = seconds.floor();
-    let nanos = ((seconds - whole) * 1e9).round() as i64;
-    DateTime::from_timestamp(whole as i64, 0)?.checked_add_signed(Duration::nanoseconds(nanos))
+    // Split before scaling: dividing a whole number of milliseconds by 1000 can land
+    // just under the true instant and lose a millisecond.
+    let whole = number.floor();
+    let fraction = number - whole;
+    let whole = whole as i64;
+    let (seconds, nanos) = if milliseconds {
+        (
+            whole.div_euclid(1000),
+            whole.rem_euclid(1000) * 1_000_000 + (fraction * 1e6).round() as i64,
+        )
+    } else {
+        (whole, (fraction * 1e9).round() as i64)
+    };
+    DateTime::from_timestamp(seconds, 0)?.checked_add_signed(Duration::nanoseconds(nanos))
 }
 
 fn timestamp(

@@ -64,7 +64,7 @@ impl EventEmitter<NoticeAction> for NoticeView {}
 impl Render for NoticeView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let color = if self.feedback.failure {
-            rgb(0xff6a60).into()
+            theme::destructive()
         } else {
             theme::text_primary()
         };

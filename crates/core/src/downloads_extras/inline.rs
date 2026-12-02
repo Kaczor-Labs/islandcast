@@ -809,6 +809,53 @@ mod tests {
     }
 
     #[test]
+    fn explicit_epoch_units_hold_across_the_inferred_milliseconds_threshold() {
+        let env = environment();
+        let copy = |query: &str| match calculate(query, &env, None)
+            .unwrap_or_else(|| panic!("no answer for {query}"))
+            .value
+        {
+            Value::Answer { copy, .. } => copy,
+            other => panic!("{query}: {other:?}"),
+        };
+        for number in [
+            10_000_000_000_u64,
+            99_999_999_999,
+            100_000_000_000,
+            100_000_000_001,
+            200_000_000_000,
+        ] {
+            let text = number.to_string();
+            for seconds in [
+                format!("unix {number} to unix"),
+                format!("{number} unix to unix"),
+                format!("timestamp {number} to unix s"),
+                format!("unix {number} seconds to unix"),
+                format!("{number} timestamp s to unix seconds"),
+            ] {
+                assert_eq!(copy(&seconds), text, "{seconds}");
+            }
+            for milliseconds in [
+                format!("unix ms {number} to unix ms"),
+                format!("unix {number} ms to unix ms"),
+                format!("{number} timestamp milliseconds to timestamp ms"),
+            ] {
+                assert_eq!(copy(&milliseconds), text, "{milliseconds}");
+            }
+            let inferred = if number >= 100_000_000_000 {
+                format!("unix {number} ms")
+            } else {
+                format!("unix {number}")
+            };
+            assert_eq!(
+                copy(&format!("{number} to date")),
+                copy(&inferred),
+                "{number}"
+            );
+        }
+    }
+
+    #[test]
     fn combines_fiat_and_crypto_and_has_structured_missing_rate() {
         let fiat = br#"{"success":true,"source":"USD","quotes":{"USDEUR":0.8}}"#;
         let crypto = br#"{"success":true,"target":"USD","rates":{"BTC":40000}}"#;
