@@ -181,7 +181,7 @@ impl Section {
             }
             ("Taken Over", Some(detail), Tone::Invalid)
         } else {
-            status_text(status)
+            status_text(status, self.snapshot.preferences)
         };
         let action = match status {
             Status::NeedsAccessibility | Status::TapRefused => {
@@ -219,7 +219,7 @@ impl Section {
 }
 
 /// The Status row's title, detail line and colour for a runtime status.
-fn status_text(status: &Status) -> (&'static str, Option<String>, Tone) {
+fn status_text(status: &Status, preferences: Preferences) -> (&'static str, Option<String>, Tone) {
     match status {
         Status::Off => ("Off", None, Tone::Invalid),
         Status::Active => ("Active", None, Tone::Valid),
@@ -252,6 +252,11 @@ fn status_text(status: &Status) -> (&'static str, Option<String>, Tone) {
         Status::TapInactive => (
             "Key Tap Inactive",
             Some("The keyboard tap stopped or could not start. Try restarting it.".to_owned()),
+            Tone::Warning,
+        ),
+        Status::SecureInput if preferences.secure_compatible() => (
+            "Secure Input On",
+            Some("Try Right Control in place of Hyper in the launcher shortcut.".to_owned()),
             Tone::Warning,
         ),
         Status::SecureInput => (
@@ -690,14 +695,15 @@ fn joined(items: &[String], conjunction: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use islandcast_core::hyper_key::Status;
+    use islandcast_core::hyper_key::{PhysicalKey, Preferences, Status};
 
     use super::status_text;
 
     #[test]
     fn a_tap_that_cannot_start_says_what_to_do_when_access_already_looks_granted() {
+        let preferences = Preferences::default();
         for status in [Status::NeedsAccessibility, Status::TapRefused] {
-            let (title, detail, _) = status_text(&status);
+            let (title, detail, _) = status_text(&status, preferences);
             let detail = detail.unwrap_or_default();
             assert!(
                 detail.contains("Accessibility")
@@ -706,8 +712,59 @@ mod tests {
             );
         }
         assert_ne!(
-            status_text(&Status::TapRefused).0,
-            status_text(&Status::NeedsAccessibility).0
+            status_text(&Status::TapRefused, preferences).0,
+            status_text(&Status::NeedsAccessibility, preferences).0
         );
+    }
+
+    #[test]
+    fn status_explains_tap_remap_and_secure_input_failures() {
+        let preferences = Preferences::default();
+        let compatible = Preferences {
+            key: PhysicalKey::CapsLock,
+            secure_input_compatibility: true,
+            ..preferences
+        };
+        for (status, prefs, title, guidance) in [
+            (
+                Status::TapRefusedWithoutInputMonitoring,
+                preferences,
+                "Key Tap Refused",
+                "Input Monitoring is off",
+            ),
+            (
+                Status::TapInactive,
+                preferences,
+                "Key Tap Inactive",
+                "Try restarting it",
+            ),
+            (
+                Status::SecureInput,
+                preferences,
+                "Secure Input On",
+                "Close the app using Secure Input",
+            ),
+            (
+                Status::SecureInput,
+                compatible,
+                "Secure Input On",
+                "Right Control in place of Hyper in the launcher shortcut",
+            ),
+            (
+                Status::RemapUnavailable,
+                preferences,
+                "Unavailable",
+                "could not apply the keyboard remap",
+            ),
+        ] {
+            let (actual_title, detail, _) = status_text(&status, prefs);
+            assert_eq!(actual_title, title, "{status:?}");
+            assert!(
+                detail
+                    .as_deref()
+                    .is_some_and(|detail| detail.contains(guidance)),
+                "{status:?}: {detail:?}"
+            );
+        }
     }
 }

@@ -139,6 +139,11 @@ impl HidSystem {
         self.observing = observing;
     }
 
+    #[cfg(test)]
+    pub(super) fn is_observing(&self) -> bool {
+        self.observing
+    }
+
     fn services(&self) -> Option<CFRetained<CFArray<CFType>>> {
         // SAFETY: Copy returns a retained CFArray of service objects.
         unsafe { (self.functions.services)(&self.client).map(|p| CFRetained::from_raw(p)) }

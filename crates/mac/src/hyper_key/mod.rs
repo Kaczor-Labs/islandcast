@@ -365,8 +365,9 @@ impl Inner {
     fn clean_leftovers(&mut self) {
         if self.remapper.has_journal() && self.lock.acquire() {
             self.remapper.apply(None);
+        } else {
+            self.remapper.clear_mapping();
         }
-        self.remapper.mapping = None;
         self.lock.release();
     }
 

@@ -256,6 +256,22 @@ fn the_virtual_keyboard_is_mapped_and_reports_a_displaced_caps_lock() {
 }
 
 #[test]
+fn clearing_a_mapping_without_a_journal_unschedules_the_hid_observer() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut remapper = Remapper::new(folder.path().join("journal"));
+    remapper.system().expect("HID client is available");
+    remapper.mapping = Some(F18);
+    remapper.sync_observer();
+    assert!(!remapper.has_journal());
+    assert!(remapper.system().unwrap().is_observing());
+
+    remapper.clear_mapping();
+
+    assert_eq!(remapper.mapping, None);
+    assert!(!remapper.system().unwrap().is_observing());
+}
+
+#[test]
 fn unreadable_recovery_data_blocks_writes_and_preserves_ownership() {
     let folder = tempfile::tempdir().unwrap();
     let fake = Fake::new(&folder.path().join("journal"));

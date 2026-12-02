@@ -145,6 +145,11 @@ impl Remapper {
         result
     }
 
+    pub(super) fn clear_mapping(&mut self) {
+        self.mapping = None;
+        self.sync_observer();
+    }
+
     pub(super) fn connected(&mut self, id: u64) {
         self.reconcile(Some(id));
         self.sync_observer();
