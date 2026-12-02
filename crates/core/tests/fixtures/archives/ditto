@@ -1,0 +1,5 @@
+#!/bin/sh
+out=
+for arg in "$@"; do out="$arg"; done
+printf partial > "$out"
+exit 1

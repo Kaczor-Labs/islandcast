@@ -5,7 +5,6 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use super::*;
 
@@ -208,72 +207,13 @@ fn hatch_listing(names: &[&str]) -> String {
     listing
 }
 
+/// The fake tools are committed, executable fixtures: writing them at test time races
+/// with other threads' forks, and the exec then fails with `ETXTBSY` on Linux.
 fn test_tools(tool: &str) -> Option<PathBuf> {
-    static PROGRAMS: OnceLock<tempfile::TempDir> = OnceLock::new();
-    let tools = PROGRAMS.get_or_init(|| {
-        let temp = tempfile::tempdir().unwrap();
-        write_program(
-            temp.path(),
-            "hatchzip",
-            r#"#!/bin/sh
-case "$1:${2##*/}" in
-list:*.listed.zip) cat "$2"; exit 0 ;;
-extract:*.listed.zip)
-  # A naive tool: it writes every listed name under the output folder, and a half-way
-  # failure stops after the first one.
-  sed '$d' "$2" | cut -c13- | while IFS= read -r entry; do
-    mkdir -p "$(dirname "$4/$entry")" && printf x > "$4/$entry"
-    case "$2" in *half*) exit 4 ;; esac
-  done
-  exit $? ;;
-esac
-case "$1" in
-list)
-  case "${2##*/}" in
-    locked.zip|proven.zip)
-      [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
-    recover.7z|elsewhere.7z)
-      [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
-    swapped.zip) printf replaced > "$2.new" && mv "$2.new" "$2" ;;
-  esac
-  printf '%s\n' '       3 B  notes.txt' '1 file, 3 B uncompressed, 300 B archive' ;;
-extract)
-  case "${2##*/}" in
-    damaged.zip) printf partial > "$4/notes.txt"; exit 4 ;;
-    recover.7z) [ -f "$4/checkpoint" ] || exit 1; rm "$4/checkpoint" ;;
-    elsewhere.7z) printf '%s\n' 'already partially extracted to another directory' >&2; exit 1 ;;
-    nospace.zip) [ "$6" = "-y" ] || exit 3 ;;
-    proven.zip) exit 5 ;;
-    late.zip) [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
-    rewritten.zip) printf rewritten > "$2.new" && mv "$2.new" "$2" ;;
-  esac
-  [ "$6" != "-y" ] || rm "$2"
-  printf abc > "$4/notes.txt" ;;
-check) printf '%s\n' 'Needs 3 B more' ;;
-restore) exit 0 ;;
-esac
-"#,
-        );
-        write_program(
-            temp.path(),
-            "ditto",
-            r#"#!/bin/sh
-out=
-for arg in "$@"; do out="$arg"; done
-printf partial > "$out"
-exit 1
-"#,
-        );
-        temp
-    });
-    let path = tools.path().join(tool);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/archives")
+        .join(tool);
     path.is_file().then_some(path)
-}
-
-fn write_program(dir: &Path, name: &str, source: &str) {
-    let path = dir.join(name);
-    fs::write(&path, source).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
