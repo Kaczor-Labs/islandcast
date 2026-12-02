@@ -618,6 +618,10 @@ fn main() {
         window_management_shots(&mut cx, &folder);
         return;
     }
+    if mode.as_deref() == Some("--ai-usage") {
+        ai_usage_shots(&mut cx, &folder);
+        return;
+    }
     cx.update(|cx| {
         use islandcast_core::launcher::system_action::SystemAction;
         use islandcast_ui::display_sound::shortcuts::Shortcuts;
@@ -964,6 +968,99 @@ fn window_management_shots(cx: &mut HeadlessAppContext, folder: &Path) {
         .expect("the Settings stage is open");
     cx.advance_clock(Duration::from_millis(500));
     capture(cx, window, folder, "19-window-management-editor.png");
+}
+
+/// The Agents page with four sample accounts, and its Settings page.
+fn ai_usage_shots(cx: &mut HeadlessAppContext, folder: &Path) {
+    use islandcast_core::ai_usage::{Account, Cache, Error, Provider, Report, Window as Quota};
+    use islandcast_ui::ai_usage::Page;
+    use islandcast_ui::ai_usage::settings::AccountsSettings;
+
+    const NOW: i64 = 1_796_000_000;
+    let quota = |label: &str, used: f64, minutes: i64, resets_in: i64| Quota {
+        period_type: label.to_lowercase(),
+        label: label.into(),
+        used_percent: used,
+        remaining_percent: 100.0 - used,
+        starts_at: None,
+        resets_at: Some(NOW + resets_in),
+        minutes: Some(minutes),
+    };
+    let report = |plan: &str, windows: Vec<Quota>| Report {
+        binary_path: String::new(),
+        observed_at: NOW - 120,
+        plan: Some(plan.into()),
+        windows,
+    };
+    let mut accounts = vec![
+        Account::new(Provider::Claude, "Personal", "", ""),
+        Account::new(Provider::Claude, "Work", "", "~/.claude-work"),
+        Account::new(Provider::Codex, "", "", ""),
+        Account::new(Provider::Antigravity, "", "", ""),
+    ];
+    accounts[1].pinned = true;
+    let mut cache = Cache::default();
+    let results = [
+        Ok(report(
+            "max",
+            vec![
+                quota("5-hour", 20.0, 300, 3 * 3_600),
+                quota("Weekly", 35.0, 10_080, 4 * 86_400),
+            ],
+        )),
+        Ok(report(
+            "pro",
+            vec![
+                quota("5-hour", 85.0, 300, 2 * 3_600),
+                quota("Weekly", 100.0, 10_080, 86_400),
+            ],
+        )),
+        Ok(report(
+            "plus",
+            vec![quota("Weekly", 22.0, 10_080, 6 * 86_400)],
+        )),
+        Err(Error::Missing("binary not found: agy".into())),
+    ];
+    for (account, result) in accounts.iter().zip(results) {
+        cache.record(account.id, result, NOW - 120);
+    }
+
+    let Scene {
+        window,
+        morph,
+        view,
+    } = launcher(cx, palette());
+    cx.update_window(window, |_, window, cx| {
+        let page = cx.new(|_| Page::new(accounts.clone(), cache, || NOW as f64));
+        view.update(cx, |view, cx| {
+            view.present(window, cx);
+            view.show_page_closed_by_escape(page.into(), cx);
+        });
+        let height = view.read(cx).panel_height();
+        morph.update(cx, |morph, cx| {
+            morph.set_panel_height(height, cx);
+            morph.open(cx);
+        });
+    })
+    .expect("the launcher stage is open");
+    cx.advance_clock(Duration::from_millis(400));
+    capture(cx, window, folder, "24-ai-usage-page.png");
+
+    let (window, _) = cx
+        .update(|cx| {
+            gpui_kit::open_window(options(WINDOW), cx, move |window, cx| {
+                let pane = cx.new(|cx| AccountsSettings::new(accounts, window, cx));
+                cx.new(|cx| {
+                    let mut settings =
+                        Settings::new(vec![(Tab::AiUsage, pane.into())], images(), window, cx);
+                    settings.present(Some(Tab::AiUsage), false, window, cx);
+                    settings
+                })
+            })
+        })
+        .expect("the Settings stage opens");
+    cx.simulate_window_scale_factor_change(window, 2.0);
+    capture(cx, window, folder, "25-ai-usage-settings.png");
 }
 
 /// A fixed diagnostics snapshot. Rendering the example does not need a tap or an HID client.

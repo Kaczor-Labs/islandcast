@@ -28,10 +28,11 @@ pub enum Command {
     PastePlainText,
     CopyPath,
     RenameInFinder,
+    AiUsage,
 }
 
 impl Command {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Settings,
         Self::About,
         Self::Quit,
@@ -48,6 +49,7 @@ impl Command {
         Self::PastePlainText,
         Self::CopyPath,
         Self::RenameInFinder,
+        Self::AiUsage,
     ];
 
     /// The entry's id, and the value stored for it.
@@ -69,6 +71,7 @@ impl Command {
             Self::PastePlainText => "command:paste-plain-text",
             Self::CopyPath => "command:copy-path",
             Self::RenameInFinder => "command:finder-rename",
+            Self::AiUsage => "command:ai-usage",
         }
     }
 
@@ -96,6 +99,7 @@ impl Command {
             Self::PastePlainText => "Paste Plain Text",
             Self::CopyPath => "Copy Path",
             Self::RenameInFinder => "Rename in Finder",
+            Self::AiUsage => "AI Usage",
         }
     }
 
@@ -117,6 +121,7 @@ impl Command {
             Self::PastePlainText => "doc.plaintext",
             Self::CopyPath => "doc.on.clipboard",
             Self::RenameInFinder => "pencil",
+            Self::AiUsage => "chart.bar.fill",
         }
     }
 
@@ -136,6 +141,7 @@ impl Command {
             | Self::PastePlainText
             | Self::CopyPath
             | Self::RenameInFinder => IconTint::Indigo,
+            Self::AiUsage => IconTint::Purple,
         }
     }
 
@@ -157,6 +163,7 @@ impl Command {
             Self::PastePlainText => &["unformatted", "clipboard", "rich text"],
             Self::CopyPath => &["finder", "file", "folder", "url", "link", "document"],
             Self::RenameInFinder => &["rename", "file"],
+            Self::AiUsage => &["agents", "quota", "limits", "claude", "codex"],
             _ => &[],
         }
     }
@@ -194,6 +201,7 @@ mod tests {
             names,
             [
                 "About Islandcast",
+                "AI Usage",
                 "Clipboard History",
                 "Copy Path",
                 "Create Quicklink",

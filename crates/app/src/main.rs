@@ -1,3 +1,4 @@
+mod ai_usage;
 mod app_hotkeys;
 mod archives;
 mod backup;
@@ -165,6 +166,7 @@ fn start(cx: &mut App) {
     // Bound once every window exists; the views' callbacks reach the island through it.
     let island: Rc<OnceCell<Rc<Island>>> = Rc::new(OnceCell::new());
     text_items::setup(&island, cx);
+    ai_usage::setup(&island, cx);
     let later = |act: fn(&Rc<Island>, &mut AsyncApp)| {
         let island = island.clone();
         move |cx: &mut App| {
@@ -600,6 +602,7 @@ fn open_settings(
                 (Tab::Island, island_settings.clone().into()),
             ];
             panes.extend(text_items::panes(window, cx));
+            panes.extend(ai_usage::panes(window, cx));
             panes.extend(clipboard::panes(window, cx));
             panes.extend(downloads_extras::panes(window, cx));
             let view = cx.new(|cx| Settings::new(panes, images(), window, cx));
@@ -749,6 +752,7 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 let island = island.clone();
                 cx.spawn(async move |cx| emoji::show(&island, cx)).detach();
             }
+            Some(Command::AiUsage) => ai_usage::show(island, cx),
             Some(
                 command @ (Command::ClipboardHistory
                 | Command::PasteSequentially

@@ -556,6 +556,10 @@ pub static ENTRIES: &[Entry] = &[
         "Show in screenshots and videos",
         &["screen recording", "screen sharing", "capture", "hide"],
     ),
+    Entry::pane(
+        Tab::AiUsage,
+        &["islandcast", "agents", "quota", "limits", "claude", "codex"],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -844,8 +848,9 @@ mod tests {
     use super::*;
 
     /// Islandcast's own pages, in the order the index lists them.
-    const OWN: [Tab; 8] = [
+    const OWN: [Tab; 9] = [
         Tab::Island,
+        Tab::AiUsage,
         Tab::KeyboardMouse,
         Tab::DisplaySound,
         Tab::Capture,
@@ -1037,6 +1042,7 @@ mod tests {
             [
                 "Island",
                 "Show in screenshots and videos",
+                "AI Usage",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",

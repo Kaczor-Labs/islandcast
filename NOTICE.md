@@ -12,5 +12,6 @@ Islandcast ports code to Rust from the projects below. Each ported file starts w
 | [Mole](https://github.com/tw93/Mole) | GPL-3.0 | System features |
 | [Aural](https://github.com/mihail-antonov/aural) | MIT | Sound features |
 | [RemoveMacAI](https://github.com/omlahore/RemoveMacAI) | MIT | Mac settings |
+| [rust-llm-quota](https://github.com/conao3/rust-llm-quota) | Apache-2.0 | AI Usage: the quota calls to each agent's CLI and their parsers |
 
-The text of each MIT licence is added to `licenses/` with the first file ported from that project.
+The text of each MIT or Apache-2.0 licence is added to `licenses/` with the first file ported from that project.
