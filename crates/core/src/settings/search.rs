@@ -837,6 +837,50 @@ pub static ENTRIES: &[Entry] = &[
         "Add Custom Command",
         &["new", "script", "shell", "shortcut"],
     ),
+    Entry::pane(
+        Tab::MacTools,
+        &["finder", "defaults", "tweaks", "islandcast"],
+    ),
+    Entry::row(
+        Anchor::MAC_TOOLS_FINDER,
+        "Show Finder path bar",
+        &["path", "breadcrumb"],
+    ),
+    Entry::row(
+        Anchor::MAC_TOOLS_FINDER,
+        "Show all filename extensions",
+        &["file extensions", "suffix"],
+    ),
+    Entry::row(
+        Anchor::MAC_TOOLS_FINDER,
+        "Show hidden files",
+        &["dotfiles", "invisible"],
+    ),
+    Entry::row(
+        Anchor::MAC_TOOLS_FINDER,
+        "Skip warning before emptying Trash",
+        &["trash", "confirm", "empty"],
+    ),
+    Entry::row(
+        Anchor::MAC_TOOLS_FINDER,
+        "Save to disk by default instead of iCloud",
+        &["icloud", "save dialog", "documents"],
+    ),
+    Entry::row(
+        Anchor::MAC_TOOLS_FINDER,
+        "Show ~/Library folder",
+        &["library", "home", "hidden"],
+    ),
+    Entry::group(
+        Anchor::MAC_TOOLS_FINDER,
+        "Undo All Finder Tweaks",
+        &["revert", "restore", "reset"],
+    ),
+    Entry::group(
+        Anchor::MAC_TOOLS_SECURITY,
+        "Touch ID for sudo",
+        &["terminal", "pam", "fingerprint", "administrator"],
+    ),
 ];
 
 #[cfg(test)]
@@ -844,7 +888,7 @@ mod tests {
     use super::*;
 
     /// Islandcast's own pages, in the order the index lists them.
-    const OWN: [Tab; 8] = [
+    const OWN: [Tab; 9] = [
         Tab::Island,
         Tab::KeyboardMouse,
         Tab::DisplaySound,
@@ -853,6 +897,7 @@ mod tests {
         Tab::Downloads,
         Tab::SmallTools,
         Tab::ScriptCommands,
+        Tab::MacTools,
     ];
 
     fn found(query: &str) -> Vec<Entry> {
@@ -1079,6 +1124,15 @@ mod tests {
                 "Script Commands",
                 "Enable custom commands",
                 "Add Custom Command",
+                "Mac Tools",
+                "Show Finder path bar",
+                "Show all filename extensions",
+                "Show hidden files",
+                "Skip warning before emptying Trash",
+                "Save to disk by default instead of iCloud",
+                "Show ~/Library folder",
+                "Undo All Finder Tweaks",
+                "Touch ID for sudo",
             ]
         );
         let panes: Vec<Tab> = own_rows()

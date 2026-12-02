@@ -49,6 +49,7 @@ mod downloads_extras;
 mod emoji;
 mod file_search;
 mod keyboard_mouse;
+mod mac_tools;
 mod processes;
 mod window_management;
 use std::time::Instant;
@@ -592,6 +593,10 @@ fn open_settings(
                     keyboard_mouse::start(data_folder().as_deref(), window, cx).into(),
                 ),
                 (
+                    Tab::MacTools,
+                    mac_tools::start(data_folder().as_deref(), window, cx).into(),
+                ),
+                (
                     Tab::DisplaySound,
                     cx.new(|cx| {
                         islandcast_ui::settings::display_sound::DisplaySound::new(
@@ -757,6 +762,15 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
         Effect::RunCommand(id) => match Command::for_entry_id(&id) {
             Some(Command::Settings) => later_settings(island, None, cx),
             Some(Command::About) => later_settings(island, Some(Tab::About), cx),
+            Some(Command::MacTools) => later_settings(island, Some(Tab::MacTools), cx),
+            Some(Command::UndoFinderTweaks) => {
+                let island = island.clone();
+                cx.spawn(async move |cx| {
+                    island.show_settings(Some(Tab::MacTools), cx);
+                    cx.update(mac_tools::undo_all);
+                })
+                .detach();
+            }
             Some(Command::Quit) => cx.quit(),
             Some(Command::SearchFiles) => {
                 let island = island.clone();

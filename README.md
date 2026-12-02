@@ -22,6 +22,7 @@ Click the pill or press Control–Option–Command–Shift–Space to open the l
 - `crates/core/src/launcher`: the launcher's rules, ported from Tinycast: search, ranking, sections, keys, menus and system actions.
 - `crates/core/src/settings` and `crates/ui/src/settings`: [the Settings window](docs/features/settings.md), its pages and the form they are built from (`crates/ui/src/form.rs`).
 - `keyboard_mouse` in `crates/core` and `crates/mac`: input rules, preferences and macOS event delivery.
+- `mac_tools` in `crates/core` and `crates/mac`: [Finder switches and Touch ID for sudo](docs/features/mac-tools.md).
 - `crates/core/src/text_items`: quicklink and snippet libraries, search, activation rules and shared placeholders.
 - `crates/core/src/emoji`: the offline emoji and symbols catalog, picker rules, and storage.
 - `capture`: command preferences, selection, editing and output in core, with native services in mac.

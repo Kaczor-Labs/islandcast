@@ -28,12 +28,13 @@ pub enum Tab {
     Capture,
     Downloads,
     SmallTools,
+    MacTools,
     Backup,
     About,
 }
 
 impl Tab {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::General,
         Self::Island,
         Self::Applications,
@@ -51,6 +52,7 @@ impl Tab {
         Self::Capture,
         Self::Downloads,
         Self::SmallTools,
+        Self::MacTools,
         Self::Backup,
         Self::About,
     ];
@@ -82,6 +84,7 @@ impl Tab {
             Self::ClipboardFiles => "clipboard-files",
             Self::Downloads => "downloads",
             Self::SmallTools => "small-tools",
+            Self::MacTools => "mac-tools",
             Self::ScriptCommands => "script-commands",
             Self::Island => "island",
         }
@@ -106,6 +109,7 @@ impl Tab {
             Self::ClipboardFiles => "Clipboard & Files",
             Self::Downloads => "Downloads",
             Self::SmallTools => "Small Tools",
+            Self::MacTools => "Mac Tools",
             Self::ScriptCommands => "Script Commands",
             Self::Island => "Island",
         }
@@ -130,6 +134,7 @@ impl Tab {
             Self::ClipboardFiles => "doc.on.clipboard.fill",
             Self::Downloads => "arrow.down.circle.fill",
             Self::SmallTools => "wrench.and.screwdriver.fill",
+            Self::MacTools => "hammer.fill",
             Self::ScriptCommands => "terminal.fill",
             Self::Island => "capsule.fill",
         }
@@ -149,7 +154,7 @@ impl Tab {
             Self::Snippets => IconTint::Brown,
             Self::Clipboard | Self::ClipboardFiles => IconTint::Indigo,
             Self::Downloads => IconTint::Cyan,
-            Self::SmallTools => IconTint::Gray,
+            Self::SmallTools | Self::MacTools => IconTint::Gray,
             Self::ScriptCommands => IconTint::Graphite,
             Self::Island => IconTint::Gray,
         }
@@ -206,6 +211,7 @@ impl Section {
                 Tab::Capture,
                 Tab::Downloads,
                 Tab::SmallTools,
+                Tab::MacTools,
             ],
             Self::Advanced => &[Tab::Backup, Tab::About],
         }

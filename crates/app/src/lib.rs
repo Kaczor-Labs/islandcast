@@ -32,6 +32,8 @@ pub fn scan(scopes: &[String]) -> Index {
                     | command::Command::Quit
                     | command::Command::SearchEmoji
                     | command::Command::KillProcess
+                    | command::Command::MacTools
+                    | command::Command::UndoFinderTweaks
             )
         )
     });
