@@ -40,6 +40,7 @@ pub mod general;
 pub mod hyper_key;
 pub mod island;
 pub mod keyboard_mouse;
+pub mod mac_tools;
 pub mod text_items;
 pub mod window_management;
 

@@ -85,6 +85,8 @@ impl Anchor {
     pub const SMALL_TOOLS: Self = Self::new(Tab::SmallTools, "Small Tools");
     pub const SMALL_TOOLS_CALCULATOR: Self = Self::new(Tab::SmallTools, "Calculator");
     pub const SCRIPT_COMMANDS: Self = Self::new(Tab::ScriptCommands, "Script Commands");
+    pub const MAC_TOOLS_FINDER: Self = Self::new(Tab::MacTools, "Finder");
+    pub const MAC_TOOLS_SECURITY: Self = Self::new(Tab::MacTools, "Security");
 
     const fn new(tab: Tab, title: &'static str) -> Self {
         Self { tab, title }

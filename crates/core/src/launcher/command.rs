@@ -28,10 +28,12 @@ pub enum Command {
     PastePlainText,
     CopyPath,
     RenameInFinder,
+    MacTools,
+    UndoFinderTweaks,
 }
 
 impl Command {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Settings,
         Self::About,
         Self::Quit,
@@ -48,6 +50,8 @@ impl Command {
         Self::PastePlainText,
         Self::CopyPath,
         Self::RenameInFinder,
+        Self::MacTools,
+        Self::UndoFinderTweaks,
     ];
 
     /// The entry's id, and the value stored for it.
@@ -69,6 +73,8 @@ impl Command {
             Self::PastePlainText => "command:paste-plain-text",
             Self::CopyPath => "command:copy-path",
             Self::RenameInFinder => "command:finder-rename",
+            Self::MacTools => "command:mac-tools",
+            Self::UndoFinderTweaks => "command:mac-tools-undo-finder",
         }
     }
 
@@ -96,6 +102,8 @@ impl Command {
             Self::PastePlainText => "Paste Plain Text",
             Self::CopyPath => "Copy Path",
             Self::RenameInFinder => "Rename in Finder",
+            Self::MacTools => "Mac Tools",
+            Self::UndoFinderTweaks => "Mac Tools: Undo All Finder Tweaks",
         }
     }
 
@@ -117,12 +125,16 @@ impl Command {
             Self::PastePlainText => "doc.plaintext",
             Self::CopyPath => "doc.on.clipboard",
             Self::RenameInFinder => "pencil",
+            Self::MacTools => "hammer.fill",
+            Self::UndoFinderTweaks => "arrow.uturn.backward.circle.fill",
         }
     }
 
     pub fn tint(self) -> IconTint {
         match self {
-            Self::Settings | Self::About => IconTint::Gray,
+            Self::Settings | Self::About | Self::MacTools | Self::UndoFinderTweaks => {
+                IconTint::Gray
+            }
             Self::Quit => IconTint::Red,
             Self::SearchEmoji => IconTint::Orange,
             Self::SearchFiles => IconTint::Blue,
@@ -157,6 +169,8 @@ impl Command {
             Self::PastePlainText => &["unformatted", "clipboard", "rich text"],
             Self::CopyPath => &["finder", "file", "folder", "url", "link", "document"],
             Self::RenameInFinder => &["rename", "file"],
+            Self::MacTools => &["finder", "touch id", "sudo", "hidden files", "path bar"],
+            Self::UndoFinderTweaks => &["finder", "revert", "restore", "defaults"],
             _ => &[],
         }
     }
@@ -201,6 +215,8 @@ mod tests {
                 "Export Quicklinks",
                 "Import Quicklinks",
                 "Islandcast Settings",
+                "Mac Tools",
+                "Mac Tools: Undo All Finder Tweaks",
                 "Paste Plain Text",
                 "Paste Sequentially",
                 "Quit Islandcast",
