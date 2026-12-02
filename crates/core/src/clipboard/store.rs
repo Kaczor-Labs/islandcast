@@ -4,6 +4,8 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Row, Transaction, params};
 use tempfile::{Builder, TempDir};
@@ -19,7 +21,9 @@ mod ocr;
 pub use ocr::OcrQueue;
 
 const DATABASE: &str = "clipboard.sqlite3";
-const SECRET_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+const SECRET_WAIT: Duration = Duration::from_millis(250);
+const WRITE_WAIT: Duration = Duration::from_millis(30);
+const WORKER_WAIT: Duration = Duration::from_secs(5);
 const RESIDENT: i64 = 1_000;
 const SEARCH_LIMIT: u16 = 200;
 
@@ -135,6 +139,7 @@ pub struct History {
     settings: Settings,
     store: Option<Store>,
     capture: Capture,
+    pub(super) defer_image: Option<fn(super::ImageCapture)>,
     /// False when the saved preferences could not be read: this session's changes stay in
     /// memory, so they never write defaults over them.
     saves: bool,
@@ -147,8 +152,129 @@ const PAGE_CACHE_KIB: u32 = 1_024;
 struct Store {
     db: Connection,
     images: PathBuf,
-    session: Option<TempDir>,
+    session: Option<Arc<TempDir>>,
     indexed: bool,
+    clearing: bool,
+}
+
+#[derive(Debug)]
+enum WorkerConnection {
+    Disk {
+        path: PathBuf,
+        images: PathBuf,
+    },
+    Session {
+        db: Connection,
+        directory: Arc<TempDir>,
+    },
+}
+
+impl WorkerConnection {
+    fn open(self, flags: OpenFlags) -> Result<Store, HistoryError> {
+        let (db, images, session) = match self {
+            Self::Disk { path, images } => {
+                (Connection::open_with_flags(path, flags)?, images, None)
+            }
+            Self::Session { db, directory } => {
+                let images = directory.path().join("images");
+                (db, images, Some(directory))
+            }
+        };
+        db.busy_timeout(WORKER_WAIT)?;
+        Ok(Store {
+            db,
+            images,
+            session,
+            indexed: false,
+            clearing: false,
+        })
+    }
+}
+
+/// A search that can open and query the History index on a background thread.
+#[derive(Debug)]
+pub struct IndexedSearch {
+    connection: WorkerConnection,
+    indexed: bool,
+    resident_rank: i64,
+    query: String,
+    filter: TypeFilter,
+}
+
+impl IndexedSearch {
+    /// Returns ordinary and recognized-text matches in display order.
+    pub fn run(self) -> Result<SearchResults, HistoryError> {
+        let mut store = self.connection.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        store.indexed = self.indexed;
+        store.db.execute_batch("BEGIN")?;
+        store.search_at_rank(&self.query, self.filter, true, self.resident_rank)
+    }
+}
+
+/// A background clear bounded to the entries that existed when it was requested.
+#[derive(Debug)]
+pub struct ClearHistory {
+    connection: Option<WorkerConnection>,
+    newest_id: i64,
+}
+
+impl ClearHistory {
+    /// Deletes unpinned entries and their owned files in batches.
+    pub fn run(self) -> Result<(), HistoryError> {
+        let Some(connection) = self.connection else {
+            return Ok(());
+        };
+        let store = connection.open(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        store
+            .db
+            .execute_batch("PRAGMA secure_delete=ON; PRAGMA foreign_keys=ON;")?;
+        loop {
+            let removed = store.db.execute(
+                "DELETE FROM items WHERE id IN (
+                    SELECT id FROM items WHERE id <= ?1 AND pinned_at IS NULL ORDER BY id LIMIT 32
+                )",
+                [self.newest_id],
+            )?;
+            if removed == 0 {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        store.clean_deleted()
+    }
+}
+
+/// Directory for writing owned image files without holding the History connection.
+#[derive(Clone, Debug)]
+pub struct ImageStager {
+    images: PathBuf,
+    _session: Option<Arc<TempDir>>,
+}
+
+impl ImageStager {
+    /// Writes a complete image. Dropping it removes the uncommitted file.
+    pub fn stage_image(&self, png: &[u8]) -> Result<StagedImage, HistoryError> {
+        Ok(StagedImage {
+            image: write_image(&self.images, png)?,
+            _session: self._session.clone(),
+        })
+    }
+}
+
+/// A complete image that has yet to be adopted by History.
+#[derive(Debug)]
+pub struct StagedImage {
+    image: tempfile::NamedTempFile,
+    _session: Option<Arc<TempDir>>,
+}
+
+fn write_image(folder: &Path, png: &[u8]) -> io::Result<tempfile::NamedTempFile> {
+    let mut image = Builder::new()
+        .prefix("clip-")
+        .suffix(".png")
+        .tempfile_in(folder)?;
+    image.write_all(png)?;
+    Ok(image)
 }
 
 impl History {
@@ -188,6 +314,7 @@ impl History {
                         },
                         store: None,
                         capture: Capture::default(),
+                        defer_image: None,
                         saves: false,
                     });
                 }
@@ -198,6 +325,7 @@ impl History {
             settings,
             store: Some(store),
             capture: Capture::default(),
+            defer_image: None,
             saves: true,
         };
         if history.settings.history_enabled {
@@ -268,6 +396,11 @@ impl History {
         Ok(())
     }
 
+    /// Routes images drained by clipboard commands through the application's capture worker.
+    pub fn defer_command_images(&mut self, enqueue: fn(super::ImageCapture)) {
+        self.defer_image = Some(enqueue);
+    }
+
     /// Gives the session owner access to capture version and suspension bookkeeping.
     pub fn capture(&mut self) -> &mut Capture {
         &mut self.capture
@@ -315,6 +448,32 @@ impl History {
         Ok(Some(entry))
     }
 
+    /// Returns the image directory for the active capture session.
+    pub fn image_stager(&self) -> Result<ImageStager, HistoryError> {
+        let store = self.store_ref()?;
+        Ok(ImageStager {
+            images: store.images.clone(),
+            _session: store.session.clone(),
+        })
+    }
+
+    /// Registers a staged capture only while its capture session is still valid.
+    pub fn commit_staged_image(
+        &mut self,
+        image: super::ImageCapture,
+        staged: StagedImage,
+        now: i64,
+    ) -> Result<Option<EntryId>, HistoryError> {
+        if !self.capture.accepts_image(image.ticket) {
+            return Ok(None);
+        }
+        let retention = self.settings.retention;
+        let store = self.store_mut()?;
+        let entry = store.commit_image(staged.image, image.source.as_deref(), image.copied_at)?;
+        store.prune(retention, now)?;
+        Ok(Some(entry))
+    }
+
     /// Creates a text, file batch, or PNG copy with a caller-provided Unix timestamp in milliseconds.
     pub fn create(&mut self, copy: Copy, now: i64) -> Result<Vec<EntryId>, HistoryError> {
         let retention = self.settings.retention;
@@ -355,6 +514,25 @@ impl History {
     pub fn search(&self, query: &str, filter: TypeFilter) -> Result<SearchResults, HistoryError> {
         self.store_ref()?
             .search(query, filter, self.settings.index_text)
+    }
+
+    /// Prepares an OCR-aware search when the query can match recognized text.
+    pub fn indexed_search(
+        &self,
+        query: &str,
+        filter: TypeFilter,
+    ) -> Result<Option<IndexedSearch>, HistoryError> {
+        if !self.settings.index_text || !searches_extractions(trim_query(query), filter) {
+            return Ok(None);
+        }
+        let store = self.store_ref()?;
+        Ok(Some(IndexedSearch {
+            connection: store.worker()?,
+            indexed: store.indexed,
+            resident_rank: store.resident_rank()?,
+            query: query.to_owned(),
+            filter,
+        }))
     }
 
     /// Returns ordinary matches first so a UI can start displaying results before OCR search.
@@ -475,6 +653,43 @@ impl History {
         store.clear_unpinned()
     }
 
+    /// Invalidates pending captures and prepares a clear that can run off the main thread.
+    pub fn prepare_clear(&mut self) -> Result<ClearHistory, HistoryError> {
+        self.capture.invalidate_images();
+        let path = self.base.join(DATABASE);
+        let (connection, newest_id) = if let Some(store) = &mut self.store {
+            let job = (Some(store.worker()?), newest_id(&store.db)?);
+            store.clearing = true;
+            job
+        } else if path.try_exists()? {
+            let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            db.busy_timeout(WRITE_WAIT)?;
+            (
+                Some(WorkerConnection::Disk {
+                    path,
+                    images: self.base.join("images"),
+                }),
+                newest_id(&db)?,
+            )
+        } else {
+            (None, 0)
+        };
+        Ok(ClearHistory {
+            connection,
+            newest_id,
+        })
+    }
+
+    /// Reclaims resident entries and files left after a background clear.
+    pub fn finish_clear(&mut self) -> Result<(), HistoryError> {
+        if let Some(store) = &mut self.store {
+            store.clearing = false;
+            store.clean_resident()?;
+            store.clean_deleted()?;
+        }
+        Ok(())
+    }
+
     /// Opens a secret prompt, suspending capture and invalidating queued image captures.
     pub fn begin_secret_prompt(&mut self) {
         self.capture.open_secret_prompt();
@@ -525,7 +740,7 @@ impl History {
             }
             transaction.commit()
         })();
-        store.db.busy_timeout(std::time::Duration::ZERO)?;
+        store.db.busy_timeout(WRITE_WAIT)?;
         purged.map_err(|_| HistoryError::SecretKept)?;
         store.clean_deleted()?;
         store.checkpoint_secret()
@@ -592,6 +807,21 @@ impl History {
         self.store.as_ref().map(|store| &store.db)
     }
 
+    /// Publishes a thumbnail only while the original still belongs to History.
+    pub fn commit_staged_thumbnail(
+        &self,
+        id: EntryId,
+        max_side: u32,
+        staged: StagedImage,
+    ) -> Result<(), HistoryError> {
+        if let Some((path, _)) = self.thumbnail(id, max_side)?
+            && staged.image.path().parent() == Some(self.store_ref()?.images.as_path())
+        {
+            staged.image.persist(path).map_err(|error| error.error)?;
+        }
+        Ok(())
+    }
+
     fn store_ref(&self) -> Result<&Store, HistoryError> {
         self.store.as_ref().ok_or(HistoryError::Disabled)
     }
@@ -599,6 +829,12 @@ impl History {
     fn store_mut(&mut self) -> Result<&mut Store, HistoryError> {
         self.store.as_mut().ok_or(HistoryError::Disabled)
     }
+}
+
+fn newest_id(db: &Connection) -> rusqlite::Result<i64> {
+    db.query_row("SELECT COALESCE(max(id), 0) FROM items", [], |row| {
+        row.get(0)
+    })
 }
 
 fn check_length(text: &str) -> Result<(), HistoryError> {
@@ -665,18 +901,44 @@ impl Store {
     }
 
     fn session() -> Result<Self, HistoryError> {
-        let temp = tempfile::tempdir()?;
+        let temp = Arc::new(tempfile::tempdir()?);
         let images = temp.path().join("images");
         fs::create_dir_all(images.join(".thumbnails"))?;
-        Self::initialize(Connection::open_in_memory()?, images, Some(temp))
+        Self::initialize(Self::session_connection(&temp)?, images, Some(temp))
+    }
+
+    fn session_connection(directory: &TempDir) -> Result<Connection, HistoryError> {
+        let name = directory
+            .path()
+            .file_name()
+            .ok_or(HistoryError::InvalidPath)?;
+        let uri = format!(
+            "file:/islandcast-clipboard-{}?vfs=memdb",
+            name.to_string_lossy()
+        );
+        Ok(Connection::open(uri)?)
+    }
+
+    fn worker(&self) -> Result<WorkerConnection, HistoryError> {
+        Ok(if let Some(directory) = &self.session {
+            WorkerConnection::Session {
+                db: Self::session_connection(directory)?,
+                directory: Arc::clone(directory),
+            }
+        } else {
+            WorkerConnection::Disk {
+                path: self.images.with_file_name(DATABASE),
+                images: self.images.clone(),
+            }
+        })
     }
 
     fn initialize(
         mut db: Connection,
         images: PathBuf,
-        session: Option<TempDir>,
+        session: Option<Arc<TempDir>>,
     ) -> Result<Self, HistoryError> {
-        db.busy_timeout(std::time::Duration::ZERO)?;
+        db.busy_timeout(WRITE_WAIT)?;
         crate::cache::limit_page_cache(&db, PAGE_CACHE_KIB)?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         db.execute_batch(SCHEMA)?;
@@ -693,6 +955,7 @@ impl Store {
             images,
             session,
             indexed,
+            clearing: false,
         };
         store.clean_deleted()?;
         store.checkpoint_secret()?;
@@ -781,11 +1044,15 @@ impl Store {
         source: Option<&str>,
         now: i64,
     ) -> Result<EntryId, HistoryError> {
-        let mut image = Builder::new()
-            .prefix("clip-")
-            .suffix(".png")
-            .tempfile_in(&self.images)?;
-        image.write_all(bytes)?;
+        self.commit_image(write_image(&self.images, bytes)?, source, now)
+    }
+
+    fn commit_image(
+        &mut self,
+        image: tempfile::NamedTempFile,
+        source: Option<&str>,
+        now: i64,
+    ) -> Result<EntryId, HistoryError> {
         let path = image.path().to_owned();
         let name = path
             .file_name()
@@ -835,6 +1102,7 @@ impl Store {
     fn clear_unpinned(&self) -> Result<(), HistoryError> {
         self.db
             .execute("DELETE FROM items WHERE pinned_at IS NULL", [])?;
+        self.clean_resident()?;
         self.clean_deleted()
     }
 
@@ -844,16 +1112,24 @@ impl Store {
                 "DELETE FROM items WHERE pinned_at IS NULL AND copied_at < ?1",
                 [cutoff],
             )?;
-            self.db.execute(
-                "DELETE FROM resident WHERE id NOT IN (SELECT id FROM items)",
-                [],
-            )?;
         }
+        self.clean_resident()?;
         self.clean_deleted()?;
         Ok(())
     }
 
+    fn clean_resident(&self) -> rusqlite::Result<()> {
+        self.db.execute(
+            "DELETE FROM resident WHERE id NOT IN (SELECT id FROM items)",
+            [],
+        )?;
+        Ok(())
+    }
+
     fn clean_deleted(&self) -> Result<(), HistoryError> {
+        if self.clearing {
+            return Ok(());
+        }
         let mut stmt = self.db.prepare("SELECT name FROM deleted_images")?;
         let names = stmt
             .query_map([], |row| row.get::<_, String>(0))?
@@ -918,15 +1194,33 @@ impl Store {
             .collect()
     }
 
+    fn resident_rank(&self) -> rusqlite::Result<i64> {
+        self.db.query_row(
+            "SELECT COALESCE(min(r.rank), 9223372036854775807)
+             FROM resident JOIN items i USING(id) JOIN recency r USING(id)
+             WHERE i.pinned_at IS NULL",
+            [],
+            |row| row.get(0),
+        )
+    }
+
     fn search(
         &self,
         query: &str,
         filter: TypeFilter,
         index_text: bool,
     ) -> Result<SearchResults, HistoryError> {
-        let query = query.trim_matches(|c: char| {
-            c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
-        });
+        self.search_at_rank(query, filter, index_text, self.resident_rank()?)
+    }
+
+    fn search_at_rank(
+        &self,
+        query: &str,
+        filter: TypeFilter,
+        index_text: bool,
+        resident_rank: i64,
+    ) -> Result<SearchResults, HistoryError> {
+        let query = trim_query(query);
         let is_short = query.graphemes(true).nth(2).is_none();
         let folded = query.to_lowercase();
         let matches = |entry: &Entry| {
@@ -948,23 +1242,24 @@ impl Store {
         let indexed = self.indexed && !is_short;
         let phrase = format!("\"{}\"", query.replace('"', "\"\""));
         let disk_matches = indexed.then(|| {
-            self.rows(&format!(
-                "SELECT {COLUMNS} FROM item_terms JOIN items i ON item_terms.rowid=i.id
-                 JOIN recency r ON r.id=i.id WHERE item_terms MATCH ?1 ORDER BY r.rank DESC LIMIT ?2"
-            ), params![phrase, i64::from(SEARCH_LIMIT)])
+            self.rows(
+                &format!(
+                    "SELECT {COLUMNS} FROM item_terms JOIN items i ON item_terms.rowid=i.id
+                 JOIN recency r ON r.id=i.id WHERE item_terms MATCH ?1 AND i.pinned_at IS NULL
+                 ORDER BY r.rank DESC LIMIT ?2"
+                ),
+                params![phrase, i64::from(SEARCH_LIMIT)],
+            )
         });
         let mut recent: Vec<Entry> = match disk_matches {
-            Some(Ok(entries)) => entries
-                .into_iter()
-                .filter(|entry| entry.pinned_at.is_none())
-                .collect(),
+            Some(Ok(entries)) => entries,
             _ => self
                 .rows(
                     &format!(
-                "SELECT {COLUMNS} FROM resident JOIN items i USING(id) JOIN recency r USING(id)
-                 WHERE pinned_at IS NULL ORDER BY r.rank DESC"
-            ),
-                    [],
+                        "SELECT {COLUMNS} FROM items i JOIN recency r USING(id)
+                 WHERE pinned_at IS NULL AND r.rank >= ?1 ORDER BY r.rank DESC"
+                    ),
+                    [resident_rank],
                 )?
                 .into_iter()
                 .filter(matches)
@@ -972,22 +1267,11 @@ impl Store {
         };
         pins.retain(matches_filter);
         recent.retain(matches_filter);
-        if index_text
-            && !query.is_empty()
-            && matches!(
-                filter,
-                TypeFilter::All | TypeFilter::File | TypeFilter::Image
-            )
-        {
+        if index_text && searches_extractions(query, filter) {
             use std::collections::HashSet;
             let ids: HashSet<_> = pins.iter().chain(&recent).map(|entry| entry.id).collect();
             let budget = usize::from(SEARCH_LIMIT).saturating_sub(recent.len());
             let mut added = 0;
-            let resident = if is_short {
-                "JOIN resident USING(id)"
-            } else {
-                ""
-            };
             let join = if indexed {
                 "JOIN extraction_terms ON extraction_terms.rowid=i.id"
             } else {
@@ -995,16 +1279,20 @@ impl Store {
             };
             let constraint = if indexed {
                 "WHERE extraction_terms MATCH ?1"
+            } else if is_short {
+                "WHERE i.pinned_at IS NOT NULL OR r.rank >= ?1"
             } else {
                 ""
             };
             let mut statement = self.db.prepare(&format!(
                 "SELECT {COLUMNS}, t.value FROM text_extractions t JOIN items i USING(id)
-                 JOIN recency r USING(id) {resident} {join} {constraint}
+                 JOIN recency r USING(id) {join} {constraint}
                  ORDER BY i.pinned_at IS NULL, i.pinned_at ASC, r.rank DESC"
             ))?;
             let mut rows = if indexed {
                 statement.query([phrase])?
+            } else if is_short {
+                statement.query([resident_rank])?
             } else {
                 statement.query([])?
             };
@@ -1040,6 +1328,20 @@ impl Store {
             landing,
         })
     }
+}
+
+fn trim_query(query: &str) -> &str {
+    query.trim_matches(|c: char| {
+        c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
+    })
+}
+
+fn searches_extractions(query: &str, filter: TypeFilter) -> bool {
+    !query.is_empty()
+        && matches!(
+            filter,
+            TypeFilter::All | TypeFilter::File | TypeFilter::Image
+        )
 }
 
 fn insert(

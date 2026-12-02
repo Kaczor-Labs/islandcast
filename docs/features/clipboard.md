@@ -30,7 +30,7 @@
 
 - One owner in `crates/app/src/clipboard.rs` holds the history. The History screen and the Settings pages hold none of it: the app pushes what they show and they report requests and changes.
 - The History screen is a page inside the launcher's window. While it shows, the launcher's own keys do nothing; when the launcher is summoned again or the page is closed, the screen stops taking keys. Escape closes a menu, then clears the query, then leaves: back to the launcher's list from a launcher row, away with the launcher when the screen was summoned by its shortcut.
-- The History header shares the launcher's back chevron and search field metrics. The preview formats character and word counts with the macOS region's separators.
+- The History header shares the launcher's back chevron and search field metrics. Preview text can be selected and copied. The preview formats character and word counts with the macOS region's separators.
 - The target of a paste is the application in front when the screen opens. A paste that activates the target puts the launcher away at once, without its shrink, so the posted keys reach the target; a paste that keeps the window open leaves the launcher where it is.
 - Delete All Entries and an edit ask in a dialog that owns the keyboard. Backspace in the empty search returns to the launcher only when no menu or dialog is open. An edit is saved with ⌘↵ and dropped with Escape.
 - The five commands are launcher rows and may each have a global shortcut. A command whose switch is off, or either History command while history is off, has neither. A shortcut macOS refuses is said under the command's row in Settings. While a recorder records, every clipboard shortcut and the launcher's are out of macOS.
@@ -39,8 +39,8 @@
 - The preview's Source icon is the app's Finder icon as a 32 px PNG, decoded off the main thread and given back when the selection moves or the screen goes. Dismissing the screen also gives back its file-row icons.
 - The History timer asks for text recognition only while the OCR queue has work. A privacy purge's checkpoint that keeps failing holds the timer awake for at most `SECRET_CHECKPOINT_RETRIES` retries; later polls still retry it.
 - Every SQLite store opens with a 256 KiB page cache, History with 1 MiB for its search index (`crates/core/src/cache.rs`). History shrinks its cache when the launcher hides.
-- Capture, recognition and thumbnails never block the main thread: encoding an image, recognizing text, reading details and drawing a picture run on a background thread and report back.
-- The key tap exists only while Finder cut and paste or Finder image paste is on and Accessibility access is granted. It answers before Finder's focus is read.
+- Image encoding and file writes, recognition and recognized-text searches, bulk clearing, and preview inspection run on background threads. A newer search replaces an older one. A completed search can run again with the same query and filter. Applying the active filter leaves the results in place. A Quick Look request releases its native thumbnail request on timeout, selection change or dismissal without blocking a worker while it waits. A failed preview can be requested again.
+- The key tap exists only while Finder cut and paste or Finder image paste is on and Accessibility access is granted. It answers before Finder's focus is read on a background thread. Intercepted cut and paste keys resolve in order, and the foreground application is checked again before delivery.
 
 ## Scope
 

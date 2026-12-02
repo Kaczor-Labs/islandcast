@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::{
@@ -556,8 +557,11 @@ impl History {
                 }
             }
             MenuKind::Filter => {
-                self.filter = TypeFilter::ALL[row];
-                self.search(cx);
+                let next = TypeFilter::ALL[row];
+                if self.filter != next {
+                    self.filter = next;
+                    self.search(cx);
+                }
             }
         }
     }
@@ -569,6 +573,9 @@ impl History {
             self.menu = None;
             self.dialog = Some(Dialog::DeleteAll);
             cx.notify();
+            return;
+        }
+        if self.relands {
             return;
         }
         let Some(entry) = self.selected_entry() else {
@@ -1076,11 +1083,17 @@ impl History {
                             .border_color(theme::white(0.14)),
                     )
                     .child(
-                        text(value.trim().to_owned(), PREVIEW_FONT, theme::text_primary())
-                            .font_family("Menlo")
+                        div()
                             .max_w_full()
                             .overflow_hidden()
-                            .text_ellipsis(),
+                            .text_size(px(PREVIEW_FONT))
+                            .text_color(theme::text_primary())
+                            .font_family("Menlo")
+                            .text_ellipsis()
+                            .child(SelectableText::new(
+                                ("clipboard-color", entry.id.number() as u64),
+                                value.trim().to_owned(),
+                            )),
                     )
                     .into_any_element(),
                 None => {
@@ -1103,7 +1116,10 @@ impl History {
                                 .line_height(px(15.0))
                                 .text_color(theme::text_primary())
                                 .font_family("Menlo")
-                                .child(shown),
+                                .child(SelectableText::new(
+                                    ("clipboard-preview-selection", entry.id.number() as u64),
+                                    shown,
+                                )),
                         )
                         .into_any_element()
                 }

@@ -20,7 +20,7 @@ use objc2_foundation::{
 };
 
 use super::board::file_url;
-use super::{MacBoard, encode_finder_image, finder_accepts_image, front_finder};
+use super::{MacBoard, encode_finder_image, front_finder};
 
 const FINDER: &str = "com.apple.finder";
 
@@ -200,15 +200,12 @@ pub enum FinderImageRead {
     Ready(FinderImage),
 }
 
-/// Rechecks Finder, focus and clipboard before passing an intercepted paste to the worker.
+/// Rechecks the foreground application and clipboard after reading Finder focus.
 pub fn read_finder_image(
     board: &MacBoard,
     token: &ImageSaveToken,
 ) -> Result<FinderImageRead, ImageSaveError> {
-    if front_finder() != Some(token.pid)
-        || !finder_accepts_image(token.pid)
-        || board.version() != token.version
-    {
+    if front_finder() != Some(token.pid) || board.version() != token.version {
         return Ok(FinderImageRead::Replay);
     }
     let bytes = board.bounded_bytes(token.index, &token.flavor, MAX_FINDER_IMAGE_BYTES);

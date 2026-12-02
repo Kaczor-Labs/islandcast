@@ -186,10 +186,14 @@ impl History {
         environment: &CaptureEnvironment,
         now: i64,
     ) -> Result<(), HistoryError> {
-        if let Some(mut image) = self.poll(board, environment, now)?
-            && let Some(png) = board.capture_png(image.format, std::mem::take(&mut image.bytes))
-        {
-            self.finish_image(image, png, now)?;
+        if let Some(mut image) = self.poll(board, environment, now)? {
+            if let Some(enqueue) = self.defer_image {
+                enqueue(image);
+            } else if let Some(png) =
+                board.capture_png(image.format, std::mem::take(&mut image.bytes))
+            {
+                self.finish_image(image, png, now)?;
+            }
         }
         Ok(())
     }
