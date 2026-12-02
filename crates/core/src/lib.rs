@@ -29,6 +29,7 @@ pub mod music;
 pub mod processes;
 pub mod script_commands;
 pub mod settings;
+pub mod speech;
 #[cfg(feature = "storage")]
 pub mod storage;
 pub mod system_monitor;
@@ -41,7 +42,12 @@ pub mod transcription_server;
 pub mod url_cleaner;
 pub mod window_management;
 
+pub(crate) use dictation::{
+    Destination as DictationDestination, MAX_SAMPLES as MAX_DICTATION_SAMPLES,
+    Phase as DictationPhase, Session as DictationSession, Token as DictationToken,
+};
 pub use tint::{IconStyle, IconTint, Ramp, Rgba, TilePaint};
+pub(crate) use transcription_server::Pending as PendingHttp;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {

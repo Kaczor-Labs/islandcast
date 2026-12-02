@@ -10,6 +10,7 @@ pub mod snapshot;
 pub use policy::{DEFAULT_IGNORES, DEFAULT_SCOPES, Policy, Preferences, abbreviate, expand};
 pub use query::{NameMatch, Query, Ranking, answers_launcher, launcher_results, name_mask};
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// File categories in the palette's filter.
@@ -127,6 +128,32 @@ impl Hit {
             url.path().ends_with('/'),
             home,
         ))
+    }
+}
+
+/// Volume paths temporarily excluded from results from a still-open index.
+#[derive(Debug, Default)]
+pub struct UnmountedVolumes(HashSet<PathBuf>);
+
+impl UnmountedVolumes {
+    /// Excludes the mount point and every path below it.
+    pub fn unmount(&mut self, root: PathBuf) {
+        self.0.insert(root);
+    }
+
+    /// Clears the exclusion when the volume is mounted again.
+    pub fn mount(&mut self, root: &Path) {
+        self.0.remove(root);
+    }
+
+    /// Checks a candidate before it occupies a ranking slot.
+    pub fn excludes(&self, path: &Path) -> bool {
+        self.0.iter().any(|root| path.starts_with(root))
+    }
+
+    /// Drops hits from volumes unmounted since the search began.
+    pub fn retain_hits(&self, hits: &mut Vec<Hit>) {
+        hits.retain(|hit| !self.excludes(&hit.path));
     }
 }
 
@@ -250,6 +277,27 @@ pub fn read_head(path: &Path, limit: usize) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn an_unmount_removes_cached_hits_and_late_results_from_that_volume() {
+        let volume = PathBuf::from("/Volumes/Media");
+        let other = PathBuf::from("/Volumes/Media Backup/report");
+        let home = Path::new("/home");
+        let original = [
+            Hit::new(volume.clone(), true, home),
+            Hit::new(volume.join("photos/trip"), true, home),
+            Hit::new(other.clone(), false, home),
+        ];
+        let mut volumes = UnmountedVolumes::default();
+        assert!(!volumes.excludes(&volume));
+        volumes.unmount(volume.clone());
+        let mut hits = original.to_vec();
+        volumes.retain_hits(&mut hits);
+        assert_eq!(hits, [Hit::new(other.clone(), false, home)]);
+        assert!(volumes.excludes(&original[1].path));
+        volumes.mount(&volume);
+        assert!(!volumes.excludes(&volume.join("photos/trip")));
+    }
 
     #[test]
     fn a_preview_reads_the_head_of_a_file_and_skips_a_pipe_without_waiting() {

@@ -343,6 +343,9 @@ pub enum Error {
     /// The archive has an invalid shape or unsupported version.
     #[error("invalid quicklink archive")]
     InvalidArchive(#[source] Option<Box<dyn std::error::Error + Send + Sync>>),
+    /// The export file could not be written or installed.
+    #[error("could not write quicklink export")]
+    WriteArchive(#[source] std::io::Error),
     /// The archive or library has no rows to transfer.
     #[error("no quicklinks to transfer")]
     EmptyArchive,
