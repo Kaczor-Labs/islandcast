@@ -402,6 +402,7 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                     islandcast_ui::settings::island::Island::new(
                         true,
                         Default::default(),
+                        Default::default(),
                         window,
                         cx,
                     )

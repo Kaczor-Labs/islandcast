@@ -1078,15 +1078,16 @@ impl Island {
         &self,
         mut frame: islandcast_core::Rect,
     ) -> islandcast_core::Rect {
-        // The pill shows an archive first, then a system notice, a script card, then a download.
-        // Activity widens the pill, never narrows it below its chosen size.
+        // The pill shows an archive first, then a system or Bluetooth notice, a script card,
+        // then a download. Activity widens the pill, never narrows it below its chosen size.
         let width = [
             self.archive_pill_width.get(),
             self.system_pill_width.get(),
+            self.bluetooth_pill_width.get(),
             self.script_pill_width.get(),
         ]
         .into_iter()
-        .find(|width| *width > islandcast_core::island::PILL_WIDTH)
+        .find(|&width| width > islandcast_core::island::PILL_WIDTH)
         .unwrap_or_else(|| self.download_pill_width.get())
         .max(frame.width);
         frame.x -= (width - frame.width) / 2.0;

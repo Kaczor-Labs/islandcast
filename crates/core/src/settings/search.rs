@@ -600,6 +600,17 @@ pub static ENTRIES: &[Entry] = &[
         "Low battery",
         &["power", "charge", "notice", "alert"],
     ),
+    Entry::row(
+        Anchor::ISLAND,
+        "Low Bluetooth battery",
+        &[
+            "island notices",
+            "headphones",
+            "airpods",
+            "mouse",
+            "keyboard",
+        ],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -1160,6 +1171,7 @@ mod tests {
                 "Reset to Defaults",
                 "Low disk space",
                 "Low battery",
+                "Low Bluetooth battery",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",

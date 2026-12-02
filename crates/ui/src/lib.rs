@@ -1,6 +1,7 @@
 //! gpui views. One module per feature; the theme and the pictures are shared.
 
 pub mod archives;
+pub mod bluetooth;
 pub mod capture;
 pub mod form;
 pub mod images;

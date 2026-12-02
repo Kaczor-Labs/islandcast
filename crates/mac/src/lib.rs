@@ -3,6 +3,8 @@
 mod applications;
 pub mod archives;
 pub mod backup;
+#[cfg(target_os = "macos")]
+pub mod bluetooth;
 pub mod capture;
 pub mod clipboard;
 pub mod downloads_extras;

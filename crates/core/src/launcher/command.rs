@@ -32,10 +32,14 @@ pub enum Command {
     KillProcess,
     MacTools,
     UndoFinderTweaks,
+    NoiseControlAnc,
+    NoiseControlTransparency,
+    NoiseControlAdaptive,
+    NoiseControlOff,
 }
 
 impl Command {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 23] = [
         Self::Settings,
         Self::About,
         Self::Quit,
@@ -55,6 +59,10 @@ impl Command {
         Self::KillProcess,
         Self::MacTools,
         Self::UndoFinderTweaks,
+        Self::NoiseControlAnc,
+        Self::NoiseControlTransparency,
+        Self::NoiseControlAdaptive,
+        Self::NoiseControlOff,
     ];
 
     /// The entry's id, and the value stored for it.
@@ -79,6 +87,10 @@ impl Command {
             Self::KillProcess => "command:kill-process",
             Self::MacTools => "command:mac-tools",
             Self::UndoFinderTweaks => "command:mac-tools-undo-finder",
+            Self::NoiseControlAnc => "command:noise-control-anc",
+            Self::NoiseControlTransparency => "command:noise-control-transparency",
+            Self::NoiseControlAdaptive => "command:noise-control-adaptive",
+            Self::NoiseControlOff => "command:noise-control-off",
         }
     }
 
@@ -109,6 +121,10 @@ impl Command {
             Self::KillProcess => "Kill Process",
             Self::MacTools => "Mac Tools",
             Self::UndoFinderTweaks => "Mac Tools: Undo All Finder Tweaks",
+            Self::NoiseControlAnc => "Noise Control: Active Noise Cancellation",
+            Self::NoiseControlTransparency => "Noise Control: Transparency",
+            Self::NoiseControlAdaptive => "Noise Control: Adaptive",
+            Self::NoiseControlOff => "Noise Control: Off",
         }
     }
 
@@ -133,6 +149,10 @@ impl Command {
             Self::KillProcess => "xmark.octagon.fill",
             Self::MacTools => "hammer.fill",
             Self::UndoFinderTweaks => "arrow.uturn.backward.circle.fill",
+            Self::NoiseControlAnc
+            | Self::NoiseControlTransparency
+            | Self::NoiseControlAdaptive
+            | Self::NoiseControlOff => "airpodspro",
         }
     }
 
@@ -154,6 +174,10 @@ impl Command {
             | Self::PastePlainText
             | Self::CopyPath
             | Self::RenameInFinder => IconTint::Indigo,
+            Self::NoiseControlAnc
+            | Self::NoiseControlTransparency
+            | Self::NoiseControlAdaptive
+            | Self::NoiseControlOff => IconTint::Gray,
         }
     }
 
@@ -184,6 +208,16 @@ impl Command {
             ],
             Self::MacTools => &["finder", "touch id", "sudo", "hidden files", "path bar"],
             Self::UndoFinderTweaks => &["finder", "revert", "restore", "defaults"],
+            Self::NoiseControlAnc
+            | Self::NoiseControlTransparency
+            | Self::NoiseControlAdaptive
+            | Self::NoiseControlOff => &[
+                "headphones",
+                "airpods",
+                "anc",
+                "listening mode",
+                "bluetooth",
+            ],
             _ => &[],
         }
     }
@@ -231,6 +265,10 @@ mod tests {
                 "Kill Process",
                 "Mac Tools",
                 "Mac Tools: Undo All Finder Tweaks",
+                "Noise Control: Active Noise Cancellation",
+                "Noise Control: Adaptive",
+                "Noise Control: Off",
+                "Noise Control: Transparency",
                 "Paste Plain Text",
                 "Paste Sequentially",
                 "Quit Islandcast",

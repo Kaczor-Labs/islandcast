@@ -56,6 +56,9 @@ pub struct Pill {
     system_notice: Option<islandcast_core::system_notices::Notice>,
     system_images: Option<crate::images::Images>,
     dismiss_system_notice: Option<Dismiss>,
+    bluetooth: Option<islandcast_core::bluetooth::LowBattery>,
+    bluetooth_images: Option<crate::images::Images>,
+    bluetooth_dismiss: Option<fn(&mut App)>,
 }
 
 impl Pill {
@@ -79,6 +82,9 @@ impl Pill {
             system_notice: None,
             system_images: None,
             dismiss_system_notice: None,
+            bluetooth: None,
+            bluetooth_images: None,
+            bluetooth_dismiss: None,
         }
     }
 
@@ -162,6 +168,22 @@ impl Pill {
         }
     }
 
+    /// Shows or clears the low-battery notice; a click on it calls `dismiss`.
+    pub fn set_bluetooth_notice(
+        &mut self,
+        notice: Option<islandcast_core::bluetooth::LowBattery>,
+        dismiss: fn(&mut App),
+        images: crate::images::Images,
+        cx: &mut Context<Self>,
+    ) {
+        self.bluetooth_dismiss = Some(dismiss);
+        if self.bluetooth != notice {
+            self.bluetooth_images.get_or_insert(images);
+            self.bluetooth = notice;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -189,18 +211,23 @@ impl Render for Pill {
             .filter(|_| level.is_none() && archive.is_none())
             .zip(self.system_images.as_mut())
             .map(|(notice, images)| crate::system_notices::activity(notice, images));
+        let bluetooth = self
+            .bluetooth
+            .as_ref()
+            .filter(|_| level.is_none() && archive.is_none() && system.is_none())
+            .zip(self.bluetooth_images.as_mut())
+            .map(|(notice, images)| crate::bluetooth::activity(notice, images));
+        let notice = system.is_some() || bluetooth.is_some();
         let script = self
             .script_card
             .as_ref()
-            .filter(|_| level.is_none() && archive.is_none() && system.is_none())
+            .filter(|_| level.is_none() && archive.is_none() && !notice)
             .zip(self.script_card_images.as_mut())
             .map(|(card, images)| crate::script_commands::island_card(card, images, cx));
         let download = self
             .download_activity
             .as_ref()
-            .filter(|_| {
-                level.is_none() && archive.is_none() && system.is_none() && script.is_none()
-            })
+            .filter(|_| level.is_none() && archive.is_none() && !notice && script.is_none())
             .map(crate::downloads_extras::island_activity);
         div()
             .size_full()
@@ -230,6 +257,17 @@ impl Render for Pill {
                         dismiss(cx);
                     } else if pill.archive.is_none()
                         && pill.system_notice.is_none()
+                        && pill.bluetooth.is_some()
+                        && let Some(dismiss) = pill.bluetooth_dismiss
+                        && pill
+                            .level_indicator
+                            .as_ref()
+                            .is_none_or(|level| !level.read(cx).is_showing(cx))
+                    {
+                        dismiss(cx);
+                    } else if pill.archive.is_none()
+                        && pill.system_notice.is_none()
+                        && pill.bluetooth.is_none()
                         && pill.script_card.is_some()
                         && let Some(action) = pill.script_card_action
                         && pill
@@ -240,6 +278,7 @@ impl Render for Pill {
                         action(cx);
                     } else if pill.archive.is_none()
                         && pill.system_notice.is_none()
+                        && pill.bluetooth.is_none()
                         && pill.script_card.is_none()
                         && pill
                             .level_indicator
@@ -265,6 +304,7 @@ impl Render for Pill {
             .children(level)
             .children(archive)
             .children(system)
+            .children(bluetooth)
             .children(script)
             .children(download)
     }

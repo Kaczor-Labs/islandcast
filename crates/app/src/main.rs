@@ -1,6 +1,7 @@
 mod app_hotkeys;
 mod archives;
 mod backup;
+mod bluetooth;
 mod display_sound;
 mod hyper_key;
 mod text_items;
@@ -298,6 +299,7 @@ fn start(cx: &mut App) {
         script_pill_width: Cell::new(PILL_WIDTH),
         system_pill_width: Cell::new(PILL_WIDTH),
         system_notices: RefCell::default(),
+        bluetooth_pill_width: Cell::new(PILL_WIDTH),
         launcher_search_expires: Cell::new(None),
         application_scan: RefCell::new(None),
         previous_app_pid: Cell::new(None),
@@ -487,6 +489,7 @@ fn start(cx: &mut App) {
     archives::setup(&bound, cx);
     script_commands::setup(&bound, cx);
     system_notices::setup(&bound, cx);
+    bluetooth::setup(&bound, cx);
 }
 
 /// Does what the Applications page's Search Scopes ask: opens the panel that adds some, and
@@ -549,6 +552,7 @@ fn open_settings(
                 IslandSettings::new(
                     values.preferences.island_shows_in_captures,
                     values.preferences.island_appearance,
+                    bluetooth::settings(),
                     window,
                     cx,
                 )
@@ -818,6 +822,12 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 | Command::CopyPath
                 | Command::RenameInFinder),
             ) => clipboard::run(command),
+            Some(
+                command @ (Command::NoiseControlAnc
+                | Command::NoiseControlTransparency
+                | Command::NoiseControlAdaptive
+                | Command::NoiseControlOff),
+            ) => bluetooth::run(island, command, cx),
             Some(_) => text_items::command(&id, cx),
             None if islandcast_core::taildrop::owns_command(&id) => {
                 clipboard::run_taildrop(&id, cx)
@@ -1045,6 +1055,7 @@ struct Island {
     script_pill_width: Cell<f64>,
     system_pill_width: Cell<f64>,
     system_notices: RefCell<islandcast_core::system_notices::Monitor>,
+    bluetooth_pill_width: Cell<f64>,
     launcher_search_expires: Cell<Option<Instant>>,
     application_scan: RefCell<Option<Task<()>>>,
     previous_app_pid: Cell<Option<i32>>,
@@ -1156,6 +1167,7 @@ impl Island {
             cx.update(text_items::launcher_opening);
             cx.update(clipboard::launcher_opened);
             cx.update(script_commands::launcher_opening);
+            cx.update(bluetooth::refresh);
         }
         let running = islandcast_mac::running_applications();
         let preserve_search = self
