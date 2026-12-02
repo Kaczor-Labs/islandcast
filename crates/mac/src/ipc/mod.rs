@@ -156,9 +156,12 @@ fn read_frame(stream: &mut UnixStream, deadline: Duration) -> Result<PushEvent, 
             .checked_sub(started.elapsed())
             .filter(|left| !left.is_zero())
             .ok_or("timed out")?;
-        stream
-            .set_read_timeout(Some(left))
-            .map_err(|error| error.to_string())?;
+        // macOS refuses a timeout once the peer has hung up; reads then end at EOF unblocked.
+        if let Err(error) = stream.set_read_timeout(Some(left))
+            && error.raw_os_error() != Some(libc::EINVAL)
+        {
+            return Err(error.to_string());
+        }
         let read = match stream.read(&mut chunk) {
             Ok(read) => read,
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
