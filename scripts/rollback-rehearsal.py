@@ -60,21 +60,21 @@ def check_separate(paths, *, check_filesystem=False):
                 raise ValueError(f"paths must be separate: {path} and {other}")
 
 
-def stages(args):
-    candidate_backup = args.work_dir / "native.islandcast"
-    legacy_backup = args.work_dir / "gpui.islandcast"
+def stages(old, new, work):
+    candidate_backup = work / "native.islandcast"
+    legacy_backup = work / "gpui.islandcast"
     return [
-        ("Seed GPUI reference", args.old_app,
+        ("Seed GPUI reference", old,
          "Verify the seeded stores, set up and exercise the four privacy grants, "
          "and record the pin, rank and settings baseline.", None),
-        ("Upgrade to native", args.new_app,
+        ("Upgrade to native", new,
          f"Reopen the stores, test the existing grants, copy, pin, deep-search, download, "
          f"and export {candidate_backup}.", candidate_backup),
-        ("Roll back to GPUI", args.old_app,
+        ("Roll back to GPUI", old,
          f"Reopen the stores, check the native writes and existing grants, validate "
          f"{candidate_backup} in Settings, write a GPUI marker and export {legacy_backup}.",
          legacy_backup),
-        ("Roll forward to native", args.new_app,
+        ("Roll forward to native", new,
          f"Reopen the stores, check writes from both versions and existing grants, "
          f"and validate {legacy_backup} in Settings.", None),
     ]
@@ -85,7 +85,7 @@ def print_plan(args):
     print(f"Use the same synthetic data directory for every launch: {args.data_dir}")
     print(f"Keep the preflight data copy and backup exports in: {args.work_dir}")
     print(f"Preserve replaced bundles beside the shipping path: {args.shipping_app}")
-    for number, (name, app, checks, _) in enumerate(stages(args), 1):
+    for number, (name, app, checks, _) in enumerate(stages(args.old_app, args.new_app, args.work_dir), 1):
         print(f"{number}. {name}: install {app} at {args.shipping_app} and launch through LaunchServices.")
         print(f"   {checks}")
         print("   Quit, verify child exit and check staged output before proceeding.")
@@ -152,7 +152,7 @@ def rehearse(args):
     command("/usr/bin/ditto", data, work / "before-rehearsal")
     saved = Path(tempfile.mkdtemp(prefix=".islandcast-rehearsal-", dir=shipping.parent))
     print(f"Recovery copies of replaced bundles: {saved}", flush=True)
-    for number, (name, app, checks, export) in enumerate(stages(args), 1):
+    for number, (name, app, checks, export) in enumerate(stages(old, new, work), 1):
         print(f"\n{number}. {name}", flush=True)
         incoming = saved / f"incoming-{number}.app"
         previous = saved / f"previous-{number}"

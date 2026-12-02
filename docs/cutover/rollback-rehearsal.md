@@ -12,7 +12,6 @@ A regular storage-enabled test does the write and read using the current core. T
 set -euo pipefail
 scratch="${REHEARSAL_SCRATCH:?set a new scratch path}"
 candidate="$PWD"
-slot="$HOME/.config/agents/bin/build-slot"
 mkdir "$scratch"
 git worktree add --detach "$scratch/gpui" c151138e8432464b9c5f979a3456a5cd6083857f
 cp crates/core/tests/rollback_rehearsal.rs "$scratch/gpui/crates/core/tests/"
@@ -24,10 +23,10 @@ phase() {
     (
         cd "$revision" || exit
         if command -v cargo-gc >/dev/null; then
-            "$slot" -- cargo gc test --no-run --locked -p islandcast-core \
+            cargo gc test --no-run --locked -p islandcast-core \
                 --test rollback_rehearsal || exit
         fi
-        ISLANDCAST_REHEARSAL_PHASE="$mode" "$slot" -- cargo test --locked \
+        ISLANDCAST_REHEARSAL_PHASE="$mode" cargo test --locked \
             -p islandcast-core --test rollback_rehearsal
     ) || status=$?
     printf '%s exit %s\n' "$label" "$status"
