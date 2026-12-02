@@ -49,11 +49,14 @@ mod downloads_extras;
 mod emoji;
 mod file_search;
 mod keyboard_mouse;
+mod music;
 mod window_management;
 use std::time::Instant;
 
 use islandcast_mac::app_settings;
-use islandcast_ui::settings::island::{Island as IslandSettings, ShowInCaptures};
+use islandcast_ui::settings::island::{
+    Island as IslandSettings, MusicPlayerInIsland, ShowInCaptures,
+};
 
 fn main() {
     if let Some(result) = islandcast_mac::file_search::helper(std::env::args_os()) {
@@ -296,6 +299,7 @@ fn start(cx: &mut App) {
         previous_app_pid: Cell::new(None),
         quit_targets: Cell::default(),
         login_note: RefCell::new(None),
+        music: music::Music::default(),
     });
     let _ = island.set(bound.clone());
     cx.observe(&view, {
@@ -329,6 +333,7 @@ fn start(cx: &mut App) {
     text_items::launcher_ready(cx);
     clipboard::setup(&bound, cx);
     file_search::start(&bound, cx);
+    music::start(&bound, cx);
     bound.pill_view.update(cx, |pill, _| {
         pill.on_reveal_download(islandcast_mac::downloads_extras::desktop::reveal);
     });
@@ -435,6 +440,19 @@ fn start(cx: &mut App) {
         }
     })
     .detach();
+    cx.subscribe(&bound.settings.island, {
+        let island = bound.clone();
+        move |page, change: &MusicPlayerInIsland, cx| {
+            let enabled = change.0;
+            island.view.update(cx, |view, _| {
+                view.palette_mut().preferences.music_player_enabled = enabled;
+                save(view.palette(), island.shortcut.get());
+            });
+            page.update(cx, |page, cx| page.set_music_player(enabled, cx));
+            music::set_enabled(&island, enabled, cx);
+        }
+    })
+    .detach();
 
     let executor = cx.foreground_executor().clone();
     let app = cx.to_async();
@@ -517,8 +535,10 @@ fn open_settings(
         let (views, launcher) = (views.clone(), launcher.clone());
         let display_sound = display_sound.clone();
         move |window, cx| {
-            let island_settings =
-                cx.new(|_| IslandSettings::new(values.preferences.island_shows_in_captures));
+            let island_settings = cx.new(|_| {
+                IslandSettings::new(values.preferences.island_shows_in_captures)
+                    .with_music_player(values.preferences.music_player_enabled)
+            });
             let general = cx.new(|cx| General::new(values, images(), window, cx));
             let calculator_rows = downloads_extras::calculator_rows(cx);
             general.update(cx, |general, _| {
@@ -757,6 +777,9 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 | Command::RenameInFinder),
             ) => clipboard::run(command),
             Some(_) => text_items::command(&id, cx),
+            None if islandcast_core::music::Command::from_id(&id).is_some() => {
+                music::run(island, &id, cx)
+            }
             None if islandcast_core::taildrop::owns_command(&id) => {
                 clipboard::run_taildrop(&id, cx)
             }
@@ -987,6 +1010,7 @@ struct Island {
     quit_targets: Cell<Vec<i32>>,
     login_note: RefCell<Option<SharedString>>,
     hyper_key: hyper_key::HyperKey,
+    music: music::Music,
 }
 
 /// The pill's outline inside a panel `width` points wide, where a surface starts to grow.

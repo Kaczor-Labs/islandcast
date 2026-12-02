@@ -1078,12 +1078,15 @@ impl Island {
         &self,
         mut frame: islandcast_core::Rect,
     ) -> islandcast_core::Rect {
-        let archive = self.archive_pill_width.get();
-        let width = if archive > islandcast_core::island::PILL_WIDTH {
-            archive
-        } else {
-            self.download_pill_width.get()
-        };
+        // The first activity wider than the resting pill holds it, in the order the pill draws.
+        let width = [
+            self.archive_pill_width.get(),
+            self.download_pill_width.get(),
+            self.music.pill_width(),
+        ]
+        .into_iter()
+        .find(|&width| width > islandcast_core::island::PILL_WIDTH)
+        .unwrap_or(islandcast_core::island::PILL_WIDTH);
         frame.x -= (width - frame.width) / 2.0;
         frame.width = width;
         frame

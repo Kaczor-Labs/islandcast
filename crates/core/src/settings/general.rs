@@ -119,6 +119,8 @@ pub struct Preferences {
     pub calc_number_style: CalcNumberStyle,
     pub animations_enabled: bool,
     pub island_shows_in_captures: bool,
+    /// Shows the playing track on the closed island and offers the Now Playing page.
+    pub music_player_enabled: bool,
 }
 
 impl Default for Preferences {
@@ -129,6 +131,7 @@ impl Default for Preferences {
             calc_number_style: CalcNumberStyle::default(),
             animations_enabled: true,
             island_shows_in_captures: true,
+            music_player_enabled: false,
         }
     }
 }
@@ -150,6 +153,7 @@ mod tests {
     fn absent_and_unknown_settings_keep_the_defaults() {
         let absent: Preferences = serde_json::from_str("{}").unwrap();
         assert_eq!(absent, Preferences::default());
+        assert!(!absent.music_player_enabled, "the music player starts off");
         let newer: Preferences = serde_json::from_str(
             r#"{"popToRootTimeout":10,"calculatorNumberStyle":"future","escapeKeyBehavior":"future","animationsEnabled":false}"#,
         )

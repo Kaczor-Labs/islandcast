@@ -1,11 +1,10 @@
 // Ported player handling from Vorssaint Utils,
 // Sources/Vorssaint/Services/Audio/MusicLaunchBlocker.swift, 89d2626, GPL-3.0-or-later.
 
-use std::{ptr::NonNull, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
-use block2::RcBlock;
 use islandcast_core::display_sound::{LastPlayer, MusicApp, MusicApplications, MusicProcess};
-use objc2::{rc::Retained, runtime::AnyObject};
+use objc2::rc::Retained;
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSRunningApplication, NSWorkspace,
     NSWorkspaceApplicationKey, NSWorkspaceDidLaunchApplicationNotification,
@@ -14,11 +13,10 @@ use objc2_app_kit::{
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{
-    NSDistributedNotificationCenter, NSNotification, NSNotificationCenter, NSNotificationName,
-    NSOperationQueue, NSProcessInfo, NSString, ns_string,
+    NSDistributedNotificationCenter, NSNotificationCenter, NSProcessInfo, NSString, ns_string,
 };
 
-use crate::main_thread;
+use crate::{main_thread, notifications::Observers};
 
 /// A workspace or display notification with plain Rust data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,7 +122,9 @@ impl MusicApplications for WorkspaceMusic {
 
 /// Watches display configuration and workspace events until dropped.
 #[derive(Debug)]
-pub struct WorkspaceEvents(Vec<(Retained<NSNotificationCenter>, Retained<AnyObject>)>);
+pub struct WorkspaceEvents {
+    _observers: Observers,
+}
 
 impl WorkspaceEvents {
     /// Registers main-queue callbacks for display lifecycle events.
@@ -153,12 +153,14 @@ impl WorkspaceEvents {
                 ),
             ]
         };
-        let mut observers = Vec::new();
+        let mut observers = Observers::default();
         for (center, name, event) in simple {
             let callback = callback.clone();
-            observers.push(observe(center, name, move |_| callback(event)));
+            observers.observe(center, name, move |_| callback(event));
         }
-        Self(observers)
+        Self {
+            _observers: observers,
+        }
     }
 
     /// Watches system player launches, exits and distributed playback announcements on the main queue.
@@ -169,7 +171,7 @@ impl WorkspaceEvents {
         main_thread();
         let callback = Arc::new(callback);
         let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
-        let mut observers = Vec::new();
+        let mut observers = Observers::default();
         // SAFETY: These notification names are immutable constants supplied by AppKit.
         let music = unsafe {
             [
@@ -180,7 +182,7 @@ impl WorkspaceEvents {
         };
         for (name, exited) in music {
             let callback = callback.clone();
-            observers.push(observe(&workspace, name, move |notification| {
+            observers.observe(&workspace, name, move |notification| {
                 // SAFETY: NSWorkspaceApplicationKey is an immutable constant supplied by AppKit.
                 let Some(app) = notification
                     .userInfo()
@@ -202,14 +204,14 @@ impl WorkspaceEvents {
                     };
                     callback(event, &WorkspaceMusic(Some(app)));
                 }
-            }));
+            });
         }
         let distributed = NSDistributedNotificationCenter::defaultCenter().into_super();
         let playback = Arc::new(playback);
         for player in LastPlayer::ALL {
             let playback = playback.clone();
             let name = NSString::from_str(player.announcement());
-            observers.push(observe(&distributed, &name, move |notification| {
+            observers.observe(&distributed, &name, move |notification| {
                 let state = notification
                     .userInfo()
                     .and_then(|data| data.objectForKey(ns_string!("Player State")))
@@ -218,38 +220,10 @@ impl WorkspaceEvents {
                 if let Some(player) = LastPlayer::playing(player.announcement(), state.as_deref()) {
                     playback(player);
                 }
-            }));
+            });
         }
-        Self(observers)
-    }
-}
-
-fn observe(
-    center: &Retained<NSNotificationCenter>,
-    name: &NSNotificationName,
-    callback: impl Fn(&NSNotification) + Send + Sync + 'static,
-) -> (Retained<NSNotificationCenter>, Retained<AnyObject>) {
-    let block = RcBlock::new(move |note: NonNull<NSNotification>| {
-        // SAFETY: The notification center lends a live notification for this callback.
-        callback(unsafe { note.as_ref() });
-    });
-    // SAFETY: The center copies the block, whose captured state is Send and Sync.
-    let token = unsafe {
-        center.addObserverForName_object_queue_usingBlock(
-            Some(name),
-            None,
-            Some(&NSOperationQueue::mainQueue()),
-            &block,
-        )
-    };
-    (center.clone(), token.into())
-}
-
-impl Drop for WorkspaceEvents {
-    fn drop(&mut self) {
-        for (center, token) in &self.0 {
-            // SAFETY: Every observer is removed from the same center that created it.
-            unsafe { center.removeObserver(token) };
+        Self {
+            _observers: observers,
         }
     }
 }

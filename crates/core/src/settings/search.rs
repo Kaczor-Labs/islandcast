@@ -556,6 +556,11 @@ pub static ENTRIES: &[Entry] = &[
         "Show in screenshots and videos",
         &["screen recording", "screen sharing", "capture", "hide"],
     ),
+    Entry::row(
+        Anchor::ISLAND,
+        "Music Player in Island",
+        &["now playing", "song", "track", "play pause"],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -1037,6 +1042,7 @@ mod tests {
             [
                 "Island",
                 "Show in screenshots and videos",
+                "Music Player in Island",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",
@@ -1100,6 +1106,7 @@ mod tests {
             "Stop Apple Music opening on media keys"
         ));
         assert!(finds("accessibility", "Trackpad middle click"));
+        assert!(finds("now playing", "Music Player in Island"));
         let media_keys = Target::Row(
             Anchor::DISPLAY_SOUND_SOUND,
             "Stop Apple Music opening on media keys",
