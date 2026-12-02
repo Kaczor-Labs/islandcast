@@ -49,6 +49,8 @@ mod capture_shots;
 mod clipboard;
 #[path = "shots/downloads_extras.rs"]
 mod downloads_extras;
+#[path = "shots/island_pages.rs"]
+mod island_pages;
 #[path = "shots/keyboard_mouse.rs"]
 mod keyboard_mouse;
 
@@ -631,6 +633,10 @@ fn main() {
         ai_usage_shots(&mut cx, &folder);
         return;
     }
+    if mode.as_deref() == Some("--island-pages") {
+        island_pages::take(&mut cx, &folder);
+        return;
+    }
     cx.update(|cx| {
         use islandcast_core::launcher::system_action::SystemAction;
         use islandcast_ui::display_sound::shortcuts::Shortcuts;
@@ -723,6 +729,7 @@ fn main() {
     window_management_shots(&mut cx, &folder);
     capture_shots::surfaces(&mut cx, &folder);
     clipboard::shots(&mut cx, &folder);
+    island_pages::take(&mut cx, &folder);
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| view.present(window, cx));
         morph.update(cx, |morph, cx| morph.open(cx));

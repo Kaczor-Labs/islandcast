@@ -29,6 +29,8 @@ Code: `crates/core/src/island` (where the pill goes), `crates/ui/src/island` (th
 - The Island settings page controls AppKit window sharing for the pill and every panel. Supported capture tools honor the preference.
 - The open surface's window shows nothing outside the outline. Open it with `island::open_clear_window` so the Kit root leaves the blur visible. `Panel::set_outline` clips the GPUI layer, including fills and dialog scrims, to the rounded outline on every frame.
 
+Run `cargo run -p islandcast --example shots -- <folder> --island-pages` to render the island's pages (Agents, System, Music, Day, Timer, Alarms, Waiting) and the countdown, alarm and push badge pills from fixed fixtures.
+
 ## Measuring idle cost
 
 `scripts/idle-measure.py` launches a release build once per config, waits a minute, then reads the kernel's per-process counters once a second for three one-minute runs. It prints one JSON line per config: CPU (mean and the highest one-second value), idle wake-ups per minute (times the app woke the CPU from idle, `top`'s IDLEW, which is a running total and needs the difference), all wake-ups per minute, physical footprint, and the macOS version, model, chip and RAM. It needs Python 3 from the Command Line Tools, no privacy permission and no `sudo`.
