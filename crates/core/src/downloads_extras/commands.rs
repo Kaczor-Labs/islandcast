@@ -92,11 +92,12 @@ pub enum Builtin {
     Password,
     ShortLink,
     AirDrop,
+    CleanUrl,
     CalculatorHistory,
 }
 
 impl Builtin {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Video,
         Self::Audio,
         Self::Transcript,
@@ -109,7 +110,14 @@ impl Builtin {
         Self::Password,
         Self::ShortLink,
         Self::AirDrop,
+        Self::CleanUrl,
         Self::CalculatorHistory,
+    ];
+    pub const SMALL_TOOLS: [Self; 4] = [
+        Self::Password,
+        Self::ShortLink,
+        Self::AirDrop,
+        Self::CleanUrl,
     ];
 
     /// Stable launcher row identifier.
@@ -127,6 +135,7 @@ impl Builtin {
             Self::Password => "downloads-extras:password",
             Self::ShortLink => "downloads-extras:short-link",
             Self::AirDrop => "downloads-extras:air-drop",
+            Self::CleanUrl => "downloads-extras:clean-url",
             Self::CalculatorHistory => "downloads-extras:calculator-history",
         }
     }
@@ -153,6 +162,7 @@ impl Builtin {
             Self::Password => "key.fill",
             Self::ShortLink => "link",
             Self::AirDrop => "airplayaudio",
+            Self::CleanUrl => "wand.and.stars",
             Self::CalculatorHistory => "plus.forwardslash.minus",
         }
     }
@@ -180,6 +190,10 @@ impl Builtin {
             Self::Password => ("Generate Password", &["random", "secure"]),
             Self::ShortLink => ("Shorten Link", &["url", "tinyurl"]),
             Self::AirDrop => ("AirDrop Selected Files", &["share", "finder"]),
+            Self::CleanUrl => (
+                "Clean URL",
+                &["link", "tracking", "utm", "strip", "clipboard"],
+            ),
             Self::CalculatorHistory => ("Calculator History", &[]),
         }
     }
@@ -190,7 +204,9 @@ impl Builtin {
             Self::Video | Self::Audio | Self::Transcript | Self::Webpage => settings.downloads,
             Self::AddToDistill | Self::RunDistill => settings.distill,
             Self::TorrentClipboard | Self::TorrentFile | Self::CancelTorrents => settings.torrents,
-            Self::Password | Self::ShortLink | Self::AirDrop => settings.small_tools,
+            Self::Password | Self::ShortLink | Self::AirDrop | Self::CleanUrl => {
+                settings.small_tools
+            }
             Self::CalculatorHistory => true,
         }
     }

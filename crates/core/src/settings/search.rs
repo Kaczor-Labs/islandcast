@@ -816,7 +816,13 @@ pub static ENTRIES: &[Entry] = &[
     Entry::row(
         Anchor::SMALL_TOOLS,
         "Small Tools",
-        &["passwords", "short links", "airdrop"],
+        &[
+            "passwords",
+            "short links",
+            "clean url",
+            "tracking",
+            "airdrop",
+        ],
     ),
     Entry::row(
         Anchor::SMALL_TOOLS_CALCULATOR,

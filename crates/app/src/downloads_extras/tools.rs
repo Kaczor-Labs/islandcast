@@ -325,6 +325,11 @@ impl Runtime {
                 let result = operation.copy_password(&mut desktop::SmallTools);
                 self.complete_small(&operation, result, cx);
             }
+            Builtin::CleanUrl => {
+                let result =
+                    operation.clean_url(&mut desktop::SmallTools, &crate::clipboard::link_rules());
+                self.complete_small(&operation, result, cx);
+            }
             Builtin::ShortLink => {
                 let work = operation.clone();
                 cx.spawn(async move |runtime, cx| {

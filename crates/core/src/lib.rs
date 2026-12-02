@@ -24,6 +24,7 @@ pub mod settings;
 pub mod taildrop;
 pub mod text_items;
 mod tint;
+pub mod url_cleaner;
 pub mod window_management;
 
 pub use tint::{IconStyle, IconTint, Ramp, Rgba, TilePaint};

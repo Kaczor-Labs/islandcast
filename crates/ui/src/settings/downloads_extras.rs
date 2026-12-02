@@ -754,14 +754,14 @@ impl Render for Page {
                 None,
                 vec![self.switch(
                     "Small Tools",
-                    "Passwords, short links and AirDrop.",
+                    "Passwords, short links, clean URLs and AirDrop.",
                     Toggle::SmallTools,
                     (state.settings.small_tools, true),
                     cx,
                 )],
             )]
             .into_iter()
-            .chain(self.builtins(state, cx, &Builtin::ALL[9..12]))
+            .chain(self.builtins(state, cx, &Builtin::SMALL_TOOLS))
             .chain([form::section(
                 Some("Calculator"),
                 vec![
