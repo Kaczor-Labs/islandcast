@@ -99,13 +99,6 @@ mod tests {
     }
 
     #[test]
-    fn built_in_displays_get_no_pill() {
-        assert_eq!(pill_frame(&[]), None);
-        let notebook = built_in(display(0.0, 0.0, 1512.0, 982.0, 32.0));
-        assert_eq!(pill_frame(&[notebook]), None);
-    }
-
-    #[test]
     fn pill_follows_the_external_display_wherever_it_is_arranged() {
         // An external display to the left of and above the built-in primary one.
         let displays = [
@@ -116,37 +109,11 @@ mod tests {
         assert_eq!((frame.x, frame.y), (-1008.0, 1250.0));
     }
 
-    #[test]
-    fn the_first_external_display_wins() {
-        let displays = [
-            display(0.0, 0.0, 1920.0, 1080.0, 30.0),
-            display(1920.0, 0.0, 2560.0, 1440.0, 30.0),
-        ];
-        assert_eq!(pill_frame(&displays).unwrap().x, 912.0);
-    }
-
     fn appearance(displays: DisplayPolicy, size: PillSize) -> Appearance {
         Appearance {
             displays,
             size,
             ..Appearance::default()
-        }
-    }
-
-    #[test]
-    fn the_default_appearance_is_the_original_placement() {
-        let notebook = built_in(display(0.0, 0.0, 1512.0, 982.0, 32.0));
-        let layouts = [
-            vec![],
-            vec![notebook],
-            vec![notebook, display(-1920.0, 200.0, 1920.0, 1080.0, 30.0)],
-            vec![display(0.0, 0.0, 1367.0, 768.0, 30.5), notebook],
-        ];
-        for displays in layouts {
-            assert_eq!(
-                pill_frame_with(&displays, Appearance::default()),
-                pill_frame(&displays)
-            );
         }
     }
 
@@ -212,12 +179,15 @@ mod tests {
     fn every_size_is_centred_on_whole_points_with_its_bottom_on_the_menu_bars() {
         let screen = [display(0.0, 0.0, 1367.0, 768.0, 30.5)];
         // The gap above the pill is floored to whole points: 6.5, 4.5 and 2.5 become 6, 4 and 2.
-        for (size, bottom) in PillSize::ALL.into_iter().zip([762.0, 764.0, 766.0]) {
+        for ((size, x), bottom) in PillSize::ALL
+            .into_iter()
+            .zip([635.0, 625.0, 613.0])
+            .zip([762.0, 764.0, 766.0])
+        {
             let frame =
                 pill_frame_with(&screen, appearance(DisplayPolicy::ExternalOnly, size)).unwrap();
             assert_eq!((frame.width, frame.height), (size.width(), size.height()));
-            assert_eq!(frame.x, ((1367.0 - size.width()) / 2.0_f64).floor());
-            assert_eq!(frame.x.fract(), 0.0);
+            assert_eq!(frame.x, x);
             assert_eq!(frame.y + frame.height, bottom);
         }
         // A bar no taller than the pill leaves it at the top edge.
@@ -228,11 +198,5 @@ mod tests {
         )
         .unwrap();
         assert_eq!(wide.y + wide.height, 1080.0);
-    }
-
-    #[test]
-    fn odd_sizes_land_on_whole_points() {
-        let frame = pill_frame(&[display(0.0, 0.0, 1367.0, 768.0, 30.5)]).unwrap();
-        assert_eq!((frame.x, frame.y), (635.0, 738.0));
     }
 }

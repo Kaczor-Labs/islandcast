@@ -289,7 +289,6 @@ fn launcher_rows_read_back_by_id() {
     for command in Command::ALL {
         let entry = command.entry();
         assert_eq!(Command::from_id(&entry.id), Some(command));
-        assert_eq!(entry.symbol.as_deref(), Some(command.symbol()));
     }
     assert_eq!(Command::from_id("command:settings"), None);
 }

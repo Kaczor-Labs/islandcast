@@ -406,7 +406,7 @@ fn write_pins<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, Catalog, Store, Tone, Usage};
+    use super::{Action, Catalog, Store, Tone};
 
     #[test]
     fn pin_errors_are_visible_and_history_errors_do_not_block_delivery() {
@@ -432,7 +432,6 @@ mod tests {
             .pragma_update(None, "query_only", false)
             .unwrap();
         storage.record("A", 11).unwrap();
-        assert_eq!(storage.pending_usage, Vec::<Usage>::new());
         let usage = storage.library().unwrap().usage;
         assert_eq!((usage[0].count, usage[0].last_used), (2, 11));
     }

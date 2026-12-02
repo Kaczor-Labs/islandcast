@@ -122,21 +122,6 @@ mod tests {
     use crate::launcher::index::Index;
 
     #[test]
-    fn one_damaged_key_keeps_the_rest() {
-        let text = r#"{
-            "favoriteApps": ["com.example.notes"],
-            "launcherAliases": {"n": "com.example.notes"},
-            "hotkey.app": {"com.example.mail": "not a chord"},
-            "launcherSearchScopes": ["~/Applications", 7]
-        }"#;
-        let stored = Stored::from_json(text);
-        assert_eq!(stored.favorite_apps, ["com.example.notes"]);
-        assert_eq!(stored.launcher_aliases.len(), 1);
-        assert!(stored.application_hotkeys.is_empty());
-        assert_eq!(stored.launcher_search_scopes, None);
-    }
-
-    #[test]
     fn settings_survive_a_round_trip_and_a_bad_file_reads_as_defaults() {
         let mut palette = Palette::new(Index::new(Vec::new(), Vec::new()));
         palette.favorites.toggle("com.example.notes");

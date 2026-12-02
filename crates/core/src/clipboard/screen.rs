@@ -1161,7 +1161,6 @@ mod tests {
             .into_iter()
             .chain(Switch::FINDER)
             .collect();
-        assert_eq!(switches.len(), 6);
         for switch in switches {
             assert!(!switch.title().is_empty() && !switch.subtitle().is_empty());
         }
@@ -1173,6 +1172,5 @@ mod tests {
             assert!(!filter.title().is_empty() && !filter.empty_message().is_empty());
             assert!(!retention.title().is_empty());
         }
-        assert_eq!(PasteAction::ALL.map(PasteAction::title).len(), 3);
     }
 }

@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::{App, AppContext, Entity, Task};
 use islandcast_core::ipc::{self, Board, PushEvent};
@@ -57,7 +57,6 @@ struct Push {
     island: Rc<Island>,
     board: RefCell<Board>,
     page: Entity<Waiting>,
-    started: Instant,
     /// A one-shot wake for the next entry that expires.
     expiry: RefCell<Option<Task<()>>>,
     listener: RefCell<Option<Listener>>,
@@ -91,7 +90,6 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         island: island.clone(),
         board: RefCell::default(),
         page: page.clone(),
-        started: Instant::now(),
         expiry: RefCell::new(None),
         listener: RefCell::new(Some(listener)),
         width: Cell::new(PILL_WIDTH),
@@ -136,8 +134,9 @@ fn click_pill(cx: &mut App) {
 }
 
 impl Push {
+    /// Counts time asleep too, so a push's time to live runs out over a sleep.
     fn now(&self) -> Duration {
-        self.started.elapsed()
+        islandcast_mac::timer::now()
     }
 
     fn apply(self: &Rc<Self>, event: PushEvent, cx: &mut App) {

@@ -4,18 +4,18 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui_kit::{App, AppContext, AsyncApp, Task};
 use islandcast_core::bluetooth::{Accessory, LowBattery, NoiseControl, Settings, Switch, Watch};
 use islandcast_core::launcher::command::{self, Command};
 use islandcast_core::launcher::system_action::Feedback;
 use islandcast_mac::bluetooth as mac;
+use islandcast_mac::timer as clock;
 use islandcast_ui::settings::island::BluetoothNotice;
 
 use super::{Island, images, read, write};
 
-const PREFS: &str = "bluetooth-settings.json";
+const PREFS: &str = islandcast_core::bluetooth::SETTINGS_FILE_NAME;
 
 const COMMANDS: [(Command, NoiseControl); 4] = [
     (
@@ -36,7 +36,6 @@ struct Runtime {
     watch: Watch,
     accessories: Vec<Accessory>,
     shown: Option<LowBattery>,
-    started: Instant,
     wake: Option<Task<()>>,
     /// A read is under way; `Some(true)` when another was asked for meanwhile.
     reading: Option<bool>,
@@ -58,7 +57,6 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         watch: Watch::default(),
         accessories: Vec::new(),
         shown: None,
-        started: Instant::now(),
         wake: None,
         reading: None,
     }));
@@ -145,7 +143,8 @@ pub(super) fn refresh(cx: &mut App) {
 fn apply(cx: &mut App) {
     let Some((island, notice, wake)) = RUNTIME.with_borrow_mut(|runtime| {
         let runtime = runtime.as_mut()?;
-        let now = runtime.started.elapsed();
+        // Time asleep counts, so a snooze ends after four hours of the clock, not of uptime.
+        let now = clock::now();
         let notice = runtime
             .watch
             .update(&runtime.accessories, &runtime.settings, now);
@@ -184,7 +183,7 @@ fn dismiss(cx: &mut App) {
         if let Some(runtime) = runtime
             && let Some(shown) = &runtime.shown
         {
-            runtime.watch.dismiss(&shown.id, runtime.started.elapsed());
+            runtime.watch.dismiss(&shown.id, clock::now());
         }
     });
     apply(cx);

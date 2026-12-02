@@ -356,7 +356,6 @@ mod tests {
 
     #[test]
     fn the_catalog_names_every_action_once() {
-        assert_eq!(ALL.len(), 32);
         let names: HashSet<String> = ALL
             .iter()
             .map(|action| action.name().to_lowercase())

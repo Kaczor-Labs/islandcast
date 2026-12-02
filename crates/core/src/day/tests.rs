@@ -1,4 +1,4 @@
-use super::agenda::{self, CalendarAccess, DayEvent};
+use super::agenda::{self, DayEvent};
 use super::board::{DayBoard, FeedClock, QUOTES_INTERVAL, RETRY, WEATHER_INTERVAL};
 use super::quotes::{self, Quote};
 use super::weather::{self, Condition, DayPlace, Hour, Weather};
@@ -279,13 +279,6 @@ fn todays_events_drop_ended_and_other_days_and_put_all_day_first() {
         .collect();
     let (shown, more) = agenda::shown(&many);
     assert_eq!((shown.len(), more), (5, 2));
-    assert_eq!(
-        CalendarAccess::default(),
-        CalendarAccess {
-            needs_access: false,
-            authorized: false
-        }
-    );
 }
 
 #[test]

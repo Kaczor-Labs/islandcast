@@ -23,13 +23,17 @@ pub fn from_json_by_key<T: serde::de::DeserializeOwned + Default>(text: &str) ->
     serde_json::from_value(keys.into()).unwrap_or_default()
 }
 
-/// Checks a settings or launcher ranking file against the format its store reads.
+/// Checks a settings or launcher ranking file against the format its store reads. A file that is
+/// not JSON, such as the Script Commands folder's path, holds plain text and always passes.
 pub fn valid_json_file(file: &str, bytes: &[u8]) -> bool {
     use crate::{
         archives, hyper_key,
         launcher::{ranking, stored},
     };
 
+    if !file.ends_with(".json") {
+        return true;
+    }
     if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
         return false;
     }

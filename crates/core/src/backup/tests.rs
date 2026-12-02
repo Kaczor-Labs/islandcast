@@ -216,6 +216,44 @@ fn backup_restores_hyper_key_preferences_but_keeps_the_local_recovery_journal() 
 }
 
 #[test]
+fn backup_restores_archive_and_bluetooth_settings_but_keeps_machine_local_files() {
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    let old_data = tempdir().unwrap();
+    let install = tempdir().unwrap();
+    let carried = [
+        ("archive-settings.json", r#"{"enabled":false}"#),
+        ("bluetooth-settings.json", r#"{"threshold":15}"#),
+    ];
+    let local = ["mac-tools-journal.json", "script-commands-folder"];
+    for (name, text) in carried {
+        fs::write(source.path().join(name), text).unwrap();
+        fs::write(old_data.path().join(name), "{}").unwrap();
+    }
+    for name in local {
+        fs::write(source.path().join(name), "other machine").unwrap();
+        fs::write(old_data.path().join(name), "this machine").unwrap();
+    }
+
+    compose(source.path(), bundle.path(), "0.1.0").unwrap();
+    assert_eq!(validate(bundle.path()).unwrap(), carried.len());
+    prepare_install(bundle.path(), old_data.path(), install.path()).unwrap();
+    for (name, text) in carried {
+        assert_eq!(fs::read_to_string(install.path().join(name)).unwrap(), text);
+    }
+    for name in local {
+        assert!(
+            !bundle.path().join(name).exists(),
+            "{name} left the machine"
+        );
+        assert_eq!(
+            fs::read_to_string(install.path().join(name)).unwrap(),
+            "this machine"
+        );
+    }
+}
+
+#[test]
 fn rejects_both_other_versions_before_checking_the_payload() {
     let source = tempdir().unwrap();
     let bundle = tempdir().unwrap();

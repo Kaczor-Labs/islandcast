@@ -959,7 +959,7 @@ mod tests {
         assert_eq!(entries.len(), BuiltIn::ALL.len() + 1);
         let custom = entries.last().unwrap();
         assert_eq!(custom.id, action.to_string());
-        assert_eq!(custom.shortcut_keycaps, shortcut.keycaps());
+        assert_eq!(custom.shortcut_keycaps, ["⌃", "⌥", "⇧", "⌘", "Space"]);
         assert_eq!(custom.kind_label(), "Window Command");
     }
 }

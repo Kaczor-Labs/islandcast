@@ -10,6 +10,7 @@ fn process(pid: i32, name: &str, is_app: bool) -> Process {
         bundle_id: None,
         is_app,
         memory: None,
+        identity: None,
     }
 }
 

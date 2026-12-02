@@ -5,6 +5,7 @@
 //! pill or the Timer page shows it, otherwise the finish. Idle, paused and finished countdowns
 //! leave nothing scheduled.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -53,6 +54,15 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         }
     });
     cx.set_global(Active(runtime.clone()));
+    // A notice that covers or uncovers the countdown switches between per-second and finish wakes.
+    let on_top = Cell::new(false);
+    cx.observe(&island.pill_view, move |pill, cx| {
+        let now = pill.read(cx).countdown_on_top();
+        if on_top.replace(now) != now {
+            update_clock(cx);
+        }
+    })
+    .detach();
     cx.observe(&island.view, move |view, cx| {
         let query = view.read(cx).palette().query();
         let seen = runtime.read(cx).query.as_ref();
@@ -197,7 +207,9 @@ impl Runtime {
     fn schedule(&mut self, cx: &mut Context<Self>) {
         let now = self.settle();
         self.publish(now, cx);
-        let delay = if self.island.pill.is_visible() || self.page_is_shown(cx) {
+        let on_pill =
+            self.island.pill.is_visible() && self.island.pill_view.read(cx).countdown_on_top();
+        let delay = if on_pill || self.page_is_shown(cx) {
             self.timer.next_tick(now)
         } else {
             self.timer.next_expiry(now)

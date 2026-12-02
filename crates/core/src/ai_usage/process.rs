@@ -63,7 +63,9 @@ fn collect(reader: impl Read + Send + 'static, limit: usize) -> Receiver<String>
     receiver
 }
 
-fn finish(child: &mut Child) {
+/// Ends what the CLI left in its process group, such as a helper still holding stderr. A group
+/// that is already gone is fine.
+fn end_group(child: &Child) {
     #[cfg(unix)]
     if let Some(group) = i32::try_from(child.id())
         .ok()
@@ -71,6 +73,10 @@ fn finish(child: &mut Child) {
     {
         let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     }
+}
+
+fn finish(child: &mut Child) {
+    end_group(child);
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -120,6 +126,7 @@ pub(super) fn run_command_stdout(
             }
         }
     };
+    end_group(&child);
     if !status.success() {
         let stderr = stderr.recv_timeout(STDERR_GRACE).unwrap_or_default();
         let detail = match stderr.trim() {
@@ -238,6 +245,31 @@ mod tests {
             matches!(&failed, Err(Error::Target(message)) if message.contains("broken")),
             "{failed:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_successful_cli_leaves_no_helper_behind() {
+        use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+
+        let out = run_command_stdout(
+            shell("sleep 30 >/dev/null & echo $$"),
+            Duration::from_secs(5),
+            "sh",
+        );
+        let group = Pid::from_raw(out.expect("succeeds").trim().parse().expect("a pid"))
+            .expect("a positive pid");
+        // The kill is sent at once; leaving the process table waits on the reaper, so it is
+        // polled with a hard cap.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while test_kill_process_group(group).is_ok() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let left = test_kill_process_group(group).is_ok();
+        if left {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
+        assert!(!left, "the helper outlived its CLI");
     }
 
     #[test]

@@ -4,7 +4,7 @@ Executable files in one folder become launcher commands. Islandcast reads the sa
 
 ## Folder
 
-- The folder is `~/.config/islandcast/commands/` until the General page's Script Folder section chooses another. The choice is one path in `script-commands-folder` in the app's data folder.
+- The folder is `~/.config/islandcast/commands/` until the General page's Script Folder section chooses another. The choice is one path in `script-commands-folder` in the app's data folder, saved as plain text, so a save never sets a damaged copy aside.
 - The folder is read only when the launcher opens and when Reload is pressed. Nothing watches it and no timer reads it, so idle cost stays at zero.
 - Only the top level is read, at most 512 files. Hidden files, folders, FIFOs and devices are ignored. A linked script counts.
 - A file without an execute bit is skipped, and so is a file whose header is invalid. The folder row counts both.

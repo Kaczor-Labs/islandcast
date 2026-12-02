@@ -7,12 +7,12 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{
-    Context, Entity, EventEmitter, KeystrokeEvent, ScrollHandle, Subscription, Window, div,
-    prelude::*, px,
+    Context, Entity, EventEmitter, KeyUpEvent, KeystrokeEvent, ScrollHandle, Subscription, Window,
+    div, prelude::*, px,
 };
 use islandcast_core::IconTint;
 use islandcast_core::chord::Modifiers;
-use islandcast_core::processes::{self, Process, Signal};
+use islandcast_core::processes::{self, Identity, Process, Signal};
 
 use crate::form::{self, Row};
 use crate::images::Images;
@@ -20,6 +20,9 @@ use crate::launcher::{back_button, frosted, key_caps, page_header, page_search};
 use crate::theme::{self, font, size, spacing};
 
 const PROMPT: &str = "Search processes…";
+
+#[cfg(test)]
+mod tests;
 
 /// What the user asked the page for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +33,7 @@ pub enum Intent {
     Kill {
         pid: i32,
         signal: Signal,
+        identity: Option<Identity>,
     },
 }
 
@@ -41,6 +45,8 @@ pub struct Processes {
     scroll: ScrollHandle,
     images: Images,
     error: Option<String>,
+    /// Return was let go since it last ended a process; a held key's repeats end nothing.
+    return_released: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -77,6 +83,7 @@ impl Processes {
             scroll: ScrollHandle::new(),
             images,
             error: None,
+            return_released: true,
             _subscriptions: [typed, keys],
         }
     }
@@ -96,15 +103,19 @@ impl Processes {
         cx.notify();
     }
 
-    fn selected_pid(&self, cx: &Context<Self>) -> Option<i32> {
+    fn selected_row(&self, cx: &Context<Self>) -> Option<(i32, Option<Identity>)> {
         processes::filter(&self.rows, &self.query.read(cx).value())
             .get(self.selected)
-            .map(|row| row.pid)
+            .map(|row| (row.pid, row.identity))
     }
 
     fn kill(&self, signal: Signal, cx: &mut Context<Self>) {
-        if let Some(pid) = self.selected_pid(cx) {
-            cx.emit(Intent::Kill { pid, signal });
+        if let Some((pid, identity)) = self.selected_row(cx) {
+            cx.emit(Intent::Kill {
+                pid,
+                signal,
+                identity,
+            });
         }
     }
 
@@ -139,7 +150,11 @@ impl Processes {
                 self.scroll.scroll_to_item(self.selected);
                 cx.notify();
             }
-            "enter" => self.kill(Signal::for_return(modifiers), cx),
+            "enter" => {
+                if std::mem::replace(&mut self.return_released, false) {
+                    self.kill(Signal::for_return(modifiers), cx);
+                }
+            }
             "r" if modifiers.command => cx.emit(Intent::Refresh),
             _ => return,
         }
@@ -192,7 +207,7 @@ impl Render for Processes {
                 if let Some(id) = row.bundle_id.as_ref().or(row.path.as_ref()) {
                     label = label.subtitle(id.clone());
                 }
-                let pid = row.pid;
+                let (pid, identity) = (row.pid, row.identity);
                 let item = div()
                     .id(("process", pid.unsigned_abs()))
                     .rounded(px(theme::radius::ROW))
@@ -205,6 +220,7 @@ impl Render for Processes {
                                 cx.emit(Intent::Kill {
                                     pid,
                                     signal: Signal::Terminate,
+                                    identity,
                                 });
                             }
                             cx.notify();
@@ -282,6 +298,11 @@ impl Render for Processes {
             .size_full()
             .flex()
             .flex_col()
+            .capture_key_up(cx.listener(|view, event: &KeyUpEvent, _, _| {
+                if event.keystroke.key == "enter" {
+                    view.return_released = true;
+                }
+            }))
             .child(header)
             .child(body)
             .children(self.error.as_ref().map(|error| {

@@ -11,7 +11,7 @@ The launcher lists four commands: **Noise Control: Active Noise Cancellation**, 
 - **No polling.** Levels are read when an accessory connects or disconnects, when the launcher opens, and once when a dismissed notice may come back. There is no repeating timer.
 - **Threshold.** A notice shows when an accessory's lowest level is at or under the threshold. The lowest level is the device's own or either earbud's. The charging case never counts, because it is not worn.
 - **Hysteresis.** A notice that showed stays until the level reaches the threshold plus 5 points, so 25 percent at the default. A level that hovers around the threshold does not post it again and again.
-- **Dismiss.** Clicking the notice hides it for 4 hours. It comes back after that if the battery is still under the clear level. Charging to the clear level ends the dismissal, so the next low battery shows at once.
+- **Dismiss.** Clicking the notice hides it for 4 hours of `CLOCK_MONOTONIC`, which counts time asleep. It comes back after that if the battery is still under the clear level. Charging to the clear level ends the dismissal, so the next low battery shows at once.
 - **Which notice.** Only connected accessories show. With several low, the lowest level shows. A dismissal holds while the accessory is away and after it reconnects.
 - **Switched off.** With the notice off, nothing shows. The low and dismissed states are still kept, so turning it on again shows the right notice.
 - **Pill order.** A level, an archive operation and a low disk or low battery notice come first, then the battery notice, then the rest of the [pill order](island.md#invariants).

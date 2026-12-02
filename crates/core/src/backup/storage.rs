@@ -9,11 +9,11 @@ use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
 
 use super::{Error, MANIFEST};
-use crate::hyper_key;
 use crate::launcher::{ranking, stored};
 use crate::settings::valid_json_file;
 use crate::text_items::quicklinks::Quicklinks;
 use crate::window_management::WindowStore;
+use crate::{archives, bluetooth, hyper_key};
 
 const WINDOW_DATABASE: &str = "window-management.sqlite3";
 
@@ -32,6 +32,8 @@ const JSON: &[&str] = &[
     stored::FILE_NAME,
     ranking::FILE_NAME,
     hyper_key::PREFERENCES_FILE_NAME,
+    archives::SETTINGS_FILE_NAME,
+    bluetooth::SETTINGS_FILE_NAME,
 ];
 const DIRECTORIES: &[&str] = &["images", "Clipboard/images", "Snippets"];
 

@@ -124,15 +124,10 @@ pub fn slot_digit(index: usize) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use super::*;
 
     #[test]
     fn ten_slots_map_digits_and_key_codes() {
-        // Ten digit keys is the ceiling: there is no ⌘10, so the eleventh favorite gets no chord.
-        assert_eq!(SLOT_DIGITS.len(), 10);
-        assert_eq!(SLOT_DIGITS.iter().collect::<HashSet<_>>().len(), 10);
         assert_eq!(slot_for_digit('1'), Some(0));
         assert_eq!(slot_for_digit('9'), Some(8));
         assert_eq!(slot_for_digit('0'), Some(9));
@@ -146,6 +141,7 @@ mod tests {
         assert_eq!(slot_for_key_code(0), None);
         assert_eq!(slot_digit(0), Some('1'));
         assert_eq!(slot_digit(9), Some('0'));
+        // Ten digit keys is the ceiling: there is no ⌘10, so the eleventh favorite gets no chord.
         assert_eq!(slot_digit(10), None);
         // The row overlay and the key handler must agree, or a row advertises another's chord.
         for index in 0..SLOT_DIGITS.len() {
