@@ -1,6 +1,7 @@
-// Ported from the reference app, Screenshots/UI/ScreenshotSelectionSurface.swift,
-// via Islandcast's crates/mac/src/capture/screen.rs at the public cutover baseline c151138.
-// AGPL-3.0-or-later.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Vorssaint
+// Ported from Vorssaint Utils, Sources/Vorssaint/Services/QuickTools/ScreenshotCaptureEngine.swift
+// (89d2626 and 1dca3339), via Islandcast's crates/mac/src/capture/screen.rs.
 
 import CIslandcast
 import CoreGraphics
@@ -72,7 +73,7 @@ struct CaptureFrame: Sendable {
     }
 }
 
-struct CaptureExclusions {
+struct CaptureExclusions: Sendable {
     let privateWindows: Set<CGWindowID>
     let host: pid_t
     let shareHost: Bool
@@ -86,13 +87,13 @@ struct CaptureExclusions {
     }
 }
 
-struct CaptureWindow {
+struct CaptureWindow: Sendable {
     let id: CGWindowID
     let frame: CGRect
     var still: CaptureFrame?
 }
 
-struct CaptureDisplay {
+struct CaptureDisplay: Sendable {
     let id: CGDirectDisplayID
     let frame: CGRect
     let still: CaptureFrame?
@@ -115,7 +116,6 @@ struct CaptureDisplay {
     }
 }
 
-@MainActor
 enum CaptureAcquisition {
     static func screen(at pointer: CGPoint, excluding exclusions: CaptureExclusions) async throws -> CaptureFrame {
         let content = try await shareable()
@@ -127,6 +127,15 @@ enum CaptureAcquisition {
     }
 
     static func freeze(excluding exclusions: CaptureExclusions) async throws -> ([CaptureDisplay], [CaptureWindow]) {
+        let capture = Task.detached(priority: .userInitiated) { try await freezeDisplays(excluding: exclusions) }
+        return try await withTaskCancellationHandler {
+            try await capture.value
+        } onCancel: {
+            capture.cancel()
+        }
+    }
+
+    private static func freezeDisplays(excluding exclusions: CaptureExclusions) async throws -> ([CaptureDisplay], [CaptureWindow]) {
         let content = try await shareable()
         let ordered = content.displays.sorted { lhs, rhs in
             lhs.displayID == CGMainDisplayID() && rhs.displayID != CGMainDisplayID()

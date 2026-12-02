@@ -117,6 +117,7 @@ final class WorkerJob: @unchecked Sendable {
     }
 
     private let child: WorkerChild
+    private let kind: UInt8
     private let worker: OpaquePointer
     private let lock = NSLock()
     private var cancelled = false
@@ -135,6 +136,7 @@ final class WorkerJob: @unchecked Sendable {
         guard status == IC_OK, let handle else { throw Failure(status: status) }
         try? child.connection.close()
         self.child = child
+        self.kind = kind
         worker = handle
     }
 
@@ -157,10 +159,16 @@ final class WorkerJob: @unchecked Sendable {
                 return cancelled
             }
             child.reap()
-            if wasCancelled && message == IC_WORKER_DONE { throw CancellationError() }
+            try Self.checkTerminalReply(kind: kind, message: message, wasCancelled: wasCancelled)
         }
         let data = buffer.data.map { Data(bytes: $0, count: Int(buffer.len)) } ?? Data()
         return Reply(message: message, sequence: sequence, data: data)
+    }
+
+    static func checkTerminalReply(kind: UInt8, message: UInt8, wasCancelled: Bool) throws {
+        if wasCancelled && message == IC_WORKER_DONE && kind != IC_WORKER_MEDIA {
+            throw CancellationError()
+        }
     }
 
     func answer(question: UInt64, data: Data) throws {

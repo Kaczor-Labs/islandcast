@@ -13,6 +13,7 @@ ic_buf_free
 ic_call
 ic_capture_crop
 ic_capture_edit
+ic_capture_recording_info
 ic_capture_settings
 ic_chord_decide
 ic_core_close

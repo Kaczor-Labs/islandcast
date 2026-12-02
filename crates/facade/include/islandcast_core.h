@@ -137,6 +137,9 @@ int32_t ic_capture_edit(ic_capture_editor **editor, const uint8_t *json, uint32_
  */
 int32_t ic_capture_settings(const uint8_t *path, uint32_t len, int8_t recording, ic_buf *out);
 
+/* Read the export stem and orphan status for a pending recording. */
+int32_t ic_capture_recording_info(const uint8_t *json, uint32_t len, ic_buf *out);
+
 typedef struct ic_display {
     ic_rect frame;
     double menu_bar_height;

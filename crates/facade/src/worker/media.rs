@@ -25,6 +25,8 @@ enum Request {
         width: u32,
         height: u32,
         scale: f64,
+        #[serde(default)]
+        publication: Publication,
     },
     Movie {
         source: PathBuf,
@@ -33,6 +35,15 @@ enum Request {
         range: Option<Range>,
         recover: bool,
     },
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Publication {
+    #[default]
+    Unique,
+    Exclusive,
+    Replace,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +69,7 @@ pub(super) fn run(
             width,
             height,
             scale,
+            publication,
         } => {
             check_path(&destination)?;
             let image = read_image(&source, width, height, scale)?;
@@ -68,7 +80,7 @@ pub(super) fn run(
                     control,
                 })
                 .map_err(io::Error::other)?;
-            publish(stage, control)
+            publish(stage, control, publication)
         }
         Request::Movie {
             source,
@@ -80,11 +92,10 @@ pub(super) fn run(
             check_path(&destination)?;
             let file = open_source(&source)?;
             if recover {
-                let owner = pending_recording_owner(&source)
-                    .and_then(rustix::process::Pid::from_raw)
-                    .ok_or_else(|| invalid("invalid pending movie name"))?;
-                if rustix::process::test_kill_process(owner) != Err(rustix::io::Errno::SRCH) {
-                    return Err(io::Error::other("pending movie is in use"));
+                if !orphaned_movie(&source) {
+                    return Err(io::Error::other(
+                        "pending movie has a live or invalid owner",
+                    ));
                 }
                 file.try_lock().map_err(io::Error::from)?;
             }
@@ -105,7 +116,7 @@ pub(super) fn run(
                         control,
                     },
                 )?;
-                publish(stage, control)?
+                publish(stage, control, Publication::Unique)?
             } else {
                 let codec = codec.ok_or_else(|| io::Error::other("movie codec unavailable"))?;
                 let directory = attempt_directory(&destination, staging.as_deref())?;
@@ -120,7 +131,7 @@ pub(super) fn run(
                     &destination,
                     tempfile::NamedTempFile::from_parts(output, owned_path),
                 )?;
-                publish(stage, control)?
+                publish(stage, control, Publication::Unique)?
             };
             if recover {
                 let _ = std::fs::remove_file(source);
@@ -128,6 +139,14 @@ pub(super) fn run(
             Ok(result)
         }
     }
+}
+
+pub(crate) fn orphaned_movie(source: &Path) -> bool {
+    pending_recording_owner(source)
+        .and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|owner| {
+            rustix::process::test_kill_process(owner) == Err(rustix::io::Errno::SRCH)
+        })
 }
 
 fn stage(destination: &Path, directory: Option<&Path>) -> io::Result<StagedFile> {
@@ -191,12 +210,20 @@ fn checked_trim(range: Range) -> io::Result<Trim> {
     Ok(trim)
 }
 
-fn publish(stage: StagedFile, control: &Control) -> io::Result<Vec<u8>> {
+fn publish(stage: StagedFile, control: &Control, publication: Publication) -> io::Result<Vec<u8>> {
     if control.ask(b"publish".to_vec())? != b"publish" {
         return Err(invalid("expected publish confirmation"));
     }
     control.begin_publish()?;
-    let path = stage.publish_unique()?;
+    let path = match publication {
+        Publication::Unique => stage.publish_unique()?,
+        Publication::Exclusive => {
+            let path = stage.destination().to_owned();
+            stage.publish()?;
+            path
+        }
+        Publication::Replace => stage.replace()?,
+    };
     Ok(path.into_os_string().into_encoded_bytes())
 }
 
@@ -262,5 +289,89 @@ impl Write for Cancellable<'_> {
 
     fn flush(&mut self) -> io::Result<()> {
         self.write.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn cancel_during_write_rejects_the_next_chunk() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut stage = stage(&folder.path().join("still.png"), None).unwrap();
+        let control = Control::for_test();
+        let mut writer = Cancellable {
+            write: &mut stage,
+            control: &control,
+        };
+        writer.write_all(b"first").unwrap();
+        control.cancel_for_test();
+        assert_eq!(
+            writer.write_all(b"second").unwrap_err().to_string(),
+            "media job cancelled"
+        );
+        let path = stage.publish_unique().unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"first");
+    }
+
+    #[test]
+    fn recovery_refuses_a_live_recording_before_using_the_codec() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join(format!(
+            "pending-{}-12345678-1234-1234-1234-123456789abc.mov",
+            std::process::id()
+        ));
+        let destination = folder.path().join("Recovered.mov");
+        fs::write(&source, b"live").unwrap();
+        let input = serde_json::json!({"op":"movie","source":source,"destination":destination,"recover":true});
+        assert_eq!(
+            run(input.to_string().as_bytes(), &Control::for_test(), None)
+                .unwrap_err()
+                .to_string(),
+            "pending movie has a live or invalid owner"
+        );
+        assert_eq!(fs::read(source).unwrap(), b"live");
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn staging_requires_a_private_sibling_directory_and_rejects_symlinks() {
+        let folder = tempfile::tempdir().unwrap();
+        let destination = folder.path().join("still.png");
+        let valid = folder.path().join(".islandcast-media.attempt");
+        let wrong_name = folder.path().join("attempt");
+        let wrong_parent = valid.join(".islandcast-media.nested");
+        let alias = folder.path().join(".islandcast-media.link");
+        fs::create_dir_all(&wrong_parent).unwrap();
+        fs::create_dir(&wrong_name).unwrap();
+        symlink(&valid, &alias).unwrap();
+        assert!(stage(&destination, Some(&valid)).is_ok());
+        for path in [wrong_name, wrong_parent, alias] {
+            assert_eq!(
+                stage(&destination, Some(&path)).unwrap_err().kind(),
+                ErrorKind::InvalidInput,
+                "{path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn trim_rejects_empty_and_reversed_ranges() {
+        for end in [0.5, 0.6] {
+            assert_eq!(
+                checked_trim(Range {
+                    duration: 1.0,
+                    start: 0.6,
+                    end
+                })
+                .unwrap_err()
+                .kind(),
+                ErrorKind::InvalidInput
+            );
+        }
     }
 }

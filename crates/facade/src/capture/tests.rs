@@ -27,6 +27,12 @@ fn abi_retina_drag_stays_on_the_starting_display() {
         OK
     );
     assert_eq!(crop.width, 0);
+    // SAFETY: All inputs are passed by value and crop is a writable output slot.
+    assert_eq!(
+        unsafe { ic_capture_crop(display, 200, 150, 2.0, 0.0, -20.0, 20.0, &mut crop) },
+        INVALID_ARGUMENT
+    );
+    assert_eq!(crop.width, 0);
 }
 
 #[test]
@@ -79,6 +85,42 @@ fn abi_editor_keeps_sixty_changes_and_renders_the_original_scale() {
         call(json!({"op":"undo"}), None);
     }
     assert_eq!(call(json!({"op":"deselect"}), None)["undo"], false);
+    for (key, modifiers, source, pointer_ms, action) in [
+        ("enter", 0, None, None, "copy"),
+        ("s", 1, None, None, "save"),
+        ("s", 3, None, None, "save_as"),
+        ("delete", 1, None, None, "discard"),
+        ("c", 1, Some(i64::MAX), Some(50), "handled"),
+        ("c", 1, Some(i64::MAX), Some(600), "copy"),
+    ] {
+        assert_eq!(
+            call(
+                json!({"op":"key","key":key,"modifiers":modifiers,
+            "source":source,"pointer_ms":pointer_ms,"repeat":false}),
+                None
+            )["key_action"],
+            action
+        );
+    }
+    call(json!({"op":"tool","number":5}), None);
+    call(json!({"op":"down","x":90,"y":12}), None);
+    call(json!({"op":"up","x":90,"y":12,"distance":0}), None);
+    for (key, modifiers) in [("1", 0), ("c", 1), ("z", 1), ("enter", 0)] {
+        assert_eq!(
+            call(
+                json!({"op":"key","key":key,"modifiers":modifiers,"repeat":false}),
+                None
+            )["key_action"],
+            "pass"
+        );
+    }
+    assert_eq!(
+        call(
+            json!({"op":"key","key":"escape","modifiers":0,"repeat":false}),
+            None
+        )["key_action"],
+        "handled"
+    );
     let mut rendered = (0, 0, 0.0);
     call(json!({"op":"render"}), Some(&mut rendered));
     assert_eq!(rendered, (128, 64, 2.0));
@@ -127,6 +169,39 @@ fn abi_recording_switch_preserves_existing_capture_options() {
             assert_eq!(state["recordingEnabled"], expected);
             assert_eq!(state["editAfterCapture"], true);
             assert_eq!(state["shareHost"], false);
+            assert_eq!(ic_buf_free(out), OK);
+        }
+    }
+}
+
+#[test]
+fn abi_recording_name_uses_the_core_date_rule_and_owner_check() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    for (date, expected) in [
+        (
+            "2026-03-01 at 12.30.00",
+            "Screen Recording 2026-03-01 at 12.30.00",
+        ),
+        ("2026-02-31 at 12.30.00", "Fallback"),
+    ] {
+        let source = folder.join(format!(
+            "pending-{}-12345678-1234-1234-1234-123456789abc@Screen Recording {date}.mov",
+            std::process::id()
+        ));
+        let json = json!({"source": source, "fallback": "Fallback"}).to_string();
+        let mut out = IcBuf::default();
+        // SAFETY: The input and disjoint output stay live and the buffer is freed once.
+        unsafe {
+            assert_eq!(
+                ic_capture_recording_info(json.as_ptr(), json.len() as u32, &mut out),
+                OK
+            );
+            let state: Value =
+                serde_json::from_slice(std::slice::from_raw_parts(out.data, out.len as usize))
+                    .unwrap();
+            assert_eq!(state["stem"], expected);
+            assert_eq!(state["orphan"], false);
             assert_eq!(ic_buf_free(out), OK);
         }
     }

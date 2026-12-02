@@ -1,5 +1,6 @@
 // Ported from the reference app, ScreenRecording/UI/RecordingTrimmerView.swift,
-// via Islandcast's crates/ui/src/capture/recording.rs at the public cutover baseline c151138.
+// via Islandcast's crates/ui/src/capture/recording.rs
+// (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
 // AGPL-3.0-or-later.
 
 import AVFoundation
@@ -85,7 +86,7 @@ final class CaptureTrimmer: ObservableObject {
                     folder = try self.preferences.recordingFolder.map { URL(fileURLWithPath: $0, isDirectory: true) }
                         ?? FileManager.default.url(for: .desktopDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
                 }
-                let dest = CaptureFiles.pendingDestination(for: self.source, in: folder, type: self.preferences.container)
+                let dest = try CaptureFiles.recordingInfo(self.source).destination(in: folder, type: self.preferences.container)
                 let output = try await MediaWorker.run(MediaWorker.Movie(
                     source: self.source.path, destination: dest.path, range: .init(duration: duration, start: start, end: end)
                 ))
@@ -113,7 +114,8 @@ final class CaptureTrimmer: ObservableObject {
 
     private func rescue() async {
         guard let desktop = try? FileManager.default.url(for: .desktopDirectory, in: .userDomainMask, appropriateFor: nil, create: false) else { return }
-        let dest = CaptureFiles.pendingDestination(for: source, in: desktop, type: source.pathExtension)
+        guard let info = try? CaptureFiles.recordingInfo(source) else { return }
+        let dest = info.destination(in: desktop, type: source.pathExtension)
         if let output = try? await MediaWorker.run(MediaWorker.Movie(source: source.path, destination: dest.path, range: nil)) {
             error = "Export failed. The complete recording is also saved as \(output.lastPathComponent)."
         }

@@ -44,18 +44,7 @@ pub(crate) fn serve_with_writer(
     flow.worker(&hello)?;
     write(stream, &hello)?;
 
-    let control = Control {
-        state: Mutex::new(State {
-            flow,
-            replies: Replies::default(),
-            question: None,
-            answer: None,
-            stop: None,
-            tool: None,
-            committed: false,
-        }),
-        changed: Condvar::new(),
-    };
+    let control = Control::new(flow);
     thread::scope(|scope| {
         let ingress = thread::Builder::new().spawn_scoped(scope, || control.receive(stream))?;
         let egress = match thread::Builder::new().spawn_scoped(scope, || {
@@ -116,6 +105,31 @@ pub(crate) struct Control {
 }
 
 impl Control {
+    fn new(flow: Flow) -> Self {
+        Self {
+            state: Mutex::new(State {
+                flow,
+                replies: Replies::default(),
+                question: None,
+                answer: None,
+                stop: None,
+                tool: None,
+                committed: false,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test() -> Self {
+        Self::new(Flow::new(1))
+    }
+
+    #[cfg(test)]
+    pub(super) fn cancel_for_test(&self) {
+        self.stop(Stop::Cancelled);
+    }
+
     pub(crate) fn progress(&self, bytes: Vec<u8>) {
         let mut state = self.lock();
         if state.stop.is_none() && state.replies.progress(bytes) {
@@ -288,5 +302,32 @@ impl Drop for FinishOnUnwind<'_> {
             self.0
                 .finish(Err(io::Error::other("worker handler panicked")));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_before_publish_rejects_the_commit() {
+        let control = Control::for_test();
+        control.cancel_for_test();
+        assert_eq!(
+            control.begin_publish().unwrap_err().kind(),
+            ErrorKind::Interrupted
+        );
+    }
+
+    #[test]
+    fn cancellation_after_commit_preserves_done() {
+        let control = Control::for_test();
+        control.begin_publish().unwrap();
+        control.cancel_for_test();
+        control.finish(Ok(b"saved.png".to_vec()));
+        assert_eq!(
+            control.lock().replies.take(),
+            Some((Message::Done, b"saved.png".to_vec()))
+        );
     }
 }

@@ -62,7 +62,7 @@ Row 17 records the epic's private-symbol condition. [Keyboard and Mouse](../feat
 
 ## Capture fixtures
 
-The hostless Xcode suite uses a display with a negative origin and 2× backing scale, a drag that ends on the adjacent display, and window IDs from both the app and other processes. The C facade and native editor tests exercise 60 undo steps on a fake Retina still. The worker tests start the real `--worker` executable with generated RGBA and movie frames. They check density, cancellation before publication, a filename collision, and recovery of a pending movie from an exited owner. Signed capture, live surfaces and output under real display configurations still need verification.
+The hostless Xcode suite uses a display with a negative origin and 2× backing scale, a drag that ends on the adjacent display, and window IDs from both the app and other processes. The C facade and native editor tests exercise 60 undo steps on a fake Retina still. The worker tests start the real `--worker` executable with generated RGBA and movie frames. They check density, cancellation at the publication prompt, a filename collision, and recovery of a pending movie from an exited owner. Rust tests check cancellation during writing, both sides of the commit point, live-owner rejection, and staging-directory validation. Signed capture, live surfaces and output under real display configurations still need verification.
 
 ## Baseline data
 

@@ -8,6 +8,7 @@ final class Island: NSObject, NSApplicationDelegate {
     private var panel: NSPanel?
     private var core: OpaquePointer?
     private var capture: CaptureHost?
+    private var captureItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         var version: UInt32 = 0
@@ -29,6 +30,13 @@ final class Island: NSObject, NSApplicationDelegate {
             .appendingPathComponent("Library/Application Support/Islandcast", isDirectory: true))
         capture.onSharing = { [weak self] share in self?.panel?.sharingType = share ? .readOnly : .none }
         self.capture = capture
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.title = "Capture"
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = capture
+        item.menu = menu
+        captureItem = item
         applicationDidChangeScreenParameters(notification)
         capture.prepare()
     }
@@ -67,14 +75,13 @@ final class Island: NSObject, NSApplicationDelegate {
             return
         }
         let bounds = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
-        guard let capture else { return }
-        let window = panel ?? Self.makePanel(capture)
+        let window = panel ?? Self.makePanel()
         panel = window
         window.setFrame(bounds, display: true)
         window.orderFrontRegardless()
     }
 
-    private static func makePanel(_ capture: CaptureHost) -> NSPanel {
+    private static func makePanel() -> NSPanel {
         let window = NSPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: true
@@ -83,16 +90,15 @@ final class Island: NSObject, NSApplicationDelegate {
         window.backgroundColor = .clear
         window.level = .statusBar
         window.hidesOnDeactivate = false
+        window.ignoresMouseEvents = true
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         window.appearance = NSAppearance(named: .darkAqua)
-        window.contentView = NSHostingView(rootView: RestingPill(capture: capture))
+        window.contentView = NSHostingView(rootView: RestingPill())
         return window
     }
 }
 
 private struct RestingPill: View {
-    @ObservedObject var capture: CaptureHost
-
     var body: some View {
         Group {
             if #available(macOS 26, *) {
@@ -101,7 +107,5 @@ private struct RestingPill: View {
                 Capsule().fill(RoleTokens.islandSurface)
             }
         }
-        .contentShape(.capsule)
-        .contextMenu { capture.menu }
     }
 }

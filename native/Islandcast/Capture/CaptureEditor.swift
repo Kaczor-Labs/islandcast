@@ -1,5 +1,6 @@
 // Ported from the reference app, Screenshots/UI/CaptureEditor{View,Toolbar,Canvas}.swift,
-// via Islandcast's crates/ui/src/capture/editor.rs at the public cutover baseline c151138.
+// via Islandcast's crates/ui/src/capture/editor.rs
+// (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
 // AGPL-3.0-or-later.
 
 import AppKit
@@ -9,6 +10,10 @@ import UniformTypeIdentifiers
 @MainActor
 final class CaptureEditor: ObservableObject, Identifiable {
     private let core = CaptureEditorCore()
+    private let jobs = CaptureEditorJobs()
+    private let saveFolder: URL?
+    private var viewport: CGSize?
+    private var lastPointer: TimeInterval?
     private let dragDirectory: URL
     private var exportTask: Task<Void, Never>?
     private var window: NSPanel?
@@ -24,8 +29,9 @@ final class CaptureEditor: ObservableObject, Identifiable {
 
     var onClose: (() -> Void)?
 
-    init(source: URL, dimensions: CaptureDimensions) throws {
-        state = try core.call("open", [
+    init(source: URL, dimensions: CaptureDimensions, saveFolder: URL?) async throws {
+        self.saveFolder = saveFolder
+        state = try await core.call("open", [
             "source": source.path, "width": dimensions.width, "height": dimensions.height,
             "scale": dimensions.scale, "seed": UInt64.random(in: UInt64.min...UInt64.max)
         ]).state
@@ -46,29 +52,87 @@ final class CaptureEditor: ObservableObject, Identifiable {
         panel.isReleasedWhenClosed = false
         panel.contentView = NSHostingView(rootView: CaptureEditorView(editor: self))
         panel.onClose = { [weak self] in self?.requestClose() }
+        panel.onKey = { [weak self, weak panel] event in
+            self?.key(event) { [weak panel] in panel?.forward(event) } ?? false
+        }
         panel.center()
         window = panel
         panel.makeKeyAndOrderFront(nil)
     }
 
-    func change(_ op: String, _ fields: [String: Any] = [:], viewport: CGSize? = nil) {
-        do {
-            state = try core.call(op, fields).state
-            if let viewport { refresh(viewport) }
-        } catch {
-            self.error = error.localizedDescription
+    func change(_ op: String, _ fields: [String: any Sendable] = [:], viewport: CGSize? = nil) {
+        if op == "down" || op == "move" || op == "up" { lastPointer = ProcessInfo.processInfo.systemUptime }
+        if let viewport { self.viewport = viewport }
+        jobs.submit(replacing: op == "move" ? op : nil) { [weak self] in
+            guard let self, self.window != nil else { return }
+            do {
+                self.state = try await self.core.call(op, fields).state
+                if viewport != nil { self.schedulePreview() }
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 
     func refresh(_ viewport: CGSize) {
-        guard viewport.width > 0, viewport.height > 0 else { return }
-        do {
-            preview = try core.call("preview", [
-                "width": Int(viewport.width * state.scale), "height": Int(viewport.height * state.scale)
-            ]).image
-        } catch {
-            self.error = error.localizedDescription
+        self.viewport = viewport
+        schedulePreview()
+    }
+
+    private func schedulePreview() {
+        jobs.preview { [weak self] in
+            do { try await self?.updatePreview() }
+            catch { self?.error = error.localizedDescription }
         }
+    }
+
+    private func updatePreview() async throws {
+        guard window != nil, let viewport, viewport.width > 0, viewport.height > 0 else { return }
+        preview = try await core.call("preview", [
+            "width": Int(viewport.width * state.scale), "height": Int(viewport.height * state.scale)
+        ]).image
+    }
+
+    private func key(_ event: NSEvent, forward: @escaping @MainActor () -> Void) -> Bool {
+        let key: String
+        switch event.keyCode {
+        case 53: key = "escape"
+        case 36, 76: key = "enter"
+        case 51, 117: key = "delete"
+        default:
+            guard let character = event.charactersIgnoringModifiers, character.unicodeScalars.count == 1 else { return false }
+            key = character
+        }
+        let flags = event.modifierFlags
+        let modifiers = (flags.contains(.command) ? 1 : 0) | (flags.contains(.shift) ? 2 : 0)
+            | (flags.contains(.option) ? 4 : 0) | (flags.contains(.control) ? 8 : 0)
+        var fields: [String: any Sendable] = ["key": key, "modifiers": modifiers, "repeat": event.isARepeat]
+        if flags.contains(.command), key.lowercased() == "c", let cgEvent = event.cgEvent {
+            fields["source"] = cgEvent.getIntegerValueField(.eventSourceUnixProcessID)
+        }
+        if let lastPointer {
+            fields["pointer_ms"] = UInt64(max(0, ProcessInfo.processInfo.systemUptime - lastPointer) * 1000)
+        }
+        jobs.submit { [weak self] in
+            guard let self, self.window != nil else { return }
+            do {
+                self.state = try await self.core.call("key", fields).state
+                self.jobs.beforePending {
+                    switch self.state.keyAction {
+                    case .pass, nil: forward()
+                    case .handled: self.schedulePreview()
+                    case .copy: self.copy()
+                    case .save: self.save()
+                    case .saveAs: self.saveAs()
+                    case .close: self.confirmClose()
+                    case .discard: self.close()
+                    }
+                }
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+        return true
     }
 
     func style(_ viewport: CGSize) {
@@ -80,40 +144,70 @@ final class CaptureEditor: ObservableObject, Identifiable {
     }
 
     func save() {
-        guard let window, !busy else { return }
-        let dialog = NSSavePanel()
-        dialog.allowedContentTypes = [.png]
-        dialog.nameFieldStringValue = CaptureFiles.screenshotName()
-        dialog.beginSheetModal(for: window) { [weak self] result in
-            if result == .OK, let url = dialog.url { self?.export(to: url, copy: false) }
-        }
-    }
-
-    private func export(to destination: URL, copy: Bool) {
-        guard exportTask == nil else { return }
         do {
-            guard let frame = try core.call("render").image else { throw CaptureFailure.image }
-            busy = true
-            exportTask = Task { [weak self] in
-                guard let self else { return }
-                defer { self.exportTask = nil; self.busy = false }
-                do {
-                    let result = try await CaptureFiles.write(frame, to: destination)
-                    if copy { try CaptureFiles.copyPNG(result) }
-                    self.close()
-                } catch is CancellationError {
-                } catch {
-                    self.error = error.localizedDescription
-                }
-            }
+            let folder = try saveFolder ?? FileManager.default.url(
+                for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: false
+            )
+            export(to: folder.appendingPathComponent(CaptureFiles.screenshotName()), copy: false)
         } catch {
             self.error = error.localizedDescription
         }
     }
 
+    func saveAs() {
+        guard let window, !busy else { return }
+        let dialog = NSSavePanel()
+        dialog.allowedContentTypes = [.png]
+        dialog.directoryURL = saveFolder
+        dialog.nameFieldStringValue = CaptureFiles.screenshotName()
+        dialog.beginSheetModal(for: window) { [weak self] result in
+            guard result == .OK, let url = dialog.url else { return }
+            let publication: MediaWorker.Publication = FileManager.default.fileExists(atPath: url.path) ? .replace : .exclusive
+            self?.export(to: url, copy: false, publication: publication)
+        }
+    }
+
+    private func render() -> Task<CaptureFrame, Error> {
+        let (frames, completion) = AsyncThrowingStream.makeStream(of: CaptureFrame.self)
+        jobs.submit { [core] in
+            do {
+                guard let frame = try await core.call("render").image else { throw CaptureFailure.image }
+                completion.yield(frame)
+                completion.finish()
+            } catch {
+                completion.finish(throwing: error)
+            }
+        }
+        return Task {
+            var response = frames.makeAsyncIterator()
+            guard let frame = try await response.next() else { throw CancellationError() }
+            return frame
+        }
+    }
+
+    private func export(to destination: URL, copy: Bool, publication: MediaWorker.Publication = .unique) {
+        guard exportTask == nil, window != nil else { return }
+        let frames = render()
+        busy = true
+        exportTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.exportTask = nil; self.busy = false }
+            do {
+                let frame = try await frames.value
+                try Task.checkCancellation()
+                let result = try await CaptureFiles.write(frame, to: destination, publication: publication)
+                if copy { try await CaptureFiles.copyPNG(result) }
+                self.close()
+            } catch is CancellationError {
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
     func drag() -> NSItemProvider {
         let provider = NSItemProvider()
-        guard let frame = (try? core.call("render"))?.image else { return provider }
+        let frames = render()
         let folder = dragDirectory
         let name = CaptureFiles.screenshotName()
         provider.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier,
@@ -121,6 +215,8 @@ final class CaptureEditor: ObservableObject, Identifiable {
             let progress = Progress(totalUnitCount: 1)
             let task = Task {
                 do {
+                    let frame = try await frames.value
+                    try Task.checkCancellation()
                     let result = try await CaptureFiles.write(frame, to: folder.appendingPathComponent(name))
                     completion(result, false, nil)
                     progress.completedUnitCount = 1
@@ -137,7 +233,11 @@ final class CaptureEditor: ObservableObject, Identifiable {
     func focus() { window?.makeKeyAndOrderFront(nil) }
 
     func requestClose(after: (() -> Void)? = nil) {
-        guard let window else { return }
+        jobs.submit { [weak self] in self?.confirmClose(after: after) }
+    }
+
+    private func confirmClose(after: (() -> Void)? = nil) {
+        guard let window, window.attachedSheet == nil else { return }
         if state.dirty {
             let alert = NSAlert()
             alert.messageText = "Discard edits to this screenshot?"
@@ -174,5 +274,26 @@ final class CaptureEditor: ObservableObject, Identifiable {
 
 private final class CaptureEditorPanel: NSPanel {
     var onClose: (() -> Void)?
+    var onKey: ((NSEvent) -> Bool)?
+    private var forwarding = false
+
     override func performClose(_ sender: Any?) { onClose?() }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, !forwarding, attachedSheet == nil, onKey?(event) == true { return }
+        super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.contains(.command), !forwarding,
+           attachedSheet == nil, onKey?(event) == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    func forward(_ event: NSEvent) {
+        guard isKeyWindow, attachedSheet == nil else { return }
+        forwarding = true
+        defer { forwarding = false }
+        if !super.performKeyEquivalent(with: event) { super.sendEvent(event) }
+    }
 }

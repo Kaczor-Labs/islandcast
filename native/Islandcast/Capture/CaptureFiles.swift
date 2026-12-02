@@ -1,4 +1,5 @@
 import AppKit
+import CIslandcast
 
 struct CaptureDimensions: Sendable {
     let width: Int
@@ -33,20 +34,23 @@ enum CaptureFiles {
         }.value
     }
 
-    static func write(_ frame: CaptureFrame, to destination: URL) async throws -> URL {
+    static func write(
+        _ frame: CaptureFrame, to destination: URL, publication: MediaWorker.Publication = .unique
+    ) async throws -> URL {
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = try await raw(frame, in: folder)
-        return try await write(source, dimensions: CaptureDimensions(frame), to: destination)
+        return try await write(source, dimensions: CaptureDimensions(frame), to: destination, publication: publication)
     }
 
     static func write(
         _ source: URL, dimensions: CaptureDimensions, to destination: URL,
+        publication: MediaWorker.Publication = .unique,
         authorize: @escaping @Sendable () async throws -> Void = {}
     ) async throws -> URL {
         try await MediaWorker.run(MediaWorker.Still(
             source: source.path, destination: destination.path, width: dimensions.width,
-            height: dimensions.height, scale: dimensions.scale
+            height: dimensions.height, scale: dimensions.scale, publication: publication
         ), authorize: authorize)
     }
 
@@ -60,8 +64,9 @@ enum CaptureFiles {
     }
 
     @MainActor
-    static func copyPNG(_ url: URL) throws {
-        let data = try Data(contentsOf: url)
+    static func copyPNG(_ url: URL) async throws {
+        let data = try await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
+        try Task.checkCancellation()
         let item = NSPasteboardItem()
         guard item.setData(data, forType: .png) else { throw CaptureFailure.image }
         NSPasteboard.general.clearContents()
@@ -74,22 +79,25 @@ extension CaptureFiles {
         try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
     }
 
-    static func pendingDestination(for source: URL, in directory: URL, type: String) -> URL {
-        let stem = source.deletingPathExtension().lastPathComponent
-        let timestamped = stem.split(separator: "@", maxSplits: 1).last.map(String.init)
-        let name = timestamped.flatMap { $0.hasPrefix("Screen Recording ") ? $0 : nil }
-            ?? "Screen Recording \(timestamp())"
-        return directory.appendingPathComponent(name).appendingPathExtension(type)
+    struct RecordingInfo: Decodable {
+        let stem: String
+        let orphan: Bool
+
+        func destination(in directory: URL, type: String) -> URL {
+            directory.appendingPathComponent(stem).appendingPathExtension(type)
+        }
     }
 
-    static func isOrphan(_ url: URL) -> Bool {
-        guard ["mov", "mp4"].contains(url.pathExtension),
-              url.lastPathComponent.hasPrefix("pending-") else { return false }
-        let idAndName = url.deletingPathExtension().lastPathComponent.dropFirst("pending-".count)
-        let parts = idAndName.split(separator: "-", maxSplits: 1)
-        guard parts.count == 2, let pid = pid_t(parts[0]), pid > 0,
-              let id = parts[1].split(separator: "@", maxSplits: 1).first,
-              UUID(uuidString: String(id)) != nil else { return false }
-        return kill(pid, 0) == -1 && errno == ESRCH
+    static func recordingInfo(_ source: URL) throws -> RecordingInfo {
+        let input = try JSONSerialization.data(withJSONObject: [
+            "source": source.path, "fallback": "Screen Recording \(timestamp())"
+        ])
+        var reply = ic_buf()
+        defer { _ = ic_buf_free(reply) }
+        let status = input.withUnsafeBytes {
+            ic_capture_recording_info($0.bindMemory(to: UInt8.self).baseAddress, UInt32(clamping: $0.count), &reply)
+        }
+        guard status == IC_OK, let data = reply.data else { throw MediaWorker.Failure.movie }
+        return try JSONDecoder().decode(RecordingInfo.self, from: Data(bytes: data, count: Int(reply.len)))
     }
 }

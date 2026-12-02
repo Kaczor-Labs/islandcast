@@ -1,3 +1,4 @@
+import CIslandcast
 import CoreGraphics
 import Foundation
 import XCTest
@@ -41,36 +42,73 @@ final class CaptureTests: XCTestCase {
         XCTAssertFalse(hidden.contains(id: 12, owner: 6))
     }
 
-    func testEditorRendersDraftTextAtRetinaScaleAndUndoesSixtyChanges() throws {
+    func testEditorRendersDraftTextAtRetinaScaleAndUndoesSixtyChanges() async throws {
         let folder = try CaptureFiles.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = folder.appendingPathComponent("Original.rgba")
         try Data(repeating: 255, count: 128 * 64 * 4).write(to: source)
         let editor = CaptureEditorCore()
-        let opened = try editor.call("open", ["source": source.path, "width": 128, "height": 64,
+        let opened = try await editor.call("open", ["source": source.path, "width": 128, "height": 64,
                                               "scale": 2, "seed": 0])
         XCTAssertEqual(opened.state.scale, 2)
         for _ in 0..<61 {
-            _ = try editor.call("deselect")
-            _ = try editor.call("down", ["x": 10, "y": 12])
-            _ = try editor.call("up", ["x": 50, "y": 40, "distance": 40])
+            _ = try await editor.call("deselect")
+            _ = try await editor.call("down", ["x": 10, "y": 12])
+            _ = try await editor.call("up", ["x": 50, "y": 40, "distance": 40])
         }
         for _ in 0..<60 {
-            XCTAssertTrue(try editor.call("deselect").state.undo)
-            _ = try editor.call("undo")
+            let state = try await editor.call("deselect").state
+            XCTAssertTrue(state.undo)
+            _ = try await editor.call("undo")
         }
-        XCTAssertFalse(try editor.call("deselect").state.undo)
-        _ = try editor.call("tool", ["number": 5])
-        _ = try editor.call("down", ["x": 60, "y": 6])
-        _ = try editor.call("up", ["x": 60, "y": 6, "distance": 0])
-        _ = try editor.call("text", ["value": "A"])
-        let preview = try XCTUnwrap(editor.call("preview", ["width": 128, "height": 64]).image)
-        let export = try editor.call("render")
+        let state = try await editor.call("deselect").state
+        XCTAssertFalse(state.undo)
+        _ = try await editor.call("tool", ["number": 5])
+        _ = try await editor.call("down", ["x": 60, "y": 6])
+        _ = try await editor.call("up", ["x": 60, "y": 6, "distance": 0])
+        _ = try await editor.call("text", ["value": "A"])
+        let small = try await editor.call("preview", ["width": 128, "height": 64])
+        let preview = try XCTUnwrap(small.image)
+        let export = try await editor.call("render")
         let frame = try XCTUnwrap(export.image)
         XCTAssertEqual(frame.width, 128)
         XCTAssertEqual(frame.height, 64)
         XCTAssertEqual(frame.scale, 2)
         XCTAssertEqual(export.state.text?.value, "A")
         XCTAssertNotEqual(try preview.rgba(), try frame.rgba())
+    }
+
+    @MainActor
+    func testEditorJobsKeepBoundariesAndRenderOnlyTheLatestPendingPreview() async {
+        let jobs = CaptureEditorJobs()
+        let (blocked, started) = AsyncStream<Void>.makeStream()
+        let (unblock, resume) = AsyncStream<Void>.makeStream()
+        let (finished, complete) = AsyncStream<Void>.makeStream()
+        var calls: [String] = []
+        jobs.submit {
+            started.finish()
+            for await _ in unblock {}
+            calls.append("down")
+            jobs.beforePending {
+                jobs.submit { calls.append("text") }
+                jobs.submit { calls.append("commit") }
+            }
+        }
+        for await _ in blocked {}
+        jobs.submit(replacing: "move") { calls.append("old move") }
+        jobs.submit(replacing: "move") { calls.append("new move") }
+        jobs.preview { calls.append("old preview") }
+        jobs.submit { calls.append("up") }
+        jobs.preview { calls.append("new preview"); complete.finish() }
+        resume.finish()
+        for await _ in finished {}
+        XCTAssertEqual(calls, ["down", "text", "commit", "new move", "up", "new preview"])
+    }
+
+    func testCommittedMediaReplySurvivesLocalCancellation() throws {
+        XCTAssertNoThrow(try WorkerJob.checkTerminalReply(kind: UInt8(IC_WORKER_MEDIA),
+                                                          message: UInt8(IC_WORKER_DONE), wasCancelled: true))
+        XCTAssertThrowsError(try WorkerJob.checkTerminalReply(kind: UInt8(IC_WORKER_WEB),
+                                                               message: UInt8(IC_WORKER_DONE), wasCancelled: true))
     }
 }

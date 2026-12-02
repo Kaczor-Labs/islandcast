@@ -63,6 +63,7 @@ To run the legacy build, use `cargo run --release -p islandcast`.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+python3 native/Islandcast/Design/check-tokens.py
 xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
   -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES \
   -derivedDataPath target/xcode build

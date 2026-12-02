@@ -1,16 +1,20 @@
+// Ported from the reference app, ScreenRecording/Service/ScreenRecordingModule.swift
+// (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b, AGPL-3.0-or-later), via Islandcast's
+// crates/app/src/capture/recording.rs at the cutover baseline c151138.
+
 import AppKit
 import AVFoundation
 import ScreenCaptureKit
-import SwiftUI
 
 @MainActor
-final class CaptureHost: ObservableObject {
+final class CaptureHost: NSObject, NSMenuDelegate {
     enum Command { case stillArea, stillScreen, recordArea, recordWindow, recordScreen }
 
     private let directory: URL
     private let leases = PrivacyLeases()
     private var selector: CaptureSelector?
     private var editor: CaptureEditor?
+    private var openingEditor = false
     private var trimmer: CaptureTrimmer?
     private var recording: AnyObject?
     private var stop: (() -> Void)?
@@ -19,10 +23,10 @@ final class CaptureHost: ObservableObject {
     private var clipboardFolder: URL?
     private var last: (source: URL, dimensions: CaptureDimensions)?
 
-    @Published private(set) var preferences: CapturePreferences?
-    @Published private(set) var capturing = false
-    @Published private(set) var recordingActive = false
-    @Published private var reviewingRecording = false
+    private(set) var preferences: CapturePreferences?
+    private(set) var capturing = false
+    private(set) var recordingActive = false
+    private var reviewingRecording = false
 
     var onSharing: ((Bool) -> Void)?
 
@@ -30,30 +34,43 @@ final class CaptureHost: ObservableObject {
         self.directory = directory
     }
 
-    @ViewBuilder
-    var menu: some View {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        func add(_ title: String, action: Selector, enabled: Bool = true) -> NSMenuItem {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled
+            return item
+        }
         if capturing {
-            Button("Cancel Capture") { self.cancel() }
+            _ = add("Cancel Capture", action: #selector(cancelCapture))
         } else if recordingActive {
-            Button("Stop Recording") { self.stop?() }
+            _ = add("Stop Recording", action: #selector(stopRecording))
         } else {
-            Button("Capture Area") { self.run(.stillArea) }.disabled(preferences?.screenshots == false)
-            Button("Capture Screen") { self.run(.stillScreen) }.disabled(preferences?.screenshots == false)
-            Button("Edit Last Screenshot") { self.editLast() }.disabled(last == nil || preferences?.screenshots == false)
-            Divider()
-            Toggle("Screen Recording", isOn: Binding(
-                get: { self.preferences?.recordingEnabled ?? false },
-                set: { self.setRecording($0) }
-            ))
-            if preferences?.recordingEnabled == true {
-                Group {
-                    Button("Record Area") { self.run(.recordArea) }
-                    Button("Record Window") { self.run(.recordWindow) }
-                    Button("Record Screen") { self.run(.recordScreen) }
-                }.disabled(reviewingRecording)
+            let screenshots = preferences?.screenshots != false && !openingEditor
+            _ = add("Capture Area", action: #selector(captureArea), enabled: screenshots)
+            _ = add("Capture Screen", action: #selector(captureScreen), enabled: screenshots)
+            _ = add("Edit Last Screenshot", action: #selector(edit), enabled: screenshots && last != nil)
+            menu.addItem(.separator())
+            let recording = preferences?.recordingEnabled == true
+            add("Screen Recording", action: #selector(toggleRecording)).state = recording ? .on : .off
+            if recording {
+                _ = add("Record Area", action: #selector(recordArea), enabled: !reviewingRecording)
+                _ = add("Record Window", action: #selector(recordWindow), enabled: !reviewingRecording)
+                _ = add("Record Screen", action: #selector(recordScreen), enabled: !reviewingRecording)
             }
         }
     }
+
+    @objc private func captureArea() { run(.stillArea) }
+    @objc private func captureScreen() { run(.stillScreen) }
+    @objc private func edit() { editLast() }
+    @objc private func cancelCapture() { cancel() }
+    @objc private func stopRecording() { stop?() }
+    @objc private func toggleRecording() { setRecording(preferences?.recordingEnabled != true) }
+    @objc private func recordArea() { run(.recordArea) }
+    @objc private func recordWindow() { run(.recordWindow) }
+    @objc private func recordScreen() { run(.recordScreen) }
 
     func prepare() {
         recovery = Task { [weak self] in
@@ -87,7 +104,7 @@ final class CaptureHost: ObservableObject {
     }
 
     private func run(_ command: Command) {
-        guard task == nil, !recordingActive else { return }
+        guard task == nil, !recordingActive, !openingEditor else { return }
         capturing = true
         task = Task { [weak self] in
             guard let self else { return }
@@ -160,31 +177,37 @@ final class CaptureHost: ObservableObject {
         case .clipboard:
             let output = try await CaptureFiles.write(source, dimensions: dimensions,
                 to: folder.appendingPathComponent("Screenshot.png"), authorize: authorize)
-            try CaptureFiles.copyPNG(output)
+            try await CaptureFiles.copyPNG(output)
             try? FileManager.default.removeItem(at: output)
         case .file, .both:
             let destination = try preferences.screenshotFolder.map { URL(fileURLWithPath: $0, isDirectory: true) }
                 ?? FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
             let output = try await CaptureFiles.write(source, dimensions: dimensions,
                 to: destination.appendingPathComponent(CaptureFiles.screenshotName()), authorize: authorize)
-            if preferences.destination == .both { try? CaptureFiles.copyPNG(output) }
+            if preferences.destination == .both { try? await CaptureFiles.copyPNG(output) }
         }
     }
 
     private func editLast(replace: Bool = false) {
-        guard preferences?.screenshots != false, let last else { return }
+        guard !openingEditor, preferences?.screenshots != false, let last else { return }
         if let editor {
             if replace { editor.requestClose { [weak self] in self?.editLast() } }
             else { editor.focus() }
             return
         }
-        do {
-            let editor = try CaptureEditor(source: last.source, dimensions: last.dimensions)
-            editor.onClose = { [weak self] in self?.editor = nil }
-            self.editor = editor
-            editor.show()
-        } catch {
-            report(error)
+        let saveFolder = preferences?.screenshotFolder.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        openingEditor = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { openingEditor = false }
+            do {
+                let editor = try await CaptureEditor(source: last.source, dimensions: last.dimensions, saveFolder: saveFolder)
+                editor.onClose = { [weak self] in self?.editor = nil }
+                self.editor = editor
+                editor.show()
+            } catch {
+                report(error)
+            }
         }
     }
 
@@ -288,9 +311,10 @@ final class CaptureHost: ObservableObject {
         let work = directory.appendingPathComponent("Recordings", isDirectory: true)
         guard let files = try? FileManager.default.contentsOfDirectory(at: work, includingPropertiesForKeys: nil),
               let desktop = try? FileManager.default.url(for: .desktopDirectory, in: .userDomainMask, appropriateFor: nil, create: false) else { return }
-        for source in files where CaptureFiles.isOrphan(source) {
+        for source in files {
             if Task.isCancelled { return }
-            let destination = CaptureFiles.pendingDestination(for: source, in: desktop, type: "mov")
+            guard let info = try? CaptureFiles.recordingInfo(source), info.orphan else { continue }
+            let destination = info.destination(in: desktop, type: "mov")
             _ = try? await MediaWorker.run(MediaWorker.Movie(source: source.path, destination: destination.path,
                                                              range: nil, recover: true))
         }

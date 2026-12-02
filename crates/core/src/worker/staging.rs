@@ -49,6 +49,12 @@ impl StagedFile {
         })
     }
 
+    /// Final name requested by the caller.
+    #[must_use]
+    pub fn destination(&self) -> &Path {
+        &self.destination
+    }
+
     /// Publishes a complete file atomically without overwriting an existing result.
     ///
     /// # Errors
@@ -60,6 +66,19 @@ impl StagedFile {
             .persist_noclobber(self.destination)
             .map_err(|error| error.error)?;
         self.parent.sync_all()
+    }
+
+    /// Atomically replace the exact output path approved by the save dialog.
+    ///
+    /// # Errors
+    /// Returns an error if syncing or replacing the destination fails.
+    pub fn replace(self) -> io::Result<PathBuf> {
+        self.file.as_file().sync_all()?;
+        self.file
+            .persist(&self.destination)
+            .map_err(|error| error.error)?;
+        self.parent.sync_all()?;
+        Ok(self.destination)
     }
 
     /// Publishes under the requested name or a numbered sibling.

@@ -1,5 +1,6 @@
 // Ported from the reference app, ScreenRecording/Service/RecordingCaptureEngine.swift,
-// via Islandcast's crates/mac/src/capture/recording.rs at the public cutover baseline c151138.
+// via Islandcast's crates/mac/src/capture/recording.rs
+// (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
 // AGPL-3.0-or-later.
 
 import AVFoundation

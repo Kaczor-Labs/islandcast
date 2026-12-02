@@ -1,5 +1,6 @@
 // Ported from the reference app, ScreenRecording/Service/RecordingExporter.swift,
-// via Islandcast's crates/mac/src/capture/recording.rs at the public cutover baseline c151138.
+// via Islandcast's crates/mac/src/capture/recording.rs
+// (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
 // AGPL-3.0-or-later.
 
 import AVFoundation
@@ -12,6 +13,10 @@ enum MediaWorker {
         var staging: String? { get set }
     }
 
+    enum Publication: String, Encodable, Sendable {
+        case unique, exclusive, replace
+    }
+
     struct Still: Request {
         let op = "still"
         let source: String
@@ -20,6 +25,7 @@ enum MediaWorker {
         let height: Int
         let scale: Double
         var staging: String?
+        var publication: Publication = .unique
     }
 
     struct Movie: Request {
@@ -83,6 +89,7 @@ enum MediaWorker {
                         }
                         return URL(fileURLWithPath: path)
                     case UInt8(IC_WORKER_ERROR):
+                        if reply.data == Data("cancelled".utf8) { throw CancellationError() }
                         throw Failure.worker(String(decoding: reply.data, as: UTF8.self))
                     default:
                         continue

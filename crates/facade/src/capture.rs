@@ -1,9 +1,12 @@
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr;
+use std::time::Duration;
 
 use core_rules::Rect;
-use core_rules::capture::editor::{Blur, Editor, PaintColor, Stroke, Text, TextStyle, Tool};
+use core_rules::capture::editor::{
+    Blur, Editor, Key, KeyAction, KeyEvent, Modifiers, PaintColor, Stroke, Text, TextStyle, Tool,
+};
 use core_rules::capture::{Error, Image, Point, gesture_pixels};
 use serde::{Deserialize, Serialize};
 
@@ -101,6 +104,14 @@ enum Request {
     Text {
         value: String,
     },
+    Key {
+        key: String,
+        modifiers: u8,
+        source: Option<i64>,
+        pointer_ms: Option<u64>,
+        #[serde(rename = "repeat")]
+        repeated: bool,
+    },
     CommitText,
     Delete,
     Deselect,
@@ -116,6 +127,7 @@ enum Request {
 
 #[derive(Serialize)]
 struct State<'a> {
+    key_action: Option<&'static str>,
     width: u32,
     height: u32,
     scale: f64,
@@ -220,7 +232,7 @@ unsafe extern "C" fn ic_capture_edit(
                     read_image(&source, width, height, scale).map_err(|_| INVALID_ARGUMENT)?;
                 let mut editor = Editor::new(image);
                 editor.set_blur_seed(seed);
-                *out = state(&editor)?;
+                *out = state(&editor, None)?;
                 *handle = Box::into_raw(Box::new(IcCaptureEditor(editor)));
             }
             Request::Open { .. } => return Err(INVALID_ARGUMENT),
@@ -228,8 +240,22 @@ unsafe extern "C" fn ic_capture_edit(
             action => {
                 // SAFETY: A non-null handle comes from Open and is exclusively borrowed.
                 let editor = &mut unsafe { handle.as_mut() }.ok_or(INVALID_ARGUMENT)?.0;
-                edit(editor, action, &Raster(raster), visit, context)?;
-                *out = state(editor)?;
+                let key_action = if let Request::Key {
+                    key,
+                    modifiers,
+                    source,
+                    pointer_ms,
+                    repeated,
+                } = action
+                {
+                    Some(window_key(
+                        editor, &key, modifiers, source, pointer_ms, repeated,
+                    )?)
+                } else {
+                    edit(editor, action, &Raster(raster), visit, context)?;
+                    None
+                };
+                *out = state(editor, key_action)?;
             }
         }
         Ok(())
@@ -309,9 +335,62 @@ fn edit(
             let image = editor.render(text).map_err(|_| INTERNAL)?;
             visit_image(&image, visit, context)?;
         }
-        Request::Open { .. } | Request::Close => return Err(INVALID_ARGUMENT),
+        Request::Open { .. } | Request::Close | Request::Key { .. } => {
+            return Err(INVALID_ARGUMENT);
+        }
     }
     Ok(())
+}
+
+fn window_key(
+    editor: &mut Editor,
+    key: &str,
+    modifiers: u8,
+    source: Option<i64>,
+    pointer_ms: Option<u64>,
+    repeated: bool,
+) -> Result<&'static str, Status> {
+    let key = match key {
+        "escape" => Key::Escape,
+        "delete" => Key::Delete,
+        "enter" => Key::Enter,
+        text => {
+            let mut chars = text.chars();
+            let letter = chars.next().ok_or(INVALID_ARGUMENT)?;
+            if chars.next().is_some() {
+                return Err(INVALID_ARGUMENT);
+            }
+            Key::Character(letter)
+        }
+    };
+    if modifiers & !15 != 0 {
+        return Err(INVALID_ARGUMENT);
+    }
+    let event = KeyEvent {
+        key,
+        modifiers: Modifiers {
+            command: modifiers & 1 != 0,
+            shift: modifiers & 2 != 0,
+            option: modifiers & 4 != 0,
+            control: modifiers & 8 != 0,
+        },
+        repeat: repeated,
+        posted_copy: false,
+    };
+    Ok(
+        match editor.window_key_action(event, source, pointer_ms.map(Duration::from_millis)) {
+            None => "pass",
+            Some(KeyAction::Copy) => "copy",
+            Some(KeyAction::Save) => "save",
+            Some(KeyAction::SaveAs) => "save_as",
+            Some(KeyAction::Close) => "close",
+            Some(KeyAction::Discard) => "discard",
+            Some(action) => {
+                editor.apply_key(action);
+                "handled"
+            }
+        },
+    )
 }
 
 fn visit_image(
@@ -324,9 +403,10 @@ fn visit_image(
     Ok(())
 }
 
-fn state(editor: &Editor) -> Result<IcBuf, Status> {
+fn state(editor: &Editor, key_action: Option<&'static str>) -> Result<IcBuf, Status> {
     let (width, height) = editor.image_size();
     let value = State {
+        key_action,
         width,
         height,
         scale: editor.image().scale(),
@@ -406,6 +486,44 @@ unsafe extern "C" fn ic_capture_settings(
             "container": prefs.recording.container.extension(),
             "recordingFolder": prefs.recording.folder,
         });
+        *out = IcBuf::from_bytes(serde_json::to_vec(&value).map_err(|_| INTERNAL)?)?;
+        Ok(())
+    })
+}
+
+/// # Safety
+/// The JSON input and output follow the facade's borrowed buffer rules.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ic_capture_recording_info(
+    json: *const u8,
+    len: u32,
+    out: *mut IcBuf,
+) -> Status {
+    use core_rules::capture::recording_export_stem;
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Recording {
+        source: PathBuf,
+        fallback: String,
+    }
+
+    boundary(|| {
+        // SAFETY: The caller provides a writable output and a readable, disjoint input.
+        let out = unsafe { out.as_mut() }.ok_or(INVALID_ARGUMENT)?;
+        *out = IcBuf::default();
+        // SAFETY: The input remains readable for the call.
+        let request: Recording =
+            serde_json::from_slice(unsafe { frame(json, len) }?).map_err(|_| INVALID_ARGUMENT)?;
+        if !request.source.is_absolute()
+            || request.fallback.is_empty()
+            || request.fallback.contains(['/', '\0'])
+        {
+            return Err(INVALID_ARGUMENT);
+        }
+        let orphan = crate::worker::media::orphaned_movie(&request.source);
+        let stem = recording_export_stem(&request.source, || request.fallback);
+        let value = serde_json::json!({"stem": stem, "orphan": orphan});
         *out = IcBuf::from_bytes(serde_json::to_vec(&value).map_err(|_| INTERNAL)?)?;
         Ok(())
     })

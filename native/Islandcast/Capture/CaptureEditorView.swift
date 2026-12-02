@@ -1,5 +1,6 @@
 // Ported from the reference app, Screenshots/UI/CaptureEditor{Toolbar,Canvas}.swift,
-// via Islandcast's crates/ui/src/capture/editor.rs at the public cutover baseline c151138.
+// via Islandcast's crates/ui/src/capture/editor.rs
+// (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
 // AGPL-3.0-or-later.
 
 import SwiftUI
@@ -27,20 +28,18 @@ struct CaptureEditorView: View {
                 if let error = editor.error { Text(error).font(.callout).foregroundStyle(.secondary) }
                 HStack {
                     Button("Undo", systemImage: "arrow.uturn.backward") { editor.change("undo", viewport: viewport) }
-                        .keyboardShortcut("z", modifiers: .command)
                         .disabled(!editor.state.undo)
                     Button("Redo", systemImage: "arrow.uturn.forward") { editor.change("redo", viewport: viewport) }
-                        .keyboardShortcut("z", modifiers: [.command, .shift])
                         .disabled(!editor.state.redo)
                     if editor.state.crop != nil {
                         Button("Apply Crop") { editor.change("apply_crop", viewport: viewport) }
-                            .keyboardShortcut(.return, modifiers: [])
                     }
                     Spacer()
                     Label("Drag PNG", systemImage: "arrow.up.forward.app")
                         .onDrag { editor.drag() }
-                    Button("Copy") { editor.copy() }.keyboardShortcut("c", modifiers: .command)
-                    Button("Save…") { editor.save() }.keyboardShortcut("s", modifiers: .command)
+                    Button("Copy") { editor.copy() }
+                    Button("Save") { editor.save() }
+                    Button("Save As…") { editor.saveAs() }
                 }
                 .disabled(editor.busy)
             }
@@ -48,15 +47,7 @@ struct CaptureEditorView: View {
             .padding(.top, CaptureTokens.padding)
             .onAppear { editor.refresh(viewport) }
             .onChange(of: viewport) { _, value in editor.refresh(value) }
-            .onExitCommand {
-                if editor.state.text != nil { editor.change("commit_text", viewport: viewport) }
-                else if editor.state.crop != nil { editor.change("tool", ["number": 1], viewport: viewport) }
-                else if editor.state.selected { editor.change("deselect", viewport: viewport) }
-                else { editor.requestClose() }
-            }
-            .onDeleteCommand {
-                if !textFocused { editor.change("delete", viewport: viewport) }
-            }
+
         }
         .background {
             InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius)
@@ -73,7 +64,6 @@ struct CaptureEditorView: View {
                 .labelStyle(.iconOnly)
                 .help(tools[index].0)
                 .accessibilityAddTraits(editor.state.tool == index + 1 ? .isSelected : [])
-                .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
                 .buttonStyle(.bordered)
                 .tint(editor.state.tool == index + 1 ? .accentColor : nil)
             }
