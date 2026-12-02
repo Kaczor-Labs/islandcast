@@ -17,6 +17,8 @@ python3 scripts/release-qualify.py verify "$release_dir" --static-only
 
 The verifier reads the archive and prints a JSON report. It checks the ledger, both code signatures and their designated requirements, the exact entitlements, the export trie, dynamic linkage, link maps and Cargo graphs. It checks both Mach-O slices for the bundled SQLite version and source ID without running the executable. G3 still requires the signed-process observation and the storage matrix in the release epic.
 
+For certificates with a leaf-pinned designated requirement, keep the approved certificate's SHA-1 in `ISLANDCAST_SIGN_IDENTITY` during verification too.
+
 Run `verify` without `--static-only` for the promotion decision. Exit 0 means every gate passed, exit 1 means a failure, and exit 2 means at least one gate remains unverified. In static-only mode the exit code covers the static checks. Every gate and its reason still appears in the report.
 
 ## Record private evidence

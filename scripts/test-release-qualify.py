@@ -48,12 +48,20 @@ class ReleaseChecks(unittest.TestCase):
             ("runtime", "Hardened Runtime"),
             ("entitlements", "entitlements"),
             ("adhoc", "signing team"),
+            ("pinned", None),
+            ("different-cert", "designated requirement"),
+            ("unpinned", "designated requirement"),
             (None, None),
         ):
             def command(*args, **kwargs):
                 if "--verify" in args and fault == "verify":
                     raise release.CheckError("codesign exited 1")
                 if "-r-" in args:
+                    if fault in {"pinned", "different-cert", "unpinned"}:
+                        fingerprint = ("b" if fault == "different-cert" else "a") * 40
+                        return (
+                            f'designated => identifier "{release.IDENTIFIER}" and certificate leaf = H"{fingerprint}"'
+                        ).encode()
                     return (b'designated => anchor apple generic\n'
                             if fault == "requirement" and "x86_64" in args else REQUIREMENT.encode())
                 if "--entitlements" in args:
@@ -61,12 +69,17 @@ class ReleaseChecks(unittest.TestCase):
                 if "--verbose=4" in args:
                     if fault == "runtime":
                         return details.replace(b"(runtime)", b"(none)")
-                    if fault == "adhoc":
+                    if fault in {"adhoc", "pinned", "different-cert", "unpinned"}:
                         return details.replace(b"ABC1234567", b"not set")
                     return details
                 return b""
 
-            with self.subTest(fault=fault), patch.object(release, "run", side_effect=command) as run:
+            signing = {} if fault == "unpinned" else {"ISLANDCAST_SIGN_IDENTITY": "A" * 40}
+            with (
+                self.subTest(fault=fault),
+                patch.dict(os.environ, signing, clear=True),
+                patch.object(release, "run", side_effect=command) as run,
+            ):
                 if reason:
                     with self.assertRaisesRegex(release.CheckError, reason):
                         release.check_signature(self.folder, ARCHS)
@@ -128,10 +141,15 @@ class ReleaseChecks(unittest.TestCase):
                     return b"binary:\n/usr/lib/libsqlite3.dylib\n" if fault == "system" else b""
                 if "nm" in args:
                     return (b"_sqlite3_libversion t 100 8\n" if fault == "symbol" else
-                            b"_sqlite3_libversion t 100 8\n_sqlite3_sourceid t 108 8\n")
-                version = "3.54.0" if fault == "version" else release.SQLITE_VERSION
-                source = "wrong" if fault == "source ID" else release.SQLITE_SOURCE_ID
-                return f"0000100  {version}\n0000200  {source}\n".encode()
+                            b"_sqlite3_libversion t 100 8\n_sqlite3_sourceid t 108 8\n_sqlite3_version s 20f 0\n")
+                if "-section_bytes" in args:
+                    version = "3.54.0" if fault == "version" else release.SQLITE_VERSION
+                    encoded = (version.encode() + b"\0").hex(" ").encode()
+                    return b"0x200: " + b"ff " * 15 + encoded[:2] + b"\n0x210: " + encoded[3:]
+                if "--dis-symname" in args:
+                    source = "wrong" if fault == "source ID" else release.SQLITE_SOURCE_ID
+                    return f'_sqlite3_sourceid:\n100: load ; literal pool for: "{source}"\n'.encode()
+                return f"0000100  {release.SQLITE_VERSION}\n0000200  {release.SQLITE_SOURCE_ID}\n".encode()
 
             with self.subTest(fault=fault), patch.object(release, "run", side_effect=command):
                 if reason:

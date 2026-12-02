@@ -10,6 +10,7 @@ import plistlib
 import re
 import subprocess
 import sys
+from xml.parsers.expat import ExpatError
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = Path("Islandcast.xcarchive/Products/Applications/Islandcast.app")
@@ -150,26 +151,33 @@ def check_signature(app: Path, archs: tuple) -> None:
     run("codesign", "--verify", "--deep", "--strict", "--all-architectures", app)
     expected_entitlements = plistlib.dumps(plistlib.loads(ENTITLEMENTS.read_bytes()))
     requirements = set()
+    identifier = f'identifier "{IDENTIFIER}"'
     for arch in archs:
         display = ("codesign", "-d", "--architecture", arch)
         details = run(*display, "--verbose=4", app, read_stderr=True).decode()
         if not re.search(r"^CodeDirectory .*flags=0x[0-9a-f]+\([^\n)]*\bruntime\b", details, re.MULTILINE):
             raise CheckError(f"{arch}: Hardened Runtime flag missing")
-        team = re.search(r"^TeamIdentifier=([A-Z0-9]{10})$", details, re.MULTILINE)
-        if not team:
-            raise CheckError(f"{arch}: signing team missing")
-
         requirement = run(*display, "-r-", app).decode().strip()
-        syntax = re.sub(r'"(?:\\.|[^"\\])*"', '""', requirement)
-        if (not requirement.startswith(f'designated => identifier "{IDENTIFIER}" and ')
-                or not re.search(r"\banchor apple generic\b", syntax)
-                or not re.search(r"\bcertificate leaf(?:\[subject\.(?:OU|CN)\])?\s*=", syntax)
-                or re.search(r"\bor\b|!", syntax)):
-            raise CheckError(f"{arch}: unexpected designated requirement")
-        requirements.add((team[1], requirement))
-        run("codesign", "--verify", "--strict", "--architecture", arch, "--test-requirement",
-            f'=identifier "{IDENTIFIER}" and anchor apple generic and certificate leaf[subject.OU] = "{team[1]}"',
-            app)
+        leaf = re.fullmatch(re.escape(f"designated => {identifier}") + r' and certificate leaf = H"([a-fA-F0-9]{40})"',
+                            requirement)
+        if leaf:
+            fingerprint = os.environ.get("ISLANDCAST_SIGN_IDENTITY", "")
+            if fingerprint.lower() != leaf[1].lower():
+                raise CheckError(f"{arch}: certificate-pinned designated requirement needs the matching identity SHA-1")
+            policy = f'{identifier} and certificate leaf = H"{leaf[1]}"'
+        else:
+            team = re.search(r"^TeamIdentifier=([A-Z0-9]{10})$", details, re.MULTILINE)
+            if not team:
+                raise CheckError(f"{arch}: signing team missing")
+            syntax = re.sub(r'"(?:\\.|[^"\\])*"', '""', requirement)
+            if (not requirement.startswith(f"designated => {identifier} and ")
+                    or not re.search(r"\banchor apple generic\b", syntax)
+                    or not re.search(r"\bcertificate leaf(?:\[subject\.(?:OU|CN)\])?\s*=", syntax)
+                    or re.search(r"\bor\b|!", syntax)):
+                raise CheckError(f"{arch}: unexpected designated requirement")
+            policy = f'{identifier} and anchor apple generic and certificate leaf[subject.OU] = "{team[1]}"'
+        requirements.add((requirement, policy))
+        run("codesign", "--verify", "--strict", "--architecture", arch, "--test-requirement", f"={policy}", app)
 
         entitlements = run(*display, "--entitlements", ":-", app)
         if not entitlements.strip() or plistlib.dumps(plistlib.loads(entitlements)) != expected_entitlements:
@@ -211,16 +219,31 @@ def check_sqlite(binary: Path, archs: tuple) -> None:
             raise CheckError(f"{arch}: Mach-O loads system SQLite or another SQLite dylib")
         symbols = run("xcrun", "nm", "-arch", arch, "--no-llvm-bc", "-P", binary).decode()
         defined = set(re.findall(r"^_(sqlite3_\w+) [Tt] ", symbols, re.MULTILINE))
-        if not {"sqlite3_libversion", "sqlite3_sourceid"} <= defined:
+        version = re.search(r"^_sqlite3_version [sS] ([a-fA-F0-9]+) ", symbols, re.MULTILINE)
+        if not version or not {"sqlite3_libversion", "sqlite3_sourceid"} <= defined:
             raise CheckError(f"{arch}: bundled SQLite version functions missing")
-        strings = run("xcrun", "otool", "-arch", arch, "-v", "-s", "__TEXT", "__cstring", binary)
-        values = set(re.findall(rb"^[0-9a-fA-F]+\s+([^\n]+)$", strings, re.MULTILINE))
-        if SQLITE_VERSION.encode() not in values:
+        constants = run("xcrun", "dyld_info", "-arch", arch, "-section_bytes", "__TEXT", "__const", binary)
+        expected = SQLITE_VERSION.encode() + b"\0"
+        if constant_bytes(constants, int(version[1], 16), len(expected)) != expected:
             raise CheckError(f"{arch}: bundled SQLite version must be {SQLITE_VERSION}")
-        source_ids = {value for value in values if re.fullmatch(
-            rb"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [0-9a-f]{64}", value)}
-        if source_ids != {SQLITE_SOURCE_ID.encode()}:
+        source_id = run("xcrun", "llvm-objdump", "--macho", f"--arch={arch}", "--disassemble",
+                        "--dis-symname", "_sqlite3_sourceid", binary)
+        literals = re.findall(rb'literal pool for: "([^"]+)"', source_id)
+        if literals != [SQLITE_SOURCE_ID.encode()]:
             raise CheckError(f"{arch}: bundled SQLite source ID differs from the pinned amalgamation")
+
+
+def constant_bytes(section: bytes, address: int, length: int) -> bytes:
+    value = bytearray()
+    for row in re.finditer(rb"^0x([0-9A-Fa-f]+): ((?:[0-9A-Fa-f]{2} *)+)$", section, re.MULTILINE):
+        start = int(row[1], 16)
+        data = bytes.fromhex(row[2].decode())
+        offset = address + len(value) - start
+        if 0 <= offset < len(data):
+            value.extend(data[offset:offset + length - len(value)])
+            if len(value) == length:
+                break
+    return bytes(value)
 
 
 def check_ledger(path: Path) -> None:
@@ -278,7 +301,7 @@ def static_result(check, reason: str) -> dict:
         check()
     except CheckError as error:
         return {"status": "fail", "reason": str(error)}
-    except (OSError, ValueError, plistlib.InvalidFileException):
+    except (OSError, ValueError, plistlib.InvalidFileException, ExpatError):
         return {"status": "fail", "reason": "missing, unreadable or malformed input"}
     return {"status": "pass", "reason": reason}
 
