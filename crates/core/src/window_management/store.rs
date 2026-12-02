@@ -319,6 +319,26 @@ impl WindowStore {
         Ok(shortcuts)
     }
 
+    pub(crate) fn read_backup(db: Connection) -> Result<String, StoreError> {
+        let mut tables = 0;
+        db.pragma_query(None, "table_list", |row| {
+            let schema: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            let kind: String = row.get(2)?;
+            if schema == "main"
+                && kind == "table"
+                && matches!(name.as_str(), "settings" | "sizes" | "shortcuts")
+            {
+                tables += 1;
+            }
+            Ok(())
+        })?;
+        if tables != 3 {
+            return Err(rusqlite::Error::InvalidQuery.into());
+        }
+        Self { db }.export_backup()
+    }
+
     /// Serializes authored preferences, sizes and bindings for backup or a settings mirror.
     pub fn export_backup(&self) -> Result<String, StoreError> {
         #[derive(Serialize)]

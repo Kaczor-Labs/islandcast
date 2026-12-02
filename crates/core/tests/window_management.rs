@@ -352,6 +352,8 @@ struct Fake {
     second: Option<Screen>,
     unreadable: bool,
     state: WindowState,
+    can_resize: bool,
+    resize_checks: usize,
     available: bool,
     exit: ExitFullscreen,
     min_width: f64,
@@ -370,9 +372,10 @@ impl Default for Fake {
             state: WindowState {
                 frame: rect(100.0, 100.0, 600.0, 400.0),
                 can_move: true,
-                can_resize: true,
                 fullscreen: Some(false),
             },
+            can_resize: true,
+            resize_checks: 0,
             available: true,
             exit: ExitFullscreen::Accepted,
             min_width: 1.0,
@@ -403,6 +406,11 @@ impl WindowBackend for Fake {
 
     fn state(&mut self, _: &u32) -> Option<WindowState> {
         (!self.unreadable).then_some(self.state)
+    }
+
+    fn can_resize(&mut self, _: &u32) -> bool {
+        self.resize_checks += 1;
+        self.can_resize
     }
 
     fn frame(&mut self, _: &u32) -> Option<Rect> {
@@ -587,8 +595,10 @@ fn constrained_windows_reseat_the_landed_size_and_rollback_failed_positions() {
 #[test]
 fn fixed_size_windows_only_move_and_repeated_halves_stay_put() {
     let store = enabled(10);
-    let mut system = Fake::default();
-    system.state.can_resize = false;
+    let mut system = Fake {
+        can_resize: false,
+        ..Fake::default()
+    };
     system.state.frame.width = 1800.0;
     let mut runner = WindowRunner::default();
     let action = built_in(BuiltIn::RightHalf);
@@ -625,6 +635,9 @@ fn fullscreen_settles_against_fresh_displays_and_a_new_command_cancels_the_old_o
         panic!("expected fullscreen continuation");
     };
     assert_eq!(old.at, at(750));
+    let old_task = std::rc::Rc::new(());
+    let cancelled = std::rc::Rc::downgrade(&old_task);
+    let mut tasks = vec![(old, old_task)];
     assert_eq!(
         runner.resume(&mut system, old, || at(700)),
         RunOutcome::Pending(old)
@@ -635,6 +648,10 @@ fn fullscreen_settles_against_fresh_displays_and_a_new_command_cancels_the_old_o
     else {
         panic!("expected replacement fullscreen continuation");
     };
+    tasks.push((next, std::rc::Rc::new(())));
+    runner.retain_pending(&mut tasks);
+    assert!(cancelled.upgrade().is_none());
+    assert_eq!(tasks[0].0, next);
     assert_eq!(
         runner.resume(&mut system, old, || at(750)),
         RunOutcome::Ignored
@@ -842,6 +859,7 @@ fn a_nudge_never_writes_size_and_restore_uses_the_pre_action_frame() {
             .unwrap(),
         RunOutcome::Applied(moved),
     );
+    assert_eq!(system.resize_checks, 0);
     assert_eq!(
         system.calls,
         [Call::Resolve(None), Call::Position(moved.x, moved.y)]

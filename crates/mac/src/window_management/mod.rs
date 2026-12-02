@@ -209,16 +209,21 @@ impl WindowBackend for MacWindowBackend {
                 Some(WindowState {
                     frame,
                     can_move: window.isMovable(),
-                    can_resize: style.contains(NSWindowStyleMask::Resizable),
                     fullscreen: Some(style.contains(NSWindowStyleMask::FullScreen)),
                 })
             }
             Surface::External(window) => Some(WindowState {
                 frame,
                 can_move: window.can_move(),
-                can_resize: window.can_resize(),
                 fullscreen: window.fullscreen(),
             }),
+        }
+    }
+
+    fn can_resize(&mut self, window: &SelectedWindow) -> bool {
+        match &window.0 {
+            Surface::Own(window) => window.styleMask().contains(NSWindowStyleMask::Resizable),
+            Surface::External(window) => window.can_resize(),
         }
     }
 

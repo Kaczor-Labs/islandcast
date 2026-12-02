@@ -112,6 +112,9 @@ impl Default for Binding {
     }
 }
 
+/// The local Archives settings file.
+pub const SETTINGS_FILE_NAME: &str = "archive-settings.json";
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {

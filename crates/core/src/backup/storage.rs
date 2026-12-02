@@ -11,7 +11,11 @@ use rusqlite::{Connection, OpenFlags};
 use super::{Error, MANIFEST};
 use crate::hyper_key;
 use crate::launcher::{ranking, stored};
+use crate::settings::valid_json_file;
 use crate::text_items::quicklinks::Quicklinks;
+use crate::window_management::WindowStore;
+
+const WINDOW_DATABASE: &str = "window-management.sqlite3";
 
 const DATABASES: &[(&str, &str)] = &[
     ("capture.sqlite3", "recent_colors"),
@@ -22,7 +26,7 @@ const DATABASES: &[(&str, &str)] = &[
     ("emoji.sqlite3", "pins"),
     ("keyboard-mouse.sqlite3", "keyboard_mouse_settings"),
     ("quicklinks.sqlite3", "quicklinks"),
-    ("window-management.sqlite3", "shortcuts"),
+    (WINDOW_DATABASE, "shortcuts"),
 ];
 const JSON: &[&str] = &[
     stored::FILE_NAME,
@@ -168,7 +172,7 @@ fn visit_bundle(
             visit_bundle(bundle, &path, counts)?;
         } else if kind.is_file() && allows(&path, false) {
             if let Some(table) = database(&path) {
-                validate_database(&entry.path(), table)?;
+                validate_database(&entry.path(), name, table)?;
                 counts.insert(name.into(), 1);
             } else if JSON.contains(&name) {
                 validate_json(&entry.path(), name)?;
@@ -190,7 +194,7 @@ fn read_only(path: &Path) -> rusqlite::Result<Connection> {
     Ok(connection)
 }
 
-fn validate_database(path: &Path, table: &str) -> Result<(), Error> {
+fn validate_database(path: &Path, name: &str, table: &str) -> Result<(), Error> {
     let connection = read_only(path).map_err(|_| Error::Damaged)?;
     let has_table: bool = connection
         .query_row(
@@ -207,6 +211,8 @@ fn validate_database(path: &Path, table: &str) -> Result<(), Error> {
     }
     if table == "quicklinks" {
         Quicklinks::validate_backup(&connection).map_err(|_| Error::Damaged)?;
+    } else if name == WINDOW_DATABASE {
+        WindowStore::read_backup(connection).map_err(|_| Error::Damaged)?;
     }
     Ok(())
 }
@@ -232,14 +238,11 @@ fn stage_json(source: &Path, destination: &Path, name: &str) -> Result<(), Error
 
 fn validate_json(path: &Path, name: &str) -> Result<(), Error> {
     let bytes = fs::read(path).map_err(|error| Error::Read(name.into(), error))?;
-    let result = match name {
-        stored::FILE_NAME => serde_json::from_slice::<stored::Stored>(&bytes).map(|_| ()),
-        hyper_key::PREFERENCES_FILE_NAME => {
-            serde_json::from_slice::<hyper_key::Preferences>(&bytes).map(|_| ())
-        }
-        _ => serde_json::from_slice::<BTreeMap<String, ranking::LauncherVisit>>(&bytes).map(|_| ()),
-    };
-    result.map_err(|_| Error::Damaged)
+    if valid_json_file(name, &bytes) {
+        Ok(())
+    } else {
+        Err(Error::Damaged)
+    }
 }
 
 const CLIPBOARD_DATABASES: [&str; 2] = ["clipboard.sqlite3", "Clipboard/clipboard.sqlite3"];
@@ -326,7 +329,15 @@ pub(super) fn prepare_install(bundle: &Path, data: &Path, install: &Path) -> Res
     {
         let source = bundle.join(name);
         if source.is_file() {
-            install_tree(&source, &install.join(installed_path(bundle, name)))?;
+            if name == WINDOW_DATABASE {
+                let connection = read_only(&source).map_err(|_| Error::Damaged)?;
+                let records = WindowStore::read_backup(connection).map_err(|_| Error::Damaged)?;
+                let failed = |error| Error::Write(name.into(), io::Error::other(error));
+                let mut store = WindowStore::open(install).map_err(failed)?;
+                store.import_backup(&records).map_err(failed)?;
+            } else {
+                install_tree(&source, &install.join(installed_path(bundle, name)))?;
+            }
         }
     }
     preserve(data, install, Path::new(""))

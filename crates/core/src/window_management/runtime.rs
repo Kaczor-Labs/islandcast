@@ -366,6 +366,15 @@ impl<W: Debug + PartialEq> WindowRunner<W> {
         }
     }
 
+    /// Drops handles for commands that no longer have a pending fullscreen continuation.
+    pub fn retain_pending<T>(&self, tasks: &mut Vec<(Wakeup, T)>) {
+        tasks.retain(|(wakeup, _)| {
+            self.pending
+                .iter()
+                .any(|entry| entry.wakeup.id == wakeup.id)
+        });
+    }
+
     /// A disabled feature discards any outstanding geometry changes.
     pub fn cancel_pending(&mut self) {
         self.pending.clear();
@@ -432,16 +441,17 @@ fn apply<W>(
             .set_position(window, placement.frame.x, placement.frame.y)
             .then(|| system.frame(window).unwrap_or(state.frame));
     }
-    let target = if state.can_resize {
+    let can_resize = system.can_resize(window);
+    let target = if can_resize {
         placement.frame
     } else {
         placement.constrained(state.frame.width, state.frame.height)
     };
-    let _resize = state.can_resize.then(|| system.prepare_resize(window));
+    let _resize = can_resize.then(|| system.prepare_resize(window));
     let used_atomic_frame = match system.set_frame(window, rounded(target)) {
         Some(true) => true,
         Some(false) => return None,
-        None if !state.can_resize => {
+        None if !can_resize => {
             if !system.set_position(window, target.x.round(), target.y.round()) {
                 return None;
             }

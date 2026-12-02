@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::WindowExt;
@@ -15,7 +15,7 @@ use islandcast_core::launcher::index::{Entry, Index, Kind, caseless_compare};
 use islandcast_core::settings::tab::Tab;
 use islandcast_core::window_management::{
     ActionId, CaptureKey, Invocation, ModifierTaps, RunOutcome, Shortcut, SpaceDirection,
-    StoreError, TapCount, TapEvent, TapMode, WindowRunner, WindowStore, capture_key,
+    StoreError, TapCount, TapEvent, TapMode, Wakeup, WindowRunner, WindowStore, capture_key,
 };
 use islandcast_mac::ActionShortcut;
 use islandcast_mac::window_management::{
@@ -30,6 +30,7 @@ pub(super) struct WindowManagement {
     store: Option<RefCell<WindowStore>>,
     focus: Cell<Option<FocusSnapshot>>,
     runner: RefCell<WindowRunner<SelectedWindow>>,
+    continuations: RefCell<Vec<(Wakeup, Task<()>)>>,
     clock: Instant,
     keys: RefCell<Keys>,
     launcher_conflict: RefCell<Option<SharedString>>,
@@ -48,6 +49,7 @@ impl WindowManagement {
             store,
             focus: Cell::new(None),
             runner: RefCell::default(),
+            continuations: RefCell::default(),
             clock: Instant::now(),
             keys: RefCell::default(),
             launcher_conflict: RefCell::default(),
@@ -183,10 +185,14 @@ fn run(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
         Invocation::Action(action),
         || feature.clock.elapsed(),
     );
+    feature
+        .runner
+        .borrow()
+        .retain_pending(&mut feature.continuations.borrow_mut());
     match outcome {
         Ok(RunOutcome::Pending(wakeup)) => {
             let island = Rc::downgrade(island);
-            cx.spawn(async move |cx| {
+            let task = cx.spawn(async move |cx| {
                 let mut next = wakeup;
                 loop {
                     let Some(owner) = island.upgrade() else { break };
@@ -209,18 +215,54 @@ fn run(island: &Rc<Island>, action: ActionId, cx: &mut AsyncApp) {
                         _ => break,
                     }
                 }
-            })
-            .detach();
+                if let Some(owner) = island.upgrade() {
+                    let mut continuations = owner.window_management.continuations.borrow_mut();
+                    if let Some(index) =
+                        continuations.iter().position(|(start, _)| *start == wakeup)
+                    {
+                        continuations.swap_remove(index).1.detach();
+                    }
+                }
+            });
+            feature.continuations.borrow_mut().push((wakeup, task));
         }
         Ok(_) => {}
         Err(error) => eprintln!("Islandcast could not run a window command: {error}"),
     }
 }
 
+struct RegisteredChord<T> {
+    binding: (ActionId, Chord),
+    _lifetime: Rc<()>,
+    _handle: T,
+}
+
+fn update_chords<T>(
+    chords: &mut Vec<RegisteredChord<T>>,
+    bindings: &[(ActionId, Chord)],
+    mut register: impl FnMut(ActionId, Chord, Weak<()>) -> Option<T>,
+) {
+    chords.retain(|entry| bindings.contains(&entry.binding));
+    for &(action, chord) in bindings {
+        let binding = (action, chord);
+        if chords.iter().any(|entry| entry.binding == binding) {
+            continue;
+        }
+        let lifetime = Rc::new(());
+        if let Some(handle) = register(action, chord, Rc::downgrade(&lifetime)) {
+            chords.push(RegisteredChord {
+                binding,
+                _lifetime: lifetime,
+                _handle: handle,
+            });
+        }
+    }
+}
+
 #[derive(Default)]
 struct Keys {
     generation: u64,
-    chords: Vec<ActionShortcut>,
+    chords: Vec<RegisteredChord<ActionShortcut>>,
     modifier_monitor: Option<ModifierMonitor>,
     recorder: Option<(ActionId, Recorder)>,
     modifier_bindings: Vec<(ActionId, Shortcut)>,
@@ -232,8 +274,12 @@ struct Keys {
 
 impl Keys {
     fn reset(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
         self.chords.clear();
+        self.reset_modifier_and_recorder();
+    }
+
+    fn reset_modifier_and_recorder(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.modifier_monitor = None;
         self.recorder = None;
         self.modifier_bindings.clear();
@@ -369,53 +415,59 @@ fn refresh_page(island: &Island, cx: &mut AsyncApp) {
 fn register(island: &Rc<Island>, cx: &mut AsyncApp) {
     let feature = &island.window_management;
     let mut keys = feature.keys.borrow_mut();
-    keys.reset();
+    keys.reset_modifier_and_recorder();
     keys.notes.clear();
-    let Some(store) = &feature.store else { return };
+    let Some(store) = &feature.store else {
+        keys.chords.clear();
+        return;
+    };
     let bindings = match store.borrow().active_shortcuts() {
         Ok(bindings) => bindings,
         Err(error) => {
             eprintln!("Islandcast could not read window command shortcuts: {error}");
+            keys.chords.clear();
             return;
         }
     };
     let generation = keys.generation;
     let executor = cx.foreground_executor().clone();
     let owner = Rc::downgrade(island);
+    let mut wanted = Vec::new();
     for (action, shortcut) in bindings {
-        if let Shortcut::Chord(chord) = shortcut {
-            if island.shortcut.get() == Some(chord) {
+        match shortcut {
+            Shortcut::Chord(chord) if island.shortcut.get() == Some(chord) => {
                 keys.notes
                     .push((action, "This shortcut belongs to Show Launcher.".into()));
-                continue;
             }
-            let (owner, executor, app) = (owner.clone(), executor.clone(), cx.clone());
-            // Through the shared Carbon handler, as the launcher's and the apps' chords are.
-            match ActionShortcut::register(chord, move || {
-                let (owner, mut app) = (owner.clone(), app.clone());
-                executor
-                    .spawn(async move {
-                        if let Some(island) =
-                            owner.upgrade().filter(|island| current(island, generation))
-                        {
-                            run(&island, action, &mut app);
-                        }
-                    })
-                    .detach();
-            }) {
-                Ok(chord) => keys.chords.push(chord),
-                Err(error) => {
-                    eprintln!("Islandcast could not register {action}: {error}");
-                    keys.notes.push((
-                        action,
-                        "macOS did not take this shortcut. Record another one.".into(),
-                    ));
-                }
-            }
-        } else {
-            keys.modifier_bindings.push((action, shortcut));
+            Shortcut::Chord(chord) => wanted.push((action, chord)),
+            _ => keys.modifier_bindings.push((action, shortcut)),
         }
     }
+    let Keys { chords, notes, .. } = &mut *keys;
+    update_chords(chords, &wanted, |action, chord, lifetime| {
+        let (owner, executor, app) = (owner.clone(), executor.clone(), cx.clone());
+        // Through the shared Carbon handler, as the launcher's and the apps' chords are.
+        match ActionShortcut::register(chord, move || {
+            let (owner, mut app, lifetime) = (owner.clone(), app.clone(), lifetime.clone());
+            executor
+                .spawn(async move {
+                    if let Some(island) = owner.upgrade().filter(|_| lifetime.strong_count() != 0) {
+                        run(&island, action, &mut app);
+                    }
+                })
+                .detach();
+        }) {
+            Ok(registration) => Some(registration),
+            Err(error) => {
+                eprintln!("Islandcast could not register {action}: {error}");
+                notes.push((
+                    action,
+                    "macOS did not take this shortcut. Record another one.".into(),
+                ));
+                None
+            }
+        }
+    });
     if keys.modifier_bindings.is_empty() {
         return;
     }
@@ -835,6 +887,7 @@ fn apply_change(island: &Rc<Island>, change: Change, cx: &mut AsyncApp) {
             .is_ok_and(|settings| !settings.enabled)
         {
             feature.runner.borrow_mut().cancel_pending();
+            feature.continuations.borrow_mut().clear();
         }
         register(island, cx);
         refresh_launcher(island, cx);
@@ -846,6 +899,42 @@ fn apply_change(island: &Rc<Island>, change: Change, cx: &mut AsyncApp) {
 mod tests {
     use super::*;
     use islandcast_core::window_management::{BuiltIn, Settings, SizeDraft};
+
+    #[test]
+    fn updating_window_shortcuts_registers_only_changed_chords() {
+        let left = ActionId::BuiltIn(BuiltIn::MoveLeft);
+        let right = ActionId::BuiltIn(BuiltIn::MoveRight);
+        let chord = |key_code| Chord {
+            key_code,
+            modifiers: islandcast_core::chord::Modifiers {
+                command: true,
+                ..Default::default()
+            },
+        };
+        let mut chords = Vec::new();
+        let mut originals = Vec::new();
+        update_chords(
+            &mut chords,
+            &[(left, chord(0)), (right, chord(1))],
+            |_, _, lifetime| {
+                originals.push(lifetime);
+                Some(())
+            },
+        );
+        let mut registered = Vec::new();
+        update_chords(
+            &mut chords,
+            &[(left, chord(0)), (right, chord(2))],
+            |action, chord, _| {
+                registered.push((action, chord));
+                Some(())
+            },
+        );
+        assert_eq!(registered, [(right, chord(2))]);
+        assert!(originals[0].upgrade().is_some());
+        assert!(originals[1].upgrade().is_none());
+        assert_eq!(chords.len(), 2);
+    }
 
     #[test]
     fn launcher_projection_tracks_enabled_sizes_and_their_saved_keycaps() {
