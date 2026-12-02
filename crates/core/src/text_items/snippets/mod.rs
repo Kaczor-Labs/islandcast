@@ -9,7 +9,9 @@ mod keyword;
 mod markdown;
 mod store;
 
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -96,9 +98,23 @@ impl Id {
 pub struct Snippet {
     /// Path-based identity.
     pub id: Id,
+    content: Arc<SnippetContent>,
+}
+
+/// Authored data shared by the library, preview and editor.
+#[derive(Debug, Eq, PartialEq)]
+pub struct SnippetContent {
     /// Editable data read from the source file.
     pub draft: Draft,
-    revision: String,
+    revision_header: String,
+}
+
+impl Deref for Snippet {
+    type Target = SnippetContent;
+
+    fn deref(&self) -> &Self::Target {
+        &self.content
+    }
 }
 
 /// One unreadable file, independent of the rest of the library.

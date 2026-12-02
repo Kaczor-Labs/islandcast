@@ -182,6 +182,39 @@ impl Browser {
         true
     }
 
+    pub fn cycle_argument_focus(
+        &self,
+        backward: bool,
+        window: &mut Window,
+        cx: &mut Context<TextItems>,
+    ) -> bool {
+        let Some((_, fields)) = self
+            .arguments
+            .as_ref()
+            .filter(|(_, fields)| !fields.is_empty())
+        else {
+            return false;
+        };
+        let stops: Vec<_> = std::iter::once(self.query.read(cx).focus_handle(cx))
+            .chain(fields.iter().flat_map(|field| {
+                std::iter::once(field.input.read(cx).focus_handle(cx))
+                    .chain(field.options_focus.clone())
+            }))
+            .collect();
+        let Some(current) = stops.iter().position(|stop| stop.is_focused(window)) else {
+            return false;
+        };
+        let offset = if backward { stops.len() - 1 } else { 1 };
+        stops[(current + offset) % stops.len()].focus(window, cx);
+        true
+    }
+
+    pub fn argument_option_focused(&self, window: &Window) -> bool {
+        self.arguments
+            .as_ref()
+            .is_some_and(|(_, fields)| editor::option_focused(fields, window))
+    }
+
     /// Escape clears the text before leaving the library.
     pub fn clear_query(&mut self, window: &mut Window, cx: &mut Context<TextItems>) -> bool {
         if self.query.read(cx).value().is_empty() {
@@ -615,4 +648,68 @@ fn preview(row: &Item, library: &Library, images: &mut Images) -> AnyElement {
             })),
     )
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt;
+
+    use super::*;
+    use crate::text_items::{Page, Screen, tests::open};
+
+    #[gpui_kit::test]
+    fn tab_cycles_between_search_and_quicklink_arguments(cx: &mut TestAppContext) {
+        let (window, view, _) = open(Screen::Browse(LibraryKind::Quicklinks), cx);
+        cx.update_window(window, |_, window, cx| {
+            let stops = view.update(cx, |page, cx| {
+                let Page::Browse(browser) = &mut page.page else {
+                    panic!("open the Quicklinks browser");
+                };
+                let arguments = vec![
+                    Argument {
+                        name: "First".into(),
+                        options: vec!["Choice".into()],
+                        default: None,
+                        required: true,
+                    },
+                    Argument {
+                        name: "Second".into(),
+                        options: vec![],
+                        default: None,
+                        required: true,
+                    },
+                ];
+                let fields =
+                    editor::argument_fields(arguments, &Arguments::new(), false, window, cx);
+                let stops = [
+                    browser.query.read(cx).focus_handle(cx),
+                    fields[0].input.read(cx).focus_handle(cx),
+                    fields[0].options_focus.clone().unwrap(),
+                    fields[1].input.read(cx).focus_handle(cx),
+                ];
+                browser.arguments = Some(("quicklink:test".into(), fields));
+                cx.notify();
+                stops
+            });
+            window.render_frame(cx);
+            for (key, expected) in [
+                ("tab", 1),
+                ("tab", 2),
+                ("tab", 3),
+                ("tab", 0),
+                ("shift-tab", 3),
+                ("shift-tab", 2),
+                ("shift-tab", 1),
+                ("shift-tab", 0),
+            ] {
+                window.press(key, cx);
+                assert!(
+                    stops[expected].is_focused(window),
+                    "{key} should focus stop {expected}"
+                );
+            }
+        })
+        .unwrap();
+    }
 }

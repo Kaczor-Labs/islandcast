@@ -44,6 +44,7 @@ pub(crate) struct Picker {
     pub preferences: Preferences,
     pub shortcut: Option<Chord>,
     pub shortcut_note: Option<SharedString>,
+    pub storage_warning: Option<&'static str>,
     pub session: Option<Session>,
 }
 

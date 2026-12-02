@@ -10,7 +10,7 @@ use islandcast_core::text_items::placeholders::{Argument, Arguments};
 use super::{Dispatch, Library, Page, Request, Screen, TextItems, editor::Editor};
 use crate::images::Images;
 
-fn open(
+pub(super) fn open(
     screen: Screen,
     cx: &mut TestAppContext,
 ) -> (
@@ -229,6 +229,7 @@ fn a_required_choice_starts_on_its_first_option(cx: &mut TestAppContext) {
     );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        window.input("arbitrary text", cx);
         window.press("enter", cx);
     })
     .expect("the prompt is open");

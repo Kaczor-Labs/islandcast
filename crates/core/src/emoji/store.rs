@@ -62,6 +62,11 @@ impl Store {
         Self::initialize(Connection::open_in_memory()?)
     }
 
+    /// Whether this store writes changes to a database on disk.
+    pub fn is_persistent(&self) -> bool {
+        self.connection.path().is_some_and(|path| !path.is_empty())
+    }
+
     fn initialize(mut connection: Connection) -> Result<Self, StoreError> {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(
@@ -406,6 +411,13 @@ fn write_pins<'a>(
 #[cfg(test)]
 mod tests {
     use super::{Action, Catalog, Store, Tone, Usage};
+
+    #[test]
+    fn distinguishes_session_storage_from_disk_storage() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(Store::open(directory.path()).unwrap().is_persistent());
+        assert!(!Store::in_memory().unwrap().is_persistent());
+    }
 
     #[test]
     fn pin_errors_are_visible_and_history_errors_do_not_block_delivery() {

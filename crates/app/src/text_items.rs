@@ -22,7 +22,7 @@ use islandcast_core::text_items::{
     snippets::{self, KeywordBuffer, ListenerAction, ListenerState, TapState, listener_action},
 };
 use islandcast_mac::text_items::{
-    KeywordTap, ShortcutRegistration, SnippetWatch, TextTarget, WorkspaceWatch,
+    KeywordTap, ShortcutRegistration, SnippetWatch, TextTarget, WatchError, WorkspaceWatch,
     accessibility_granted, compare_names, session_active,
 };
 use islandcast_ui::settings::text_items::TextItemsSettings;
@@ -42,7 +42,7 @@ const LINKS: [Command; 4] = [
 const SNIPPETS: [Command; 2] = [Command::SearchSnippets, Command::CreateSnippet];
 
 enum Event {
-    Reload,
+    Watch(u64, Result<(), WatchError>),
     Workspace,
     Shortcut(HotKey),
 }
@@ -61,6 +61,33 @@ enum Confirmation {
     DefaultHandler(quicklinks::OpenRequest),
 }
 
+struct SnippetLoad {
+    library: Option<snippets::Snippets>,
+    result: Result<(snippets::Snapshot, Vec<PathBuf>), snippets::Error>,
+}
+
+impl SnippetLoad {
+    fn read(folder: PathBuf, watching: bool) -> Self {
+        match snippets::Snippets::open(&folder) {
+            Ok(library) => {
+                let result = if watching {
+                    library.list_with_linked_paths()
+                } else {
+                    library.list().map(|snapshot| (snapshot, Vec::new()))
+                };
+                Self {
+                    library: Some(library),
+                    result,
+                }
+            }
+            Err(error) => Self {
+                library: None,
+                result: Err(error),
+            },
+        }
+    }
+}
+
 struct Runtime {
     island: Weak<OnceCell<Rc<Island>>>,
     library: Entity<Library>,
@@ -71,9 +98,15 @@ struct Runtime {
     snippets: RefCell<Option<snippets::Snippets>>,
     snapshot: RefCell<Rc<snippets::Snapshot>>,
     snippet_error: RefCell<Option<String>>,
+    snippet_folder: RefCell<Option<PathBuf>>,
+    reload: async_channel::Sender<()>,
+    reload_revision: Cell<u64>,
+    linked_paths: RefCell<Option<Vec<PathBuf>>>,
     events: async_channel::Sender<Event>,
     workspace: RefCell<Option<WorkspaceWatch>>,
     watch: RefCell<Option<SnippetWatch>>,
+    watch_revision: Cell<u64>,
+    watch_error: RefCell<Option<String>>,
     tap: RefCell<Option<KeywordTap>>,
     keywords: RefCell<KeywordBuffer>,
     shortcuts: RefCell<Vec<(HotKey, quicklinks::Shortcut, ShortcutRegistration)>>,
@@ -97,43 +130,7 @@ impl Global for Feature {}
 pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
     let Some(data) = data_folder() else { return };
     let (events, receiver) = async_channel::unbounded();
-    let runtime = Rc::new(Runtime {
-        island: Rc::downgrade(island),
-        library: cx.new(|_| Library::default()),
-        links: RefCell::new(
-            quicklinks::Quicklinks::open_ordered_by(&data, compare_names)
-                .map_err(|error| error.to_string()),
-        ),
-        snippet_preferences: RefCell::new(
-            snippets::Preferences::load(&data).map_err(|error| error.to_string()),
-        ),
-        home: std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default(),
-        saved_shortcuts: RefCell::new(
-            snippets::Shortcuts::load(&data).map_err(|error| error.to_string()),
-        ),
-        data,
-        snippets: RefCell::new(None),
-        snapshot: RefCell::new(Rc::default()),
-        snippet_error: RefCell::new(None),
-        events,
-        workspace: RefCell::new(None),
-        watch: RefCell::new(None),
-        tap: RefCell::new(None),
-        keywords: RefCell::new(KeywordBuffer::default()),
-        shortcuts: RefCell::new(Vec::new()),
-        capture: RefCell::new(None),
-        target: RefCell::new(None),
-        page: RefCell::new(None),
-        separate_window: Cell::new(None),
-        browser: Cell::new(None),
-        return_to: Cell::new(ReturnTo::Root),
-        pending: RefCell::new(None),
-        confirmation: RefCell::new(None),
-        generation: Cell::new(0),
-        favorite_revision: Cell::new(0),
-    });
+    let runtime = Runtime::new(island, data, events, cx);
     cx.set_global(Feature(runtime.clone()));
     cx.on_window_closed({
         let runtime = Rc::downgrade(&runtime);
@@ -156,20 +153,19 @@ pub(super) fn setup(island: &Rc<OnceCell<Rc<Island>>>, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok(event) = receiver.recv().await {
             cx.update(|cx| match event {
-                Event::Reload => {
-                    // A removed folder is recreated by the reload and watched again
-                    // (Tinycast/Features/Snippets/Model/SnippetsStore.swift:356-365).
-                    let removed = runtime
-                        .snippets
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|library| !library.folder().is_dir());
-                    if removed {
-                        runtime.watch.take();
+                Event::Watch(revision, result) => {
+                    if runtime.watch_revision.get() != revision || runtime.watch.borrow().is_none()
+                    {
+                        return;
                     }
-                    runtime.reload_snippets();
-                    runtime.sync_listener(cx);
-                    runtime.publish(cx);
+                    if let Err(error) = result {
+                        runtime.watch.take();
+                        runtime.watch_error.replace(Some(error.to_string()));
+                        runtime.reload_snippets();
+                        runtime.publish(cx);
+                    } else {
+                        runtime.queue_snippet_reload();
+                    }
                 }
                 Event::Workspace => {
                     runtime
@@ -336,6 +332,81 @@ pub(super) fn root_item(
 }
 
 impl Runtime {
+    fn new(
+        island: &Rc<OnceCell<Rc<Island>>>,
+        data: PathBuf,
+        events: async_channel::Sender<Event>,
+        cx: &mut App,
+    ) -> Rc<Self> {
+        let (reload, requests) = async_channel::bounded(1);
+        let runtime = Rc::new(Self {
+            island: Rc::downgrade(island),
+            library: cx.new(|_| Library::default()),
+            links: RefCell::new(
+                quicklinks::Quicklinks::open_ordered_by(&data, compare_names)
+                    .map_err(|error| error.to_string()),
+            ),
+            snippet_preferences: RefCell::new(
+                snippets::Preferences::load(&data).map_err(|error| error.to_string()),
+            ),
+            home: std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+            saved_shortcuts: RefCell::new(
+                snippets::Shortcuts::load(&data).map_err(|error| error.to_string()),
+            ),
+            data,
+            snippets: RefCell::new(None),
+            snapshot: RefCell::new(Rc::default()),
+            snippet_error: RefCell::new(None),
+            snippet_folder: RefCell::new(None),
+            reload,
+            reload_revision: Cell::new(0),
+            linked_paths: RefCell::new(None),
+            events,
+            workspace: RefCell::new(None),
+            watch: RefCell::new(None),
+            watch_revision: Cell::new(0),
+            watch_error: RefCell::new(None),
+            tap: RefCell::new(None),
+            keywords: RefCell::new(KeywordBuffer::default()),
+            shortcuts: RefCell::new(Vec::new()),
+            capture: RefCell::new(None),
+            target: RefCell::new(None),
+            page: RefCell::new(None),
+            separate_window: Cell::new(None),
+            browser: Cell::new(None),
+            return_to: Cell::new(ReturnTo::Root),
+            pending: RefCell::new(None),
+            confirmation: RefCell::new(None),
+            generation: Cell::new(0),
+            favorite_revision: Cell::new(0),
+        });
+        let weak = Rc::downgrade(&runtime);
+        cx.spawn(async move |cx| {
+            while requests.recv().await.is_ok() {
+                let Some(runtime) = weak.upgrade() else { break };
+                let Some(folder) = runtime.snippet_folder.borrow().clone() else {
+                    continue;
+                };
+                let revision = runtime.reload_revision.get();
+                let watching = runtime.snippets_enabled() == Enabled::On;
+                let load = cx
+                    .background_spawn(async move { SnippetLoad::read(folder, watching) })
+                    .await;
+                if runtime.reload_revision.get() == revision {
+                    cx.update(|cx| {
+                        runtime.apply_snippet_load(load, watching);
+                        runtime.sync_listener(cx);
+                        runtime.publish(cx);
+                    });
+                }
+            }
+        })
+        .detach();
+        runtime
+    }
+
     fn island(&self) -> Option<Rc<Island>> {
         self.island.upgrade()?.get().cloned()
     }
@@ -501,26 +572,62 @@ impl Runtime {
     }
 
     fn open_snippets(&self) {
-        self.watch.take();
-        self.snippets.take();
-        if let Ok(preferences) = self.snippet_preferences.borrow().as_ref() {
-            let folder = preferences.folder(&self.data);
-            match snippets::Snippets::open(&folder) {
-                Ok(library) => {
-                    self.snippets.replace(Some(library));
-                }
-                Err(error) => {
-                    self.snippet_error.replace(Some(error.to_string()));
-                }
-            }
+        let folder = self
+            .snippet_preferences
+            .borrow()
+            .as_ref()
+            .ok()
+            .map(|preferences| preferences.folder(&self.data));
+        let changed_folder = *self.snippet_folder.borrow() != folder;
+        self.snippet_folder.replace(folder);
+        if changed_folder {
+            self.watch.take();
+            self.watch_error.take();
+            self.linked_paths.take();
+            self.snippets.take();
+            self.snippet_error.take();
+        }
+        if changed_folder
+            || self.snippets_enabled() == Enabled::On && self.linked_paths.borrow().is_none()
+        {
+            self.update_snapshot(snippets::Snapshot::default());
         }
         self.reload_snippets();
     }
 
     fn reload_snippets(&self) {
-        let library = self.snippets.borrow();
-        let snapshot = match library.as_ref().map(snippets::Snippets::list) {
-            Some(Ok(snapshot)) => {
+        self.reload_revision
+            .set(self.reload_revision.get().wrapping_add(1));
+        self.queue_snippet_reload();
+    }
+
+    fn queue_snippet_reload(&self) {
+        let _ = self.reload.try_send(());
+    }
+
+    fn apply_snippet_load(&self, load: SnippetLoad, watching: bool) {
+        if let Some(library) = load.library {
+            if self
+                .snippets
+                .borrow()
+                .as_ref()
+                .map(snippets::Snippets::folder)
+                != Some(library.folder())
+            {
+                self.watch.take();
+                self.linked_paths.take();
+            }
+            self.snippets.replace(Some(library));
+        }
+        let snapshot = match load.result {
+            Ok((snapshot, linked_paths)) => {
+                if watching
+                    && self.snippets_enabled() == Enabled::On
+                    && self.linked_paths.borrow().as_ref() != Some(&linked_paths)
+                {
+                    self.watch.take();
+                    self.linked_paths.replace(Some(linked_paths));
+                }
                 let issues = snapshot
                     .issues
                     .iter()
@@ -537,12 +644,15 @@ impl Runtime {
                 }
                 snapshot
             }
-            Some(Err(error)) => {
+            Err(error) => {
                 self.snippet_error.replace(Some(error.to_string()));
                 snippets::Snapshot::default()
             }
-            None => snippets::Snapshot::default(),
         };
+        self.update_snapshot(snapshot);
+    }
+
+    fn update_snapshot(&self, snapshot: snippets::Snapshot) {
         if self.snapshot.borrow().records != snapshot.records {
             let enabled = self.snippets_enabled();
             self.keywords.borrow_mut().update(&snapshot, enabled);
@@ -610,11 +720,16 @@ impl Runtime {
                 Item::Snippet(_) => None,
             })
             .collect();
-        let snippets_error = snippets
-            .as_ref()
-            .err()
-            .cloned()
-            .or_else(|| self.snippet_error.borrow().clone());
+        let snippets_error = snippets.as_ref().err().cloned().or_else(|| {
+            match (
+                self.watch_error.borrow().as_ref(),
+                self.snippet_error.borrow().as_ref(),
+            ) {
+                (Some(watch), Some(load)) => Some(format!("{watch}\n{load}")),
+                (Some(error), None) | (None, Some(error)) => Some(error.clone()),
+                (None, None) => None,
+            }
+        });
         let snippet_rows = snippet_rows
             .into_iter()
             .map(Item::Snippet)
@@ -764,11 +879,12 @@ impl Runtime {
     /// Snippets watches its folder and app switches only while it is on
     /// (Tinycast/Features/Snippets/UI/SnippetCoordinator.swift:106-119,
     /// Tinycast/Features/Snippets/Service/SnippetKeywordListener.swift:169-188).
-    fn sync_watches(&self) {
+    fn sync_watches(&self) -> bool {
         if self.snippets_enabled() == Enabled::Off {
             self.watch.take();
             self.workspace.take();
-            return;
+            self.linked_paths.take();
+            return self.watch_error.take().is_some();
         }
         if self.workspace.borrow().is_none() {
             let events = self.events.clone();
@@ -777,33 +893,38 @@ impl Runtime {
             }));
         }
         if self.watch.borrow().is_some() {
-            return;
+            return false;
         }
-        let Some(folder) = self
-            .snippets
-            .borrow()
-            .as_ref()
-            .map(|library| library.folder().to_owned())
-        else {
-            return;
+        let library = self.snippets.borrow();
+        let paths = self.linked_paths.borrow();
+        let (Some(library), Some(paths)) = (library.as_ref(), paths.as_ref()) else {
+            return false;
         };
         let events = self.events.clone();
-        match SnippetWatch::start(&folder, move |_| {
-            let _ = events.try_send(Event::Reload);
+        let revision = self.watch_revision.get().wrapping_add(1);
+        self.watch_revision.set(revision);
+        match SnippetWatch::start_with_linked_paths(library.folder(), paths, move |result| {
+            let _ = events.try_send(Event::Watch(revision, result));
         }) {
             Ok(watch) => {
                 self.watch.replace(Some(watch));
+                // Catch edits between reading the files and starting the stream.
+                self.queue_snippet_reload();
+                self.watch_error.take().is_some()
             }
             Err(error) => {
-                self.snippet_error.replace(Some(error.to_string()));
+                let error = error.to_string();
+                let changed = self.watch_error.borrow().as_ref() != Some(&error);
+                self.watch_error.replace(Some(error));
+                changed
             }
         }
     }
 
     fn sync_listener(self: &Rc<Self>, cx: &mut App) -> bool {
-        self.sync_watches();
+        let watch_changed = self.sync_watches();
         let enabled = self.snippets_enabled();
-        let session = if session_active() && accessibility_granted() {
+        let session = if enabled == Enabled::On && session_active() && accessibility_granted() {
             ListenerState::Active
         } else {
             ListenerState::NeedsAccessibility
@@ -813,7 +934,7 @@ impl Runtime {
             .borrow()
             .as_ref()
             .map_or(TapState::Absent, KeywordTap::state);
-        match listener_action(enabled, session, state).1 {
+        let listener_changed = match listener_action(enabled, session, state).1 {
             ListenerAction::Keep => false,
             ListenerAction::Remove => {
                 self.tap.take();
@@ -869,10 +990,38 @@ impl Runtime {
                     true
                 }
             }
-        }
+        };
+        listener_changed || watch_changed
     }
 }
 
 fn epoch() -> i64 {
     (now() * 1_000.0) as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn snippet_reload_can_return_before_loading_the_folder(cx: &mut TestAppContext) {
+        let data = tempfile::tempdir().unwrap();
+        let folder = snippets::Preferences::default().folder(data.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("entry.md"), "Snippet body").unwrap();
+
+        let runtime = cx.update(|cx| {
+            let (events, _) = async_channel::unbounded();
+            let runtime = Runtime::new(&Rc::default(), data.path().to_owned(), events, cx);
+            runtime.open_snippets();
+            assert!(runtime.snapshot.borrow().records.is_empty());
+            runtime
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            runtime.snapshot.borrow().records[0].draft.body,
+            "Snippet body"
+        );
+    }
 }

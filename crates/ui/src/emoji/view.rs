@@ -270,11 +270,31 @@ impl Launcher {
                 .bottom(px(size::BOTTOM_BAR_HEIGHT))
                 .left(px(GRID_INSET))
                 .right(px(GRID_INSET))
-                .overflow_hidden()
-                .child(body)
-                .when(grid.empty_message().is_empty(), |view| {
-                    view.child(Scrollbar::vertical(&grid.list))
+                .flex()
+                .flex_col()
+                .when_some(self.emoji.storage_warning, |view, warning| {
+                    view.child(
+                        div()
+                            .flex_none()
+                            .mb(px(spacing::SM))
+                            .px(px(spacing::SM))
+                            .py(px(spacing::XS))
+                            .rounded(px(radius::ROW))
+                            .bg(theme::control_surface())
+                            .child(text(warning, font::ROW_TITLE, theme::text_primary())),
+                    )
                 })
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(body)
+                        .when(grid.empty_message().is_empty(), |view| {
+                            view.child(Scrollbar::vertical(&grid.list))
+                        }),
+                )
                 .into_any_element(),
         )
     }
