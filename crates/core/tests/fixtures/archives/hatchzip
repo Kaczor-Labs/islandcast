@@ -1,0 +1,37 @@
+#!/bin/sh
+case "$1:${2##*/}" in
+list:*.listed.zip) cat "$2"; exit 0 ;;
+extract:*.listed.zip)
+  # A naive tool: it writes every listed name under the output folder, and a half-way
+  # failure stops after the first one.
+  sed '$d' "$2" | cut -c13- | while IFS= read -r entry; do
+    mkdir -p "$(dirname "$4/$entry")" && printf x > "$4/$entry"
+    case "$2" in *half*) exit 4 ;; esac
+  done
+  exit $? ;;
+esac
+case "$1" in
+list)
+  case "${2##*/}" in
+    locked.zip|proven.zip)
+      [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
+    recover.7z|elsewhere.7z)
+      [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
+    swapped.zip) printf replaced > "$2.new" && mv "$2.new" "$2" ;;
+  esac
+  printf '%s\n' '       3 B  notes.txt' '1 file, 3 B uncompressed, 300 B archive' ;;
+extract)
+  case "${2##*/}" in
+    damaged.zip) printf partial > "$4/notes.txt"; exit 4 ;;
+    recover.7z) [ -f "$4/checkpoint" ] || exit 1; rm "$4/checkpoint" ;;
+    elsewhere.7z) printf '%s\n' 'already partially extracted to another directory' >&2; exit 1 ;;
+    nospace.zip) [ "$6" = "-y" ] || exit 3 ;;
+    proven.zip) exit 5 ;;
+    late.zip) [ "${HATCHZIP_PASSWORD:-}" = 'right password' ] || exit 5 ;;
+    rewritten.zip) printf rewritten > "$2.new" && mv "$2.new" "$2" ;;
+  esac
+  [ "$6" != "-y" ] || rm "$2"
+  printf abc > "$4/notes.txt" ;;
+check) printf '%s\n' 'Needs 3 B more' ;;
+restore) exit 0 ;;
+esac
