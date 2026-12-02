@@ -761,7 +761,7 @@ impl Render for Page {
                 )],
             )]
             .into_iter()
-            .chain(self.builtins(state, cx, &Builtin::ALL[9..13]))
+            .chain(self.builtins(state, cx, &Builtin::SMALL_TOOLS))
             .chain([form::section(
                 Some("Calculator"),
                 vec![

@@ -1,4 +1,12 @@
-use super::{Outcome, clean, cleaned};
+use super::{Outcome, clean, clean_with};
+use crate::clipboard::LinkRules;
+
+fn cleaned(input: &str) -> String {
+    match clean(input) {
+        Outcome::Cleaned(url) => url,
+        Outcome::AlreadyClean | Outcome::NotUrl => input.to_owned(),
+    }
+}
 
 fn cleans(input: &str, expected: &str) {
     assert_eq!(
@@ -139,4 +147,81 @@ fn cleaning_twice_changes_nothing_more() {
         assert_eq!(cleaned(&once), once, "{input}");
         assert_ne!(clean(&once), Outcome::Cleaned(once.clone()), "{input}");
     }
+}
+
+#[test]
+fn leaves_non_retail_amazon_hosts_alone() {
+    for host in [
+        "amazon.dev",
+        "amazon.io",
+        "amazon.app",
+        "amazon.foo.com",
+        "amazon.org.pl",
+        "aws.amazon.com",
+        "docs.aws.amazon.com",
+        "developer.amazon.com",
+    ] {
+        let input = format!("https://{host}/a/ref=x?ref=1&sr=2&tag=3&qid=4");
+        assert_eq!(clean(&input), Outcome::AlreadyClean, "{input}");
+    }
+    cleans(
+        "https://www.amazon.co.uk/dp/B001/ref=foo?tag=x&qid=1",
+        "https://www.amazon.co.uk/dp/B001",
+    );
+    cleans(
+        "https://smile.amazon.com.au/dp/B001/ref=x?sr=1&psc=1",
+        "https://smile.amazon.com.au/dp/B001?psc=1",
+    );
+}
+
+#[test]
+fn shares_built_in_rules_with_copied_link_cleanup() {
+    cleans(
+        "https://x.com/a/status/1?s=20&t=abc",
+        "https://x.com/a/status/1",
+    );
+    cleans(
+        "https://www.reddit.com/r/a/?share_id=1&rdt=2",
+        "https://www.reddit.com/r/a/",
+    );
+    cleans(
+        "https://example.com/?fb_source=1&__twitter_impression=true&id=2",
+        "https://example.com/?id=2",
+    );
+    assert_eq!(
+        LinkRules::default().clean("https://www.amazon.com/dp/B0/ref=x?tag=a&spm=1&q=2"),
+        Some("https://www.amazon.com/dp/B0?q=2".into())
+    );
+}
+
+#[test]
+fn honours_copied_link_rules() {
+    let rules = LinkRules {
+        keep: "tag, utm_*".into(),
+        extra: "trace".into(),
+        sites: "example.com=sid".into(),
+    };
+    assert_eq!(
+        clean_with(
+            "https://www.amazon.com/dp/B0/ref=x?tag=a&qid=1&utm_source=n",
+            &rules
+        ),
+        Outcome::Cleaned("https://www.amazon.com/dp/B0?tag=a&utm_source=n".into())
+    );
+    assert_eq!(
+        rules.clean("https://www.amazon.com/dp/B0?tag=a&utm_source=n"),
+        None
+    );
+    assert_eq!(
+        clean_with("https://a.example.com/?trace=1&sid=2&q=3", &rules),
+        Outcome::Cleaned("https://a.example.com/?q=3".into())
+    );
+    let keep_ref = LinkRules {
+        keep: "ref".into(),
+        ..LinkRules::default()
+    };
+    assert_eq!(
+        clean_with("https://www.amazon.com/dp/B0/ref=x?ref=y", &keep_ref),
+        Outcome::AlreadyClean
+    );
 }

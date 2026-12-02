@@ -7,16 +7,13 @@ use url::Host;
 
 use super::queue::{http_url, links};
 use super::{Cancellation, Notice};
+use crate::clipboard::LinkRules;
+use crate::url_cleaner::{self, Outcome};
 
 const LETTERS: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ";
 const DIGITS: &[u8] = b"23456789";
 const SIGNS: &[u8] = b"!@#$*^&%";
 const LENGTH: usize = 24;
-const TRACKING: &[&str] = &[
-    "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "twclid", "ttclid",
-    "igshid", "igsh", "mc_cid", "mc_eid", "_ga", "_gl", "_hsenc", "_hsmi", "mkt_tok", "vero_id",
-    "ref_src", "ref_url", "spm",
-];
 
 /// A Small Tools failure the launcher can present independently from other errors.
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
@@ -91,35 +88,7 @@ pub fn clean_link(link: &str) -> Option<String> {
     if !allowed {
         return None;
     }
-    let (before_fragment, fragment) = link
-        .split_once('#')
-        .map_or((link, None), |(url, frag)| (url, Some(frag)));
-    let Some((base, query)) = before_fragment.split_once('?') else {
-        return Some(link.to_owned());
-    };
-    let kept: Vec<_> = query
-        .split('&')
-        .filter(|part| {
-            let key = part.split('=').next().unwrap_or("");
-            let key = url::form_urlencoded::parse(key.as_bytes())
-                .next()
-                .map(|(key, _)| key.to_ascii_lowercase());
-            !key.is_some_and(|key| key.starts_with("utm_") || TRACKING.contains(&key.as_str()))
-        })
-        .collect();
-    if kept.len() == query.split('&').count() {
-        return Some(link.to_owned());
-    }
-    let mut clean = base.to_owned();
-    if !kept.is_empty() {
-        clean.push('?');
-        clean.push_str(&kept.join("&"));
-    }
-    if let Some(fragment) = fragment {
-        clean.push('#');
-        clean.push_str(fragment);
-    }
-    Some(clean)
+    Some(crate::clipboard::clean_web_link(link).unwrap_or_else(|| link.to_owned()))
 }
 
 /// Forms a TinyURL request for an eligible link.
@@ -245,6 +214,19 @@ impl Operation {
         Ok("Password Copied".into())
     }
 
+    /// Cleans the clipboard's address and writes it back only when something was removed.
+    pub fn clean_url(&self, system: &mut impl System, rules: &LinkRules) -> Result<String, Error> {
+        match url_cleaner::clean_with(&system.clipboard().unwrap_or_default(), rules) {
+            Outcome::Cleaned(url) => {
+                self.check()?;
+                system.copy(&url, ClipboardVisibility::Ordinary)?;
+                Ok("Clean URL Copied".into())
+            }
+            Outcome::AlreadyClean => Ok("URL Already Clean".into()),
+            Outcome::NotUrl => Err(Error::NoClipboardLink),
+        }
+    }
+
     /// Finds, cleans, shortens and copies the first eligible link.
     pub fn shorten_link(&self, system: &mut impl System) -> Result<String, Error> {
         self.check()?;
@@ -306,6 +288,10 @@ mod tests {
             clean_link("https://example.com/a?%75TM_source=x&q=two%20words#top").as_deref(),
             Some("https://example.com/a?q=two%20words#top")
         );
+        assert_eq!(
+            clean_link("https://x.com/a/status/1?s=20&q=1").as_deref(),
+            Some("https://x.com/a/status/1?q=1")
+        );
         for link in [
             "http://localhost:3000",
             "http://%31%32%37.0.0.1/a",
@@ -334,6 +320,81 @@ mod tests {
         ] {
             assert_eq!(tinyurl_reply(200, bad.as_bytes()), Err(Error::InvalidReply));
         }
+    }
+
+    #[derive(Default)]
+    struct Board {
+        text: Option<String>,
+        written: Option<String>,
+        broken: bool,
+    }
+
+    impl System for Board {
+        fn clipboard(&mut self) -> Option<String> {
+            self.text.clone()
+        }
+        fn copy(&mut self, value: &str, _: ClipboardVisibility) -> Result<(), Error> {
+            if self.broken {
+                return Err(Error::Clipboard);
+            }
+            self.written = Some(value.to_owned());
+            Ok(())
+        }
+        fn browser_url(&mut self, _: &Cancellation) -> Result<Option<String>, Error> {
+            unreachable!()
+        }
+        fn shorten(&mut self, _: &str, _: &Cancellation) -> Result<(u16, Vec<u8>), Error> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn clean_url_writes_only_a_changed_address() {
+        let operation = Operation::default();
+        let rules = LinkRules::default();
+        let mut board = Board {
+            text: Some("https://example.com/?q=1&utm_source=x".into()),
+            ..Board::default()
+        };
+        assert_eq!(
+            operation.clean_url(&mut board, &rules).as_deref(),
+            Ok("Clean URL Copied")
+        );
+        assert_eq!(board.written.as_deref(), Some("https://example.com/?q=1"));
+        let keep = LinkRules {
+            keep: "fbclid".into(),
+            ..LinkRules::default()
+        };
+        for (text, rules, result) in [
+            (
+                Some("https://example.com/"),
+                &rules,
+                Ok("URL Already Clean"),
+            ),
+            (
+                Some("https://example.com/?fbclid=1"),
+                &keep,
+                Ok("URL Already Clean"),
+            ),
+            (Some("hello"), &rules, Err(&Error::NoClipboardLink)),
+            (None, &rules, Err(&Error::NoClipboardLink)),
+        ] {
+            let mut board = Board {
+                text: text.map(Into::into),
+                ..Board::default()
+            };
+            assert_eq!(operation.clean_url(&mut board, rules).as_deref(), result);
+            assert_eq!(board.written, None);
+        }
+        let mut board = Board {
+            text: Some("https://example.com/?fbclid=1".into()),
+            broken: true,
+            ..Board::default()
+        };
+        assert_eq!(
+            operation.clean_url(&mut board, &rules),
+            Err(Error::Clipboard)
+        );
     }
 
     #[test]

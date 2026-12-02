@@ -113,6 +113,12 @@ impl Builtin {
         Self::CleanUrl,
         Self::CalculatorHistory,
     ];
+    pub const SMALL_TOOLS: [Self; 4] = [
+        Self::Password,
+        Self::ShortLink,
+        Self::AirDrop,
+        Self::CleanUrl,
+    ];
 
     /// Stable launcher row identifier.
     pub fn entry_id(self) -> &'static str {

@@ -30,9 +30,9 @@ use islandcast_core::clipboard::{
     Action, Backlog, Board, CaptureEnvironment, Command, Content, CopyPath, CopyPathError,
     CopyText, CopyTextResult, Details, Entry, EntryId, FinderKeys, FinderRoute, Frame, History,
     HistoryAction, HistoryDelivery, HistoryEffect, HistoryError, HistoryTarget, ImageCapture,
-    ImageKeyRoute, ImageSaveError, ImageSaves, MAX_TEXT_LENGTH, OcrQueue, PREVIEW_PIXELS,
-    PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS,
-    RenameFront, Settings, Switch, TypeFilter, notice,
+    ImageKeyRoute, ImageSaveError, ImageSaves, LinkRules, MAX_TEXT_LENGTH, OcrQueue,
+    PREVIEW_PIXELS, PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult,
+    ROW_PIXELS, RenameFront, Settings, Switch, TypeFilter, notice,
 };
 use islandcast_core::island::notice::{self as island_notice, Notice as IslandNotice, Stack};
 use islandcast_core::launcher::command::{self, Command as LauncherCommand};
@@ -356,6 +356,16 @@ pub(crate) fn run_taildrop(id: &str, cx: &mut App) {
     if let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) {
         clipboard.run_taildrop(id, Origin::Launcher, cx);
     }
+}
+
+/// The copied-link rules, so `Clean URL` keeps what Clean Copied Links keeps.
+pub(crate) fn link_rules() -> LinkRules {
+    CLIPBOARD.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|clipboard| clipboard.history.borrow().settings().links.clone())
+            .unwrap_or_default()
+    })
 }
 
 /// Supplies the active clipboard history to text-item placeholders.
