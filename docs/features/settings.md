@@ -8,7 +8,7 @@ Search: type in the field at the top of the sidebar, or press Command–F to put
 
 Pages:
 
-- **General**: the launcher shortcut, launch at login, pop-to-root delay, Escape behavior, animation, calculator number format, suggestions, search sensitivity and learned ranking.
+- **General**: the launcher shortcut, launch at login, pop-to-root delay, Escape behavior, animation, calculator number format, suggestions, search sensitivity, learned ranking and the [script commands](script-commands.md) folder.
 - **Applications** and **System Actions**: a switch for the whole category, then every item with an alias field, a hot key recorder and a checkbox that hides it from the launcher. The filter narrows the list. Applications also has Search Scopes for adding or removing folders or individual application bundles and restoring defaults. Changes rescan only the application entries. Missing-location warnings refresh when Settings regains focus. A feature's own page lists that feature's commands the same way.
 - **Backup**: export settings and local feature data, or validate and restore an Islandcast backup. See [Backup](backup.md).
 - **Small Tools**: the Small Tools switch and its commands: Generate Password, Shorten Link, AirDrop Selected Files and [Clean URL](url-cleaner.md). Copied links are cleaned by Clean Copied Links on the Clipboard & Files page.

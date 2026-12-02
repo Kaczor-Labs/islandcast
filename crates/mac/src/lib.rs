@@ -7,6 +7,7 @@ pub mod capture;
 pub mod clipboard;
 pub mod downloads_extras;
 mod memory;
+pub mod script_commands;
 mod settings_window;
 mod shortcut;
 mod symbols;

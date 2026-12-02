@@ -20,6 +20,7 @@ pub mod keyboard_mouse;
 pub mod launcher;
 pub mod mac_tools;
 pub mod processes;
+pub mod script_commands;
 pub mod settings;
 pub mod taildrop;
 pub mod text_items;

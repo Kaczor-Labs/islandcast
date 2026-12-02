@@ -51,6 +51,7 @@ mod file_search;
 mod keyboard_mouse;
 mod mac_tools;
 mod processes;
+mod script_commands;
 mod window_management;
 use std::time::Instant;
 
@@ -293,6 +294,7 @@ fn start(cx: &mut App) {
         pill_view,
         download_pill_width: Cell::new(PILL_WIDTH),
         archive_pill_width: Cell::new(PILL_WIDTH),
+        script_pill_width: Cell::new(PILL_WIDTH),
         launcher_search_expires: Cell::new(None),
         application_scan: RefCell::new(None),
         previous_app_pid: Cell::new(None),
@@ -470,6 +472,7 @@ fn start(cx: &mut App) {
     capture::setup(&bound, cx);
     downloads_extras::setup(&bound, cx);
     archives::setup(&bound, cx);
+    script_commands::setup(&bound, cx);
 }
 
 /// Does what the Applications page's Search Scopes ask: opens the panel that adds some, and
@@ -532,8 +535,10 @@ fn open_settings(
                 cx.new(|_| IslandSettings::new(values.preferences.island_shows_in_captures));
             let general = cx.new(|cx| General::new(values, images(), window, cx));
             let calculator_rows = downloads_extras::calculator_rows(cx);
+            let script_folder_row = script_commands::folder_row(cx);
             general.update(cx, |general, _| {
-                general.attach_calculator_rows(calculator_rows)
+                general.attach_calculator_rows(calculator_rows);
+                general.attach_script_folder_row(script_folder_row);
             });
             let about = cx.new(|_| About::new(env!("CARGO_PKG_VERSION"), images()));
             let items = |kind, window: &mut gpui_kit::Window, cx: &mut App| {
@@ -1017,6 +1022,7 @@ struct Island {
     pill_view: Entity<Pill>,
     download_pill_width: Cell<f64>,
     archive_pill_width: Cell<f64>,
+    script_pill_width: Cell<f64>,
     launcher_search_expires: Cell<Option<Instant>>,
     application_scan: RefCell<Option<Task<()>>>,
     previous_app_pid: Cell<Option<i32>>,
@@ -1096,6 +1102,7 @@ impl Island {
         if !self.launcher.is_visible() {
             cx.update(text_items::launcher_opening);
             cx.update(clipboard::launcher_opened);
+            cx.update(script_commands::launcher_opening);
         }
         let running = islandcast_mac::running_applications();
         let preserve_search = self

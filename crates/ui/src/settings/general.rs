@@ -81,6 +81,8 @@ pub struct General {
     _subscriptions: [Subscription; 2],
     /// Rows the calculator feature adds under the number format.
     calculator_rows: Option<gpui_kit::AnyView>,
+    /// The script commands folder row.
+    script_folder_row: Option<gpui_kit::AnyView>,
 }
 
 impl EventEmitter<Change> for General {}
@@ -154,12 +156,18 @@ impl General {
             images,
             _subscriptions: [picked, resigned],
             calculator_rows: None,
+            script_folder_row: None,
         }
     }
 
     /// Adds the calculator feature's own rows to the Calculator section.
     pub fn attach_calculator_rows(&mut self, rows: gpui_kit::AnyView) {
         self.calculator_rows = Some(rows);
+    }
+
+    /// Adds the script commands feature's folder row in its own section.
+    pub fn attach_script_folder_row(&mut self, row: gpui_kit::AnyView) {
+        self.script_folder_row = Some(row);
     }
 
     pub fn is_recording(&self) -> bool {
@@ -475,6 +483,12 @@ impl Render for General {
                         vec![suggestions.build(), sensitivity.build(), ranking.build()],
                     ),
                 ])
+                .chain(self.script_folder_row.clone().map(|row| {
+                    form::section(
+                        Some(Anchor::GENERAL_SCRIPT_FOLDER.title()),
+                        vec![row.into_any_element()],
+                    )
+                }))
                 .collect(),
             ))
     }

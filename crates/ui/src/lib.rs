@@ -7,6 +7,7 @@ pub mod images;
 pub mod island;
 pub mod launcher;
 pub mod processes;
+pub mod script_commands;
 pub mod settings;
 pub mod taildrop;
 pub mod text_items;

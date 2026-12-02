@@ -27,6 +27,7 @@ impl Anchor {
     pub const GENERAL_HYPER_KEY: Self = Self::new(Tab::General, "Hyper Key");
     pub const GENERAL_CALCULATOR: Self = Self::new(Tab::General, "Calculator");
     pub const GENERAL_SEARCH: Self = Self::new(Tab::General, "Search");
+    pub const GENERAL_SCRIPT_FOLDER: Self = Self::new(Tab::General, "Script Folder");
 
     pub const APPLICATIONS_APPLICATIONS: Self = Self::new(Tab::Applications, "Applications");
     pub const APPLICATIONS_SEARCH_SCOPES: Self = Self::new(Tab::Applications, "Search Scopes");
