@@ -34,6 +34,24 @@ final class IslandPagesTests: XCTestCase {
         XCTAssertEqual(fetched, [id])
         XCTAssertEqual(page.cards.first?.windows.first?.remaining_percent, 80)
         XCTAssertEqual(page.cards.first?.error, "Fixture failure")
+
+        var complete: CheckedContinuation<UsagePage.Check?, Never>?
+        var checks = 0
+        let delayedPage = UsagePage(core: core, now: { now }) { _ in
+            checks += 1
+            if checks == 1 { return await withCheckedContinuation { complete = $0 } }
+            return .init(error: "Current failure")
+        }
+        page.close()
+        now = 220
+        let pending = try XCTUnwrap(delayedPage.open())
+        try await waitFor { complete != nil }
+        delayedPage.close()
+        await delayedPage.open()?.value
+        complete?.resume(returning: .init(error: "Late failure"))
+        await pending.value
+        XCTAssertEqual(delayedPage.cards.first?.error, "Current failure")
+        delayedPage.close()
     }
 
     @MainActor
@@ -60,14 +78,72 @@ final class IslandPagesTests: XCTestCase {
         let core = NativeCore()
         XCTAssertTrue(core.open(dataRoot: []))
         defer { core.close() }
-        let page = DayPage(core: core, calendar: { _, _ in .init(authorized: false, events: []) })
+        let page = DayPage(core: core, now: { Date(timeIntervalSince1970: 1000) }, calendar: { _, _ in .init(authorized: false, events: []) })
         page.setEnabled(true)
         XCTAssertFalse(page.hasMinuteWake)
-        page.open()
+        await page.open()?.value
         XCTAssertEqual(page.reply?.calendar, "Calendar access is off")
         XCTAssertTrue(page.hasMinuteWake)
         page.close()
         XCTAssertFalse(page.hasMinuteWake)
+    }
+
+    @MainActor
+    func testDayDisablingCancelsPendingCalendarReadAndHiddenWake() async throws {
+        let core = NativeCore()
+        XCTAssertTrue(core.open(dataRoot: []))
+        defer { core.close() }
+        let requests = DayRequests()
+        let page = DayPage(core: core, now: { Date(timeIntervalSince1970: 1000) }, calendar: { _, _ in
+            await requests.read("calendar")
+            return .init(authorized: true, events: [])
+        })
+        page.setEnabled(true)
+        let task = try XCTUnwrap(page.open())
+        try await waitFor { await requests.started == ["calendar"] }
+        page.setEnabled(false)
+        XCTAssertFalse(page.hasMinuteWake)
+        XCTAssertNil(page.read(force: true))
+        await task.value
+        let cancelled = await requests.cancelled
+        XCTAssertEqual(cancelled, ["calendar"])
+        XCTAssertEqual(page.reply?.calendar, "Calendar access is off")
+    }
+
+    @MainActor
+    func testDayClosingCancelsWeatherAndQuotesWithoutRecordingAFailure() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data(#"{"enabled":true,"place":{"name":"Fixture","latitude":10,"longitude":20},"symbols":"MSFT"}"#.utf8)
+            .write(to: folder.appending(path: "day.json"))
+        let core = NativeCore()
+        XCTAssertTrue(core.open(dataRoot: Array(folder.path.utf8)))
+        defer { core.close() }
+        let requests = DayRequests()
+        let page = DayPage(core: core, now: { Date(timeIntervalSince1970: 1000) }, calendar: { _, _ in .init(authorized: false, events: []) }, fetch: { address in
+            await requests.read(address.contains("open-meteo") ? "weather" : "quotes")
+            return nil
+        })
+        await page.open()?.value
+        try await waitFor { await requests.started == ["weather", "quotes"] }
+        page.close()
+        try await waitFor { await requests.cancelled == ["weather", "quotes"] }
+        XCTAssertEqual(page.reply?.loading, false)
+        XCTAssertEqual(page.reply?.weather_failed, false)
+        XCTAssertFalse(page.hasMinuteWake)
+    }
+
+    @MainActor
+    private func waitFor(_ condition: () async -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !(await condition()) {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("The test operation did not reach its expected state")
+                throw CancellationError()
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
     }
 
     @MainActor
@@ -102,6 +178,50 @@ final class IslandPagesTests: XCTestCase {
         page.setEnabled(false, observe: false)
         XCTAssertEqual(reads.count, 4)
         XCTAssertFalse(page.hasRedraw)
+    }
+
+    @MainActor
+    func testMusicDiscardsLateSnapshotAfterClose() async throws {
+        let core = NativeCore()
+        XCTAssertTrue(core.open(dataRoot: []))
+        defer { core.close() }
+        var pending: CheckedContinuation<Result<String, PageProcess.Failure>, Never>?
+        var reads = 0
+        let page = MusicPage(core: core, run: { _, source in
+            guard source == .spotify else { return .success("") }
+            reads += 1
+            if reads == 2 { return .success("playing\u{1f}Current") }
+            return await withCheckedContinuation { pending = $0 }
+        })
+        page.setEnabled(true, observe: false)
+        let task = page.open()
+        try await waitFor { pending != nil }
+        page.close()
+        XCTAssertFalse(page.hasRedraw)
+        await page.open().value
+        pending?.resume(returning: .success("playing\u{1f}Late"))
+        await task.value
+        XCTAssertEqual(page.reply?.title, "Current")
+        page.close()
+    }
+
+    func testCancelStopsAChildThatHasStarted() async throws {
+        let marker = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let task = Task {
+            await PageProcess.run("/bin/sh", ["-c", #"echo $$ > "$1"; exec /bin/sleep 5"#, "test", marker.path],
+                                  timeout: 6, limit: 64)
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !FileManager.default.fileExists(atPath: marker.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+        let start = ContinuousClock.now
+        task.cancel()
+        let result = await task.value
+        XCTAssertEqual(result, .failure(.cancelled))
+        XCTAssertLessThan(start.duration(to: .now), .seconds(1))
     }
 
     func testProcessDeadlineStopsAnUnresponsiveChild() async {
@@ -178,5 +298,20 @@ final class IslandPagesTests: XCTestCase {
         reading.bytes = 23_000_000_000
         notices.sample()
         XCTAssertNil(notices.reply?.badge)
+    }
+}
+
+
+private actor DayRequests {
+    private(set) var started: Set<String> = []
+    private(set) var cancelled: Set<String> = []
+
+    func read(_ name: String) async {
+        started.insert(name)
+        do {
+            try await Task.sleep(for: .seconds(5))
+        } catch {
+            cancelled.insert(name)
+        }
     }
 }

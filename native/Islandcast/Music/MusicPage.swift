@@ -203,6 +203,7 @@ struct MusicPageView: View {
         switch error {
         case .denied: "\(source.name) Automation access was denied."
         case .timedOut: "\(source.name) did not respond within two seconds."
+        case .cancelled: "\(source.name) request was cancelled."
         case .unavailable: "\(source.name) is unavailable."
         }
     }

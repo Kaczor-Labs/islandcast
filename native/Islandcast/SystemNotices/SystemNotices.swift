@@ -19,7 +19,7 @@ final class SystemNotices {
     private let core: NativeCore
     private let read: () -> Reading
     private let now: () -> UInt64
-    private var source: CFRunLoopSource?
+    private var powerObservation: PowerObservation?
     private var observers: [any NSObjectProtocol] = []
     private(set) var reply: Reply?
     var onBadge: (String?, String?) -> Void = { _, _ in }
@@ -33,13 +33,7 @@ final class SystemNotices {
 
     func start() {
         guard observers.isEmpty else { return }
-        source = IOPSNotificationCreateRunLoopSource({ context in
-            guard let context else { return }
-            MainActor.assumeIsolated {
-                Unmanaged<SystemNotices>.fromOpaque(context).takeUnretainedValue().sample()
-            }
-        }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue()
-        if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes) }
+        powerObservation = PowerObservation(owner: self)
         let center = NSWorkspace.shared.notificationCenter
         observers = [NSWorkspace.didWakeNotification, NSWorkspace.didMountNotification,
                      NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification].map { name in
@@ -51,11 +45,7 @@ final class SystemNotices {
     }
 
     func stop() {
-        if let source {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            CFRunLoopSourceInvalidate(source)
-        }
-        source = nil
+        powerObservation = nil
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         observers.removeAll()
     }
@@ -102,5 +92,38 @@ final class SystemNotices {
             break
         }
         return result
+    }
+}
+
+
+private final class PowerObservation {
+    @MainActor
+    private final class Context {
+        weak var owner: SystemNotices?
+
+        init(owner: SystemNotices) { self.owner = owner }
+    }
+
+    private let context: Context
+    private let source: CFRunLoopSource
+
+    @MainActor
+    init?(owner: SystemNotices) {
+        let context = Context(owner: owner)
+        guard let source = IOPSNotificationCreateRunLoopSource({ info in
+            guard let info else { return }
+            MainActor.assumeIsolated {
+                Unmanaged<Context>.fromOpaque(info).takeUnretainedValue().owner?.sample()
+            }
+        }, Unmanaged.passUnretained(context).toOpaque())?.takeRetainedValue() else { return nil }
+        self.context = context
+        self.source = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+    }
+
+    deinit {
+        CFRunLoopSourceInvalidate(source)
+        // Keep the context alive until any in-flight main run loop callback returns.
+        DispatchQueue.main.async { [context] in withExtendedLifetime(context) {} }
     }
 }

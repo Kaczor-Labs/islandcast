@@ -148,7 +148,6 @@ struct SettingsView: View {
                     Text("Close window and pop to root").tag("closeAndPopToRoot")
                 }.jump("Escape Key Behavior", state: state)
             }
-            IslandPagesSettings(pages: pages, preferences: preferences, state: state)
             GroupBox("Appearance") {
                 Toggle("Show animations", isOn: setting("animationsEnabled", fallback: true)).jump("Show animations", state: state)
             }
@@ -199,6 +198,7 @@ struct SettingsView: View {
                 Button("Reset to Defaults") { preferences.save(["islandAppearance": [:]]) }
                     .jump("Reset to Defaults", state: state)
             }
+            IslandPagesSettings(pages: pages, preferences: preferences, state: state)
         }
     }
 

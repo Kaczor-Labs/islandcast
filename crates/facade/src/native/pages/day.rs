@@ -96,7 +96,10 @@ impl Page {
         match input.event {
             Event::Status => {}
             Event::Open => self.board.set_visible(settings.enabled),
-            Event::Close => self.board.set_visible(false),
+            Event::Close => {
+                self.board.set_visible(false);
+                self.board.cancel_refreshes();
+            }
             Event::Calendar {
                 authorized,
                 events,
@@ -120,13 +123,13 @@ impl Page {
                     .set_events(agenda::today_events(events, input.now, start, end));
                 force = refresh;
             }
-            Event::Weather { place, body } => self.board.finish_weather(
+            Event::Weather { place, body } if self.board.is_visible() => self.board.finish_weather(
                 &place,
                 input.now,
                 body.ok_or(Error::Unavailable)
                     .and_then(|body| weather::parse_weather(body.as_bytes())),
             ),
-            Event::Quotes { symbols, bodies } => {
+            Event::Quotes { symbols, bodies } if self.board.is_visible() => {
                 let results = symbols
                     .iter()
                     .zip(bodies)
@@ -158,10 +161,11 @@ impl Page {
                 settings.enabled = enabled;
                 if !enabled {
                     self.board.set_visible(false);
+                    self.board.cancel_refreshes();
                 }
                 changed = true;
             }
-            Event::Calendar { .. } => {}
+            Event::Calendar { .. } | Event::Weather { .. } | Event::Quotes { .. } => {}
         }
         if changed
             && let Some(path) = path

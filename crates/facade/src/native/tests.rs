@@ -126,10 +126,26 @@ fn native_shell_rejects_missing_and_unsupported_schema_versions() {
 
 #[test]
 fn island_pages_apply_deadlines_and_visibility_through_the_abi() {
-    // SAFETY: The handle is used serially and the disjoint output is freed after each call.
+    let folder = tempfile::tempdir().unwrap();
+    let account = core_rules::ai_usage::Account::new(
+        core_rules::ai_usage::Provider::Codex,
+        "Fixture",
+        "",
+        "",
+    );
+    let account_id = account.id.to_string();
+    core_rules::ai_usage::Store::new(folder.path())
+        .save_accounts(&[account])
+        .unwrap();
+    let root = folder.path().as_os_str().as_encoded_bytes();
+    // SAFETY: The handle is used serially. The readable root lives through open and
+    // disjoint outputs are freed after each call.
     unsafe {
         let mut core = ptr::null_mut();
-        assert_eq!(ic_core_open(ptr::null(), 0, &mut core), OK);
+        assert_eq!(
+            ic_core_open(root.as_ptr(), u32::try_from(root.len()).unwrap(), &mut core),
+            OK
+        );
         let update = |kind: &str, payload: Value| {
             let mut request = payload;
             request["kind"] = json!(kind);
@@ -182,6 +198,18 @@ fn island_pages_apply_deadlines_and_visibility_through_the_abi() {
             1_710_056_160
         );
         assert!(alarms("disable", 1_710_055_861, id)["deadline"].is_null());
+
+        let another = alarms("add", 1_710_055_861, 0);
+        assert!(another["deadline"].is_i64());
+        let off = update(
+            "alarm",
+            json!({
+                "event": "settings", "now": 1_710_055_861, "time_zone": "America/New_York",
+                "enabled": false, "sound": true,
+            }),
+        );
+        assert!(off["deadline"].is_null());
+        assert_eq!(off["enabled"], false);
 
         let notices = |event, now, power, percent| {
             update(
@@ -240,6 +268,33 @@ fn island_pages_apply_deadlines_and_visibility_through_the_abi() {
                 .is_null()
         );
 
+        day("open", json!({}));
+        let agenda = |force| json!({"authorized": false, "events": [], "force": force});
+        let pending = day("calendar", agenda(true));
+        assert!(pending["weather_job"].is_object());
+        let closed = day("close", json!({}));
+        assert_eq!(closed["loading"], false);
+        assert_eq!(closed["weather_stale"], false);
+        let late = day(
+            "weather",
+            json!({"place": pending["weather_job"]["name"], "body": null}),
+        );
+        assert_eq!(late["weather_stale"], false);
+        day("open", json!({}));
+        assert!(day("calendar", agenda(true))["weather_job"].is_object());
+
+        let usage = |event| update("usage", json!({"event": event, "now": 200}));
+        assert_eq!(usage("open")["due"], json!([account_id]));
+        assert_eq!(usage("refresh")["due"], json!([account_id]));
+        usage("close");
+        assert_eq!(usage("refresh")["due"], json!([]));
+        let late = update(
+            "usage",
+            json!({"event":"complete", "now":200, "id": account_id, "error":"Late"}),
+        );
+        assert!(late["cards"][0]["error"].is_null());
+        assert_eq!(usage("open")["due"], json!([account_id]));
+
         let commands = update(
             "launcher",
             json!({"event": "page_commands", "now": 1, "pages": {}}),
@@ -267,4 +322,22 @@ fn island_pages_apply_deadlines_and_visibility_through_the_abi() {
 
         assert_eq!(ic_core_close(core), OK);
     }
+}
+
+#[test]
+fn island_settings_search_target_is_in_the_rendered_tab() {
+    let source = include_str!("../../../../native/Islandcast/Settings/SettingsView.swift");
+    let island = source
+        .split_once("private var island: some View")
+        .unwrap()
+        .1
+        .split_once("private var smallTools: some View")
+        .unwrap()
+        .0;
+    assert!(island.contains("IslandPagesSettings(pages:"));
+    let section = source
+        .split_once("struct IslandPagesSettings: View")
+        .unwrap()
+        .1;
+    assert!(section.contains(".jump(\"System Monitor\", state: state)"));
 }

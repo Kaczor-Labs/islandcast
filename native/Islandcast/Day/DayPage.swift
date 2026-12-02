@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class DayPage {
-    struct Event {
+    struct Event: Sendable {
         let id: String
         let title: String
         let start: Int64
@@ -18,7 +18,7 @@ final class DayPage {
         }
     }
 
-    struct CalendarReading {
+    struct CalendarReading: Sendable {
         let authorized: Bool
         let events: [Event]
     }
@@ -66,9 +66,10 @@ final class DayPage {
     private typealias Fetch = @Sendable (String) async -> String?
     private let core: NativeCore
     private let now: () -> Date
-    private let calendar: @MainActor (Int64, Int64) -> CalendarReading
+    private let calendar: @Sendable (Int64, Int64) async -> CalendarReading
     private let fetch: Fetch
     private let minute = OneShot()
+    private var calendarTask: Task<Void, Never>?
     private var weatherTask: Task<Void, Never>?
     private var quoteTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
@@ -80,7 +81,7 @@ final class DayPage {
     var enabled: Bool { reply?.enabled == true }
 
     init(core: NativeCore, now: @escaping () -> Date = Date.init,
-         calendar: @escaping @MainActor (Int64, Int64) -> CalendarReading = DayPage.readCalendar,
+         calendar: @escaping @Sendable (Int64, Int64) async -> CalendarReading = DayPage.readCalendar,
          fetch: @escaping @Sendable (String) async -> String? = DayPage.fetchFeed) {
         self.core = core
         self.now = now
@@ -90,32 +91,45 @@ final class DayPage {
 
     func load() { update("status") }
 
-    func open() {
+    @discardableResult
+    func open() -> Task<Void, Never>? {
+        guard update("open")?.enabled == true else { return nil }
         visible = true
-        update("open")
-        read()
+        return read()
     }
 
     func close() {
+        guard visible else { return }
         visible = false
         minute.cancel()
+        calendarTask?.cancel()
+        weatherTask?.cancel()
+        quoteTask?.cancel()
         update("close")
     }
 
-    func read(force: Bool = false) {
-        guard visible else { return }
-        if let bounds = reply?.bounds, bounds.count == 2 {
-            let result = calendar(bounds[0], bounds[1])
-            update("calendar", ["authorized": result.authorized, "events": result.events.map(\.fields), "force": force])
+    @discardableResult
+    func read(force: Bool = false) -> Task<Void, Never>? {
+        guard visible, let bounds = update("status")?.bounds, bounds.count == 2 else { return nil }
+        let previous = calendarTask
+        previous?.cancel()
+        let task = Task { [weak self, calendar] in
+            await previous?.value
+            guard !Task.isCancelled, self?.visible == true else { return }
+            let result = await calendar(bounds[0], bounds[1])
+            guard !Task.isCancelled, let self, self.visible else { return }
+            self.update("calendar", ["authorized": result.authorized, "events": result.events.map(\.fields), "force": force])
         }
+        calendarTask = task
         let current = now().timeIntervalSince1970
         minute.schedule(after: 60 - current.truncatingRemainder(dividingBy: 60)) { [weak self] in
-            self?.update("status")
             self?.read()
         }
+        return task
     }
 
     func setEnabled(_ enabled: Bool) {
+        if !enabled { close() }
         update("enable", ["enabled": enabled])
         onConfiguration()
     }
@@ -175,9 +189,9 @@ final class DayPage {
         previous?.cancel()
         weatherTask = Task { [weak self, fetch] in
             await previous?.value
-            guard !Task.isCancelled, let self else { return }
-            let body = self.visible ? await fetch(job.url) : nil
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self?.visible == true else { return }
+            let body = await fetch(job.url)
+            guard !Task.isCancelled, let self, self.visible else { return }
             self.update("weather", ["place": job.name.fields, "body": body as Any? ?? NSNull()])
         }
     }
@@ -187,18 +201,30 @@ final class DayPage {
         previous?.cancel()
         quoteTask = Task { [weak self, fetch] in
             await previous?.value
-            guard !Task.isCancelled, let self else { return }
             var bodies: [Any] = []
             for job in jobs {
-                let body = self.visible && !Task.isCancelled ? await fetch(job.url) : nil
+                guard !Task.isCancelled, self?.visible == true else { return }
+                let body = await fetch(job.url)
                 bodies.append(body as Any? ?? NSNull())
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, let self, self.visible else { return }
             self.update("quotes", ["symbols": jobs.map(\.name), "bodies": bodies])
         }
     }
 
-    private static func readCalendar(_ start: Int64, _ end: Int64) -> CalendarReading {
+    nonisolated private static func readCalendar(_ start: Int64, _ end: Int64) async -> CalendarReading {
+        let work = Task.detached(priority: .userInitiated) {
+            guard !Task.isCancelled else { return CalendarReading(authorized: false, events: []) }
+            return queryCalendar(start, end)
+        }
+        return await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
+    nonisolated private static func queryCalendar(_ start: Int64, _ end: Int64) -> CalendarReading {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
             return .init(authorized: false, events: [])
         }

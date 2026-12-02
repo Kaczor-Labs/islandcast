@@ -4,7 +4,7 @@ An optional launcher page with the weather where the user is, a few market quote
 
 Code: `crates/core/src/day` (the feeds' URLs and replies, the agenda and when to refresh), `crates/ui/src/day` (the page), `crates/ui/src/settings/island.rs` (its Settings section), `crates/mac/src/day.rs` (HTTPS and EventKit), `crates/app/src/day.rs` (the wiring).
 
-The native host opens EventKit only after checking for full access. Day shows the permission state alongside the feeds, and the explicit Settings action is the only path that can request access. The host holds one minute wake while the page is visible and cancels it when navigation closes the page. Core validates and applies feed results against the current city and symbols.
+The native host checks EventKit access and reads events off the main actor. It opens the event store only with full access. Day shows the permission state alongside the feeds, and the explicit Settings action is the only path that can request access. The host holds one minute wake while the page is visible and cancels it when navigation closes the page. Closing or disabling the page cancels its calendar and feed work. A cancelled refresh preserves the last completed feed check. Core applies feed results against the current city and symbols.
 
 ## Feeds
 
