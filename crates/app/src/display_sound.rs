@@ -99,8 +99,8 @@ impl Cancellation {
     }
 }
 
-impl From<KeyAction> for WorkInput {
-    fn from(action: KeyAction) -> Self {
+impl From<&KeyAction> for WorkInput {
+    fn from(action: &KeyAction) -> Self {
         match action {
             KeyAction::Brightness(..) => Self::Brightness,
             KeyAction::Volume(..) | KeyAction::Mute => Self::Volume,
@@ -829,7 +829,9 @@ impl Runtime {
         let audio = self.audio.clone();
         let cancellation = self.input.cancellation.clone();
         let input_generation = match &job {
-            DisplayJob::Key(press, _) => Some((press.action.into(), press.replay.generation)),
+            DisplayJob::Key(press, _) => {
+                Some((WorkInput::from(&press.action), press.replay.generation))
+            }
             DisplayJob::Slider(_, _, generation) => Some((WorkInput::Slider, *generation)),
             _ => None,
         };
@@ -887,10 +889,10 @@ impl Runtime {
                             }
                         }
                         DisplayJob::Key(press, screens) => {
-                            let generation = cancellation.generation(press.action.into());
+                            let input = WorkInput::from(&press.action);
+                            let generation = cancellation.generation(input);
                             let queued_generation = press.replay.generation;
-                            let is_volume =
-                                matches!(WorkInput::from(press.action), WorkInput::Volume);
+                            let is_volume = matches!(input, WorkInput::Volume);
                             let cancelled = || {
                                 generation.load(Ordering::Acquire) != queued_generation
                                     || (is_volume
