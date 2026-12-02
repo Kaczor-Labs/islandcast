@@ -31,9 +31,8 @@ jobs:
     # Our own Macs take this job, because GitHub's free Macs often queue for minutes. Code from a
     # fork must never run on our machines, so a pull request from a fork gets a GitHub-hosted Mac.
     runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["macos-26"]' || '["self-hosted", "macOS", "pool"]') }}
-    env:
-      # Apple's Command Line Tools only: the build must not need Xcode.
-      DEVELOPER_DIR: /Library/Developer/CommandLineTools
+    # No DEVELOPER_DIR here: the job uses the developer directory its Mac has selected, so the
+    # native app's Xcode steps can run beside the Cargo ones.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
