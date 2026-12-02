@@ -1,21 +1,30 @@
 # Islandcast
 
-A Dynamic Island for macOS in Rust with GPUI Kit. Keep it lean: the smallest code that does the job.
+A Dynamic Island for macOS: a Rust core under a native SwiftUI and AppKit app built with Xcode. Keep it lean: the smallest code that does the job.
 
 ## Product philosophy
 
 - Make the pill on a notchless display comfortable to use first.
 - Aim for zero idle wake-ups. React to events and keep polling out.
-- Use stock GPUI Kit components and its default theme. Keep the interface simple and skip gimmicks.
+- Use stock SwiftUI and AppKit controls. Keep the interface simple and skip gimmicks.
 - Base performance decisions on repeatable benchmarks of release builds.
 - Keep public work AGPL-3.0-or-later compatible and private details out of every artifact.
 
 ## Layout
 
-- The README's Map says what each crate holds. A feature is a module folder with the same name in `core` (its rules) and in `ui` (its view), and uses its own folder and the crate roots, never another feature's folder.
+- The README's Map says what each crate holds. A feature is a module folder with the same name in `core` (its rules) and where its view lives (`ui`, then the native app), and uses its own folder and the crate roots, never another feature's folder.
 - Put a rule in `core` when it can be tested without a screen. `core` builds on Linux.
 - Code in `core` that uses SQLite sits behind `#[cfg(feature = "storage")]`. `mac` builds `core` without that feature.
-- Only `mac` calls macOS. Its public functions take and return plain Rust types, so no other crate imports objc2.
+- In Rust, only `mac` calls macOS. Its public functions take and return plain Rust types, so no other crate imports objc2.
+
+## Native app
+
+- The interface is a native Xcode app in SwiftUI and AppKit. It replaces the GPUI crates `ui` and `app`, which stay buildable until a cutover pull request removes them.
+- The app is dark. Its surfaces use the system's native glass on macOS 26 and newer and are solid on older systems, down to macOS 14.
+- The native app holds views and windows only.
+- Swift reaches Rust only through the C ABI of one static library, `libislandcast_core.a`. Keep that ABI thin and versioned: plain C types cross it, and a change to it raises its version.
+- Heavy work runs in a worker: a short-lived process the app starts itself for one job. The worker exits when the job ends, so only the interface process runs between jobs.
+- Each C ABI function has a Rust test that calls it through the ABI. Swift code comes with tests that `xcodebuild test` runs in the macOS job; the pull request that adds the Xcode project adds that step.
 
 ## Interface
 
@@ -38,12 +47,12 @@ A Dynamic Island for macOS in Rust with GPUI Kit. Keep it lean: the smallest cod
 
 ## Build and checks
 
-- Check the build with only Apple's Command Line Tools selected: `DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo build`.
+- Xcode builds the native app. Cargo builds the Rust crates and `libislandcast_core.a`, and needs no Xcode.
 - A worktree made for one task has its own `target`. Delete that `target` when the task's pull request is pushed and its checks have run locally.
-- The app runs on the latest GPUI Kit, which brings gpui. An update repeats the idle measurement in `docs/features/island.md`.
-- The minimum is macOS 14 (`.cargo/config.toml`): on older systems gpui wakes the app on every display refresh.
+- While the GPUI crates remain, a GPUI Kit update repeats the idle measurement in `docs/features/island.md`.
+- The minimum is macOS 14: `.cargo/config.toml` and the native app's deployment target name the same version.
 - The macOS job runs on our own Macs. A pull request from a fork gets a GitHub-hosted Mac, so outside code never runs on our machines; keep that condition.
-- CI uses plain workflow steps. gpui's macOS backend builds only on a Mac, so `ui` and `app` are checked in the macOS job.
+- CI uses plain workflow steps. The macOS job checks what only a Mac builds: the GPUI crates while they remain, and the native app.
 - Run what the README's Develop section lists before pushing.
 - Where `cargo-gc` is installed, build through it so `target` stops growing: `cargo gc build`, `cargo gc clippy`, `cargo gc test --no-run`. Run the tests with plain `cargo test`: `cargo gc test` reads the test program's output as Cargo's log and can remove units still in use.
 
@@ -51,11 +60,12 @@ A Dynamic Island for macOS in Rust with GPUI Kit. Keep it lean: the smallest cod
 
 Load the skill in `.agents/skills` that matches the work.
 
-| Work                          | Skill                                                                |
-| ----------------------------- | -------------------------------------------------------------------- |
-| Any view, window or component | `gpui-kit`, plus `gpui-kit-design-guides` when the change is visible |
-| Writing or changing Rust      | `rust-best-practices`                                                |
-| Before opening a pull request | `rust-review` on your own diff; fix what it finds                    |
+| Work                                         | Skill                                                                |
+| -------------------------------------------- | -------------------------------------------------------------------- |
+| The island pill or panel in the native app   | `macos-notch-ui`                                                     |
+| A view in the GPUI crates `ui` and `app`     | `gpui-kit`, plus `gpui-kit-design-guides` when the change is visible |
+| Writing or changing Rust, the C ABI included | `rust-best-practices`                                                |
+| Before opening a pull request                | `rust-review` on your own diff; fix what it finds                    |
 
 A hook refuses a Rust edit or `gh pr create` until the session has loaded the skill. Codex runs it only once it is trusted in that checkout (`/hooks`).
 
