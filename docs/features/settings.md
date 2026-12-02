@@ -18,6 +18,8 @@ Pages:
 
 Code: `crates/core/src/settings` (pages, groups, back and forward, the window's frame, and what the search finds: `search.rs` and `anchor.rs`), `crates/core/src/chord.rs` (what a recorder takes), `crates/ui/src/settings` (the window, General and About), `crates/ui/src/launcher/settings.rs` (the two item pages, which belong to the launcher), `crates/ui/src/form.rs` (the grouped form every page is built from), `crates/mac/src/shortcut.rs` (the hot key and the recorder's key monitor), `crates/app` (the Settings window, the wiring and what is stored).
 
+The native Settings window is created on demand and released on close. It exposes General, Island, Applications, System Actions and About. Search uses the core catalog and shows entries that have a page or row in the native window. A result opens its page, scrolls to the matching row and highlights it. The launcher shortcut is unregistered during recording. A rejected chord keeps the previous shortcut. The other feature pages and per-item recorders remain part of the cutover.
+
 ## Invariants
 
 - The rules are ports. Each file names its Tinycast source and what the port changed.
