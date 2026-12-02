@@ -331,6 +331,33 @@ fn a_failure_shows_a_danger_card_or_a_page_with_the_status() {
     assert_eq!(text, "a\n\nOutput cut at 256 KB.");
 }
 
+#[test]
+fn output_capture_keeps_only_the_first_limit_bytes_per_stream() {
+    let mut stdout = OutputCapture::default();
+    let mut stderr = OutputCapture::default();
+    stdout.push(&vec![b'a'; OUTPUT_LIMIT - 2]);
+    stdout.push(b"bc");
+    stderr.push(&vec![b'e'; OUTPUT_LIMIT]);
+    let exact = Finished::from_captures(Exit::Code(0), stdout.clone(), stderr.clone());
+    assert!(!exact.truncated, "exactly the limit fits");
+
+    stdout.push(b"dropped");
+    let finished = Finished::from_captures(Exit::Code(0), stdout, stderr);
+    assert!(finished.truncated);
+    assert_eq!(
+        finished.stdout,
+        [vec![b'a'; OUTPUT_LIMIT - 2], b"bc".to_vec()].concat()
+    );
+    assert_eq!(finished.stderr, vec![b'e'; OUTPUT_LIMIT]);
+
+    let mut stderr = OutputCapture::default();
+    stderr.push(&vec![b'e'; OUTPUT_LIMIT + 1]);
+    let finished = Finished::from_captures(Exit::Code(1), OutputCapture::default(), stderr);
+    assert!(finished.truncated, "stderr alone can overflow");
+    assert!(finished.stdout.is_empty());
+    assert_eq!(finished.stderr, vec![b'e'; OUTPUT_LIMIT]);
+}
+
 fn script(folder: &Path, name: &str, body: &str, mode: u32) {
     let path = folder.join(name);
     fs::write(&path, body).expect("the script is written");

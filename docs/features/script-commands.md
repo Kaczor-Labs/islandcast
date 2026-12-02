@@ -26,7 +26,7 @@ Executable files in one folder become launcher commands. Islandcast reads the sa
 - The script runs as itself with `Command::new`. Each value is its own argument and no shell reads it. An empty optional value is passed as an empty string, so later positions stay put. A `percentEncoded` value is encoded like `encodeURIComponent`. A dropdown value must be one of its listed values.
 - The working folder is the script's folder. The environment is Islandcast's, plus `ISLANDCAST=1`. Standard input is empty.
 - The script runs in its own process group. After 15 seconds the group gets SIGTERM, then SIGKILL 2 seconds later.
-- The first 256 KB of stdout and of stderr are kept. The rest is read and dropped, so a chatty script never blocks.
+- The first 256 KB of stdout and of stderr are kept. Core can retain bounded chunks for each stream and report whether either stream was cut. The worker keeps reading both pipes to the end, so a chatty script never blocks on a full pipe.
 - Runs happen off the main thread and wait on the process and its pipes, never on a polling loop.
 
 ## Output

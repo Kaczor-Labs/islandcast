@@ -43,6 +43,11 @@ pub trait AudioOutput {
     /// Returns the current default output, if present.
     fn default_output(&self) -> Option<OutputId>;
 
+    /// Returns the device UID when the host can distinguish reuse of an output ID.
+    fn output_uid(&self, _output: OutputId) -> Option<String> {
+        None
+    }
+
     /// Returns the preferred stereo channel elements for a device.
     fn stereo_channels(&self, output: OutputId) -> Vec<u32>;
 
@@ -66,6 +71,23 @@ pub trait AudioOutput {
 
     /// Allows time for a driver to report an accepted write.
     fn wait_for_readback(&self, interval: Duration);
+}
+
+pub(super) struct OutputTarget {
+    id: OutputId,
+    uid: Option<String>,
+}
+
+impl OutputTarget {
+    pub(super) fn current(platform: &impl AudioOutput) -> Option<Self> {
+        let id = platform.default_output()?;
+        let uid = platform.output_uid(id);
+        Some(Self { id, uid })
+    }
+
+    pub(super) fn is_current(&self, platform: &impl AudioOutput) -> bool {
+        platform.default_output() == Some(self.id) && platform.output_uid(self.id) == self.uid
+    }
 }
 
 /// A media-key action or an explicit launcher action.
@@ -138,33 +160,34 @@ impl AudioLevels {
         if cancelled() {
             return Err(AudioError::Cancelled);
         }
-        let output = platform.default_output().ok_or(AudioError::Unavailable)?;
-        self.run_on_output(action, platform, output, cancelled)
+        let target = OutputTarget::current(platform).ok_or(AudioError::Unavailable)?;
+        self.run_on_output(action, platform, &target, cancelled)
     }
 
     pub(super) fn run_on_output(
         &mut self,
         action: AudioAction,
         platform: &mut impl AudioOutput,
-        output: OutputId,
+        target: &OutputTarget,
         cancelled: impl Fn() -> bool,
     ) -> Result<Level, AudioError> {
         let check = |platform: &_| {
-            if cancelled() || AudioOutput::default_output(platform) != Some(output) {
+            if cancelled() || !target.is_current(platform) {
                 Err(AudioError::Cancelled)
             } else {
                 Ok(())
             }
         };
         check(platform)?;
+        let output = target.id;
         let selection = match action {
             AudioAction::Step(..) | AudioAction::MediaMute => ChannelSelection::Preferred,
             _ => ChannelSelection::Explicit,
         };
         let controls = Controls::new(platform, output, selection);
-        let before = controls
-            .reading(platform, output)
-            .ok_or(AudioError::Unavailable)?;
+        let before = controls.reading(platform, output);
+        check(platform)?;
+        let before = before.ok_or(AudioError::Unavailable)?;
         let reading = match action {
             AudioAction::MediaMute | AudioAction::ToggleMute if before.muted.is_some() => {
                 let requested = if before.muted == Some(true) {

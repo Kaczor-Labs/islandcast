@@ -353,6 +353,51 @@ fn mapping_merge_and_recovery_only_own_one_source() {
 }
 
 #[test]
+fn restarting_between_journal_and_write_recovers_either_owned_route() {
+    let first = Mapping::CAPS_TO_F18;
+    let second = Mapping::CAPS_TO_RIGHT_CONTROL;
+    let original = Mapping {
+        destination: 42,
+        ..first
+    };
+    let other = Mapping {
+        source: 123,
+        destination: 456,
+    };
+    let first_record = SavedMapping::before_write(first, &[other, original], None).unwrap();
+    assert_eq!(first_record.restoration(&[other, original]), None);
+    assert_eq!(
+        first_record.restoration(&[other, first]),
+        Some(vec![other, original])
+    );
+    assert_eq!(
+        SavedMapping::before_write(first, &[other, first], None),
+        None
+    );
+
+    let pending = SavedMapping::before_write(second, &[other, first], Some(&first_record)).unwrap();
+    let journal = Recovery {
+        boot_session_id: "boot".into(),
+        keyboards: [(42, pending)].into(),
+    }
+    .encode();
+    let restarted = Recovery::decode(&journal, "boot");
+    let saved = &restarted[&42];
+    for route in [first, second] {
+        assert_eq!(
+            saved.restoration(&[other, route]),
+            Some(vec![other, original])
+        );
+    }
+    assert_eq!(saved.restoration(&[other, original]), None);
+    let takeover = Mapping {
+        destination: 99,
+        ..first
+    };
+    assert_eq!(saved.restoration(&[other, takeover]), None);
+}
+
+#[test]
 fn conflict_rules_find_only_selected_profiles_and_caps_lock_overrides() {
     let entry = |key| json!({"from": {"key_code": key}});
     let map = |profiles| serde_json::to_vec(&json!({"profiles": profiles})).unwrap();

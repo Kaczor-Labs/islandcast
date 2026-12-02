@@ -112,6 +112,20 @@ fn a_running_timer_counts_down_and_finishes_once() {
 }
 
 #[test]
+fn a_hidden_countdown_finishes_once_at_its_first_wake_after_sleep() {
+    let mut timer = Timer::default();
+    timer.start(spec("1m"), secs(100));
+    assert_eq!(timer.next_expiry(secs(110)), Some(secs(50)));
+    assert!(!timer.advance(secs(110)));
+
+    let woke = secs(190);
+    assert_eq!(timer.next_expiry(woke), Some(Duration::ZERO));
+    assert!(timer.advance(woke));
+    assert_eq!(timer.next_expiry(woke), None);
+    assert!(!timer.advance(woke));
+}
+
+#[test]
 fn pause_and_resume_keep_the_exact_remaining_time() {
     let mut timer = Timer::default();
     timer.start(spec("5m"), secs(0));

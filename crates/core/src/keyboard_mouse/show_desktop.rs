@@ -1,6 +1,6 @@
 //! Which key presses toggle Show Desktop.
 
-use super::EventFlags;
+use super::{EventFlags, RuntimeSupport};
 
 /// The Mission Control key's code on Apple keyboards; F3 sends it while F-keys are media keys.
 pub const MISSION_CONTROL_KEY_CODE: i64 = 160;
@@ -22,4 +22,39 @@ pub fn acts(key_code: i64, flags: EventFlags, standard_function_keys: bool) -> b
     let is_f3 = key_code == MISSION_CONTROL_KEY_CODE
         || (standard_function_keys && key_code == FUNCTION_KEY_CODE);
     is_f3 && flags.is_disjoint(MODIFIERS)
+}
+
+/// Whether the down starts a new press or repeats an existing one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyPhase {
+    Initial,
+    Repeat,
+}
+
+/// How the host should handle a Show Desktop key-down.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyDecision {
+    /// Deliver the key to macOS.
+    Pass,
+    /// Consume the key without changing the desktop.
+    Consume,
+    /// Consume the key and toggle the desktop once.
+    Toggle,
+}
+
+/// Consumes a matching key even when the Dock entry point is missing.
+pub fn key_down(
+    key_code: i64,
+    flags: EventFlags,
+    standard_function_keys: bool,
+    phase: KeyPhase,
+    support: RuntimeSupport,
+) -> KeyDecision {
+    if !acts(key_code, flags, standard_function_keys) {
+        return KeyDecision::Pass;
+    }
+    match (phase, support) {
+        (KeyPhase::Initial, RuntimeSupport::Available) => KeyDecision::Toggle,
+        _ => KeyDecision::Consume,
+    }
 }

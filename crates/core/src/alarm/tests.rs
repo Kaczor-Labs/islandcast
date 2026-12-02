@@ -156,6 +156,20 @@ fn a_one_off_alarm_rings_at_its_next_time_once() {
 }
 
 #[test]
+fn the_first_wake_after_sleep_rings_the_overdue_alarm_once() {
+    let mut alarms = Alarms::default();
+    let id = alarms.add(spec("07:30"), &at(MONDAY + 7 * HOUR)).unwrap();
+    let deadline = MONDAY + 7 * HOUR + 30 * 60;
+    assert_eq!(alarms.next_deadline(), Some(deadline));
+    assert!(!alarms.advance(&at(deadline - 1)));
+    let woke = at(deadline + HOUR);
+    assert!(alarms.advance(&woke));
+    assert_eq!(alarms.ringing().unwrap().id(), id);
+    assert_eq!(alarms.next_deadline(), None);
+    assert!(!alarms.advance(&woke));
+}
+
+#[test]
 fn a_time_already_past_today_rings_tomorrow() {
     let mut alarms = Alarms::default();
     alarms
