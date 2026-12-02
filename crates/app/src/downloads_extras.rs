@@ -14,7 +14,7 @@ use islandcast_core::downloads_extras::{
     commands::{Builtin, CommandPreferences, Settings},
     inline::{self, Action, Calculation, NumberFormat, RateSchedule, Rates},
     media,
-    queue::{self, Queue, QueueKind},
+    queue::{self, COMPLETION_RETRY_DELAYS, Queue, QueueKind, Queues},
     scripts::{self, Scripts},
     speech::ModelProgress,
     speech_use::SpeechUse,
@@ -103,8 +103,7 @@ struct Runtime {
     island: Rc<Island>,
     store: Store,
     settings: Settings,
-    regular: Queue,
-    distill: Queue,
+    queues: Queues,
     directories: media::Directories,
     model: PathBuf,
     speech: SpeechUse,
@@ -262,8 +261,7 @@ impl Runtime {
     ) -> Result<Self, StoreError> {
         let mut store = Store::open(folder)?;
         let settings = Settings::load(&store)?;
-        let mut regular = Queue::open(&mut store, QueueKind::Downloads, now())?;
-        let mut distill = Queue::open(&mut store, QueueKind::Distill, now())?;
+        let mut queues = Queues::open(&mut store, now)?;
         let rates = Rates::load(&store).unwrap_or_else(|error| {
             eprintln!("Islandcast could not read saved exchange rates: {error}");
             None
@@ -278,13 +276,7 @@ impl Runtime {
             state: folder.join("Torrents"),
         });
         let mut notices = NoticeStack::default();
-        for notice in [
-            regular.take_recovery_notice(),
-            distill.take_recovery_notice(),
-        ]
-        .into_iter()
-        .flatten()
-        {
+        for notice in queues.take_recovery_notices() {
             notices.push(notice);
         }
         if let Err(error) = backup::reconcile(&store, &mut FinderPreferences) {
@@ -298,8 +290,7 @@ impl Runtime {
             island,
             store,
             settings,
-            regular,
-            distill,
+            queues,
             directories,
             model,
             desktop,
@@ -508,12 +499,7 @@ impl Runtime {
     }
 
     fn queue_command(&mut self, command: Builtin, cx: &mut Context<Self>) {
-        let queue = if matches!(command, Builtin::AddToDistill | Builtin::RunDistill) {
-            &mut self.distill
-        } else {
-            &mut self.regular
-        };
-        match queue.dispatch(
+        match self.queues.dispatch(
             &mut self.store,
             command,
             &self.settings,
@@ -607,24 +593,17 @@ impl Runtime {
             // (Tinycast/Features/…/Downloads/Service/DownloadsModule+DistillQueue.swift:18).
             Intent::ReleaseDistill => self.queue_command(Builtin::RunDistill, cx),
             Intent::Retry(kind, jobs) => {
-                let queue = if kind == QueueKind::Distill {
-                    &self.distill
-                } else {
-                    &self.regular
-                };
-                queue.retry(&mut self.store, &jobs, now())?;
+                self.queues.get(kind).retry(&mut self.store, &jobs, now())?;
                 self.pump(cx);
             }
             Intent::Remove(kind, job) => {
-                let queue = if kind == QueueKind::Distill {
-                    &mut self.distill
-                } else {
-                    &mut self.regular
-                };
-                queue.remove(&mut self.store, job)?;
+                self.queues.get_mut(kind).remove(&mut self.store, job)?;
                 self.pump(cx);
             }
-            Intent::RemoveFailed(ids) => self.distill.remove_failed(&mut self.store, &ids)?,
+            Intent::RemoveFailed(ids) => self
+                .queues
+                .get(QueueKind::Distill)
+                .remove_failed(&mut self.store, &ids)?,
             Intent::Reveal(path) => desktop::reveal(&path),
             Intent::TorrentCancel(id) => self.torrent_task(tools::TorrentAction::Cancel(id), cx),
             Intent::TorrentRetry(id) => self.torrent_task(tools::TorrentAction::Retry(id), cx),
@@ -763,12 +742,20 @@ impl Runtime {
         self.settings = Settings::load(&self.store)?;
         match toggle {
             Toggle::Downloads if !enabled => {
-                if let Some(notice) = self.regular.stop(&mut self.store, now())? {
+                if let Some(notice) = self
+                    .queues
+                    .get_mut(QueueKind::Downloads)
+                    .stop(&mut self.store, now())?
+                {
                     self.result(notice, cx);
                 }
             }
             Toggle::Distill if !enabled => {
-                if let Some(notice) = self.distill.stop(&mut self.store, now())? {
+                if let Some(notice) = self
+                    .queues
+                    .get_mut(QueueKind::Distill)
+                    .stop(&mut self.store, now())?
+                {
                     self.result(notice, cx);
                 }
             }
@@ -809,11 +796,7 @@ impl Runtime {
     }
 
     fn queue_mut(&mut self, kind: QueueKind) -> (&mut Queue, &mut Store) {
-        let queue = match kind {
-            QueueKind::Downloads => &mut self.regular,
-            QueueKind::Distill => &mut self.distill,
-        };
-        (queue, &mut self.store)
+        (self.queues.get_mut(kind), &mut self.store)
     }
 
     fn flush_queue(&mut self, kind: QueueKind, cx: &mut Context<Self>) -> Result<(), StoreError> {
@@ -825,16 +808,22 @@ impl Runtime {
     }
 
     fn pump(&mut self, cx: &mut Context<Self>) {
-        for kind in [QueueKind::Downloads, QueueKind::Distill] {
-            if let Err(error) = self.flush_queue(kind, cx) {
-                self.error(error, cx);
-                continue;
-            }
-            let (queue, store) = match kind {
-                QueueKind::Downloads => (&mut self.regular, &mut self.store),
-                QueueKind::Distill => (&mut self.distill, &mut self.store),
+        for kind in QueueKind::ORDER {
+            let pump = self
+                .queues
+                .get_mut(kind)
+                .pump(&mut self.store, &self.settings);
+            let queue::Pump { notices, runs } = match pump {
+                Ok(pump) => pump,
+                Err(error) => {
+                    self.error(error, cx);
+                    continue;
+                }
             };
-            match queue.start(store, &self.settings) {
+            for (notice, reveal) in notices {
+                self.reveal_result(notice, reveal, cx);
+            }
+            match runs {
                 Ok(runs) => {
                     for run in runs {
                         self.worker(kind, run, cx);
@@ -943,10 +932,8 @@ impl Runtime {
                     saved
                 });
                 if matches!(completed, Ok(false)) {
-                    for delay in [1, 2, 4] {
-                        cx.background_executor()
-                            .timer(Duration::from_secs(delay))
-                            .await;
+                    for delay in COMPLETION_RETRY_DELAYS {
+                        cx.background_executor().timer(delay).await;
                         let retry = runtime.update(cx, |runtime, cx| {
                             if runtime.flush_queue(kind, cx).is_err() {
                                 return false;
@@ -970,10 +957,18 @@ impl Runtime {
         let snapshot = cx.global_mut::<Snapshot>();
         match kind {
             QueueKind::Downloads => {
-                snapshot.downloads = self.regular.list(&self.store).unwrap_or_default();
+                snapshot.downloads = self
+                    .queues
+                    .get(QueueKind::Downloads)
+                    .list(&self.store)
+                    .unwrap_or_default();
             }
             QueueKind::Distill => {
-                snapshot.distill = self.distill.distill_list(&self.store).unwrap_or_default();
+                snapshot.distill = self
+                    .queues
+                    .get(QueueKind::Distill)
+                    .distill_list(&self.store)
+                    .unwrap_or_default();
             }
         }
         if model_changed {
@@ -1003,8 +998,16 @@ impl Runtime {
         let number_format = self.island.view.read(cx).palette().number_format();
         cx.set_global(Snapshot {
             settings: self.settings.clone(),
-            downloads: self.regular.list(&self.store).unwrap_or_default(),
-            distill: self.distill.distill_list(&self.store).unwrap_or_default(),
+            downloads: self
+                .queues
+                .get(QueueKind::Downloads)
+                .list(&self.store)
+                .unwrap_or_default(),
+            distill: self
+                .queues
+                .get(QueueKind::Distill)
+                .distill_list(&self.store)
+                .unwrap_or_default(),
             torrents: self.desktop.torrent_rows.clone(),
             torrent_tool: self.torrent_tool.clone(),
             handlers: self.handlers.clone(),
@@ -1048,12 +1051,14 @@ impl Runtime {
                     });
                 }
                 let download = match (
-                    self.regular
+                    self.queues
+                        .get(QueueKind::Downloads)
                         .activity(&self.store)
                         .ok()
                         .flatten()
                         .filter(|_| self.settings.downloads),
-                    self.distill
+                    self.queues
+                        .get(QueueKind::Distill)
                         .activity(&self.store)
                         .ok()
                         .flatten()
@@ -1165,10 +1170,7 @@ impl Runtime {
     }
 
     fn shutdown(&mut self) {
-        let _ = self.regular.flush_completed(&mut self.store);
-        let _ = self.distill.flush_completed(&mut self.store);
-        let _ = self.regular.stop(&mut self.store, now());
-        let _ = self.distill.stop(&mut self.store, now());
+        self.queues.shutdown(&mut self.store, now);
         self.rate_cancellation.cancel();
         if let Some(task) = &self.manual_model {
             task.cancel();

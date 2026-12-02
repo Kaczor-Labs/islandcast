@@ -1,17 +1,16 @@
 // Ported from Tinycast v0.17.0 (c2690533874e22df6bef89e8288b2e4e246bc258), AGPL-3.0-or-later.
 // Tinycast/Features/FileSearch/Service/FileIndexSnapshot.swift.
 
+//! The on-disk file index format, independent of how the bytes are read.
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
-use std::ops::Range;
+use std::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use islandcast_core::file_search::{Policy, name_mask};
-use memmap2::Mmap;
-
-use super::crawler::Child;
+use super::{Policy, name_mask};
 
 const MAGIC: &[u8; 8] = b"ICFILES3";
 const HEADER: usize = 48;
@@ -19,8 +18,10 @@ const ROW_SIZE: usize = 13;
 const FOLDER_SIZE: usize = 12;
 const NAME_RECORD: usize = 12;
 
-pub(super) struct Snapshot {
-    data: Mmap,
+/// A validated index header and its backing bytes, with rows decoded on demand.
+#[derive(Debug)]
+pub struct Snapshot<B> {
+    data: B,
     roots: usize,
     rows: usize,
     names: usize,
@@ -28,33 +29,51 @@ pub(super) struct Snapshot {
     folder_offset: usize,
     name_offset: usize,
     bytes_offset: usize,
-    pub event: u64,
-    pub built_at: u64,
+    event: u64,
+    built_at: u64,
 }
 
+/// A decoded file or directory row.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Row {
+#[non_exhaustive]
+pub struct Row {
+    /// Index into the interned name table.
     pub name: u32,
+    /// Modification time of a file in Unix seconds.
     pub modified: u32,
+    /// Index of the parent in the directory table.
     pub parent: u32,
-    pub first_child: u32,
-    pub child_count: u32,
+    first_child: u32,
+    child_count: u32,
+    /// Index in the directory table, if this is a directory.
     pub folder: Option<usize>,
+    /// Path preference used by search ranking.
+    pub prior: i32,
+}
+
+/// One crawler entry to encode in the snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Child {
+    /// Name relative to the containing directory.
+    pub name: String,
+    /// Whether this entry can have children.
+    pub directory: bool,
+    /// Modification time in Unix seconds.
+    pub modified: u32,
+    /// Path preference used by search ranking.
     pub prior: i32,
 }
 
 impl Row {
+    /// Returns whether the row describes a directory.
     pub fn directory(self) -> bool {
         self.folder.is_some()
     }
 }
 
-impl Snapshot {
-    pub fn open(path: &Path, policy: &Policy) -> Option<Self> {
-        let file = File::open(path).ok()?;
-        // SAFETY: index files are app-owned and replaced by atomic rename. No writer edits
-        // the inode read by an existing mapping.
-        let data = unsafe { Mmap::map(&file) }.ok()?;
+impl<B: Deref<Target = [u8]>> Snapshot<B> {
+    /// Checks the format version, policy and section bounds of immutable backing bytes.
+    pub fn parse(data: B, policy: &Policy) -> Option<Self> {
         if data.len() < HEADER || &data[..8] != MAGIC || u64_at(&data, 8) != fingerprint(policy) {
             return None;
         }
@@ -92,17 +111,31 @@ impl Snapshot {
         })
     }
 
+    /// Returns the event recorded before the crawl started.
+    pub fn event(&self) -> u64 {
+        self.event
+    }
+
+    /// Returns the snapshot creation time in Unix seconds.
+    pub fn built_at(&self) -> u64 {
+        self.built_at
+    }
+
+    /// Returns the row range excluding scope roots.
     pub fn entries(&self) -> Range<usize> {
         self.roots..self.rows
     }
+    /// Returns the range of interned name IDs.
     pub fn name_ids(&self) -> Range<usize> {
         0..self.names
     }
 
+    /// Returns the number of folders, including scope roots.
     pub fn folder_count(&self) -> usize {
         self.folders
     }
 
+    /// Reads a row and checks its name and folder references.
     pub fn row(&self, index: usize) -> Option<Row> {
         if index >= self.rows {
             return None;
@@ -133,8 +166,9 @@ impl Snapshot {
         u32_at(&self.data, self.folder_offset + folder * FOLDER_SIZE) as usize
     }
 
+    /// Returns the rows of a directory’s immediate children.
     pub fn children(&self, index: usize, row: Row) -> Range<usize> {
-        let Some(folder) = row.folder else {
+        let Some(folder) = row.folder.filter(|&folder| folder < self.folders) else {
             return 0..0;
         };
         let offset = self.folder_offset + folder * FOLDER_SIZE;
@@ -154,9 +188,20 @@ impl Snapshot {
         u32_at(&self.data, self.name_offset + id * NAME_RECORD) as usize
     }
 
+    /// Returns the search mask for an ID from [`Self::name_ids`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if the ID is outside the name table.
     pub fn name_mask(&self, id: usize) -> u64 {
+        assert!(
+            id < self.names,
+            "name ID {id} exceeds the table of {} names",
+            self.names
+        );
         u64_at(&self.data, self.name_offset + id * NAME_RECORD + 4)
     }
+    /// Reads a nonempty UTF-8 name from the intern table.
     pub fn name(&self, id: u32) -> Option<&str> {
         let id = id as usize;
         if id >= self.names {
@@ -170,6 +215,7 @@ impl Snapshot {
             .filter(|name| !name.is_empty())
     }
 
+    /// Reads the scope roots, rejecting inconsistent rows and relative paths.
     pub fn roots(&self) -> Option<Vec<PathBuf>> {
         (0..self.roots)
             .map(|index| {
@@ -181,6 +227,7 @@ impl Snapshot {
             .collect()
     }
 
+    /// Reconstructs a path while checking each component and parent reference.
     pub fn path(&self, mut index: usize) -> Option<PathBuf> {
         let mut names = Vec::new();
         while index >= self.roots {
@@ -204,6 +251,7 @@ impl Snapshot {
         Some(path)
     }
 
+    /// Finds a path in the snapshot using the crawler’s sorted directory listings.
     pub fn find(&self, path: &Path) -> Option<usize> {
         let (mut index, tail) = (0..self.roots).find_map(|root| {
             path.strip_prefix(self.name(self.row(root)?.name)?)
@@ -264,7 +312,12 @@ impl Layout {
     }
 }
 
-pub(super) fn write(
+/// Writes an index from the crawler’s sorted listings to a staging path.
+///
+/// # Errors
+///
+/// Returns an error if the snapshot exceeds the format limits or writing fails.
+pub fn write(
     path: &Path,
     policy: &Policy,
     roots: &[PathBuf],
@@ -386,7 +439,7 @@ mod tests {
 
     #[test]
     fn ordinary_rows_are_compact_and_bad_sections_are_rejected_on_open() {
-        use islandcast_core::file_search::Preferences;
+        use crate::file_search::Preferences;
         use std::fs;
 
         let fixture = tempfile::tempdir().unwrap();
@@ -414,18 +467,14 @@ mod tests {
             bytes.len(),
             HEADER + 2 * 13 + FOLDER_SIZE + 2 * NAME_RECORD + root.as_os_str().len() + name.len()
         );
-        let snapshot = Snapshot::open(&path, &policy).unwrap();
+        let snapshot = Snapshot::parse(bytes.as_slice(), &policy).unwrap();
         assert_eq!(snapshot.path(1), Some(root.join(name)));
-        drop(snapshot);
 
         bytes[HEADER + ROW_SIZE..][..4].copy_from_slice(&u32::MAX.to_le_bytes());
-        fs::write(&path, &bytes).unwrap();
-        let snapshot = Snapshot::open(&path, &policy).unwrap();
+        let snapshot = Snapshot::parse(bytes.as_slice(), &policy).unwrap();
         assert!(snapshot.row(1).is_none());
-        drop(snapshot);
 
         bytes[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
-        fs::write(&path, bytes).unwrap();
-        assert!(Snapshot::open(&path, &policy).is_none());
+        assert!(Snapshot::parse(bytes.as_slice(), &policy).is_none());
     }
 }

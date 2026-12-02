@@ -22,6 +22,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy -p islandcast-core --all-targets --locked -- -D warnings
       - run: cargo test -p islandcast-core --locked
+      - run: cargo build -p islandcast-core --no-default-features --locked
       # Type-checks the macOS calls without linking them. gpui's macOS backend only builds on a
       # Mac, so the crates that use GPUI Kit are left to the macOS job.
       - run: rustup target add aarch64-apple-darwin

@@ -8,7 +8,6 @@ mod drag;
 mod ignores;
 mod index;
 mod preview;
-mod snapshot;
 mod watcher;
 mod workspace;
 
@@ -72,7 +71,7 @@ pub fn helper(arguments: impl Iterator<Item = OsString>) -> Option<io::Result<()
         // SAFETY: Reads the current system event identifier without parameters.
         let event = unsafe { FSEventsGetCurrentEventId() };
         let listed = crawler::crawl(&policy, roots.clone());
-        snapshot::write(&output, &policy, &roots, listed, event)
+        islandcast_core::file_search::snapshot::write(&output, &policy, &roots, listed, event)
     })())
 }
 

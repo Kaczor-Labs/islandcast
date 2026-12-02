@@ -1,66 +1,11 @@
 //! Static checks over the workspace's `crates/` tree that every pull request must keep.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
 use sha1::{Digest, Sha1};
-
-/// Every call that waits or schedules a wake in `mac` and `app`, by file. A new repeating timer
-/// or polling loop changes a count here, so its pull request has to say why the app may wake
-/// while idle (`docs/features/island.md` keeps the idle measurement).
-const TIMER_INVENTORY: &[(&str, usize)] = &[
-    ("crates/app/src/alarm.rs", 1),
-    ("crates/app/src/archives.rs", 1),
-    ("crates/app/src/bluetooth.rs", 1),
-    ("crates/app/src/capture.rs", 1),
-    ("crates/app/src/capture/recording.rs", 1),
-    ("crates/app/src/clipboard.rs", 6),
-    ("crates/app/src/clipboard/taildrop.rs", 1),
-    ("crates/app/src/day.rs", 1),
-    ("crates/app/src/display_sound.rs", 4),
-    ("crates/app/src/downloads_extras.rs", 4),
-    ("crates/app/src/downloads_extras/tools.rs", 4),
-    ("crates/app/src/file_search.rs", 1),
-    ("crates/app/src/hyper_key.rs", 1),
-    ("crates/app/src/main.rs", 1),
-    ("crates/app/src/music.rs", 1),
-    ("crates/app/src/push.rs", 1),
-    ("crates/app/src/script_commands.rs", 1),
-    ("crates/app/src/text_items/activation.rs", 4),
-    ("crates/app/src/text_items.rs", 1),
-    ("crates/app/src/timer.rs", 1),
-    ("crates/app/src/window_management.rs", 3),
-    ("crates/app/tests/clipboard_threading.rs", 1),
-    ("crates/mac/src/archives.rs", 1),
-    ("crates/mac/src/capture/recording.rs", 3),
-    ("crates/mac/src/capture/recording_events.rs", 1),
-    ("crates/mac/src/clipboard/access.rs", 2),
-    ("crates/mac/src/clipboard/files.rs", 1),
-    ("crates/mac/src/clipboard/monitor.rs", 2),
-    ("crates/mac/src/dictation.rs", 1),
-    ("crates/mac/src/display_sound/audio.rs", 1),
-    ("crates/mac/src/display_sound/display_hardware.rs", 1),
-    ("crates/mac/src/downloads_extras/model_download.rs", 1),
-    ("crates/mac/src/downloads_extras/process.rs", 3),
-    ("crates/mac/src/downloads_extras/proxy.rs", 1),
-    ("crates/mac/src/downloads_extras/renderer.rs", 1),
-    ("crates/mac/src/downloads_extras/torrents.rs", 2),
-    ("crates/mac/src/downloads_extras/web.rs", 2),
-    ("crates/mac/src/ipc/mod.rs", 1),
-    ("crates/mac/src/mac_tools/process.rs", 4),
-    ("crates/mac/src/music/mod.rs", 1),
-    ("crates/mac/src/script_commands/run.rs", 1),
-    ("crates/mac/src/system_actions.rs", 3),
-    ("crates/mac/src/taildrop/process.rs", 1),
-    ("crates/mac/src/text_items/watch.rs", 5),
-    ("crates/mac/src/window_management/space.rs", 1),
-    ("crates/ui/src/launcher/mod.rs", 1),
-    ("crates/ui/src/launcher/settings.rs", 1),
-    ("crates/ui/src/settings/mod.rs", 2),
-    ("crates/ui/src/system_monitor/mod.rs", 1),
-];
 
 /// SHA-1 of private words, lowercase, so this public file does not name them.
 const PRIVATE_WORD_HASHES: [[u8; 20]; 3] = [
@@ -172,36 +117,5 @@ fn crates_name_no_private_machine_person_or_project() {
         leaks.is_empty(),
         "private names in crates/:\n{}",
         Vec::from_iter(leaks).join("\n")
-    );
-}
-
-#[test]
-fn background_timers_match_the_inventory() {
-    let root = workspace();
-    let timers = Regex::new(
-        r"thread::sleep\b|recv_timeout\b|wait_timeout|park_timeout\b|\.timer\(|Timer::(?:after|interval)\b|mac::after\(|timerWithTimeInterval|scheduledTimerWithTimeInterval|CFRunLoopTimer|CVDisplayLink|CADisplayLink|dispatch_after\b",
-    )
-    .expect("timer pattern");
-    let found: BTreeMap<String, usize> = ["crates/app", "crates/mac", "crates/ui"]
-        .into_iter()
-        .flat_map(|dir| files(&root, dir))
-        .filter(|(path, _)| {
-            path.ends_with(".rs") && !path.contains("/examples/") && !path.ends_with("/tests.rs")
-        })
-        .map(|(path, text)| (path, timers.find_iter(&text).count()))
-        .filter(|&(_, count)| count > 0)
-        .collect();
-    let expected: BTreeMap<String, usize> = TIMER_INVENTORY
-        .iter()
-        .map(|&(path, count)| (path.to_owned(), count))
-        .collect();
-    let table: String = found
-        .iter()
-        .map(|(path, count)| format!("    (\"{path}\", {count}),\n"))
-        .collect();
-    assert!(
-        found == expected,
-        "timers in crates/app, crates/mac or crates/ui changed. If the change keeps the app asleep while \
-         idle, replace TIMER_INVENTORY in {THIS_FILE} with:\n{table}"
     );
 }

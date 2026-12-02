@@ -10,6 +10,7 @@ pub mod launcher;
 pub mod placeholders;
 pub mod quicklinks;
 pub mod snippets;
+pub mod transfer;
 
 fn fold(text: &str) -> String {
     text.chars().nfd().default_case_fold().nfc().collect()

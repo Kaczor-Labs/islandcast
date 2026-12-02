@@ -22,7 +22,7 @@ Quicklinks are saved destinations with an optional app, icon, shortcut and templ
 ## Scope
 
 - macOS provides the opener, clipboard, Finder reveal, shortcut registration and Accessibility selection. The caller provides a captured editor and handles navigation, prompts, app selection and shared launcher ordering.
-- Selection first uses Accessibility text or a readable value and selected range. If empty, activate the target, snapshot the pasteboard and post one targeted copy. Check the change count every 25 ms for up to one second and restore the snapshot after reading the changed pasteboard. An unchanged board supplies no selection.
+- Core tracks the current text action. Cancelling or starting another action invalidates pending selection and stale open results. Selection first uses Accessibility text or a readable value and selected range. If empty, activate the target, snapshot the pasteboard and post one targeted copy. Check the change count every 25 ms for up to one second and restore the snapshot after reading the changed pasteboard. An unchanged board supplies no selection.
 
 ## App surfaces
 

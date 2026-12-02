@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::LazyLock;
+#[cfg(feature = "storage")]
+use std::time::Duration;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -72,6 +74,22 @@ pub enum QueueKind {
 }
 
 impl QueueKind {
+    /// Dispatch and shutdown visit regular downloads before Distill.
+    pub const ORDER: [Self; 2] = [Self::Downloads, Self::Distill];
+
+    #[cfg(feature = "storage")]
+    fn for_command(command: Builtin) -> Option<(Self, Option<JobKind>)> {
+        Some(match command {
+            Builtin::Video => (Self::Downloads, Some(JobKind::Video)),
+            Builtin::Audio => (Self::Downloads, Some(JobKind::Audio)),
+            Builtin::Transcript => (Self::Downloads, Some(JobKind::Transcript)),
+            Builtin::Webpage => (Self::Downloads, Some(JobKind::Webpage)),
+            Builtin::AddToDistill => (Self::Distill, Some(JobKind::Distill)),
+            Builtin::RunDistill => (Self::Distill, None),
+            _ => return None,
+        })
+    }
+
     #[cfg(feature = "storage")]
     fn key(self) -> &'static str {
         match self {
@@ -304,6 +322,104 @@ impl Completed {
     }
 }
 
+/// How long the host waits between attempts to save a completed download.
+#[cfg(feature = "storage")]
+pub const COMPLETION_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+
+/// Owns the two queues for one download runtime.
+#[cfg(feature = "storage")]
+#[derive(Debug)]
+pub struct Queues {
+    regular: Queue,
+    distill: Queue,
+}
+
+#[cfg(feature = "storage")]
+impl Queues {
+    /// Recovers both queues before the host starts dispatching work.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if either queue cannot be opened.
+    pub fn open(store: &mut Store, mut now: impl FnMut() -> i64) -> Result<Self, StoreError> {
+        Ok(Self {
+            regular: Queue::open(store, QueueKind::Downloads, now())?,
+            distill: Queue::open(store, QueueKind::Distill, now())?,
+        })
+    }
+
+    /// Returns a queue for read-only access.
+    pub fn get(&self, kind: QueueKind) -> &Queue {
+        match kind {
+            QueueKind::Downloads => &self.regular,
+            QueueKind::Distill => &self.distill,
+        }
+    }
+
+    /// Returns the owner of the selected queue.
+    pub fn get_mut(&mut self, kind: QueueKind) -> &mut Queue {
+        match kind {
+            QueueKind::Downloads => &mut self.regular,
+            QueueKind::Distill => &mut self.distill,
+        }
+    }
+
+    /// Takes startup notices in dispatch order.
+    pub fn take_recovery_notices(&mut self) -> impl Iterator<Item = Notice> {
+        [
+            self.regular.take_recovery_notice(),
+            self.distill.take_recovery_notice(),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// Routes a command to its queue before the clipboard can be read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the requested queue change cannot be saved.
+    pub fn dispatch(
+        &mut self,
+        store: &mut Store,
+        command: Builtin,
+        settings: &Settings,
+        clipboard: impl FnOnce() -> Option<String>,
+        now: i64,
+    ) -> Result<Option<Notice>, StoreError> {
+        match QueueKind::for_command(command) {
+            Some((kind, _)) => self
+                .get_mut(kind)
+                .dispatch(store, command, settings, clipboard, now),
+            None => Ok(None),
+        }
+    }
+
+    /// Tries both result writes before stopping either queue at shutdown.
+    pub fn shutdown(&mut self, store: &mut Store, mut now: impl FnMut() -> i64) {
+        for kind in QueueKind::ORDER {
+            let _ = self.get_mut(kind).flush_completed(store);
+        }
+        for kind in QueueKind::ORDER {
+            let _ = self.get_mut(kind).stop(store, now());
+        }
+    }
+}
+
+/// Results of saving pending completions and reserving the next runs.
+#[cfg(feature = "storage")]
+#[derive(Debug)]
+pub struct Pump {
+    /// Notices for outcomes already committed to storage.
+    pub notices: Vec<(Notice, Option<PathBuf>)>,
+    /// Reserved work, or an error that leaves the committed notices available.
+    pub runs: Result<Vec<Run>, StoreError>,
+}
+
 #[cfg(feature = "storage")]
 /// A regular or Distill queue with one runtime owner and persisted rows.
 #[derive(Debug)]
@@ -385,14 +501,8 @@ impl Queue {
         clipboard: impl FnOnce() -> Option<String>,
         now: i64,
     ) -> Result<Option<Notice>, StoreError> {
-        let (kind, queue) = match command {
-            Builtin::Video => (Some(JobKind::Video), QueueKind::Downloads),
-            Builtin::Audio => (Some(JobKind::Audio), QueueKind::Downloads),
-            Builtin::Transcript => (Some(JobKind::Transcript), QueueKind::Downloads),
-            Builtin::Webpage => (Some(JobKind::Webpage), QueueKind::Downloads),
-            Builtin::AddToDistill => (Some(JobKind::Distill), QueueKind::Distill),
-            Builtin::RunDistill => (None, QueueKind::Distill),
-            _ => return Ok(None),
+        let Some((queue, kind)) = QueueKind::for_command(command) else {
+            return Ok(None);
         };
         if self.kind != queue {
             return Ok(None);
@@ -504,6 +614,17 @@ impl Queue {
             return Ok(0);
         }
         store.update(self.kind.key(), |data| Ok(release(data, |_| true)))
+    }
+
+    /// Saves prior outcomes before reserving work for this queue.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error without reserving any new runs if outcomes could not be saved.
+    pub fn pump(&mut self, store: &mut Store, settings: &Settings) -> Result<Pump, StoreError> {
+        let notices = self.flush_completed(store)?;
+        let runs = self.start(store, settings);
+        Ok(Pump { notices, runs })
     }
 
     /// Reserves each eligible job in arrival order, allowing only one running transcript.
