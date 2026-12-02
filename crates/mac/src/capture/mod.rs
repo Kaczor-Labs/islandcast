@@ -1,6 +1,8 @@
 //! Native still capture, Vision, clipboard, eyedropper and file dialogs.
 
 pub mod recording;
+mod recording_events;
+mod recording_file;
 mod screen;
 mod surface;
 mod text;
@@ -28,7 +30,8 @@ use objc2_foundation::{
 
 pub use screen::{pointer, request_screen_access, screen_access};
 pub use surface::{
-    NoticeInteraction, editor_screen, selection_frame, set_notice_interaction, surface,
+    NoticeInteraction, editor_screen, key_event_source, selection_frame, set_notice_interaction,
+    surface,
 };
 pub use text::SystemText;
 
@@ -152,10 +155,15 @@ impl System for Mac {
     }
 
     fn screenshot_stem(&self) -> String {
-        Local::now()
-            .format("Screenshot %Y-%m-%d at %H.%M.%S")
-            .to_string()
+        screenshot_stem()
     }
+}
+
+/// Local-time screenshot filename without its extension.
+pub fn screenshot_stem() -> String {
+    Local::now()
+        .format("Screenshot %Y-%m-%d at %H.%M.%S")
+        .to_string()
 }
 
 /// Apply the sharing switch to app windows; capture surfaces remain private.

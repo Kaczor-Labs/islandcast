@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::{AppContext, AsyncApp, Entity};
 use islandcast::images;
 use islandcast_core::capture::{
-    Command, Container, RecordingSettings, RecordingTarget, RecordingTargets, Selection, System,
-    Trim,
+    Cancellation, Command, Container, RecordingSettings, RecordingTarget, RecordingTargets,
+    Selection, System, Trim,
 };
 use islandcast_mac::capture::{self as platform, recording as native};
 use islandcast_ui::capture::{
@@ -50,17 +50,29 @@ struct Review {
     player: Option<native::Player>,
     clip: native::Clip,
     options: RecordingSettings,
+    filmstrip: Cancellation,
 }
 
 fn work_folder() -> Option<PathBuf> {
     Some(data_folder()?.join("Recordings"))
 }
 
-pub(super) fn recover(cx: &AsyncApp) {
-    if let Some((work, desktop)) = work_folder().zip(native::desktop()) {
-        cx.background_spawn(async move { native::recover(&work, &desktop) })
-            .detach();
-    }
+pub(super) fn recover(runtime: &Rc<Runtime>, island: &Rc<Island>, cx: &mut AsyncApp) {
+    let Some((work, desktop)) = work_folder().zip(native::desktop()) else {
+        return;
+    };
+    let (runtime, island) = (Rc::downgrade(runtime), Rc::downgrade(island));
+    cx.spawn(async move |cx| {
+        let recovered = cx
+            .background_spawn(async move { native::recover(&work, &desktop) })
+            .await;
+        if let (Some(runtime), Some(island), Some(path)) =
+            (runtime.upgrade(), island.upgrade(), recovered)
+        {
+            runtime.feedback(&island, Feedback::file("Recording Recovered", path), cx);
+        }
+    })
+    .detach();
 }
 
 impl Runtime {
@@ -321,6 +333,7 @@ impl Runtime {
                         self.export_video(island, clip, trim, active.options, Export::Save, cx);
                     }
                     Ok(clip) => self.open_trimmer(island, clip, active.options, cx),
+                    Err(native::Error::Cancelled) if active.stopping => {}
                     Err(error) => self.record_error(island, error, cx),
                 }
                 return false;
@@ -402,7 +415,9 @@ impl Runtime {
                     player,
                     clip,
                     options,
+                    filmstrip,
                 } = *review;
+                filmstrip.cancel();
                 drop(player);
                 window.close(cx);
                 let trim = clip.trim;
@@ -432,9 +447,10 @@ impl Runtime {
         };
         let (runtime, owner) = (self.clone(), island.clone());
         let surface = cx.update(|cx| {
+            let mut view_slot = None;
             let window = cx
                 .open_window(panel_options(frame.width, frame.height), |window, cx| {
-                    let view = cx.new(|cx| Trimmer::new(clip.trim, &clip.frames, cx));
+                    let view = cx.new(|cx| Trimmer::new(clip.trim, &[], cx));
                     view.update(cx, |view, cx| view.focus(window, cx));
                     cx.subscribe(&view, move |_, change: &TrimAction, cx| {
                         let (runtime, owner, change) = (runtime.clone(), owner.clone(), *change);
@@ -442,22 +458,47 @@ impl Runtime {
                             .detach();
                     })
                     .detach();
+                    view_slot = Some(view.downgrade());
                     view
                 })
                 .ok()?;
-            adopt(window.into(), cx)
+            Some((adopt(window.into(), cx)?, view_slot?))
         });
-        if let Some(window) = surface {
+        if let Some((window, view)) = surface {
             window.panel.place(Some(frame));
             let player =
                 native::Player::attach(&window.panel, &clip.path, (VIDEO_WIDTH, VIDEO_HEIGHT));
             window.panel.make_key();
+            let stop_reason = clip.stop_reason;
+            let (path, trim) = (clip.path.clone(), clip.trim);
+            let filmstrip = Cancellation::default();
             self.recording.borrow_mut().phase = Phase::Reviewing(Box::new(Review {
                 window,
                 player,
                 clip,
                 options,
+                filmstrip: filmstrip.clone(),
             }));
+            cx.spawn(async move |cx| {
+                let cancellation = filmstrip.clone();
+                let frames = cx
+                    .background_spawn(async move { native::filmstrip(&path, trim, &cancellation) })
+                    .await;
+                if !filmstrip.is_cancelled() {
+                    let _ = view.update(cx, |view, cx| view.set_frames(&frames, cx));
+                }
+            })
+            .detach();
+            if stop_reason == native::StopReason::LowDiskSpace {
+                self.feedback(
+                    island,
+                    Feedback {
+                        failure: true,
+                        ..Feedback::message("Recording stopped: disk almost full.", "record.circle")
+                    },
+                    cx,
+                );
+            }
         } else {
             let trim = clip.trim;
             self.export_video(island, clip, trim, options, Export::Save, cx);
@@ -488,7 +529,9 @@ impl Runtime {
             player,
             clip,
             options,
+            filmstrip,
         } = *review;
+        filmstrip.cancel();
         drop(player);
         window.close(cx);
         match action {
@@ -524,54 +567,86 @@ impl Runtime {
         let (runtime, island) = (self.clone(), island.clone());
         cx.spawn(async move |cx| {
             let source = clip.path;
-            let folder = match output {
-                Export::Save => options.folder.or_else(native::desktop),
-                Export::Copy => work_folder(),
-            };
             let source_for_worker = source.clone();
             let destination = cx
                 .background_spawn(async move {
-                    folder.ok_or(native::Error::Save).and_then(|folder| {
-                        native::export(&source_for_worker, trim, &folder, options.container)
-                    })
+                    match output {
+                        Export::Save => {
+                            let folder = options
+                                .folder
+                                .or_else(native::desktop)
+                                .ok_or(native::Error::Save)?;
+                            native::export(&source_for_worker, trim, &folder, options.container)
+                                .map(|path| (path, None))
+                        }
+                        Export::Copy => {
+                            native::export_to_clipboard(&source_for_worker, trim, options.container)
+                                .map(|(path, folder)| (path, Some(folder)))
+                        }
+                    }
                 })
                 .await;
             let message = match destination {
-                Ok(path) => match output {
-                    Export::Save => Some(Feedback::file("Recording Saved", path)),
-                    Export::Copy => native::copy_file(&path)
-                        .ok()
-                        .map(|()| Feedback::message("Recording Copied", "checkmark.circle")),
+                Ok((path, temporary)) => match output {
+                    Export::Save => Some((Feedback::file("Recording Saved", path), true)),
+                    Export::Copy if native::copy_file(&path).is_ok() => {
+                        let _ = temporary.map(tempfile::TempDir::keep);
+                        Some((
+                            Feedback::message("Recording Copied", "checkmark.circle"),
+                            true,
+                        ))
+                    }
+                    Export::Copy => {
+                        let (text, kept, durable) = cx
+                            .background_spawn(async move {
+                                if let Some(saved) = native::desktop()
+                                    .and_then(|folder| native::rescue_export(&path, &folder).ok())
+                                {
+                                    ("Copy failed. Saved to Desktop.", saved, true)
+                                } else if let Some(saved) = work_folder()
+                                    .and_then(|folder| native::rescue_export(&path, &folder).ok())
+                                {
+                                    ("Copy failed. Recording kept.", saved, true)
+                                } else {
+                                    let _ = temporary.map(tempfile::TempDir::keep);
+                                    ("Copy failed. Recording kept.", path, false)
+                                }
+                            })
+                            .await;
+                        Some((
+                            Feedback {
+                                failure: true,
+                                ..Feedback::file(text, kept)
+                            },
+                            durable,
+                        ))
+                    }
                 },
-                Err(_) => None,
-            };
-            let message = match message {
-                Some(message) => Some(message),
-                None => {
+                Err(_) => {
                     let source = source.clone();
                     cx.background_spawn(async move {
-                        let error = if matches!(output, Export::Save) {
-                            "Export failed, so the whole recording is on the Desktop."
-                        } else {
-                            "Could not copy, so the recording is on the Desktop."
-                        };
                         let desktop = native::desktop()?;
                         let path =
                             native::export(&source, clip.trim, &desktop, Container::Mov).ok()?;
-                        Some(Feedback {
-                            failure: true,
-                            ..Feedback::file(error, path)
-                        })
+                        Some((
+                            Feedback {
+                                failure: true,
+                                ..Feedback::file("Export failed. Original on Desktop.", path)
+                            },
+                            true,
+                        ))
                     })
                     .await
                 }
             };
             runtime.recording.borrow_mut().phase = Phase::Idle;
-            if let Some(notice) = message {
-                cx.background_spawn(async move {
-                    let _ = std::fs::remove_file(source);
-                })
-                .detach();
+            if let Some((notice, remove_original)) = message {
+                if remove_original {
+                    cx.background_spawn(async move {
+                        let _ = std::fs::remove_file(source);
+                    })
+                    .detach();
+                }
                 runtime.feedback(&island, notice, cx);
             } else {
                 runtime.record_error(&island, native::Error::Save, cx);

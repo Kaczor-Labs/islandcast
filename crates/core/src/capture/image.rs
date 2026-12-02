@@ -76,6 +76,11 @@ impl Image {
         &self.rgba
     }
 
+    #[cfg(test)]
+    pub(super) fn weak_pixels(&self) -> std::sync::Weak<Vec<u8>> {
+        Arc::downgrade(&self.rgba)
+    }
+
     /// Copy the requested native pixel rectangle.
     ///
     /// # Errors
@@ -103,6 +108,29 @@ impl Image {
             rgba.extend_from_slice(
                 &self.rgba[(offset + x as usize) * 4..(offset + right as usize) * 4],
             );
+        }
+        Self::new(width, height, self.scale, rgba)
+    }
+
+    pub(super) fn sample_region(&self, rect: Pixels, size: (u32, u32)) -> Result<Self, Error> {
+        let (width, height) = size;
+        if size == (rect.width, rect.height) {
+            return if size == self.size() {
+                Ok(self.clone())
+            } else {
+                self.crop(rect)
+            };
+        }
+        let mut rgba = Vec::with_capacity(byte_len(width, height).ok_or(Error::Capture)?);
+        for y in 0..u64::from(height) {
+            let source_y = u64::from(rect.y)
+                + (y * u64::from(rect.height) + u64::from(rect.height) / 2) / u64::from(height);
+            for x in 0..u64::from(width) {
+                let source_x = u64::from(rect.x)
+                    + (x * u64::from(rect.width) + u64::from(rect.width) / 2) / u64::from(width);
+                let offset = (source_y as usize * self.width as usize + source_x as usize) * 4;
+                rgba.extend_from_slice(&self.rgba[offset..offset + 4]);
+            }
         }
         Self::new(width, height, self.scale, rgba)
     }

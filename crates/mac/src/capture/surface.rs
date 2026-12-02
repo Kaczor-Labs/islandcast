@@ -3,7 +3,8 @@
 
 use islandcast_core::Rect;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSEvent, NSScreen, NSWindowSharingType};
+use objc2_app_kit::{NSApplication, NSEvent, NSEventType, NSScreen, NSWindowSharingType};
+use objc2_core_graphics::{CGEvent, CGEventField};
 use raw_window_handle::HasWindowHandle;
 
 use crate::Panel;
@@ -66,4 +67,18 @@ pub fn set_notice_interaction(panel: &Panel, interaction: NoticeInteraction) {
     panel
         .window
         .setIgnoresMouseEvents(interaction == NoticeInteraction::PassThrough);
+}
+
+/// Source process of the key-down event AppKit is dispatching on the main thread.
+pub fn key_event_source() -> Option<i64> {
+    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+    let event = app.currentEvent()?;
+    if event.r#type() != NSEventType::KeyDown {
+        return None;
+    }
+    let event = event.CGEvent()?;
+    Some(CGEvent::integer_value_field(
+        Some(&event),
+        CGEventField::EventSourceUnixProcessID,
+    ))
 }

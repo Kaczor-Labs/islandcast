@@ -18,7 +18,8 @@ pub use image::{
 };
 pub use recognize::{Color, ColorFormat, Observation, order_text, preferred_languages};
 pub use recording::{
-    Codec, Container, RecordingSettings, RecordingTarget, RecordingTargets, Trim, recording_size,
+    Codec, Container, RECORDING_NAME_FORMAT, RecordingSettings, RecordingTarget, RecordingTargets,
+    Trim, recording_export_stem, recording_size,
 };
 #[cfg(feature = "storage")]
 pub use session::{Capture, Job, Notice, Output, Start};

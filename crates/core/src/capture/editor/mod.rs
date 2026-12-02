@@ -11,7 +11,7 @@ mod render;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::OnceLock;
 
 use tempfile::TempDir;
 
@@ -258,13 +258,13 @@ impl Mark {
 
 #[derive(Clone, Debug)]
 struct Snapshot {
-    image: Arc<Image>,
+    crop: Pixels,
     marks: Vec<Mark>,
 }
 
 impl Snapshot {
     fn same(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.image, &other.image) && self.marks == other.marks
+        self.crop == other.crop && self.marks == other.marks
     }
 }
 
@@ -279,8 +279,11 @@ struct TextEdit {
 /// A per-editor document, including the draft, selection, style and undo history.
 #[derive(Debug)]
 pub struct Editor {
+    original: Image,
     state: Snapshot,
     clean: Snapshot,
+    cropped: OnceLock<Image>,
+    preview: Option<(Pixels, (u32, u32), render::Raster)>,
     tool: Tool,
     style: Style,
     selected: Option<u64>,
@@ -296,13 +299,22 @@ pub struct Editor {
 impl Editor {
     /// Open an original at its capture scale with the default tool and style.
     pub fn new(image: Image) -> Self {
+        let (width, height) = image.size();
         let state = Snapshot {
-            image: Arc::new(image),
+            crop: Pixels {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
             marks: Vec::new(),
         };
         Self {
+            original: image,
             clean: state.clone(),
             state,
+            cropped: OnceLock::new(),
+            preview: None,
             tool: Tool::default(),
             style: Style::default(),
             selected: None,
@@ -319,11 +331,24 @@ impl Editor {
     /// Set per-editor noise before presenting the first blur preview.
     pub fn set_blur_seed(&mut self, seed: u64) {
         self.seed = seed;
+        self.preview = None;
     }
 
     /// The current unannotated, possibly cropped capture.
     pub fn image(&self) -> &Image {
-        &self.state.image
+        if self.image_size() == self.original.size() {
+            return &self.original;
+        }
+        self.cropped.get_or_init(|| {
+            self.original
+                .crop(self.state.crop)
+                .expect("editor crop stays within the original")
+        })
+    }
+
+    /// Current canvas dimensions in native pixels.
+    pub fn image_size(&self) -> (u32, u32) {
+        (self.state.crop.width, self.state.crop.height)
     }
 
     /// Current marks in paint order, including a live drawing draft.
@@ -334,6 +359,18 @@ impl Editor {
     /// Current drawing tool.
     pub fn tool(&self) -> Tool {
         self.tool
+    }
+
+    /// Tool represented by the style controls.
+    pub fn style_tool(&self) -> Tool {
+        self.selected().map_or(self.tool, |mark| match mark.shape {
+            Shape::Arrow(_) => Tool::Arrow,
+            Shape::Rectangle(_) => Tool::Rectangle,
+            Shape::Ellipse(_) => Tool::Ellipse,
+            Shape::Highlighter(_) => Tool::Highlighter,
+            Shape::Blur(_) => Tool::Blur,
+            Shape::Text { .. } => Tool::Text,
+        })
     }
 
     /// Current controls, synchronized when selecting a mark.
@@ -373,7 +410,7 @@ impl Editor {
 
     /// Editor canvas in points, constrained to 80 percent of the visible frame without enlargement.
     pub fn canvas_size(&self, visible_frame: Rect) -> (f64, f64) {
-        let (width, height) = self.image().size();
+        let (width, height) = self.image_size();
         let width = f64::from(width) / self.scale();
         let height = f64::from(height) / self.scale();
         let ratio = (0.8 * visible_frame.width / width)
@@ -709,16 +746,15 @@ impl Editor {
             return;
         };
         let pixels = Pixels {
-            x: rect.x as u32,
-            y: rect.y as u32,
+            x: self.state.crop.x + rect.x as u32,
+            y: self.state.crop.y + rect.y as u32,
             width: rect.width as u32,
             height: rect.height as u32,
         };
-        let Ok(image) = self.image().crop(pixels) else {
-            return;
-        };
         self.record();
-        self.state.image = Arc::new(image);
+        self.state.crop = pixels;
+        self.cropped.take();
+        self.preview = None;
         for mark in &mut self.state.marks {
             mark.offset(-rect.x, -rect.y);
         }
@@ -757,10 +793,17 @@ impl Editor {
 
     /// Capture the current document for deferred drag rendering, without marking it exported.
     pub fn begin_drag_export(&self) -> DragExport {
+        self.begin_named_drag_export("Screenshot")
+    }
+
+    /// Capture the document for drag export with a caller-supplied screenshot name.
+    pub fn begin_named_drag_export(&self, stem: &str) -> DragExport {
         DragExport {
+            original: self.original.clone(),
             state: self.finished(),
             seed: self.seed,
             folder: None,
+            name: format!("{stem}.png"),
         }
     }
 
@@ -769,7 +812,39 @@ impl Editor {
     /// # Errors
     /// Returns an error if the image or text layers could not be rendered.
     pub fn preview(&self, text: &impl Text) -> Result<Image, Error> {
-        render::image(
+        render::Raster::new(self.image().clone(), 1.0).draw(
+            &self.original,
+            &self.state,
+            self.text.as_ref().map(|edit| edit.id),
+            self.seed,
+            text,
+        )
+    }
+
+    /// Render the preview within the supplied pixel dimensions.
+    ///
+    /// # Errors
+    /// Returns an error if the image or text layers could not be rendered.
+    pub fn fitted_preview(&mut self, limit: (u32, u32), text: &impl Text) -> Result<Image, Error> {
+        let crop = self.state.crop;
+        let zoom = (f64::from(limit.0.max(1)) / f64::from(crop.width))
+            .min(f64::from(limit.1.max(1)) / f64::from(crop.height))
+            .min(1.0);
+        let size = (
+            (f64::from(crop.width) * zoom).round().max(1.0) as u32,
+            (f64::from(crop.height) * zoom).round().max(1.0) as u32,
+        );
+        if self
+            .preview
+            .as_ref()
+            .is_none_or(|(previous, bounds, _)| *previous != crop || *bounds != limit)
+        {
+            let image = self.original.sample_region(crop, size)?;
+            self.preview = Some((crop, limit, render::Raster::new(image, zoom)));
+        }
+        let (_, _, raster) = self.preview.as_mut().ok_or(Error::Capture)?;
+        raster.draw(
+            &self.original,
             &self.state,
             self.text.as_ref().map(|edit| edit.id),
             self.seed,
@@ -782,7 +857,13 @@ impl Editor {
     /// # Errors
     /// Returns an error if the image or text layers could not be rendered.
     pub fn render(&self, text: &impl Text) -> Result<Image, Error> {
-        render::image(&self.finished(), None, self.seed, text)
+        render::Raster::new(self.image().clone(), 1.0).draw(
+            &self.original,
+            &self.finished(),
+            None,
+            self.seed,
+            text,
+        )
     }
 
     fn finished(&self) -> Snapshot {
@@ -816,16 +897,20 @@ impl Editor {
         self.drag = None;
         self.selected = None;
         let previous = std::mem::replace(&mut self.state, snapshot);
+        if previous.crop != self.state.crop {
+            self.cropped.take();
+            self.preview = None;
+        }
         self.crop_draft = (self.tool == Tool::Crop).then(|| self.bounds());
         previous
     }
 
     fn scale(&self) -> f64 {
-        self.image().scale().max(0.1)
+        self.original.scale().max(0.1)
     }
 
     fn bounds(&self) -> Rect {
-        let (width, height) = self.image().size();
+        let (width, height) = self.image_size();
         Rect {
             x: 0.0,
             y: 0.0,
@@ -912,9 +997,17 @@ enum EditText {
 /// A deferred PNG file promise. Keep it alive until the editor closes to retain its temporary file.
 #[derive(Debug)]
 pub struct DragExport {
+    original: Image,
     state: Snapshot,
     seed: u64,
     folder: Option<TempDir>,
+    name: String,
+}
+
+/// Keeps a written drag file available for its recipient until dropped.
+#[derive(Debug)]
+pub struct DragFile {
+    _folder: TempDir,
 }
 
 impl DragExport {
@@ -923,16 +1016,36 @@ impl DragExport {
     /// # Errors
     /// Returns an error if the PNG cannot be rendered or the temporary file cannot be written.
     pub fn write(&mut self, temp_directory: &Path, text: &impl Text) -> Result<PathBuf, Error> {
-        const FILE: &str = "Screenshot.png";
         if let Some(folder) = &self.folder {
-            return Ok(folder.path().join(FILE));
+            return Ok(folder.path().join(&self.name));
         }
-        let png = render::image(&self.state, None, self.seed, text)?.png()?;
+        if Path::new(&self.name)
+            .file_name()
+            .and_then(|name| name.to_str())
+            != Some(&self.name)
+        {
+            return Err(Error::Unavailable);
+        }
+        let crop = self.state.crop;
+        let image = self
+            .original
+            .sample_region(crop, (crop.width, crop.height))?;
+        let png = render::Raster::new(image, 1.0)
+            .draw(&self.original, &self.state, None, self.seed, text)?
+            .png()?;
         let directory = tempfile::tempdir_in(temp_directory).map_err(Error::Save)?;
-        let path = directory.path().join(FILE);
+        let path = directory.path().join(&self.name);
         let mut file = std::fs::File::create_new(&path).map_err(Error::Save)?;
         file.write_all(&png).map_err(Error::Save)?;
         self.folder = Some(directory);
         Ok(path)
     }
+
+    /// Keep the file from a successful write and release the rendering inputs.
+    pub fn into_file(self) -> Option<DragFile> {
+        self.folder.map(|folder| DragFile { _folder: folder })
+    }
 }
+
+#[cfg(test)]
+mod tests;

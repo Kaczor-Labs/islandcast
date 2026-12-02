@@ -3,6 +3,8 @@
 // Ported from Vorssaint Utils, Sources/Vorssaint/Services/QuickTools/ScreenshotEditorController.swift
 // and ScreenshotSupport.swift (89d2626 and faada18d).
 
+use std::time::Duration;
+
 use super::{Editor, Tool};
 
 /// The key before the editor applies its shortcuts.
@@ -83,6 +85,23 @@ pub fn is_posted_copy(source: i64, own: i64, elapsed: std::time::Duration) -> bo
 }
 
 impl Editor {
+    /// Resolve a key received from the window with the native copy-event source and pointer age.
+    pub fn window_key_action(
+        &self,
+        mut event: KeyEvent,
+        source: Option<i64>,
+        pointer_age: Option<Duration>,
+    ) -> Option<KeyAction> {
+        let age = if self.drag.is_some() {
+            Duration::ZERO
+        } else {
+            pointer_age.unwrap_or(Duration::MAX)
+        };
+        event.posted_copy |=
+            source.is_some_and(|source| is_posted_copy(source, i64::from(std::process::id()), age));
+        self.key_action(event)
+    }
+
     /// Resolve editor shortcuts while respecting the live text field and Escape precedence.
     pub fn key_action(&self, event: KeyEvent) -> Option<KeyAction> {
         let key = match event.key {
