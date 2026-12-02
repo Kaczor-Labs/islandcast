@@ -234,6 +234,30 @@ fn local_time_follows_the_offset_and_its_changes() {
 }
 
 #[test]
+fn an_alarm_in_a_skipped_hour_rings_after_the_clock_moves_forward() {
+    let sunday = MONDAY + 6 * DAY;
+    for offset_hours in [1, -8] {
+        let change = sunday + (2 - offset_hours) * HOUR;
+        let mut clock = Fixed {
+            now: change - 2 * HOUR,
+            offset: (offset_hours * HOUR) as i32,
+            change: Some((change, ((offset_hours + 1) * HOUR) as i32)),
+        };
+        let mut alarms = Alarms::default();
+        alarms.add(spec("02:30"), &clock).unwrap();
+        assert_eq!(
+            alarms.next_deadline(),
+            Some(change + 30 * 60),
+            "offset before the clock change: {offset_hours} hours"
+        );
+        clock.now = change - 30 * 60;
+        assert!(!alarms.advance(&clock));
+        clock.now = change + 30 * 60;
+        assert!(alarms.advance(&clock));
+    }
+}
+
+#[test]
 fn switching_off_or_deleting_drops_the_wake_and_the_ring() {
     let mut alarms = Alarms::default();
     let clock = at(MONDAY);
