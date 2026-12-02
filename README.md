@@ -74,6 +74,8 @@ xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
   -derivedDataPath target/xcode-tests test
 ```
 
+For signed archives and the G1–G9 report, see [release qualification](docs/cutover/qualification.md).
+
 After a visible change to the legacy app, render the launcher’s states and the Settings pages:
 
 ```sh
