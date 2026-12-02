@@ -5,7 +5,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::io;
 use std::mem::{MaybeUninit, size_of};
 
-use islandcast_core::processes::{Process, Signal, Target};
+use islandcast_core::processes::{Identity, Process, Signal, Target};
 use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 
 /// The running applications with a Dock icon, and every other process the user owns.
@@ -33,6 +33,7 @@ fn applications() -> Vec<Process> {
                 bundle_id: app.bundleIdentifier().map(|id| id.to_string()),
                 is_app: true,
                 memory: resident_memory(pid),
+                identity: identity(pid),
             })
         })
         .collect()
@@ -58,8 +59,9 @@ fn user_processes() -> Vec<Process> {
     // SAFETY: getuid cannot fail.
     let uid = unsafe { libc::getuid() };
     pids.into_iter()
-        .filter(|&pid| pid > 0 && owner(pid) == Some(uid))
+        .filter(|&pid| pid > 0)
         .filter_map(|pid| {
+            let info = bsd_info(pid).filter(|info| info.pbi_uid == uid)?;
             let path = executable_path(pid);
             let name = process_name(pid).or_else(|| {
                 path.as_deref()
@@ -73,6 +75,7 @@ fn user_processes() -> Vec<Process> {
                 bundle_id: None,
                 is_app: false,
                 memory: resident_memory(pid),
+                identity: Some(identity_of(&info)),
             })
         })
         .collect()
@@ -89,8 +92,20 @@ fn pid_info<T>(pid: libc::pid_t, flavor: c_int) -> Option<T> {
     (written == size).then(|| unsafe { info.assume_init() })
 }
 
-fn owner(pid: libc::pid_t) -> Option<libc::uid_t> {
-    pid_info::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO).map(|info| info.pbi_uid)
+fn bsd_info(pid: libc::pid_t) -> Option<libc::proc_bsdinfo> {
+    pid_info::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO)
+}
+
+/// When `pid` started and its short name, or `None` when it is gone or not readable.
+pub fn identity(pid: libc::pid_t) -> Option<Identity> {
+    bsd_info(pid).map(|info| identity_of(&info))
+}
+
+fn identity_of(info: &libc::proc_bsdinfo) -> Identity {
+    Identity {
+        started: (info.pbi_start_tvsec, info.pbi_start_tvusec),
+        comm: info.pbi_comm.map(c_char::cast_unsigned),
+    }
 }
 
 fn resident_memory(pid: libc::pid_t) -> Option<u64> {
@@ -120,12 +135,20 @@ fn text(buffer: &[c_char]) -> Option<String> {
     (!text.is_empty()).then(|| text.into_owned())
 }
 
-/// Sends `signal` to `target`. A process that already ended counts as ended.
+/// Sends `signal` to `target`, the process listed as `expected` when that is known. A process
+/// that already ended counts as ended.
 ///
 /// # Errors
 ///
-/// The system's error, such as `PermissionDenied` for a process another user owns.
-pub fn send(target: Target, signal: Signal) -> io::Result<()> {
+/// `NotFound` when another process now holds the pid, else the system's error, such as
+/// `PermissionDenied` for a process another user owns.
+pub fn send(target: Target, signal: Signal, expected: Option<Identity>) -> io::Result<()> {
+    if expected.is_some_and(|expected| identity(target.pid()) != Some(expected)) {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the listed process already ended",
+        ));
+    }
     // SAFETY: kill takes plain integers, and `Target` never holds 0, 1 or a negative group id.
     if unsafe { libc::kill(target.pid(), signal.number()) } == 0 {
         return Ok(());
@@ -135,5 +158,42 @@ pub fn send(target: Target, signal: Signal) -> io::Result<()> {
         Ok(())
     } else {
         Err(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Command, Stdio};
+
+    use islandcast_core::processes::{Signal, Target};
+
+    use super::{identity, send};
+
+    #[test]
+    fn a_reused_pid_is_not_signalled() {
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("cat starts");
+        let pid = i32::try_from(child.id()).expect("a pid fits");
+        let target = Target::new(pid, std::process::id()).expect("a child is a target");
+        let listed = identity(pid).expect("the child is readable");
+        let mut stranger = listed;
+        stranger.started.0 += 1;
+
+        let refused = send(target, Signal::Terminate, Some(stranger));
+        assert_eq!(
+            refused.map_err(|error| error.kind()),
+            Err(io::ErrorKind::NotFound)
+        );
+        assert!(
+            child.try_wait().expect("the child is ours").is_none(),
+            "a stranger was signalled"
+        );
+
+        send(target, Signal::Terminate, Some(listed)).expect("the listed process is signalled");
+        assert_eq!(child.wait().expect("the child ends").signal(), Some(15));
     }
 }

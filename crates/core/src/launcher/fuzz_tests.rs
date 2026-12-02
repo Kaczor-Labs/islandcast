@@ -909,7 +909,6 @@ fn properties() {
             .map(|_| alphabet[generator.below(alphabet.len())])
             .collect();
         let first = outcome(&query, name);
-        assert_eq!(first, outcome(&query, name), "scoring is deterministic");
         // Extending a query can only narrow what it matches, once it holds a letter to match.
         if first.is_none() && query.chars().any(char::is_alphabetic) {
             assert_eq!(

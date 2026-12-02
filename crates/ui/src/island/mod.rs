@@ -283,6 +283,17 @@ impl Pill {
         }
     }
 
+    /// Whether the pill draws the countdown: an alarm, notice or script card above it covers it.
+    /// A level is left out: it goes within seconds and does not redraw the pill when it does.
+    pub fn countdown_on_top(&self) -> bool {
+        self.timer.is_some()
+            && self.alarm.is_none()
+            && self.archive.is_none()
+            && self.system_notice.is_none()
+            && self.bluetooth.is_none()
+            && self.script_card.is_none()
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -377,37 +388,38 @@ impl Render for Pill {
                         .level_indicator
                         .as_ref()
                         .is_some_and(|level| level.read(cx).is_showing(cx));
-                    // The click goes to what the pill shows, in the order it shows them.
+                    // The click goes to what the pill shows, in the order it shows them. The pill
+                    // is mid-update here and an action may redraw it, so actions run after.
                     if level {
                     } else if pill.alarm.is_some() {
                         if let Some(action) = pill.alarm_action {
-                            return action(cx);
+                            return cx.defer(action);
                         }
                     } else if pill.archive.is_some() {
                         if let Some(action) = pill.archive_action {
-                            return action(cx);
+                            return cx.defer(action);
                         }
                     } else if pill.system_notice.is_some() {
                         if let Some(dismiss) = pill.dismiss_system_notice.clone() {
-                            return dismiss(cx);
+                            return cx.defer(move |cx| dismiss(cx));
                         }
                     } else if pill.bluetooth.is_some() {
                         if let Some(dismiss) = pill.bluetooth_dismiss {
-                            return dismiss(cx);
+                            return cx.defer(dismiss);
                         }
                     } else if pill.script_card.is_some() {
                         if let Some(action) = pill.script_card_action {
-                            return action(cx);
+                            return cx.defer(action);
                         }
                     } else if pill.timer.is_some() {
                         if let Some(action) = pill.timer_action {
-                            return action(cx);
+                            return cx.defer(action);
                         }
                     } else if let Some(badge) = &pill.push_badge {
                         if matches!(badge, islandcast_core::ipc::Badge::Alerts(_))
                             && let Some(action) = pill.push_action
                         {
-                            return action(cx);
+                            return cx.defer(action);
                         }
                     } else if let Some(item) = &pill.download_activity {
                         if let Some(path) = item.reveal.as_deref()

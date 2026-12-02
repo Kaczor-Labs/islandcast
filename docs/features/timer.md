@@ -13,7 +13,7 @@ Code: `crates/core/src/timer` (what a typed timer means and how the countdown mo
 
 ## Invariants
 
-- Idle CPU stays 0.0%. With no countdown, a paused countdown or a finished one, nothing is scheduled. A running countdown has at most one pending wake: the next change of the shown second while the pill or the Timer page shows it, otherwise its finish. Pause, Stop, finishing and turning the switch off drop that wake at once.
+- Idle CPU stays 0.0%. With no countdown, a paused countdown or a finished one, nothing is scheduled. A running countdown has at most one pending wake: the next change of the shown second while the pill or the Timer page shows it, otherwise its finish. A notice or script card that covers the countdown on the pill counts as not shown, so the countdown sleeps until its finish until the cover goes. Pause, Stop, finishing and turning the switch off drop that wake at once.
 - The rules in core take the current time as a `Duration` and never read a clock. A paused countdown keeps the exact time left, so pause and resume never drift.
 - The clock is `CLOCK_MONOTONIC`, which keeps counting while the Mac sleeps. A wake is a delay that stops during sleep, so a countdown that ends during sleep finishes within a second of waking while the pill shows it, and at its delayed wake while nothing shows it.
 - A typed timer is the word `timer`, then duration words, then an optional label. Duration words are `1h30m`, `25min`, `90s`, `2 min`, or a bare number of minutes. The words after them are the label, cut to 40 characters. A timer runs from 1 second to 24 hours; anything else shows why on the launcher row.

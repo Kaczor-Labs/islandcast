@@ -559,7 +559,10 @@ fn a_command_row_spells_the_hot_key_its_feature_reported(cx: &mut TestAppContext
     scene.update(cx, |view, _, cx| {
         view.set_emoji_shortcut(Some(DEFAULT_SHORTCUT), None, cx);
     });
-    assert_eq!(caps(cx, emoji), Some(DEFAULT_SHORTCUT.keycaps()));
+    assert_eq!(
+        caps(cx, emoji),
+        Some(["⌃", "⌥", "⇧", "⌘", "Space"].map(String::from).to_vec())
+    );
     assert!(caps(cx, lock).is_some(), "another feature's is left alone");
     scene.update(cx, |view, _, cx| view.set_emoji_shortcut(None, None, cx));
     assert_eq!(caps(cx, emoji), None);

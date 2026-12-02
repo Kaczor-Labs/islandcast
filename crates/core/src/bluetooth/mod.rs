@@ -15,6 +15,8 @@ pub use noise::{NoiseControl, Refusal, Switch};
 /// A notice goes once the battery climbs this far above the threshold, so a level that hovers
 /// at the threshold does not post it again and again.
 pub const CLEAR_MARGIN: u8 = 5;
+/// Where the notice settings are saved in the app's data folder.
+pub const SETTINGS_FILE_NAME: &str = "bluetooth-settings.json";
 /// How long a dismissed notice stays away while the battery is still low.
 pub const SNOOZE: Duration = Duration::from_secs(4 * 60 * 60);
 /// The thresholds Settings offers, in percent.

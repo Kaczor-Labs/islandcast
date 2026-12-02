@@ -19,6 +19,16 @@ pub struct Process {
     pub is_app: bool,
     /// Resident memory in bytes.
     pub memory: Option<u64>,
+    /// Read with the snapshot; `None` when the system would not say.
+    pub identity: Option<Identity>,
+}
+
+/// What tells a process from a later one that reuses its pid: when it started, in seconds and
+/// microseconds, and its short name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub started: (u64, u64),
+    pub comm: [u8; 16],
 }
 
 /// The signal that ends the chosen process.

@@ -50,11 +50,15 @@ fn answer(island: &Rc<Island>, page: &Entity<Processes>, intent: Intent, cx: &mu
             });
         }
         Intent::Refresh => page.update(cx, |page, cx| page.set_rows(snapshot(), cx)),
-        Intent::Kill { pid, signal } => {
+        Intent::Kill {
+            pid,
+            signal,
+            identity,
+        } => {
             let sent = Target::new(pid, std::process::id())
                 .map_err(|error| error.to_string())
                 .and_then(|target| {
-                    platform::send(target, signal).map_err(|error| failure(pid, &error))
+                    platform::send(target, signal, identity).map_err(|error| failure(pid, &error))
                 });
             match sent {
                 // A process may take a moment to leave after SIGTERM; one that ignores it is
@@ -66,7 +70,10 @@ fn answer(island: &Rc<Island>, page: &Entity<Processes>, intent: Intent, cx: &mu
                         .collect();
                     page.update(cx, |page, cx| page.set_rows(rows, cx));
                 }
-                Err(message) => page.update(cx, |page, cx| page.set_error(message, cx)),
+                Err(message) => page.update(cx, |page, cx| {
+                    page.set_rows(snapshot(), cx);
+                    page.set_error(message, cx);
+                }),
             }
         }
     }
@@ -75,6 +82,8 @@ fn answer(island: &Rc<Island>, page: &Entity<Processes>, intent: Intent, cx: &mu
 fn failure(pid: i32, error: &io::Error) -> String {
     if error.kind() == io::ErrorKind::PermissionDenied {
         format!("Islandcast is not allowed to end process {pid}")
+    } else if error.kind() == io::ErrorKind::NotFound {
+        format!("Process {pid} already ended")
     } else {
         format!("Could not end process {pid}: {error}")
     }

@@ -1767,6 +1767,24 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_plain_text_setting_keeps_no_damaged_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let name = "script-commands-folder";
+        for chosen in ["Scripts/One", "Scripts/Two", "Scripts/Three"] {
+            write_settings_file(folder.path(), name, chosen).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(folder.path().join(name)).unwrap(),
+            "Scripts/Three"
+        );
+        let names: Vec<_> = std::fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [name]);
+    }
+
+    #[test]
     fn saving_repaired_settings_keeps_the_damaged_bytes() {
         let folder = tempfile::tempdir().unwrap();
         let damage = [

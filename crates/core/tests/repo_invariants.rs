@@ -11,6 +11,7 @@ use sha1::{Digest, Sha1};
 /// or polling loop changes a count here, so its pull request has to say why the app may wake
 /// while idle (`docs/features/island.md` keeps the idle measurement).
 const TIMER_INVENTORY: &[(&str, usize)] = &[
+    ("crates/app/src/alarm.rs", 1),
     ("crates/app/src/archives.rs", 1),
     ("crates/app/src/bluetooth.rs", 1),
     ("crates/app/src/capture.rs", 1),
@@ -50,7 +51,7 @@ const TIMER_INVENTORY: &[(&str, usize)] = &[
     ("crates/mac/src/music/mod.rs", 1),
     ("crates/mac/src/script_commands/run.rs", 1),
     ("crates/mac/src/system_actions.rs", 3),
-    ("crates/mac/src/taildrop/process.rs", 3),
+    ("crates/mac/src/taildrop/process.rs", 1),
     ("crates/mac/src/text_items/watch.rs", 5),
     ("crates/mac/src/window_management/space.rs", 1),
     ("crates/ui/src/launcher/mod.rs", 1),

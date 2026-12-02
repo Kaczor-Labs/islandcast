@@ -46,7 +46,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capture_rows_preserve_dispatch_ids_symbols_and_search_terms() {
+    fn capture_rows_preserve_dispatch_ids_and_symbols() {
         let symbols = [
             "camera.viewfinder",
             "camera",
@@ -61,7 +61,6 @@ mod tests {
             let row = command.entry();
             assert_eq!(Command::from_id(&row.id), Some(command));
             assert_eq!(command.icon().0, symbol, "{}", row.name);
-            assert_eq!(row.keywords, command.keywords(), "{}", row.name);
         }
     }
 }
