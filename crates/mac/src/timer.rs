@@ -20,6 +20,8 @@ pub fn now() -> Duration {
 /// Plays the system's Glass sound once. Call it on the main thread.
 pub fn play_finish_sound() {
     if let Some(sound) = NSSound::soundNamed(ns_string!("Glass")) {
+        // The cached sound does not restart while it still plays.
+        sound.stop();
         sound.play();
     }
 }

@@ -36,14 +36,21 @@ struct Runtime {
 }
 
 pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
-    let runtime = cx.new(|_| Runtime {
-        island: island.clone(),
-        enabled: false,
-        timer: Timer::default(),
-        wake: None,
-        page: None,
-        query: None,
-        listed: false,
+    let runtime = cx.new(|cx| {
+        cx.on_app_quit(|runtime: &mut Runtime, _| {
+            runtime.wake = None;
+            async {}
+        })
+        .detach();
+        Runtime {
+            island: island.clone(),
+            enabled: false,
+            timer: Timer::default(),
+            wake: None,
+            page: None,
+            query: None,
+            listed: false,
+        }
     });
     cx.set_global(Active(runtime.clone()));
     cx.observe(&island.view, move |view, cx| {
@@ -51,6 +58,14 @@ pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
         let seen = runtime.read(cx).query.as_ref();
         if seen.is_none_or(|(seen, _)| seen != query) {
             runtime.update(cx, Runtime::sync_query);
+        }
+        // Escape dropped the Timer page: fall back to the finish wake now, not a tick later.
+        let page = runtime.read(cx).page.as_ref();
+        if page.is_some_and(|page| page.upgrade().is_none()) {
+            runtime.update(cx, |runtime, cx| {
+                runtime.page = None;
+                runtime.schedule(cx);
+            });
         }
     })
     .detach();
@@ -62,6 +77,9 @@ pub(super) fn set_enabled(enabled: bool, cx: &mut App) {
         runtime.enabled = enabled;
         if !enabled {
             runtime.timer.stop();
+            if runtime.page_is_shown(cx) {
+                runtime.close_page(cx);
+            }
         }
         runtime.sync_query(cx);
         runtime.schedule(cx);
@@ -80,6 +98,9 @@ pub(super) fn command(command: Builtin, cx: &mut App) {
 /// The row for a typed timer was chosen.
 pub(super) fn run_query(cx: &mut App) {
     update(cx, |runtime, cx| {
+        if !runtime.enabled {
+            return;
+        }
         match runtime.query.as_ref().and_then(|(_, spec)| spec.clone()) {
             Some(spec) => {
                 runtime.start(spec, cx);
@@ -136,6 +157,9 @@ impl Runtime {
     }
 
     fn intent(&mut self, intent: Intent, cx: &mut Context<Self>) {
+        if !self.enabled && intent != Intent::Close {
+            return;
+        }
         let now = self.settle();
         match intent {
             Intent::Start(duration) => self.timer.start(

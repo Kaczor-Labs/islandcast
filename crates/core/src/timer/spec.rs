@@ -38,9 +38,15 @@ impl FromStr for Spec {
         let mut parts = 0;
         while let Some(&word) = words.peek() {
             let value = if word.bytes().all(|byte| byte.is_ascii_digit()) {
+                let mut ahead = words.clone();
+                ahead.next();
+                // A bare number is minutes unless a unit word follows it: `2 min`. After a
+                // duration it starts the label instead: `5m 10 pushups`.
+                let unit = ahead.peek().and_then(|next| unit(next));
+                if unit.is_none() && parts > 0 {
+                    break;
+                }
                 words.next();
-                // A bare number is minutes unless a unit word follows it: `2 min`.
-                let unit = words.peek().and_then(|next| unit(next));
                 if unit.is_some() {
                     words.next();
                 }

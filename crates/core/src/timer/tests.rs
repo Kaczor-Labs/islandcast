@@ -16,7 +16,7 @@ fn spec(text: &str) -> Spec {
 
 #[test]
 fn a_spec_reads_a_duration_and_an_optional_label() {
-    let cases: [(&str, u64, Option<&str>); 9] = [
+    let cases: [(&str, u64, Option<&str>); 13] = [
         ("5m", 300, None),
         ("25m focus", 1500, Some("focus")),
         ("1h30m", 5400, None),
@@ -26,6 +26,10 @@ fn a_spec_reads_a_duration_and_an_optional_label() {
         ("2 min", 120, None),
         ("45SEC", 45, None),
         ("10 pushups", 600, Some("pushups")),
+        ("5m 10 pushups", 300, Some("10 pushups")),
+        ("5m 2026 standup", 300, Some("2026 standup")),
+        ("1h 30 min", 5400, None),
+        ("1h 30 min 10 laps", 5400, Some("10 laps")),
     ];
     for (text, seconds, label) in cases {
         assert_eq!(
@@ -200,6 +204,7 @@ fn the_clock_is_formatted_without_the_heap() {
     let clock = Clock::new(Duration::from_secs(3_599) + Duration::from_nanos(1));
     assert_eq!(clock.as_str(), "01:00:00");
     assert_eq!(Clock::new(Duration::ZERO).as_str(), "00:00");
+    assert!(Clock::new(Duration::MAX).as_str().starts_with("99:"));
 }
 
 #[test]

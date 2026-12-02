@@ -221,7 +221,9 @@ pub struct Clock {
 
 impl Clock {
     pub fn new(remaining: Duration) -> Self {
-        let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
+        let seconds = remaining
+            .as_secs()
+            .saturating_add(u64::from(remaining.subsec_nanos() > 0));
         let fields = [seconds / 3600, seconds / 60 % 60, seconds % 60];
         let fields = if fields[0] == 0 {
             &fields[1..]
