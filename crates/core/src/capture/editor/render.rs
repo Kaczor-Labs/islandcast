@@ -8,7 +8,7 @@ use tiny_skia::{
     Rect as SkiaRect, Stroke, Transform,
 };
 
-use super::{Blur, Image, Shape, Snapshot, Style};
+use super::{Blur, Image, Pixels, Shape, Snapshot, Style};
 use crate::Rect;
 use crate::capture::image::{bottom, right};
 use crate::capture::{Error, Point};
@@ -63,108 +63,153 @@ fn text_style(style: Style, scale: f64) -> TextStyle {
     }
 }
 
-pub(super) fn image(
-    state: &Snapshot,
-    editing: Option<u64>,
-    seed: u64,
-    text: &impl Text,
-) -> Result<Image, Error> {
-    let (width, height) = state.image.size();
-    let scale = state.image.scale().max(0.1);
-    let mut surface = pixmap(&state.image).ok_or(Error::Capture)?;
-    let mut samples = [None, None];
-    for mark in state.marks.iter().filter(|mark| Some(mark.id) != editing) {
-        let [red, green, blue] = mark.style.color.srgb().map(|value| value as f32);
-        let mut paint = Paint::default();
-        paint.set_color(tiny_skia::Color::from_rgba(red, green, blue, 1.0).ok_or(Error::Capture)?);
-        let stroke = Stroke {
-            width: (mark.style.stroke.points() * scale) as f32,
-            line_cap: LineCap::Round,
-            line_join: LineJoin::Round,
-            ..Stroke::default()
+#[derive(Debug)]
+pub(super) struct Raster {
+    image: Image,
+    zoom: f64,
+    samples: [Option<Option<Sample>>; 2],
+}
+
+impl Raster {
+    pub(super) fn new(image: Image, zoom: f64) -> Self {
+        Self {
+            image,
+            zoom,
+            samples: [None, None],
+        }
+    }
+
+    pub(super) fn draw(
+        &mut self,
+        original: &Image,
+        state: &Snapshot,
+        editing: Option<u64>,
+        seed: u64,
+        text: &impl Text,
+    ) -> Result<Image, Error> {
+        let (width, height) = self.image.size();
+        let zoom = self.zoom;
+        let scale = original.scale().max(0.1) * zoom;
+        let fit_point = |point: Point| Point {
+            x: point.x * zoom,
+            y: point.y * zoom,
         };
-        match &mark.shape {
-            Shape::Arrow([tail, tip]) => {
-                if let Some(path) = arrow(*tail, *tip, f64::from(stroke.width)) {
-                    surface.fill_path(
-                        &path,
-                        &paint,
-                        FillRule::Winding,
+        let fit_rect = |area: Rect| Rect {
+            x: area.x * zoom,
+            y: area.y * zoom,
+            width: area.width * zoom,
+            height: area.height * zoom,
+        };
+        let mut surface = pixmap(&self.image).ok_or(Error::Capture)?;
+        for mark in state.marks.iter().filter(|mark| Some(mark.id) != editing) {
+            let [red, green, blue] = mark.style.color.srgb().map(|value| value as f32);
+            let mut paint = Paint::default();
+            paint.set_color(
+                tiny_skia::Color::from_rgba(red, green, blue, 1.0).ok_or(Error::Capture)?,
+            );
+            let stroke = Stroke {
+                width: (mark.style.stroke.points() * scale) as f32,
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                ..Stroke::default()
+            };
+            match &mark.shape {
+                Shape::Arrow([tail, tip]) => {
+                    if let Some(path) =
+                        arrow(fit_point(*tail), fit_point(*tip), f64::from(stroke.width))
+                    {
+                        surface.fill_path(
+                            &path,
+                            &paint,
+                            FillRule::Winding,
+                            Transform::identity(),
+                            None,
+                        );
+                    }
+                }
+                Shape::Rectangle(area) | Shape::Ellipse(area) => {
+                    if let Some(area) = rect(fit_rect(*area)) {
+                        let path = if matches!(mark.shape, Shape::Rectangle(_)) {
+                            Some(PathBuilder::from_rect(area))
+                        } else {
+                            PathBuilder::from_oval(area)
+                        };
+                        if let Some(path) = path {
+                            surface.stroke_path(
+                                &path,
+                                &paint,
+                                &stroke,
+                                Transform::identity(),
+                                None,
+                            );
+                        }
+                    }
+                }
+                Shape::Highlighter(area) => {
+                    if let Some(area) = rect(fit_rect(*area)) {
+                        paint.blend_mode = BlendMode::Multiply;
+                        paint.set_color(
+                            tiny_skia::Color::from_rgba(red, green, blue, HIGHLIGHT_ALPHA)
+                                .ok_or(Error::Capture)?,
+                        );
+                        surface.fill_rect(area, &paint, Transform::identity(), None);
+                    }
+                }
+                Shape::Blur(area) => {
+                    let index = usize::from(mark.style.blur == Blur::Soft);
+                    let sample = self.samples[index]
+                        .get_or_insert_with(|| sample(original, state.crop, mark.style.blur, seed));
+                    replace(
+                        &mut surface,
+                        fit_rect(*area),
+                        sample.as_ref(),
+                        mark.style.blur,
+                    );
+                }
+                Shape::Text { bounds, value } if !value.is_empty() => {
+                    let bounds = fit_rect(*bounds);
+                    let x = bounds.x.round() as i32;
+                    let y = bounds.y.round() as i32;
+                    let limit = (
+                        (f64::from(width) - f64::from(x))
+                            .max(0.0)
+                            .min(bounds.width.ceil()) as u32,
+                        (f64::from(height) - f64::from(y))
+                            .max(0.0)
+                            .min(bounds.height.ceil()) as u32,
+                    );
+                    if limit.0 == 0
+                        || limit.1 == 0
+                        || f64::from(x) + bounds.width < 0.0
+                        || f64::from(y) + bounds.height < 0.0
+                    {
+                        continue;
+                    }
+                    let line = text.draw(value, text_style(mark.style, scale), limit)?;
+                    let glyphs = pixmap(&line).ok_or(Error::Capture)?;
+                    surface.draw_pixmap(
+                        x,
+                        y,
+                        glyphs.as_ref(),
+                        &PixmapPaint::default(),
                         Transform::identity(),
                         None,
                     );
                 }
-            }
-            Shape::Rectangle(area) | Shape::Ellipse(area) => {
-                if let Some(area) = rect(*area) {
-                    let path = if matches!(mark.shape, Shape::Rectangle(_)) {
-                        Some(PathBuilder::from_rect(area))
-                    } else {
-                        PathBuilder::from_oval(area)
-                    };
-                    if let Some(path) = path {
-                        surface.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-                    }
-                }
-            }
-            Shape::Highlighter(area) => {
-                if let Some(area) = rect(*area) {
-                    paint.blend_mode = BlendMode::Multiply;
-                    paint.set_color(
-                        tiny_skia::Color::from_rgba(red, green, blue, HIGHLIGHT_ALPHA)
-                            .ok_or(Error::Capture)?,
-                    );
-                    surface.fill_rect(area, &paint, Transform::identity(), None);
-                }
-            }
-            Shape::Blur(area) => {
-                let index = usize::from(mark.style.blur == Blur::Soft);
-                let sample = samples[index]
-                    .get_or_insert_with(|| sample(&state.image, mark.style.blur, seed));
-                replace(&mut surface, *area, sample.as_ref(), mark.style.blur);
-            }
-            Shape::Text { bounds, value } if !value.is_empty() => {
-                let x = bounds.x.round() as i32;
-                let y = bounds.y.round() as i32;
-                let limit = (
-                    (f64::from(width) - f64::from(x))
-                        .max(0.0)
-                        .min(bounds.width.ceil()) as u32,
-                    (f64::from(height) - f64::from(y))
-                        .max(0.0)
-                        .min(bounds.height.ceil()) as u32,
-                );
-                if limit.0 == 0
-                    || limit.1 == 0
-                    || f64::from(x) + bounds.width < 0.0
-                    || f64::from(y) + bounds.height < 0.0
-                {
-                    continue;
-                }
-                let line = text.draw(value, text_style(mark.style, scale), limit)?;
-                let glyphs = pixmap(&line).ok_or(Error::Capture)?;
-                surface.draw_pixmap(
-                    x,
-                    y,
-                    glyphs.as_ref(),
-                    &PixmapPaint::default(),
-                    Transform::identity(),
-                    None,
-                );
-            }
-            Shape::Text { .. } => {}
-        }
-    }
-    let mut rgba = surface.take();
-    for pixel in rgba.as_chunks_mut::<4>().0 {
-        let alpha = u32::from(pixel[3]);
-        if alpha > 0 && alpha < 255 {
-            for channel in &mut pixel[..3] {
-                *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+                Shape::Text { .. } => {}
             }
         }
+        let mut rgba = surface.take();
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            let alpha = u32::from(pixel[3]);
+            if alpha > 0 && alpha < 255 {
+                for channel in &mut pixel[..3] {
+                    *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+                }
+            }
+        }
+        Image::new(width, height, self.image.scale(), rgba)
     }
-    Image::new(width, height, state.image.scale(), rgba)
 }
 
 fn rect(rect: Rect) -> Option<SkiaRect> {
@@ -245,15 +290,17 @@ fn arrow(tail: Point, tip: Point, width: f64) -> Option<tiny_skia::Path> {
     path.finish()
 }
 
+#[derive(Debug)]
 struct Sample {
     width: usize,
     height: usize,
     pixels: Vec<[u8; 4]>,
 }
 
-fn sample(image: &Image, style: Blur, mut noise: u64) -> Option<Sample> {
-    let (width, height) = image.size();
-    let (width, height) = (width as usize, height as usize);
+fn sample(image: &Image, region: Pixels, style: Blur, mut noise: u64) -> Option<Sample> {
+    let (width, height) = (region.width as usize, region.height as usize);
+    let stride = image.size().0 as usize;
+    let offset = region.y as usize * stride + region.x as usize;
     let block = (width.min(height) / 55).max(10);
     let step = if style == Blur::Pixelate {
         block
@@ -280,8 +327,8 @@ fn sample(image: &Image, style: Blur, mut noise: u64) -> Option<Sample> {
             let right = (x + 1) * width / columns;
             let mut sum = [0_u64; 4];
             for row in top..bottom {
-                let start = (row * width + left) * 4;
-                let end = (row * width + right) * 4;
+                let start = (offset + row * stride + left) * 4;
+                let end = (offset + row * stride + right) * 4;
                 for pixel in image.rgba()[start..end].as_chunks::<4>().0 {
                     let alpha = u64::from(pixel[3]);
                     for channel in 0..3 {

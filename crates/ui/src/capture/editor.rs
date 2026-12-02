@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -16,8 +17,8 @@ use gpui_kit::{
 };
 use islandcast_core::Rect;
 use islandcast_core::capture::editor::{
-    Blur, DragExport, Editor, Key, KeyAction, KeyEvent, Modifiers, PaintColor, Shape, Stroke,
-    Style, Text, Tool,
+    Blur, DragFile, Editor, Key, KeyAction, KeyEvent, Modifiers, PaintColor, Shape, Stroke, Style,
+    Text, Tool,
 };
 use islandcast_core::capture::{Error, Image, Point};
 use islandcast_core::launcher::PANEL_WIDTH;
@@ -39,14 +40,19 @@ pub enum Edit {
 pub struct EditorView<T> {
     editor: Box<Editor>,
     text: T,
-    preview: Arc<RenderImage>,
+    preview: Option<Arc<RenderImage>>,
+    preview_dirty: bool,
+    preview_limit: (u32, u32),
     visible_frame: Rect,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     press: Option<gpui_kit::Point<Pixels>>,
+    last_pointer: Option<Instant>,
+    copy_event_source: Option<fn() -> Option<i64>>,
+    drag_name: Option<fn() -> String>,
     input: Entity<InputState>,
     focus: FocusHandle,
     images: Images,
-    promises: Vec<DragExport>,
+    promises: Vec<DragFile>,
     _subscription: Subscription,
 }
 
@@ -72,9 +78,6 @@ impl<T: Text + 'static> EditorView<T> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let preview = editor
-            .preview(&text)
-            .map_or_else(|_| picture(editor.image()), |preview| picture(&preview));
         let input = cx.new(|cx| InputState::new(window, cx));
         let subscription =
             cx.subscribe_in(
@@ -98,16 +101,31 @@ impl<T: Text + 'static> EditorView<T> {
         Self {
             editor,
             text,
-            preview,
+            preview: None,
+            preview_dirty: true,
+            preview_limit: (0, 0),
             visible_frame,
             bounds: Rc::default(),
             press: None,
+            last_pointer: None,
+            copy_event_source: None,
+            drag_name: None,
             input,
             focus: cx.focus_handle(),
             images,
             promises: Vec::new(),
             _subscription: subscription,
         }
+    }
+
+    pub fn with_copy_event_source(mut self, source: fn() -> Option<i64>) -> Self {
+        self.copy_event_source = Some(source);
+        self
+    }
+
+    pub fn with_drag_name(mut self, name: fn() -> String) -> Self {
+        self.drag_name = Some(name);
+        self
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -119,14 +137,32 @@ impl<T: Text + 'static> EditorView<T> {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if let Ok(image) = self.editor.preview(&self.text) {
-            self.preview = picture(&image);
-        }
+        self.preview_dirty = true;
         cx.notify();
+    }
+
+    fn update_preview(&mut self, window: &mut Window) {
+        let (width, height) = self.editor.canvas_size(self.visible_frame);
+        let scale = f64::from(window.scale_factor());
+        let limit = (
+            (width * scale).ceil() as u32,
+            (height * scale).ceil() as u32,
+        );
+        if !self.preview_dirty && self.preview_limit == limit {
+            return;
+        }
+        self.preview_dirty = false;
+        self.preview_limit = limit;
+        if let Ok(image) = self.editor.fitted_preview(limit, &self.text)
+            && let Some(previous) = self.preview.replace(picture(&image))
+        {
+            let _ = window.drop_image(previous);
+        }
     }
 
     fn act(&mut self, action: KeyAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            KeyAction::Ignore => {}
             KeyAction::Copy => cx.emit(Edit::Copy),
             KeyAction::Save => cx.emit(Edit::Save),
             KeyAction::SaveAs => cx.emit(Edit::SaveAs),
@@ -175,12 +211,22 @@ impl<T: Text + 'static> EditorView<T> {
             option: stroke.modifiers.alt,
             control: stroke.modifiers.control,
         };
-        if let Some(action) = self.editor.key_action(KeyEvent {
-            key,
-            modifiers,
-            repeat: event.is_held,
-            posted_copy: false,
-        }) {
+        let source = if modifiers.command && stroke.key.eq_ignore_ascii_case("c") {
+            self.copy_event_source.and_then(|source| source())
+        } else {
+            None
+        };
+        let pointer_age = self.last_pointer.map(|at| at.elapsed());
+        if let Some(action) = self.editor.window_key_action(
+            KeyEvent {
+                key,
+                modifiers,
+                repeat: event.is_held,
+                posted_copy: false,
+            },
+            source,
+            pointer_age,
+        ) {
             cx.stop_propagation();
             self.act(action, window, cx);
         }
@@ -188,7 +234,7 @@ impl<T: Text + 'static> EditorView<T> {
 
     fn pixel(&self, position: gpui_kit::Point<Pixels>) -> Point {
         let bounds = self.bounds.get();
-        let (width, height) = self.editor.image().size();
+        let (width, height) = self.editor.image_size();
         Point {
             x: f64::from(f32::from(position.x - bounds.origin.x)) * f64::from(width)
                 / f64::from(f32::from(bounds.size.width).max(1.)),
@@ -201,6 +247,7 @@ impl<T: Text + 'static> EditorView<T> {
         let Some(start) = self.press.take() else {
             return;
         };
+        self.last_pointer = Some(Instant::now());
         let point = self.pixel(event.position);
         let distance = f64::from(f32::from(event.position.x - start.x))
             .hypot(f64::from(f32::from(event.position.y - start.y)));
@@ -242,7 +289,7 @@ impl<T: Text + 'static> EditorView<T> {
     }
 
     fn style_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tools = self.editor.tool();
+        let tools = self.editor.style_tool();
         let style = self.editor.style();
         let mut row = div()
             .flex()
@@ -370,9 +417,12 @@ impl<T: Text + 'static> EditorView<T> {
             .external_drag_payload(move |_: &(), _, cx| {
                 owner
                     .update(cx, |view, _| {
-                        let mut export = view.editor.begin_drag_export();
+                        let mut export = match view.drag_name {
+                            Some(name) => view.editor.begin_named_drag_export(&name()),
+                            None => view.editor.begin_drag_export(),
+                        };
                         let path = export.write(&std::env::temp_dir(), &view.text).ok()?;
-                        view.promises.push(export);
+                        view.promises.push(export.into_file()?);
                         Some(ExternalDragPayload::Files(FileDragPaths::new([(
                             path, false,
                         )])))
@@ -384,7 +434,7 @@ impl<T: Text + 'static> EditorView<T> {
 
     fn canvas(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (width, height) = self.editor.canvas_size(self.visible_frame);
-        let (image_width, image_height) = self.editor.image().size();
+        let (image_width, image_height) = self.editor.image_size();
         let outline = |rectangle: Rect| {
             let sx = width / f64::from(image_width);
             let sy = height / f64::from(image_height);
@@ -401,7 +451,7 @@ impl<T: Text + 'static> EditorView<T> {
             .flex_none()
             .w(px(width as f32))
             .h(px(height as f32))
-            .child(img(self.preview.clone()).size_full())
+            .children(self.preview.clone().map(|preview| img(preview).size_full()))
             .child(
                 canvas(move |rect, _, _| bounds.set(rect), |_, _, _, _| {})
                     .absolute()
@@ -412,12 +462,14 @@ impl<T: Text + 'static> EditorView<T> {
                 cx.listener(|view, event: &MouseDownEvent, window, cx| {
                     view.focus(window, cx);
                     view.press = Some(event.position);
+                    view.last_pointer = Some(Instant::now());
                     view.editor.pointer_down(view.pixel(event.position));
                     view.refresh(cx);
                 }),
             )
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
                 if view.press.is_some() {
+                    view.last_pointer = Some(Instant::now());
                     view.editor.pointer_move(view.pixel(event.position));
                     view.refresh(cx);
                 }
@@ -505,7 +557,8 @@ impl<T: Text + 'static> EditorView<T> {
 }
 
 impl<T: Text + 'static> Render for EditorView<T> {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.update_preview(window);
         let labels = [
             ("Select", "cursorarrow"),
             ("Arrow", "arrow.up.right"),
@@ -579,5 +632,71 @@ impl<T: Text + 'static> Render for EditorView<T> {
                     .child(self.canvas(cx)),
             )
             .child(self.style_bar(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{TestAppContext, WindowOptions};
+    use islandcast_core::capture::editor::TextStyle;
+
+    use super::*;
+
+    struct NoText;
+
+    impl Text for NoText {
+        fn measure(&self, _: &str, _: TextStyle) -> (f64, f64) {
+            unreachable!()
+        }
+
+        fn draw(&self, _: &str, _: TextStyle, _: (u32, u32)) -> Result<Image, Error> {
+            unreachable!()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn replacing_the_editor_preview_frees_its_atlas_entry(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (handle, view) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    let image = Image::new(100, 80, 1.0, vec![255; 100 * 80 * 4]).unwrap();
+                    let screen = Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 800.0,
+                        height: 600.0,
+                    };
+                    EditorView::new(
+                        Box::new(Editor::new(image)),
+                        NoText,
+                        screen,
+                        Images::none(),
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .unwrap()
+        });
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let old = view.read(cx).preview.clone().unwrap();
+            assert!(window.has_image_atlas_entry(&old));
+            view.update(cx, |view, cx| {
+                let start = Point { x: 10.0, y: 20.0 };
+                let end = Point { x: 70.0, y: 40.0 };
+                view.editor.pointer_down(start);
+                view.editor.pointer_move(end);
+                view.refresh(cx);
+            });
+            window.render_frame(cx);
+            let current = view.read(cx).preview.clone().unwrap();
+            assert!(window.has_image_atlas_entry(&current));
+            assert!(!window.has_image_atlas_entry(&old));
+        })
+        .unwrap();
     }
 }

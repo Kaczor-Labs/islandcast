@@ -601,6 +601,8 @@ impl Runtime {
                 gpui_kit::open_window(panel_options(width, height), cx, move |window, cx| {
                     let view = cx.new(|cx| {
                         EditorView::new(editor, SystemText, screen, images(), window, cx)
+                            .with_copy_event_source(platform::key_event_source)
+                            .with_drag_name(platform::screenshot_stem)
                     });
                     view.update(cx, |view, cx| view.focus(window, cx));
                     cx.subscribe(&view, move |view, edit: &Edit, cx| {
