@@ -29,6 +29,7 @@ jobs:
       - run: cargo build -p islandcast-facade --locked
       - run: bash crates/facade/tests/check-symbols.sh
       - run: bash crates/facade/tests/run-c.sh
+      - run: cargo build -p islandcast-core --no-default-features --locked
       # Type-checks the macOS calls without linking them. gpui's macOS backend only builds on a
       # Mac, so the crates that use GPUI Kit are left to the macOS job.
       - run: rustup target add aarch64-apple-darwin

@@ -10,6 +10,7 @@ use islandcast_core::text_items::{
         self, Attempt, Handler, Launch, LinkPlatform as _, OpenError, OpenRequest, Source,
     },
     snippets::{self, Insertion, KeywordMatch},
+    transfer::DeliveryTicket,
 };
 use islandcast_mac::text_items::{
     Clock, MacLinks, TextTarget, accessibility_granted, clipboard_text, request_accessibility,
@@ -38,7 +39,7 @@ impl Pending {
 }
 
 pub(super) struct LinkRun {
-    generation: u64,
+    generation: DeliveryTicket,
     id: quicklinks::Id,
     source: LinkSource,
     handler: Handler,
@@ -48,7 +49,7 @@ pub(super) struct LinkRun {
 }
 
 pub(super) struct SnippetRun {
-    generation: u64,
+    generation: DeliveryTicket,
     id: snippets::Id,
     snapshot: Rc<snippets::Snapshot>,
     capture: Captured,
@@ -84,12 +85,10 @@ impl Captured {
 }
 
 impl Runtime {
-    fn next_generation(&self) -> u64 {
+    fn next_generation(&self) -> DeliveryTicket {
         self.pending.take();
         self.confirmation.take();
-        let generation = self.generation.get().wrapping_add(1);
-        self.generation.set(generation);
-        generation
+        self.generation.begin()
     }
 
     pub(super) fn start_link(
@@ -135,7 +134,7 @@ impl Runtime {
     }
 
     fn advance_link(self: &Rc<Self>, mut run: LinkRun, cx: &mut App) {
-        if self.generation.get() != run.generation {
+        if !self.generation.is_current(run.generation) {
             return;
         }
         let source = match &run.source {
@@ -208,7 +207,7 @@ impl Runtime {
                         run.capture.context.selection = target
                             .selection_with_copy(async |delay| {
                                 executor.timer(delay).await;
-                                runtime.generation.get() == run.generation
+                                runtime.generation.is_current(run.generation)
                             })
                             .await
                             .ok()
@@ -239,14 +238,14 @@ impl Runtime {
         MacLinks::open_with_window(&request, needs_new_window, move |result| {
             let _ = send.try_send(result);
         });
-        let generation = self.generation.get();
+        let generation = self.generation.current();
         let runtime = self.clone();
         cx.spawn(async move |cx| {
             let Ok(result) = receive.recv().await else {
                 return;
             };
             cx.update(|cx| {
-                if runtime.generation.get() != generation {
+                if !runtime.generation.is_current(generation) {
                     return;
                 }
                 match result {
@@ -339,7 +338,7 @@ impl Runtime {
                 run.capture.context.selection = target
                     .selection_with_copy(async |delay| {
                         executor.timer(delay).await;
-                        runtime.generation.get() == run.generation
+                        runtime.generation.is_current(run.generation)
                     })
                     .await
                     .ok()
@@ -355,7 +354,7 @@ impl Runtime {
 
     fn advance_snippet(self: &Rc<Self>, mut run: SnippetRun, cx: &mut App) {
         let current = |run: &SnippetRun| {
-            self.generation.get() == run.generation
+            self.generation.is_current(run.generation)
                 && run
                     .matched
                     .as_ref()
@@ -427,7 +426,7 @@ impl Runtime {
         cx.spawn(async move |cx| {
             let executor = cx.background_executor().clone();
             let current = || {
-                runtime.generation.get() == run.generation
+                runtime.generation.is_current(run.generation)
                     && run
                         .matched
                         .as_ref()

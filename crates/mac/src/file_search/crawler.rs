@@ -13,6 +13,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use islandcast_core::file_search::Policy;
+use islandcast_core::file_search::snapshot::Child;
 
 use super::ignores::Ignores;
 
@@ -52,14 +53,6 @@ impl Drop for NoMaterialization {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Child {
-    pub name: String,
-    pub directory: bool,
-    pub modified: u32,
-    pub prior: i32,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct ListedChild<'a> {
     pub name: &'a str,
@@ -79,13 +72,13 @@ impl ListedChild<'_> {
     }
 }
 
-impl Child {
-    pub fn view(&self) -> ListedChild<'_> {
-        ListedChild {
-            name: &self.name,
-            directory: self.directory,
-            modified: self.modified,
-            prior: self.prior,
+impl<'a> From<&'a Child> for ListedChild<'a> {
+    fn from(child: &'a Child) -> Self {
+        Self {
+            name: &child.name,
+            directory: child.directory,
+            modified: child.modified,
+            prior: child.prior,
         }
     }
 }

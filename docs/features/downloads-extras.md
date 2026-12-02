@@ -28,7 +28,7 @@ The [local transcription server](transcription-server.md) uses the same Parakeet
 
 - The launcher indexes enabled, visible commands with their search terms and aliases. Carbon bindings stay registered while the corresponding row is hidden. Dispatch checks the current feature and script switches before it reads the clipboard, runs a shell or starts a worker.
 - Settings lists the queues and previous results, controls app-owned retries and removal, and exposes the speech cache in the Downloads page’s Transcription Model section. A failed or held transcription can jump to that section. The island displays active transfer progress and queued results. Clicking a result with an existing Finder target reveals it. Each result has one expiry timer that runs only while the result is on the visible pill.
-- Startup opens one runtime per SQLite queue, resumes runnable work, reconciles the Finder backup journal and schedules the next exchange-rate fetch from the stored stamp. User model preparation requests the speech handoff before it proceeds.
+- Core recovers both SQLite queues and saves pending completions before it reserves more work. The app starts the workers that core reserves and waits 1, 2 and 4 seconds between retries of a failed completion write. Startup also reconciles the Finder backup journal and schedules the next exchange-rate fetch from the stored stamp. User model preparation requests the speech handoff before it proceeds.
 - Positional script values go to the process as individual arguments. The script output panel can copy the bounded local log and stop the process group. Script output and operation results remain in memory.
 
 ## Torrent app bundle

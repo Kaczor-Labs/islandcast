@@ -2,6 +2,7 @@
 // Tinycast/Features/FileSearch/Service/FileIndex.swift.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -9,11 +10,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use islandcast_core::file_search::snapshot::{Child, Snapshot};
 use islandcast_core::file_search::{Filter, Hit, Policy, Query, Ranking, typed_location};
+use memmap2::Mmap;
 use objc2::rc::autoreleasepool;
 
-use super::crawler::{Child, DirectoryListing, ListedChild, Lister, NoMaterialization};
-use super::snapshot::Snapshot;
+use super::crawler::{DirectoryListing, ListedChild, Lister, NoMaterialization};
 use super::watcher::{Events, Watcher};
 use super::workspace::TypeFilter;
 
@@ -92,7 +94,12 @@ impl OverlayDiff {
         Some(())
     }
 
-    fn remove_tree(&mut self, live: &Overlay, snapshot: &Snapshot, index: usize) -> Option<()> {
+    fn remove_tree(
+        &mut self,
+        live: &Overlay,
+        snapshot: &Snapshot<Mmap>,
+        index: usize,
+    ) -> Option<()> {
         let mut pending = Vec::from_iter(std::iter::once(index..index + 1));
         while let Some(block) = pending.last_mut() {
             let Some(index) = block.next() else {
@@ -143,7 +150,7 @@ impl OverlayDiff {
 }
 
 struct IndexData {
-    snapshot: Snapshot,
+    snapshot: Snapshot<Mmap>,
     policy: Policy,
     roots: Vec<PathBuf>,
     live: RwLock<Overlay>,
@@ -162,7 +169,10 @@ pub enum Change {
 
 impl Index {
     pub fn load(path: &Path, policy: Policy) -> Option<Self> {
-        let snapshot = Snapshot::open(path, &policy)?;
+        let file = File::open(path).ok()?;
+        // SAFETY: app-owned index files are replaced by rename without editing a mapped inode.
+        let data = unsafe { Mmap::map(&file) }.ok()?;
+        let snapshot = Snapshot::parse(data, &policy)?;
         let roots = snapshot.roots()?;
         Some(Self(Arc::new(IndexData {
             snapshot,
@@ -179,7 +189,7 @@ impl Index {
     }
 
     pub fn built_at(&self) -> u64 {
-        self.0.snapshot.built_at
+        self.0.snapshot.built_at()
     }
 
     pub fn watch(&self, changed: impl Fn(Change) + Send + Sync + 'static) -> Option<Watcher> {
@@ -187,7 +197,7 @@ impl Index {
         Watcher::start(
             &self.0.roots,
             &self.0.policy.exclusion_paths(),
-            self.0.snapshot.event,
+            self.0.snapshot.event(),
             Box::new(move |events| {
                 if let Some(change) = index.apply(events) {
                     changed(change);
@@ -268,7 +278,7 @@ impl Index {
                     }
                     let child = previous_rows
                         .peek()
-                        .filter(|row| row.view() == entry)
+                        .filter(|row| ListedChild::from(row.as_ref()) == entry)
                         .map_or_else(|| Arc::new(entry.into_owned()), |row| Arc::clone(row));
                     updated.push(child);
                     Some(())
@@ -592,8 +602,7 @@ pub(super) fn direct(query: &Query, home: &Path, types: &mut TypeFilter) -> Opti
 mod tests {
     use super::*;
     use crate::file_search::crawler;
-    use crate::file_search::snapshot;
-    use islandcast_core::file_search::Preferences;
+    use islandcast_core::file_search::{Preferences, snapshot};
     use std::fs;
 
     fn empty_index(scope: &Path) -> Index {
