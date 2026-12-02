@@ -6,7 +6,7 @@ const CI: &str = include_str!("../../../.github/workflows/ci.yml");
 const CARGO_CONFIG: &str = include_str!("../../../.cargo/config.toml");
 
 /// Claims that held only while the whole app was a Cargo build on GPUI Kit, in lower case.
-const STALE: [&str; 9] = [
+const STALE: [&str; 10] = [
     "commandlinetools",
     "command line tools are enough",
     "command line tools only",
@@ -16,6 +16,7 @@ const STALE: [&str; 9] = [
     "stock gpui kit",
     "gpui kit's stock components",
     "frosted blur",
+    "any view, window or component",
 ];
 
 /// What each rule file has to say about the native app, in lower case.
