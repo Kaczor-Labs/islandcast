@@ -860,3 +860,20 @@ fn cancelling_a_slider_drops_its_in_flight_and_queued_values() {
     assert_eq!(rack.monitors[0].gamma, baseline());
     assert!(brightness.request_slider(&id, 0.5).unwrap().is_some());
 }
+
+#[test]
+fn a_live_refresh_cancels_a_pending_ddc_retry() {
+    let mut rack = Rack::new(vec![Monitor::ddc(1, 50, 100)]);
+    let mut state = Brightness::default();
+    rack.refresh(&mut state, at(0));
+    rack.monitors[0].accepts_ddc = false;
+    rack.refresh(&mut state, at(1));
+    assert_eq!(state.next_deadline(), Some(at(3)));
+    rack.monitors[0].accepts_ddc = true;
+    rack.refresh(&mut state, at(2));
+    assert_eq!(state.rows().unwrap()[0].control, BrightnessControl::Ddc);
+    assert_eq!(state.next_deadline(), None);
+    let requests = rack.requests;
+    state.recover(at(3), None, &mut rack);
+    assert_eq!(rack.requests, requests);
+}

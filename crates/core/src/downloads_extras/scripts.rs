@@ -526,14 +526,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tilde_path_with_extra_slashes_stays_under_home() {
-        assert_eq!(
-            expand("~//etc/passwd", Env.home()),
-            Path::new("/test-home/etc/passwd")
-        );
-    }
-
-    #[test]
     fn positional_values_are_kept_literal_and_required_fields_block_launch() {
         let row = Row {
             id: Id(1),

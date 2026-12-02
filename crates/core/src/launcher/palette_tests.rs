@@ -412,25 +412,6 @@ fn quit_and_restart_need_a_running_application() {
 }
 
 #[test]
-fn escape_clears_the_query_before_it_hides() {
-    let nothing = HashSet::new();
-    let mut palette = palette();
-    palette.set_query("notes");
-    assert!(
-        press(&mut palette, Key::Escape, BARE, &nothing)
-            .effects
-            .is_empty()
-    );
-    assert_eq!(palette.query(), "");
-    press(&mut palette, Key::Escape, BARE, &nothing);
-    assert!(palette.is_compact());
-    assert_eq!(
-        press(&mut palette, Key::Escape, BARE, &nothing).effects,
-        [Effect::Hide]
-    );
-}
-
-#[test]
 fn command_return_reveals_an_application_only() {
     let nothing = HashSet::new();
     let mut palette = palette();

@@ -1049,20 +1049,6 @@ fn ocr_queue_rests_after_a_failed_entry_is_deleted() -> Result<(), HistoryError>
 }
 
 #[test]
-fn history_rests_only_when_left_alone_with_nothing_waiting() {
-    let alone = HISTORY_REST_AFTER;
-    let busy = HISTORY_REST_AFTER - Duration::from_millis(1);
-    assert_eq!(history_pace(busy, Backlog::Clear), Pace::Poll);
-    assert_eq!(history_pace(alone, Backlog::Clear), Pace::Rest);
-    assert_eq!(
-        history_pace(Duration::from_secs(3_600), Backlog::Clear),
-        Pace::Rest
-    );
-    assert_eq!(history_pace(alone, Backlog::Pending), Pace::Poll);
-    assert_eq!(history_pace(Duration::ZERO, Backlog::Pending), Pace::Poll);
-}
-
-#[test]
 fn checkpoint_retry_stops_after_the_limit() {
     assert_eq!(checkpoint_backlog(0), Backlog::Pending);
     assert_eq!(

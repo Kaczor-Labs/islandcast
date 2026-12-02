@@ -493,6 +493,7 @@ impl Brightness {
                         Probe::Live(current, maximum) => {
                             control = BrightnessControl::Ddc;
                             reading = Some(ddc_share(current, maximum));
+                            self.retries.remove(uuid);
                         }
                         Probe::WriteOnly => {
                             control = BrightnessControl::WriteOnlyDdc;

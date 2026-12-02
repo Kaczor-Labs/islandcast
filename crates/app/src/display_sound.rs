@@ -866,6 +866,7 @@ impl Runtime {
                             hardware.invalidate();
                             if event == WorkspaceEvent::DisplaysSleeping {
                                 brightness.sleep(now, hardware);
+                                audio.speakers.pause_restore();
                             } else {
                                 brightness
                                     .schedule_refresh(now, event == WorkspaceEvent::DisplaysWoke);

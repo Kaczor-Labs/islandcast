@@ -778,12 +778,18 @@ mod tests {
             .spawn()
             .unwrap();
         let file = PathBuf::from(format!("pending-{}-{}.mov", child.id(), Uuid::new_v4()));
-        let active = is_pending_recording(&file);
+        let named = PathBuf::from(format!(
+            "pending-{}-{}@Screen Recording 2026-01-02 at 03.04.05.mov",
+            child.id(),
+            Uuid::new_v4()
+        ));
+        let active = [is_pending_recording(&file), is_pending_recording(&named)];
         let _ = child.kill();
         child.wait().unwrap();
 
-        assert!(!active);
+        assert_eq!(active, [false, false]);
         assert!(is_pending_recording(&file));
+        assert!(is_pending_recording(&named));
     }
 
     #[test]

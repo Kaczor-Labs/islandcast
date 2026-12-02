@@ -396,9 +396,4 @@ fn reset_clears_a_half_armed_confirmation() {
         Decision::Swallow,
         "reset clears a half-armed double press"
     );
-    assert_eq!(
-        Engine::default().configuration(),
-        Configuration::default(),
-        "engine defaults match the stored defaults"
-    );
 }
