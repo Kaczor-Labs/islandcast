@@ -186,6 +186,10 @@ fn header_constants_match_rust_values() {
         ("DICTATION_COPY", 2),
         ("DICTATION_PASTE_AND_COPY", 3),
         ("WORKER_CLOSED", i64::from(worker::CLOSED)),
+        (
+            "WORKER_DESTINATION_EXISTS",
+            i64::from(worker::DESTINATION_EXISTS),
+        ),
         ("WORKER_INDEX", i64::from(Kind::Index as u8)),
         ("WORKER_SPEECH", i64::from(Kind::Speech as u8)),
         ("WORKER_WEB", i64::from(Kind::Web as u8)),

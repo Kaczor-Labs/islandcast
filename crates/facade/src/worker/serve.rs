@@ -16,18 +16,28 @@ pub(crate) fn serve(
     stream: &UnixStream,
     handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
 ) -> io::Result<()> {
-    serve_with(stream, handle, false)
+    serve_with_writer(stream, socket::write, handle)
+}
+
+#[cfg(test)]
+pub(crate) fn serve_with_writer(
+    stream: &UnixStream,
+    write: impl Fn(&UnixStream, &Frame) -> io::Result<()> + Sync,
+    handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
+) -> io::Result<()> {
+    serve_with(stream, write, handle, false)
 }
 
 pub(crate) fn serve_process(
     stream: &UnixStream,
     handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
 ) -> io::Result<()> {
-    serve_with(stream, handle, true)
+    serve_with(stream, socket::write, handle, true)
 }
 
 fn serve_with(
     stream: &UnixStream,
+    write: impl Fn(&UnixStream, &Frame) -> io::Result<()> + Sync,
     handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
     dedicated_process: bool,
 ) -> io::Result<()> {
@@ -50,7 +60,7 @@ fn serve_with(
         payload: vec![],
     };
     flow.worker(&hello)?;
-    socket::write(stream, &hello)?;
+    write(stream, &hello)?;
 
     let control = Control {
         state: Mutex::new(State {
@@ -70,7 +80,7 @@ fn serve_with(
     thread::scope(|scope| {
         let ingress = thread::Builder::new().spawn_scoped(scope, || control.receive(stream))?;
         let egress = match thread::Builder::new().spawn_scoped(scope, || {
-            let result = control.send(stream, start.job);
+            let result = control.send(start.job, |frame| write(stream, frame));
             if result.is_err() {
                 control.stop(Stop::Disconnected);
             }
@@ -168,6 +178,15 @@ impl Control {
         self.lock().stop.is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn wait_until_cancelled(&self) {
+        drop(
+            self.changed
+                .wait_while(self.lock(), |state| state.stop.is_none())
+                .expect("worker state lock poisoned"),
+        );
+    }
+
     pub(super) fn wait_for_tool(&self, mut child: Child) -> io::Result<ExitStatus> {
         let pid = Pid::from_child(&child);
         {
@@ -258,7 +277,7 @@ impl Control {
         self.stop(Stop::Disconnected);
     }
 
-    fn send(&self, stream: &UnixStream, job: u64) -> io::Result<()> {
+    fn send(&self, job: u64, write: impl Fn(&Frame) -> io::Result<()>) -> io::Result<()> {
         for sequence in 2.. {
             let mut state = self.lock();
             let (message, payload) = loop {
@@ -287,7 +306,7 @@ impl Control {
             };
             state.flow.worker(&frame)?;
             drop(state);
-            socket::write(stream, &frame)?;
+            write(&frame)?;
             if matches!(message, Message::Done | Message::Error) {
                 return Ok(());
             }

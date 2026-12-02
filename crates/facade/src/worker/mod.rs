@@ -4,7 +4,7 @@ mod jobs;
 pub(crate) mod serve;
 pub(crate) mod socket;
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::net::Shutdown;
 use std::os::fd::BorrowedFd;
 use std::os::unix::net::UnixStream;
@@ -19,9 +19,12 @@ use crate::{
 };
 
 #[cfg(test)]
-pub(super) use serve::serve;
+pub(super) use serve::{serve, serve_with_writer};
+#[cfg(test)]
+pub(super) use socket::write_with_timeout;
 
 pub(crate) const CLOSED: Status = -10;
+pub(super) const DESTINATION_EXISTS: Status = -11;
 
 pub(crate) struct IcWorker {
     socket: UnixStream,
@@ -33,7 +36,7 @@ struct Host {
     flow: Flow,
     sequence: u64,
     received_hello: bool,
-    closed: bool,
+    terminal_received: bool,
 }
 
 impl IcWorker {
@@ -59,14 +62,14 @@ impl IcWorker {
                 flow,
                 sequence: 1,
                 received_hello: false,
-                closed: false,
+                terminal_received: false,
             }),
         })
     }
 
     pub(crate) fn send(&self, message: Message, payload: Vec<u8>) -> Result<(), Status> {
         let mut state = self.state.lock().map_err(|_| INTERNAL)?;
-        if state.closed {
+        if state.terminal_received {
             return Err(CLOSED);
         }
         let sequence = state.sequence.checked_add(1).ok_or(INTERNAL)?;
@@ -79,8 +82,7 @@ impl IcWorker {
         state.flow.host(&frame).map_err(|_| INVALID_ENVELOPE)?;
         state.sequence = sequence;
         if socket::write(&self.socket, &frame).is_err() {
-            state.closed = true;
-            let _ = self.socket.shutdown(Shutdown::Both);
+            let _ = self.socket.shutdown(Shutdown::Write);
             return Err(INTERNAL);
         }
         Ok(())
@@ -88,7 +90,7 @@ impl IcWorker {
 
     pub(crate) fn read(&self) -> Result<Frame, Status> {
         let state = self.state.lock().map_err(|_| INTERNAL)?;
-        if state.closed {
+        if state.terminal_received {
             return Err(CLOSED);
         }
         let first = !state.received_hello;
@@ -98,13 +100,12 @@ impl IcWorker {
         let frame = match frame {
             Ok(Some(frame)) if state.flow.worker(&frame).is_ok() => frame,
             _ => {
-                state.closed = true;
                 let _ = self.socket.shutdown(Shutdown::Both);
                 return Err(INVALID_ENVELOPE);
             }
         };
         state.received_hello = true;
-        state.closed = matches!(frame.message, Message::Done | Message::Error);
+        state.terminal_received = matches!(frame.message, Message::Done | Message::Error);
         Ok(frame)
     }
 }
@@ -268,6 +269,12 @@ pub(super) unsafe extern "C" fn ic_worker_publish(
         let (path, data) = unsafe { (path_from_bytes(frame(path, path_len)?)?, frame(data, len)?) };
         let mut stage = StagedFile::new(path).map_err(|_| INTERNAL)?;
         stage.write_all(data).map_err(|_| INTERNAL)?;
-        stage.publish().map_err(|_| INTERNAL)
+        stage.publish().map_err(|error| {
+            if error.kind() == ErrorKind::AlreadyExists {
+                DESTINATION_EXISTS
+            } else {
+                INTERNAL
+            }
+        })
     })
 }

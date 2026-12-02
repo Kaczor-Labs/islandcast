@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import XCTest
 
 final class WorkerTests: XCTestCase {
@@ -54,6 +55,25 @@ final class WorkerTests: XCTestCase {
         var status: Int32 = 0
         XCTAssertEqual(waitpid(child.pid, &status, WNOHANG), -1)
         XCTAssertEqual(errno, ECHILD)
+    }
+
+    @MainActor
+    func testFinderConsentAndSendRunOffTheMainThread() async throws {
+        let consent = OSAllocatedUnfairLock(initialState: false)
+        let leases = PrivacyLeases(finder: .init(access: { prompt in
+            XCTAssertFalse(Thread.isMainThread, "Apple Events consent must run off the main thread")
+            return consent.withLock {
+                if prompt { $0 = true }
+                return $0
+            }
+        }, send: { _ in
+            XCTAssertFalse(Thread.isMainThread, "Waiting for a Finder reply must run off the main thread")
+            return NSAppleEventDescriptor(string: "reply")
+        }))
+        let granted = await leases.request(.finder, for: 41)
+        let lease = try XCTUnwrap(granted)
+        let reply = try await leases.sendFinderEvent(lease, for: 41, eventClass: 0, eventID: 0, parameters: [:])
+        XCTAssertEqual(reply.stringValue, "reply")
     }
 
     @MainActor
