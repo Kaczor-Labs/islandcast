@@ -1,3 +1,4 @@
+mod alarm;
 mod app_hotkeys;
 mod archives;
 mod backup;
@@ -459,6 +460,7 @@ fn start(cx: &mut App) {
     capture::setup(&bound, cx);
     downloads_extras::setup(&bound, cx);
     archives::setup(&bound, cx);
+    alarm::setup(&bound, cx);
 }
 
 /// Does what the Applications page's Search Scopes ask: opens the panel that adds some, and
@@ -757,6 +759,7 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 | Command::RenameInFinder),
             ) => clipboard::run(command),
             Some(_) => text_items::command(&id, cx),
+            None if alarm::owns(&id) => alarm::run(&id, cx),
             None if islandcast_core::taildrop::owns_command(&id) => {
                 clipboard::run_taildrop(&id, cx)
             }

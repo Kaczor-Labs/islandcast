@@ -10,6 +10,7 @@ use gpui_kit::{
 
 use super::{Morph, Outline, Pill};
 use crate::theme;
+use islandcast_core::alarm::{Alarms, Clock};
 
 const PILL: (f32, f32) = (96.0, 24.0);
 const PANEL: (f32, f32) = (750.0, 475.0);
@@ -37,6 +38,61 @@ fn a_left_click_opens_and_a_right_click_asks_for_the_menu(cx: &mut TestAppContex
     cx.simulate_mouse_down(center, MouseButton::Right, Default::default());
     cx.simulate_mouse_up(center, MouseButton::Right, Default::default());
     assert_eq!(clicks.borrow().as_slice(), ["open", "menu"]);
+}
+
+thread_local! {
+    static ALARM_CLICKS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// A frozen wall clock on UTC.
+struct At(i64);
+
+impl Clock for At {
+    fn now(&self) -> i64 {
+        self.0
+    }
+
+    fn offset(&self, _: i64) -> i32 {
+        0
+    }
+}
+
+#[gpui_kit::test]
+fn a_ringing_alarm_takes_the_click_until_it_stops(cx: &mut TestAppContext) {
+    let clicks = Rc::new(RefCell::new(Vec::new()));
+    let left = clicks.clone();
+    let window = cx.open_window(size(px(PILL.0), px(PILL.1)), |_, _| {
+        Pill::new(move |_| left.borrow_mut().push("open"), |_| {})
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut alarms = Alarms::default();
+    alarms.add("07:30".parse().unwrap(), &At(0)).unwrap();
+    assert!(alarms.advance(&At(7 * 3600 + 30 * 60)));
+    let count = |_: &mut gpui_kit::App| ALARM_CLICKS.with(|clicks| clicks.set(clicks.get() + 1));
+    window
+        .update(&mut cx, |pill, _, cx| {
+            pill.set_alarm(alarms.ringing(), count, cx)
+        })
+        .unwrap();
+    let center = cx.update(|window, cx| {
+        window.render_frame(cx);
+        let size = window.viewport_size();
+        point(size.width / 2., size.height / 2.)
+    });
+
+    cx.simulate_click(center, Default::default());
+    assert_eq!(ALARM_CLICKS.with(Cell::get), 1);
+    assert!(
+        clicks.borrow().is_empty(),
+        "the ringing alarm took the click"
+    );
+
+    window
+        .update(&mut cx, |pill, _, cx| pill.set_alarm(None, count, cx))
+        .unwrap();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.simulate_click(center, Default::default());
+    assert_eq!(clicks.borrow().as_slice(), ["open"]);
 }
 
 struct Blank;

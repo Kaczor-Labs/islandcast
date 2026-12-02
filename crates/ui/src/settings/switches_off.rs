@@ -15,7 +15,7 @@ use islandcast_core::launcher::index::{Entry, Index, Kind, system_action_entries
 use islandcast_core::launcher::palette::{Effect, Palette};
 use islandcast_core::settings::tab::Tab;
 
-use super::{capture, clipboard, display_sound, downloads_extras, general, keyboard_mouse};
+use super::{capture, clipboard, display_sound, downloads_extras, general, island, keyboard_mouse};
 use super::{text_items::TextItemsSettings, window_management};
 use crate::form;
 use crate::images::Images;
@@ -335,6 +335,18 @@ fn islandcast_pages(cx: &mut TestAppContext) -> Vec<Off> {
     let mut pages = Vec::new();
 
     let asked = Rc::new(Cell::new(0));
+    let (window, page) = open(cx, |_, cx| cx.new(|_| island::Island::new(true)));
+    cx.update(|cx| page.update(cx, |page, cx| page.set_alarms(false, true, cx)));
+    count::<_, island::AlarmsChange>(cx, &page, &asked);
+    pages.push(Off {
+        page: "Island",
+        window,
+        asked,
+        switch: "alarms-enabled".into(),
+        governed: ids(&["alarm-sound"]),
+    });
+
+    let asked = Rc::new(Cell::new(0));
     let (window, page) = open(cx, |window, cx| {
         let mut settings = islandcast_core::keyboard_mouse::Settings::default();
         settings.set_switch(
@@ -586,7 +598,7 @@ fn every_feature_switch_that_is_off_keeps_what_it_governs_on_the_page_and_inert(
     pages.extend(launcher_pages(cx));
     pages.extend(clipboard_pages(cx));
     pages.extend(islandcast_pages(cx));
-    assert_eq!(pages.len(), 24, "every feature switch is walked");
+    assert_eq!(pages.len(), 25, "every feature switch is walked");
     let mut took_keys = Vec::new();
     let mut took_clicks = Vec::new();
 

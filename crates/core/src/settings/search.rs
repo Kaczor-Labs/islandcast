@@ -556,6 +556,11 @@ pub static ENTRIES: &[Entry] = &[
         "Show in screenshots and videos",
         &["screen recording", "screen sharing", "capture", "hide"],
     ),
+    Entry::row(
+        Anchor::ISLAND_ALARMS,
+        "Island Alarms",
+        &["alarm", "alarms", "snooze", "wake up", "clock", "ring"],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -1030,6 +1035,13 @@ mod tests {
     }
 
     #[test]
+    fn alarms_are_found_on_the_island_page() {
+        for query in ["alarm", "snooze", "wake up"] {
+            assert!(finds(query, "Island Alarms"), "{query}");
+        }
+    }
+
+    #[test]
     fn the_own_pages_list_a_page_row_then_their_main_switches() {
         let titles: Vec<&str> = own_rows().iter().map(|entry| entry.title()).collect();
         assert_eq!(
@@ -1037,6 +1049,7 @@ mod tests {
             [
                 "Island",
                 "Show in screenshots and videos",
+                "Island Alarms",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",

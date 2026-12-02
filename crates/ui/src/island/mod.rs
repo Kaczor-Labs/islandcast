@@ -44,6 +44,8 @@ pub struct Pill {
     archive: Option<crate::archives::Notice>,
     archive_images: Option<crate::images::Images>,
     archive_action: Option<fn(&mut App)>,
+    alarm: Option<islandcast_core::alarm::Ringing>,
+    alarm_action: Option<fn(&mut App)>,
 }
 
 impl Pill {
@@ -60,6 +62,8 @@ impl Pill {
             archive: None,
             archive_images: None,
             archive_action: None,
+            alarm: None,
+            alarm_action: None,
         }
     }
 
@@ -98,6 +102,21 @@ impl Pill {
         }
     }
 
+    /// Shows a ringing alarm over everything but a level being shown. `action` runs when it is
+    /// clicked.
+    pub fn set_alarm(
+        &mut self,
+        ringing: Option<islandcast_core::alarm::Ringing>,
+        action: fn(&mut App),
+        cx: &mut Context<Self>,
+    ) {
+        self.alarm_action = Some(action);
+        if self.alarm != ringing {
+            self.alarm = ringing;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -115,16 +134,21 @@ impl Render for Pill {
             .level_indicator
             .clone()
             .filter(|indicator| indicator.read(cx).is_showing(cx));
+        let alarm = self
+            .alarm
+            .as_ref()
+            .filter(|_| level.is_none())
+            .map(crate::alarm::pill_badge);
         let archive = self
             .archive
             .as_ref()
-            .filter(|_| level.is_none())
+            .filter(|_| level.is_none() && alarm.is_none())
             .zip(self.archive_images.as_mut())
             .map(|(notice, images)| crate::archives::activity(notice, images));
         let download = self
             .download_activity
             .as_ref()
-            .filter(|_| level.is_none() && archive.is_none())
+            .filter(|_| level.is_none() && alarm.is_none() && archive.is_none())
             .map(crate::downloads_extras::island_activity);
         div()
             .size_full()
@@ -135,7 +159,16 @@ impl Render for Pill {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|pill, _, _, cx| {
-                    if pill.archive.is_some()
+                    if pill.alarm.is_some()
+                        && let Some(action) = pill.alarm_action
+                        && pill
+                            .level_indicator
+                            .as_ref()
+                            .is_none_or(|level| !level.read(cx).is_showing(cx))
+                    {
+                        action(cx);
+                    } else if pill.alarm.is_none()
+                        && pill.archive.is_some()
                         && let Some(action) = pill.archive_action
                         && pill
                             .level_indicator
@@ -166,6 +199,7 @@ impl Render for Pill {
             )
             // A level being shown takes the pill for as long as it shows.
             .children(level)
+            .children(alarm)
             .children(archive)
             .children(download)
     }
