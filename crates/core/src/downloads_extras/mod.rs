@@ -134,6 +134,20 @@ impl Cancellation {
     }
 }
 
+#[cfg(test)]
+mod cancellation_tests {
+    use super::Cancellation;
+
+    #[test]
+    fn cancellation_wakes_a_late_subscriber_immediately() {
+        let cancellation = Cancellation::default();
+        cancellation.cancel();
+        let (send, receive) = std::sync::mpsc::channel();
+        let _subscription = cancellation.on_cancel(move || send.send(()).unwrap());
+        assert_eq!(receive.try_recv(), Ok(()));
+    }
+}
+
 /// A transient island notice with a dwell that starts when it is visible.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {

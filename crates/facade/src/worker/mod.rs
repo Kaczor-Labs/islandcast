@@ -36,6 +36,8 @@ pub(super) const CLOSED: Status = -10;
 pub(super) const DESTINATION_EXISTS: Status = -11;
 #[cfg(any(target_os = "macos", test))]
 pub(super) const ACCESS_DENIED: Status = -12;
+#[cfg(any(target_os = "macos", test))]
+pub(super) const CANCELLED: Status = -13;
 
 pub(super) struct IcWorker {
     socket: UnixStream,

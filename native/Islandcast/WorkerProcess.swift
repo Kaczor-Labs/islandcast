@@ -12,6 +12,7 @@ final class WorkerChild: @unchecked Sendable {
     private let lock = NSLock()
     private let exited = DispatchGroup()
     private var exitStatus: Int32?
+    private var stopDeadline: DispatchSourceTimer?
     private var exitSource: DispatchSourceProcess?
 
     private init(pid: pid_t, socket: Int32) {
@@ -87,9 +88,25 @@ final class WorkerChild: @unchecked Sendable {
         return WorkerChild(pid: pid, socket: host)
     }
 
+    func waitForExit(until deadline: DispatchTime) -> Int32? {
+        guard exited.wait(timeout: deadline) == .success else { return nil }
+        return lock.withLock { exitStatus }
+    }
+
+    func terminate(after delay: DispatchTimeInterval) {
+        lock.withLock {
+            guard exitStatus == nil, stopDeadline == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: .global())
+            timer.schedule(deadline: .now() + delay)
+            timer.setEventHandler { [weak self] in self?.reap(graceful: false) }
+            stopDeadline = timer
+            timer.activate()
+        }
+    }
+
     @discardableResult
     func reap(graceful: Bool = true) -> Int32 {
-        if graceful { _ = exited.wait(timeout: .now() + .seconds(1)) }
+        if graceful, let status = waitForExit(until: .now() + .seconds(1)) { return status }
         return lock.withLock {
             if let exitStatus { return exitStatus }
             // Keep the worker PID reserved until the group signal has been sent.
@@ -99,6 +116,8 @@ final class WorkerChild: @unchecked Sendable {
             repeat { result = waitpid(pid, &status, 0) } while result < 0 && errno == EINTR
             if result != pid { status = -1 }
             exitStatus = status
+            stopDeadline?.cancel()
+            stopDeadline = nil
             exitSource?.cancel()
             exitSource = nil
             exited.leave()
@@ -130,6 +149,7 @@ final class WorkerJob: @unchecked Sendable {
 
     private let child: WorkerChild
     private let worker: OpaquePointer
+    private let cancellationGrace: DispatchTimeInterval
     private let lock = NSLock()
     private var cancelled = false
     private var finished = false
@@ -148,6 +168,18 @@ final class WorkerJob: @unchecked Sendable {
         try? child.connection.close()
         self.child = child
         worker = handle
+        cancellationGrace = Self.grace(for: kind, input: input)
+    }
+
+    private static func grace(for kind: UInt8, input: Data) -> DispatchTimeInterval {
+        let marker = Data("ICJ1\n".utf8)
+        if kind == IC_WORKER_TOOLS, input.starts(with: marker),
+           let request = (try? JSONSerialization.jsonObject(with: input.dropFirst(marker.count))) as? [String: Any],
+           request["op"] as? String == "extract" {
+            // HatchZip may save a checkpoint on SIGINT, then restore or salvage files.
+            return .seconds(30)
+        }
+        return .seconds(1)
     }
 
     // One background reader drains replies. Answer and cancel may run concurrently.
@@ -194,9 +226,7 @@ final class WorkerJob: @unchecked Sendable {
             return true
         }
         guard first else { return }
-        DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(1)) { [weak child] in
-            child?.reap(graceful: false)
-        }
+        child.terminate(after: cancellationGrace)
         DispatchQueue.global().async { [self] in
             _ = ic_worker_send(worker, UInt8(IC_WORKER_CANCEL), 0, nil, 0)
         }
@@ -221,11 +251,20 @@ final class WorkerJob: @unchecked Sendable {
         }
     }
 
-    static func crawlIndex(_ request: Data) throws {
+    static func crawlIndex(_ request: Data, build: WorkerIndexBuild) throws {
         guard request.count < IC_MAX_FRAME_BYTES else { throw Failure(status: IC_FRAME_TOO_LARGE) }
-        try request.withUnsafeBytes {
-            try checked(ic_worker_index_crawl($0.bindMemory(to: UInt8.self).baseAddress, UInt32($0.count)))
+        let status = withExtendedLifetime(build) {
+            request.withUnsafeBytes {
+                ic_worker_index_crawl($0.bindMemory(to: UInt8.self).baseAddress, UInt32($0.count),
+                                      { context in
+                                          guard let context else { return 0 }
+                                          let build = Unmanaged<WorkerIndexBuild>.fromOpaque(context).takeUnretainedValue()
+                                          return build.isCancelled ? 1 : 0
+                                      }, Unmanaged.passUnretained(build).toOpaque())
+            }
         }
+        if status == IC_WORKER_CANCELLED { throw CancellationError() }
+        try checked(status)
     }
 
     static func commitIndex(_ request: Data, to destination: URL) throws {
@@ -347,16 +386,18 @@ final class WorkerIndexBuild: @unchecked Sendable {
 
     func recover(_ reply: WorkerJob.Reply, request: Data, to destination: URL,
                  authorized: () -> Bool) throws {
+        if isCancelled { throw CancellationError() }
         guard reply.message == IC_WORKER_ERROR,
               reply.data == Data("permission_denied".utf8) else {
             throw WorkerFailure(detail: String(decoding: reply.data, as: UTF8.self))
         }
         guard authorized() else { throw POSIXError(.EACCES) }
-        try lock.withLock {
-            guard !cancelled else { throw CancellationError() }
-        }
-        try WorkerJob.crawlIndex(request)
+        try WorkerJob.crawlIndex(request, build: self)
         try commit(request, to: destination, authorized: authorized)
+    }
+
+    var isCancelled: Bool {
+        lock.withLock { cancelled }
     }
 
     private func commit(_ request: Data, to destination: URL, authorized: () -> Bool) throws {

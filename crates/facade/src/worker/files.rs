@@ -1,3 +1,4 @@
+use std::ffi::c_void;
 use std::fs;
 
 use rustix::fs::{CWD, Mode, OFlags, RenameFlags, renameat_with};
@@ -63,18 +64,29 @@ fn index_status(error: std::io::Error) -> Status {
     match error.kind() {
         std::io::ErrorKind::PermissionDenied => super::ACCESS_DENIED,
         std::io::ErrorKind::InvalidInput => INVALID_ARGUMENT,
+        std::io::ErrorKind::Interrupted => super::CANCELLED,
         _ => INTERNAL,
     }
 }
 
 /// # Safety
-/// The request range must remain readable for this synchronous call.
+/// The request range must remain readable until this call returns. If supplied,
+/// the callback must be safe to call concurrently with the live context pointer.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn ic_worker_index_crawl(request: *const u8, len: u32) -> Status {
+unsafe extern "C" fn ic_worker_index_crawl(
+    request: *const u8,
+    len: u32,
+    cancelled: Option<extern "C" fn(*mut c_void) -> u8>,
+    context: *mut c_void,
+) -> Status {
     boundary(|| {
         // SAFETY: The caller provides the borrowed request range for this call.
         let bytes = index_request(unsafe { frame(request, len)? })?;
-        index_crawl(bytes)
+        let context = std::sync::atomic::AtomicPtr::new(context);
+        index_crawl(bytes, || {
+            cancelled
+                .is_some_and(|check| check(context.load(std::sync::atomic::Ordering::Relaxed)) != 0)
+        })
     })
 }
 
@@ -100,12 +112,12 @@ unsafe extern "C" fn ic_worker_index_commit(
 }
 
 #[cfg(target_os = "macos")]
-fn index_crawl(bytes: &[u8]) -> Result<(), Status> {
-    super::file_search::crawl(bytes).map_err(index_status)
+fn index_crawl(bytes: &[u8], cancelled: impl Fn() -> bool + Sync) -> Result<(), Status> {
+    super::file_search::crawl(bytes, cancelled).map_err(index_status)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn index_crawl(_: &[u8]) -> Result<(), Status> {
+fn index_crawl(_: &[u8], _: impl Fn() -> bool + Sync) -> Result<(), Status> {
     Err(INTERNAL)
 }
 
@@ -177,7 +189,7 @@ mod tests {
             }))
             .unwrap(),
         );
-        let commit = || {
+        let commit = |destination: &std::path::Path| {
             let path = destination.as_os_str().as_bytes();
             // SAFETY: Both borrowed input ranges remain live for the call.
             unsafe {
@@ -189,15 +201,48 @@ mod tests {
                 )
             }
         };
-        assert_eq!(commit(), INTERNAL);
+        assert_eq!(commit(&destination), INTERNAL);
         assert_eq!(fs::read(&destination).unwrap(), b"ICFILES2");
-        // SAFETY: The borrowed request range remains live for the call.
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        extern "C" fn cancel_during_crawl(context: *mut c_void) -> u8 {
+            // SAFETY: The test passes a live AtomicUsize shared across the crawl threads.
+            let checks = unsafe { &*context.cast::<std::sync::atomic::AtomicUsize>() };
+            u8::from(checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) != 0)
+        }
+
+        // SAFETY: The request and callback context remain live throughout this call.
+        let interrupted = unsafe {
+            ic_worker_index_crawl(
+                request.as_ptr(),
+                request.len() as u32,
+                Some(cancel_during_crawl),
+                std::ptr::from_ref(&checks).cast_mut().cast(),
+            )
+        };
+        assert_eq!(interrupted, super::super::CANCELLED);
+        assert!(checks.load(std::sync::atomic::Ordering::Relaxed) >= 2);
+        assert_eq!(fs::read(&stage).unwrap(), b"bad");
+        // SAFETY: The borrowed request range remains live, and no callback is registered.
         assert_eq!(
-            unsafe { ic_worker_index_crawl(request.as_ptr(), request.len() as u32) },
+            unsafe {
+                ic_worker_index_crawl(
+                    request.as_ptr(),
+                    request.len() as u32,
+                    None,
+                    std::ptr::null_mut(),
+                )
+            },
             crate::OK
         );
         assert_eq!(fs::read(&destination).unwrap(), b"ICFILES2");
-        assert_eq!(commit(), crate::OK);
+        let separate_folder = scratch.path().join("elsewhere");
+        fs::create_dir(&separate_folder).unwrap();
+        let other = separate_folder.join("index.bin");
+        fs::write(&other, b"elsewhere").unwrap();
+        assert_eq!(commit(&other), INVALID_ARGUMENT);
+        assert_eq!(fs::read(&other).unwrap(), b"elsewhere");
+        assert!(stage.exists());
+        assert_eq!(commit(&destination), crate::OK);
         assert!(fs::read(&destination).unwrap().starts_with(b"ICFILES3"));
         assert!(!stage.exists());
     }

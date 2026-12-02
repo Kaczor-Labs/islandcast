@@ -111,6 +111,112 @@ final class EntryPointTests: XCTestCase {
             .contains { $0.hasPrefix(".islandcast-compress-") })
     }
 
+    func testArchiveCancelWaitsForHatchZipCheckpoint() throws {
+        try cancelSlowExtraction(inPlace: false)
+    }
+
+    func testArchiveCancelSalvagesInPlaceFiles() throws {
+        try cancelSlowExtraction(inPlace: true)
+    }
+
+    private func cancelSlowExtraction(inPlace: Bool) throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let archive = home.appendingPathComponent("source.zip")
+        try Data("source".utf8).write(to: archive)
+        let ready = try SignalPipe(home)
+        let tool = try script("""
+            case "$1" in
+            list) printf '%s\\n' '       3 B  notes.txt' '1 file, 3 B uncompressed, 300 B archive' ;;
+            extract)
+                if [ "$(/bin/ps -o pgid= -p $$ | /usr/bin/tr -d ' ')" != "$PPID" ]; then exit 1; fi
+                /bin/sleep 600 &
+                child=$!
+                trap 'kill "$child" 2>/dev/null; wait "$child"; /bin/sleep 2; printf checkpoint > "$2.hatchzip"; exit 130' INT
+                printf abc > "$4/notes.txt"
+                printf ready > '\(ready.path)'
+                wait "$child"
+                ;;
+            restore) [ -f "$2.hatchzip" ] || exit 1; exit 1 ;;
+            esac
+            """, under: home)
+        let job = try start(IC_WORKER_TOOLS, [
+            "op": "extract", "archive": archive.path, "tools": ["hatchzip": tool.path],
+            "job": ["archive": archive.path, "id": UUID().uuidString,
+                    "in_place": inPlace, "needs_password": false]
+        ])
+        try ready.wait()
+        job.cancel()
+        let result = try object(reply(job, until: IC_WORKER_ERROR))
+        XCTAssertEqual(result["in_place"] as? Bool, inPlace)
+        XCTAssertEqual(try Data(contentsOf: archive.appendingPathExtension("hatchzip")), Data("checkpoint".utf8))
+        if inPlace {
+            let salvaged = try XCTUnwrap(result["salvaged"] as? String)
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: salvaged)), Data("abc".utf8))
+        } else {
+            XCTAssertEqual(result["stopped_size"] as? Int, 6)
+        }
+    }
+
+    func testDoneFromAFailedProcessIsRejected() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let tool = try script(#"""
+            /bin/dd bs=1 count=23 <&3 2>/dev/null
+            printf '\000\000\000\022\001\001\000\000\000\000\000\000\000\001\000\000\000\000\000\000\000\001' >&3
+            printf '\000\000\000\022\001\007\000\000\000\000\000\000\000\001\000\000\000\000\000\000\000\002' >&3
+            exit 7
+            """#, under: home)
+        let job = try WorkerJob(id: 1, kind: UInt8(IC_WORKER_WEB), input: Data(), executable: tool)
+        XCTAssertEqual(try job.next()?.message, UInt8(IC_WORKER_HELLO))
+        XCTAssertThrowsError(try job.next())
+    }
+
+    func testDisconnectedWorkerTerminatesItsToolGroup() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let ready = try SignalPipe(home)
+        let tool = try script("""
+            printf ready > '\(ready.path)'
+            exec /bin/sleep 600
+            """, under: home)
+        let child = try WorkerChild.spawn(executable: workerExecutable.path, arguments: ["--worker"])
+        let request = try JSONSerialization.data(withJSONObject: ["executable": tool.path, "arguments": []])
+        var handle: OpaquePointer?
+        XCTAssertEqual(request.withUnsafeBytes {
+            ic_worker_open(child.connection.fileDescriptor, 1, UInt8(IC_WORKER_TOOLS),
+                           $0.bindMemory(to: UInt8.self).baseAddress, UInt32($0.count), &handle)
+        }, IC_OK)
+        let worker = try XCTUnwrap(handle)
+        try child.connection.close()
+        defer { if handle != nil { _ = ic_worker_close(worker) } }
+        try ready.wait()
+        XCTAssertEqual(ic_worker_close(worker), IC_OK)
+        handle = nil
+        // The exit observer reaps naturally after the worker signals its own group.
+        XCTAssertEqual(child.waitForExit(until: .now() + .seconds(5)), SIGKILL)
+    }
+
+    func testStagedOutputMustHaveASingleFileName() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let stage = home.appendingPathComponent("stage")
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
+        let outside = home.appendingPathComponent("x")
+        let inside = stage.appendingPathComponent("x")
+        try Data("outside".utf8).write(to: outside)
+        try Data("inside".utf8).write(to: inside)
+        let target = home.appendingPathComponent("published")
+        for name in ["../x", "..", "x\0extra"] {
+            let data = try JSONSerialization.data(withJSONObject: ["output": name])
+            let done = WorkerJob.Reply(message: UInt8(IC_WORKER_DONE), sequence: 2, data: data)
+            XCTAssertThrowsError(try WorkerJob.publishStaged(done, in: stage, to: target), name)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        XCTAssertEqual(try Data(contentsOf: outside), Data("outside".utf8))
+        XCTAssertEqual(try Data(contentsOf: inside), Data("inside".utf8))
+    }
+
     func testTaildropCanCancelAValidatedSend() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -149,6 +255,7 @@ final class EntryPointTests: XCTestCase {
         }
         let ready = try SignalPipe(home)
         let tool = try script("""
+            if [ "$(/bin/ps -o pgid= -p $$ | /usr/bin/tr -d ' ')" != "$PPID" ]; then exit 1; fi
             while [ "$1" != --paths ]; do shift; done
             folder=$2
             printf new > "$folder/movie.mp4"
@@ -206,6 +313,10 @@ final class EntryPointTests: XCTestCase {
         XCTAssertEqual(done["name"] as? String, "a.txt")
         let output = try XCTUnwrap(done["output"] as? String)
         XCTAssertEqual(try Data(contentsOf: stage.appendingPathComponent(output)), fixture)
+        let dirty = try start(IC_WORKER_WEB, ["op": "torrent", "input": source.path, "stage": stage.path])
+        let error = try reply(dirty, until: IC_WORKER_ERROR)
+        XCTAssertEqual(String(decoding: error.data, as: UTF8.self), "expected fresh staging directory")
+        XCTAssertEqual(try Data(contentsOf: stage.appendingPathComponent(output)), fixture)
     }
 
     func testWebWorkerStagesArticleFromTheProvider() throws {
@@ -258,6 +369,27 @@ final class EntryPointTests: XCTestCase {
         XCTAssertThrowsError(try build.recover(crash, request: request, to: old, authorized: { true }))
         XCTAssertEqual(try Data(contentsOf: old), Data("ICFILES2".utf8))
         XCTAssertFalse(FileManager.default.fileExists(atPath: stage.path))
+        let cancelled = WorkerIndexBuild()
+        cancelled.cancel()
+        let cancelledReply = WorkerJob.Reply(message: UInt8(IC_WORKER_ERROR), sequence: 2,
+                                             data: Data("cancelled".utf8))
+        for reply in [denied, cancelledReply] {
+            XCTAssertThrowsError(try cancelled.recover(reply, request: request, to: old, authorized: { true })) {
+                XCTAssertTrue($0 is CancellationError)
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: old), Data("ICFILES2".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stage.path))
+        let interrupted = WorkerIndexBuild()
+        var authorizationChecks = 0
+        XCTAssertThrowsError(try interrupted.recover(denied, request: request, to: old, authorized: {
+            authorizationChecks += 1
+            if authorizationChecks == 2 { interrupted.cancel() }
+            return true
+        })) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        XCTAssertEqual(try Data(contentsOf: old), Data("ICFILES2".utf8))
         try build.recover(denied, request: request, to: old, authorized: { true })
         XCTAssertEqual(try Data(contentsOf: old).prefix(8), Data("ICFILES3".utf8))
     }
@@ -284,11 +416,13 @@ final class EntryPointTests: XCTestCase {
         Data("ICJ1\n".utf8) + (try JSONSerialization.data(withJSONObject: request))
     }
 
-    private func start(_ kind: Int32, _ request: [String: Any]) throws -> WorkerJob {
-        let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+    private var workerExecutable: URL {
+        Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
             .appendingPathComponent("Islandcast.app/Contents/MacOS/islandcast")
-        let input = try featureInput(request)
-        return try WorkerJob(id: 1, kind: UInt8(kind), input: input, executable: executable)
+    }
+
+    private func start(_ kind: Int32, _ request: [String: Any]) throws -> WorkerJob {
+        try WorkerJob(id: 1, kind: UInt8(kind), input: featureInput(request), executable: workerExecutable)
     }
 
     private func reply(_ job: WorkerJob, until wanted: Int32) throws -> WorkerJob.Reply {

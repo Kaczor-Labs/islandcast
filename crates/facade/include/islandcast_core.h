@@ -24,6 +24,7 @@ extern "C" {
 #define IC_WORKER_CLOSED (-10)
 #define IC_WORKER_DESTINATION_EXISTS (-11)
 #define IC_WORKER_ACCESS_DENIED (-12)
+#define IC_WORKER_CANCELLED (-13)
 
 #define IC_MOD_COMMAND 1
 #define IC_MOD_OPTION 2
@@ -173,9 +174,17 @@ int32_t ic_worker_publish_file(const uint8_t *stage, uint32_t stage_len,
 
 /* The JSON request is the Index Start data, including ICJ1 and newline.
  * Crawl synchronously in the authorized app process only after a worker access
- * denial. Commit only after a successful worker or app crawl. The staged file
- * and destination must be siblings. Other platforms return IC_INTERNAL. */
-int32_t ic_worker_index_crawl(const uint8_t *request, uint32_t len);
+ * denial. The optional cancel callback can run concurrently on crawl threads.
+ * Its context stays live until the call returns. A nonzero callback result stops
+ * the crawl with IC_WORKER_CANCELLED.
+ *
+ * Commit only after a successful worker or app crawl. The staged file and
+ * destination must be siblings. The parent directory is synchronized after
+ * rename. A sync error can occur after the replacement is visible.
+ * Other platforms return IC_INTERNAL. */
+typedef uint8_t (*ic_worker_index_cancel_fn)(void *context);
+int32_t ic_worker_index_crawl(const uint8_t *request, uint32_t len,
+                             ic_worker_index_cancel_fn cancelled, void *context);
 int32_t ic_worker_index_commit(const uint8_t *request, uint32_t len,
                               const uint8_t *destination, uint32_t destination_len);
 

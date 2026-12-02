@@ -28,21 +28,24 @@ pub(super) fn run(bytes: &[u8], control: &Control) -> io::Result<Vec<u8>> {
     Ok(Vec::new())
 }
 
-pub(super) fn crawl(bytes: &[u8]) -> io::Result<()> {
+pub(super) fn crawl(bytes: &[u8], cancelled: impl Fn() -> bool + Sync) -> io::Result<()> {
     let Request::Snapshot { stage, policy } = request(bytes)?;
-    file_search::build_snapshot(&stage, &policy, || false, |_| {})
+    file_search::build_snapshot(&stage, &policy, cancelled, |_| {})
 }
 
 pub(super) fn commit(bytes: &[u8], destination: &Path) -> io::Result<()> {
     let Request::Snapshot { stage, policy } = request(bytes)?;
     absolute(destination)?;
-    if stage.parent() != destination.parent() || stage == destination {
+    let parent = destination.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if stage.parent() != Some(parent) || stage == destination {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
     Index::load(&stage, policy)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid staged file index"))?;
+    let directory = fs::File::open(parent)?;
     fs::File::open(&stage)?.sync_all()?;
-    fs::rename(stage, destination)
+    fs::rename(stage, destination)?;
+    directory.sync_all()
 }
 
 fn request(bytes: &[u8]) -> io::Result<Request> {
