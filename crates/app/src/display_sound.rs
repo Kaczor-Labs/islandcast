@@ -396,51 +396,47 @@ impl Feature {
         }
     }
 
-    pub(crate) fn place(
-        &self,
-        pill: &Panel,
-        resting: Option<Rect>,
-        open_panel: Option<Rect>,
-        cx: &AsyncApp,
-    ) {
+    fn place(&self, pill: &Panel, resting: Option<Rect>, open_panel: Option<Rect>, cx: &AsyncApp) {
         let (width, interactive) = self.presentation.get();
         let width = width.map(f64::from);
-        let band = if width.is_some() && (open_panel.is_some() || resting.is_none()) {
-            self.band
-                .get_or_init(|| cx.update(|cx| self.open_report(cx)))
-        } else if let Some(band) = self.band.get() {
-            band
-        } else {
-            &None
-        };
-        if let Some(band) = band {
-            band.set_level_interactive(interactive);
-        }
-        if let Some(panel) = open_panel {
-            if let Some(band) = band {
-                band.place(width.map(|width| Rect {
+        let report_frame = width.and_then(|width| {
+            if let Some(panel) = open_panel {
+                Some(Rect {
                     x: panel.x + ((panel.width - width) / 2.0).floor(),
                     y: panel.y - PILL_HEIGHT - f64::from(theme::spacing::XS),
                     width,
                     height: PILL_HEIGHT,
-                }));
+                })
+            } else if resting.is_none() {
+                built_in_feedback_frame(width)
+            } else {
+                None
             }
+        });
+        let band = if report_frame.is_some() {
+            self.band
+                .get_or_init(|| cx.update(|cx| self.open_report(cx)))
+                .as_ref()
         } else {
-            if let Some(band) = band {
-                band.place(if resting.is_none() {
-                    width.and_then(built_in_feedback_frame)
-                } else {
-                    None
-                });
-            }
-            pill.place(resting.map(|mut frame| {
-                if let Some(width) = width {
-                    frame.x += ((frame.width - width) / 2.0).floor();
-                    frame.width = width;
-                }
-                frame
-            }));
+            self.band.get().and_then(Option::as_ref)
+        };
+        if let Some(band) = band {
+            band.set_level_interactive(interactive);
+            band.place(report_frame);
         }
+        let report_visible = band.is_some() && report_frame.is_some();
+        self.feedback.update(cx, |feedback, cx| {
+            feedback.set_report_visible(report_visible, cx)
+        });
+        pill.place(resting.map(|mut frame| {
+            if let Some(width) = width
+                && !report_visible
+            {
+                frame.x += ((frame.width - width) / 2.0).floor();
+                frame.width = width;
+            }
+            frame
+        }));
     }
 
     pub(crate) async fn volume(&self) -> Option<Fraction> {
@@ -1162,14 +1158,19 @@ pub(crate) fn observe_feedback(island: &Rc<crate::Island>, cx: &mut App) {
 
 pub(crate) fn place_feedback(island: &crate::Island, cx: &AsyncApp) {
     let resting = crate::Island::resting_frame();
-    let open = if island.launcher.is_visible() {
+    let launcher_visible = island.launcher.is_visible();
+    let open = if launcher_visible {
         resting.map(|pill| island.launcher_frame(pill, cx))
     } else {
         None
     }
     .or_else(|| island.settings.native.visible_frame());
     // The resting pill is as wide as the download it shows; a level being shown narrows it again.
-    let pill = resting.map(|frame| island.download_pill_frame(frame));
+    let pill = if launcher_visible {
+        None
+    } else {
+        resting.map(|frame| island.download_pill_frame(frame))
+    };
     island.display_sound.place(&island.pill, pill, open, cx);
     cx.update(crate::downloads_extras::update_notice_clock);
 }

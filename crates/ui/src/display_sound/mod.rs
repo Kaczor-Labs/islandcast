@@ -40,6 +40,7 @@ pub struct Feedback {
     level: Option<Level>,
     music_notice: Option<MusicNotice>,
     message: Option<(SharedString, MessageTone)>,
+    report_visible: bool,
 }
 
 /// A failure to stop or resume a player, shown briefly in the island.
@@ -98,6 +99,14 @@ impl Feedback {
         cx.notify();
     }
 
+    /// Keeps the resting pill free while a separate report presents this feedback.
+    pub fn set_report_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.report_visible != visible {
+            self.report_visible = visible;
+            cx.notify();
+        }
+    }
+
     pub fn width(&self) -> Option<f32> {
         if self.message.is_some() {
             Some(NOTICE_WIDTH)
@@ -121,7 +130,8 @@ impl Indicator {
 
     /// Whether there is a level or a notice to draw, which is when the pill is the indicator's.
     pub fn is_showing(&self, cx: &App) -> bool {
-        self.feedback.read(cx).width().is_some()
+        let feedback = self.feedback.read(cx);
+        !feedback.report_visible && feedback.width().is_some()
     }
 }
 
