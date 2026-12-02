@@ -1,3 +1,4 @@
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -8,6 +9,7 @@ use tempfile::NamedTempFile;
 pub struct StagedFile {
     file: NamedTempFile,
     destination: PathBuf,
+    parent: File,
 }
 
 impl StagedFile {
@@ -23,6 +25,7 @@ impl StagedFile {
                 io::Error::new(io::ErrorKind::InvalidInput, "missing staging directory")
             })?;
         Ok(Self {
+            parent: File::open(parent)?,
             file: tempfile::Builder::new()
                 .prefix(".islandcast-pending-")
                 .tempfile_in(parent)?,
@@ -33,13 +36,14 @@ impl StagedFile {
     /// Publishes a complete file atomically without overwriting an existing result.
     ///
     /// # Errors
-    /// Returns an error if synchronization or publication fails. Failure discards this attempt.
+    /// An existing destination returns `AlreadyExists`. A directory sync error can occur
+    /// after the completed file is visible at the destination.
     pub fn publish(self) -> io::Result<()> {
         self.file.as_file().sync_all()?;
         self.file
             .persist_noclobber(self.destination)
             .map_err(|error| error.error)?;
-        Ok(())
+        self.parent.sync_all()
     }
 }
 

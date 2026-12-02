@@ -37,9 +37,17 @@ pub(super) fn read(socket: &UnixStream, first_frame: bool) -> io::Result<Option<
 }
 
 pub(super) fn write(socket: &UnixStream, frame: &Frame) -> io::Result<()> {
+    write_with_timeout(socket, frame, FRAME_TIMEOUT)
+}
+
+pub(crate) fn write_with_timeout(
+    socket: &UnixStream,
+    frame: &Frame,
+    timeout: Duration,
+) -> io::Result<()> {
     frame.write(&mut Deadline {
         socket,
-        until: Some(Instant::now() + FRAME_TIMEOUT),
+        until: Some(Instant::now() + timeout),
     })
 }
 
