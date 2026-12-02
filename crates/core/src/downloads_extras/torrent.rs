@@ -195,6 +195,16 @@ fn base32(input: &str) -> Option<String> {
     Some(result)
 }
 
+fn lower_hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut hex, byte| {
+            hex.push(char::from(b"0123456789abcdef"[usize::from(byte >> 4)]));
+            hex.push(char::from(b"0123456789abcdef"[usize::from(byte & 15)]));
+            hex
+        })
+}
+
 struct Bencode<'a> {
     bytes: &'a [u8],
     index: usize,
@@ -292,7 +302,7 @@ pub fn metainfo(bytes: &[u8]) -> Option<Metadata> {
         return None;
     }
     let info = info?;
-    let hash = format!("{:x}", Sha1::digest(info));
+    let hash = lower_hex(&Sha1::digest(info));
     let mut dict = Bencode {
         bytes: info,
         index: 0,

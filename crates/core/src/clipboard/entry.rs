@@ -130,7 +130,7 @@ impl Entry {
         let Content::Text(text) = &self.content else {
             return None;
         };
-        parse_color(text).map(|color| color.to_array().map(|channel| channel.clamp(0., 1.) as f32))
+        parse_color(text).map(|color| color.to_array())
     }
 
     /// Returns a URL for link drags when the saved token parses as a URL.
@@ -251,26 +251,38 @@ fn parse_color(text: &str) -> Option<Color> {
     };
     match function {
         "rgb" | "rgba" => Some(Color::new(
-            component(a, 255.)?,
-            component(b, 255.)?,
-            component(c, 255.)?,
-            opacity,
+            component(a, 255.)? as f32,
+            component(b, 255.)? as f32,
+            component(c, 255.)? as f32,
+            opacity as f32,
         )),
         "hsl" | "hsla" if b.ends_with('%') && c.ends_with('%') => Some(Color::from_hsla(
-            angle(a)?,
-            component(b, 1.)?,
-            component(c, 1.)?,
-            opacity,
+            angle(a)? as f32,
+            component(b, 1.)?.clamp(0., 1.) as f32,
+            component(c, 1.)?.clamp(0., 1.) as f32,
+            opacity.clamp(0., 1.) as f32,
         )),
         "oklch" => {
             let hue = angle(c)?.to_radians();
             let chroma = component(b, 1.)?.max(0.) * if b.ends_with('%') { 0.4 } else { 1. };
             let lightness = component(a, 1.)?;
-            Some(Color::from_oklaba(
-                lightness,
-                chroma * hue.cos(),
-                chroma * hue.sin(),
-                opacity,
+            let (a, b) = (chroma * hue.cos(), chroma * hue.sin());
+            // csscolorparser 0.6 OKLab coefficients in f64; 0.9's newer ones shift channels.
+            let l = (lightness + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
+            let m = (lightness - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
+            let s = (lightness - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
+            let srgb = |x: f64| {
+                (if x >= 0.003_130_8 {
+                    1.055 * x.powf(1. / 2.4) - 0.055
+                } else {
+                    12.92 * x
+                }) as f32
+            };
+            Some(Color::new(
+                srgb(4.076_724_529_3 * l - 3.307_216_882_7 * m + 0.230_759_054_4 * s),
+                srgb(-1.268_143_773_1 * l + 2.609_332_323_1 * m - 0.341_134_429 * s),
+                srgb(-0.004_111_988_5 * l - 0.703_476_309_8 * m + 1.706_862_568_9 * s),
+                opacity as f32,
             ))
         }
         _ => None,
@@ -333,6 +345,33 @@ impl PasteAction {
             ReturnKey::ControlCommand if image => alternate,
             ReturnKey::ControlCommand if default == Self::PlainText => Self::Paste,
             ReturnKey::ControlCommand => Self::PlainText,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_edge_inputs_keep_their_rgba() {
+        for (text, expected) in [
+            ("hsl(0, 150%, 50%)", [1., 0., 0., 1.]),
+            ("hsl(-30, 50%, 50%)", [0.75, 0.25, 0.5, 1.]),
+            (
+                "oklch(70% 0.1 200 / 50%)",
+                [0.252_038_75, 0.694_255_4, 0.716_847_4, 0.5],
+            ),
+        ] {
+            let entry = Entry {
+                id: EntryId(1),
+                content: Content::Text(text.to_owned()),
+                copied_at: 0,
+                source: None,
+                pinned_at: None,
+            };
+            let rgba = entry.color().expect("color is valid");
+            assert_eq!(rgba, expected, "{text}");
         }
     }
 }

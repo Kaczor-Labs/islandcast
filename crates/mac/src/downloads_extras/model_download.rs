@@ -340,19 +340,29 @@ fn verify(
     let (actual, expected) = match &description.digest {
         ModelDigest::LfsSha256(expected) => {
             let actual = hash_file(file, Sha256::new(), cancellation)?;
-            (format!("{actual:x}"), expected)
+            (lower_hex(&actual), expected)
         }
         ModelDigest::GitBlob(expected) => {
             let mut digest = Sha1::new();
             digest.update(format!("blob {}\0", description.size));
             let actual = hash_file(file, digest, cancellation)?;
-            (format!("{actual:x}"), expected)
+            (lower_hex(&actual), expected)
         }
     };
     if !actual.eq_ignore_ascii_case(expected) {
         return Err(Error::Verification(description.path.clone()));
     }
     Ok(())
+}
+
+fn lower_hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut hex, byte| {
+            hex.push(char::from(b"0123456789abcdef"[usize::from(byte >> 4)]));
+            hex.push(char::from(b"0123456789abcdef"[usize::from(byte & 15)]));
+            hex
+        })
 }
 
 fn hash_file<D: Digest>(
