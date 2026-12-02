@@ -77,13 +77,14 @@ pub(super) fn pane(window: &mut Window, cx: &mut App) -> AnyView {
     let page = cx.new(|cx| Page::new(snapshot, window, cx));
     if let Some(sharing) = sharing {
         let shown = page.downgrade();
-        cx.subscribe(&sharing, move |sharing, _: &Changed, cx| {
+        let changed = cx.subscribe(&sharing, move |sharing, _: &Changed, cx| {
             let snapshot = sharing.read(cx).snapshot();
             shown
                 .update(cx, |page, cx| page.set_snapshot(snapshot, cx))
                 .ok();
-        })
-        .detach();
+        });
+        cx.observe_release(&page, move |_, _| drop(changed))
+            .detach();
         cx.subscribe(&page, move |page, intent: &Intent, cx| {
             let snapshot = sharing.update(cx, |sharing, _| {
                 sharing.handle(*intent);

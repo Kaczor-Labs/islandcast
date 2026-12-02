@@ -250,6 +250,13 @@ fn an_alarm_in_a_skipped_hour_rings_after_the_clock_moves_forward() {
             Some(change + 30 * 60),
             "offset before the clock change: {offset_hours} hours"
         );
+        let mut after = Alarms::default();
+        after.add(spec("03:30"), &clock).unwrap();
+        assert_eq!(
+            after.next_deadline(),
+            Some(change + 30 * 60),
+            "first hour after the jump, offset {offset_hours} hours"
+        );
         clock.now = change - 30 * 60;
         assert!(!alarms.advance(&clock));
         clock.now = change + 30 * 60;
