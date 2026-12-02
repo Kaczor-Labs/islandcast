@@ -80,6 +80,7 @@ struct IndexState {
     events: Option<Task<()>>,
     generation: u64,
     policy: Option<Policy>,
+    startup_cleanup: Option<async_channel::Receiver<()>>,
 }
 
 impl Default for IndexState {
@@ -93,6 +94,7 @@ impl Default for IndexState {
             events: None,
             generation: 0,
             policy: None,
+            startup_cleanup: None,
         }
     }
 }
@@ -219,6 +221,7 @@ pub(super) fn start(island: &Rc<Island>, cx: &mut App) {
             let current = settings.read(cx).tab() == Tab::FileSearch;
             if was.replace(current) != current {
                 if current {
+                    update_missing(&island, cx);
                     cx.spawn(async move |cx| refresh_access(&island, cx))
                         .detach();
                 } else {
@@ -255,10 +258,21 @@ pub(super) fn start(island: &Rc<Island>, cx: &mut App) {
             .replace(Some(error.to_string().into()));
     }
     apply_shortcut(island, cx);
-    update_missing(island, cx);
-    let island = island.clone();
-    cx.spawn(async move |cx| refresh_access(&island, cx))
+    if preferences(island, cx).enabled {
+        update_missing(island, cx);
+        let island = island.clone();
+        cx.spawn(async move |cx| refresh_access(&island, cx))
+            .detach();
+    } else if let Some(folder) = data_folder() {
+        let (cleanup, done) = async_channel::bounded(1);
+        island.file_search.status.borrow_mut().startup_cleanup = Some(done);
+        cx.background_spawn(async move {
+            // An interrupted disable can leave the cache behind. Closing the channel releases every waiting build.
+            let _cleanup = cleanup;
+            let _ = std::fs::remove_dir_all(folder.join("FileIndex"));
+        })
         .detach();
+    }
 }
 
 fn preferences(island: &Island, cx: &App) -> Preferences {
@@ -341,11 +355,6 @@ fn refresh_access(island: &Rc<Island>, cx: &mut AsyncApp) {
         drop(state);
         island.file_search.search.borrow_mut().recent.clear();
         refresh_search(island, cx);
-    } else if !preferences.enabled
-        && let Some(folder) = data_folder()
-    {
-        // A previously interrupted disable can leave the app-owned cache on disk.
-        let _ = std::fs::remove_dir_all(folder.join("FileIndex"));
     }
     publish(island, cx);
 }
@@ -398,13 +407,21 @@ fn build(
     let generation = state.generation;
     let build = Arc::new(Build::default());
     state.build = Some(build.clone());
+    let startup_cleanup = state.startup_cleanup.clone();
     let weak = Rc::downgrade(island);
     state.task = Some(cx.spawn(async move |cx| {
+        if let Some(done) = startup_cleanup {
+            let _ = done.recv().await;
+        }
         if !delay.is_zero() {
             cx.background_executor().timer(delay).await;
         }
         let Some(island) = weak.upgrade() else { return };
-        island.file_search.status.borrow_mut().status = Status::Building(0);
+        {
+            let mut state = island.file_search.status.borrow_mut();
+            state.startup_cleanup = None;
+            state.status = Status::Building(0);
+        }
         publish(&island, cx);
         let (progress_tx, progress_rx) = async_channel::bounded(1);
         let progress_task = cx.spawn({
@@ -976,7 +993,11 @@ fn settings_request(island: &Rc<Island>, request: SettingsRequest, cx: &mut Asyn
     match request {
         SettingsRequest::Preferences(prefs) => apply_preferences(island, prefs, cx),
         SettingsRequest::Privacy => platform::open_privacy_settings(),
-        SettingsRequest::Refresh => refresh_access(island, cx),
+        SettingsRequest::Refresh => {
+            if cx.update(|cx| island.settings.view.read(cx).tab() == Tab::FileSearch) {
+                refresh_access(island, cx);
+            }
+        }
         SettingsRequest::Rebuild => {
             let prefs = cx.update(|cx| preferences(island, cx));
             build(island, &prefs, true, Duration::ZERO, cx);
@@ -1038,7 +1059,7 @@ fn apply_preferences(island: &Rc<Island>, prefs: Preferences, cx: &mut AsyncApp)
         cx.emit(Effect::Save);
         cx.notify();
     });
-    if previous.scopes != prefs.scopes {
+    if previous.scopes != prefs.scopes || (changing_enabled && prefs.enabled) {
         cx.update(|cx| update_missing(island, cx));
     }
     if changing_enabled {

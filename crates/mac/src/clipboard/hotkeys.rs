@@ -33,6 +33,16 @@ struct HotKeyId {
     id: u32,
 }
 
+impl HotKeyId {
+    fn for_command(command: Command) -> Option<Self> {
+        let id = Command::ALL.iter().position(|known| *known == command)?;
+        Some(Self {
+            signature: SIGNATURE,
+            id: id as u32,
+        })
+    }
+}
+
 type EventHandler = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
 
 #[link(name = "Carbon", kind = "framework")]
@@ -124,7 +134,7 @@ impl CommandHotkeys {
         let Some(shortcut) = shortcut else {
             return true;
         };
-        let Some(id) = Command::ALL.iter().position(|known| *known == command) else {
+        let Some(id) = HotKeyId::for_command(command) else {
             return false;
         };
         let mut binding = ptr::null_mut();
@@ -134,10 +144,7 @@ impl CommandHotkeys {
             RegisterEventHotKey(
                 shortcut.key_code.into(),
                 shortcut.modifiers,
-                HotKeyId {
-                    signature: SIGNATURE,
-                    id: id as u32,
-                },
+                id,
                 GetEventDispatcherTarget(),
                 0,
                 &raw mut binding,
@@ -210,7 +217,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_clipboard_hot_key_reaches_its_command() {
+    fn all_clipboard_hotkeys_dispatch_to_their_own_command() {
         let pressed = Rc::new(Cell::new(None));
         let record = pressed.clone();
         PRESS.with(|slot| slot.replace(Some(Rc::new(move |command| record.set(Some(command))))));
@@ -225,12 +232,17 @@ mod tests {
         };
         assert_eq!(dispatch(unknown), NOT_HANDLED);
         assert_eq!(pressed.get(), None);
-        let copy_path = HotKeyId {
-            signature: SIGNATURE,
-            id: 3,
-        };
-        assert_eq!(dispatch(copy_path), 0);
-        assert_eq!(pressed.get(), Some(Command::CopyPath));
+        for command in [
+            Command::History,
+            Command::PasteSequentially,
+            Command::PastePlainText,
+            Command::CopyPath,
+            Command::RenameInFinder,
+        ] {
+            let id = HotKeyId::for_command(command).expect("the command can be registered");
+            assert_eq!(dispatch(id), 0);
+            assert_eq!(pressed.get(), Some(command));
+        }
         PRESS.with(|slot| slot.take());
     }
 }

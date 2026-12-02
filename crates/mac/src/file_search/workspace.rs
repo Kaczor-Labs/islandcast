@@ -32,24 +32,27 @@ pub fn home() -> PathBuf {
         .unwrap_or_default()
 }
 
+/// Reads the startup volume label for the File Search scope list.
 pub fn startup_volume_name() -> Option<String> {
-    let root = NSURL::from_directory_path("/")?;
-    // SAFETY: The constant is a Foundation resource key. The array holds that same type.
-    let key = unsafe { NSURLVolumeLocalizedNameKey };
-    root.resourceValuesForKeys_error(&NSArray::<NSString>::from_slice(&[key]))
-        .ok()?
-        .objectForKey(key)?
-        .downcast::<NSString>()
-        .ok()
-        .map(|name| name.to_string())
+    objc2::rc::autoreleasepool(|_| {
+        let root = NSURL::from_directory_path("/")?;
+        // SAFETY: The constant is a Foundation resource key. The array holds that same type.
+        let key = unsafe { NSURLVolumeLocalizedNameKey };
+        root.resourceValuesForKeys_error(&NSArray::<NSString>::from_slice(&[key]))
+            .ok()?
+            .objectForKey(key)?
+            .downcast::<NSString>()
+            .ok()
+            .map(|name| name.to_string())
+    })
 }
 
-/// Probe the guarded databases without opening or reading the user's settings.
 pub fn icon(path: &Path, pixels: u32) -> Option<Vec<u8>> {
     let _no_downloads = NoMaterialization::enter();
     objc2::rc::autoreleasepool(|_| crate::file_icon_png(path.to_str()?, f64::from(pixels)))
 }
 
+/// Test whether the guarded databases can be opened without reading their contents.
 pub fn has_full_disk_access(home: &Path) -> bool {
     let guarded = "Library/Application Support/com.apple.TCC/TCC.db";
     [home.join(guarded), Path::new("/").join(guarded)]

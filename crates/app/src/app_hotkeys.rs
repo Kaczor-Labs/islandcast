@@ -48,7 +48,6 @@ pub(super) fn start(island: &Rc<Island>, cx: &mut App) {
     island
         .view
         .update(cx, |view, cx| view.set_hyper_key(preferences, cx));
-    remove_uninstalled(island, cx);
 
     let weak = Rc::downgrade(island);
     cx.subscribe(

@@ -3,7 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use islandcast_core::launcher::command;
-use islandcast_core::launcher::index::{self, Index};
+use islandcast_core::launcher::index::{self, Entry, Index};
 use islandcast_mac::{SymbolStyle, SymbolWeight};
 use islandcast_ui::images::{Glyph, Images, Picture, Request, Weight};
 
@@ -21,6 +21,15 @@ pub fn scan(scopes: &[String]) -> Index {
         islandcast_mac::scan_applications(scopes),
         islandcast_mac::abbreviate_path,
     );
+    Index::new(applications, launcher_commands())
+}
+
+/// The launcher can open with its built-in commands while applications are still being scanned.
+pub fn command_index() -> Index {
+    Index::new(Vec::new(), launcher_commands())
+}
+
+fn launcher_commands() -> Vec<Entry> {
     let mut commands = command::entries();
     // Feature owners publish their commands once their saved enablement has been loaded.
     commands.retain(|entry| {
@@ -37,7 +46,7 @@ pub fn scan(scopes: &[String]) -> Index {
             )
         )
     });
-    Index::new(applications, commands)
+    commands
 }
 
 /// Draws the pictures the views ask for, at two pixels per point, with tiles in the system's

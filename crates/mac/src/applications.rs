@@ -13,7 +13,7 @@
 
 //! Installed applications: where they are, what they are called, and how to run them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 
@@ -100,17 +100,17 @@ fn is_app(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "app")
 }
 
-fn app_bundles(scopes: &[String]) -> Vec<PathBuf> {
+fn app_bundles(scopes: &[String], metadata: &mut HashMap<PathBuf, BundleMetadata>) -> Vec<PathBuf> {
     let mut result = Vec::new();
     for scope in scopes {
         let url = PathBuf::from(expand_path(scope));
         if is_app(&url) {
             if url.exists() {
-                result.extend(with_embedded(url, &HashSet::new()));
+                result.extend(with_embedded(url, &HashSet::new(), metadata));
             }
             continue;
         }
-        result.extend(app_bundles_under(&url, 1, &HashSet::new()));
+        result.extend(app_bundles_under(&url, 1, &HashSet::new(), metadata));
     }
     let mut seen = HashSet::new();
     result.retain(|path| seen.insert(path.clone()));
@@ -122,6 +122,7 @@ fn app_bundles_under(
     url: &Path,
     subfolder_depth: usize,
     ancestors: &HashSet<PathBuf>,
+    metadata: &mut HashMap<PathBuf, BundleMetadata>,
 ) -> Vec<PathBuf> {
     if !url.is_dir() {
         return Vec::new();
@@ -145,40 +146,52 @@ fn app_bundles_under(
         .map(|name| url.join(name))
         .collect();
     let mut result = Vec::new();
-    for item in newest_first(items) {
+    for item in newest_first(items, metadata) {
         if is_app(&item) {
-            result.extend(with_embedded(item, &ancestors));
+            result.extend(with_embedded(item, &ancestors, metadata));
         } else if subfolder_depth > 0 {
-            result.extend(app_bundles_under(&item, subfolder_depth - 1, &ancestors));
+            result.extend(app_bundles_under(
+                &item,
+                subfolder_depth - 1,
+                &ancestors,
+                metadata,
+            ));
         }
     }
     result
 }
 
 /// The newest version first, so it becomes the primary installation; ties in Finder's order.
-fn newest_first(items: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut versioned: Vec<(PathBuf, String)> = items
-        .into_iter()
-        .map(|item| {
-            let version = if is_app(&item) {
-                info(&item).and_then(|info| string(&info, "CFBundleShortVersionString"))
-            } else {
-                None
-            };
-            (item, version.unwrap_or_default())
-        })
-        .collect();
-    versioned.sort_by(|left, right| {
-        standard_compare(&right.1, &left.1)
-            .then_with(|| standard_compare(&file_name(&left.0), &file_name(&right.0)))
+fn newest_first(
+    mut items: Vec<PathBuf>,
+    metadata: &mut HashMap<PathBuf, BundleMetadata>,
+) -> Vec<PathBuf> {
+    for item in items.iter().filter(|item| is_app(item)) {
+        metadata
+            .entry(item.clone())
+            .or_insert_with(|| BundleMetadata::read(item));
+    }
+    let version = |item: &Path| {
+        metadata
+            .get(item)
+            .and_then(|bundle| bundle.version.as_deref())
+            .unwrap_or_default()
+    };
+    items.sort_by(|left, right| {
+        standard_compare(version(right), version(left))
+            .then_with(|| standard_compare(&file_name(left), &file_name(right)))
     });
-    versioned.into_iter().map(|(item, _)| item).collect()
+    items
 }
 
-fn with_embedded(app: PathBuf, ancestors: &HashSet<PathBuf>) -> Vec<PathBuf> {
+fn with_embedded(
+    app: PathBuf,
+    ancestors: &HashSet<PathBuf>,
+    metadata: &mut HashMap<PathBuf, BundleMetadata>,
+) -> Vec<PathBuf> {
     let embedded: Vec<PathBuf> = EMBEDDED_APP_FOLDERS
         .iter()
-        .flat_map(|folder| app_bundles_under(&app.join(folder), 0, ancestors))
+        .flat_map(|folder| app_bundles_under(&app.join(folder), 0, ancestors, metadata))
         .collect();
     std::iter::once(app).chain(embedded).collect()
 }
@@ -191,6 +204,21 @@ fn file_name(path: &Path) -> String {
 }
 
 type Plist = Retained<NSDictionary<NSString, AnyObject>>;
+
+struct BundleMetadata {
+    info: Option<Plist>,
+    version: Option<String>,
+}
+
+impl BundleMetadata {
+    fn read(path: &Path) -> Self {
+        let info = info(path);
+        let version = info
+            .as_deref()
+            .and_then(|info| string(info, "CFBundleShortVersionString"));
+        Self { info, version }
+    }
+}
 
 fn plist(path: &Path) -> Option<Plist> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
@@ -206,6 +234,8 @@ fn plist(path: &Path) -> Option<Plist> {
 }
 
 fn info(bundle: &Path) -> Option<Plist> {
+    #[cfg(test)]
+    tests::INFO_READS.set(tests::INFO_READS.get() + 1);
     plist(&bundle.join("Contents/Info.plist"))
 }
 
@@ -228,10 +258,15 @@ pub fn preferred_languages() -> Vec<String> {
 
 /// Every application the search scopes point at, as the index reads it, in scan order.
 pub fn scan_applications(scopes: &[String]) -> Vec<ScannedBundle> {
+    objc2::rc::autoreleasepool(|_| scan_bundles(scopes))
+}
+
+fn scan_bundles(scopes: &[String]) -> Vec<ScannedBundle> {
     let languages = bundle_names::indexed_languages(&preferred_languages());
     let mut paths = HashSet::new();
     let mut result = Vec::new();
-    for url in app_bundles(scopes) {
+    let mut metadata = HashMap::new();
+    for url in app_bundles(scopes, &mut metadata) {
         let resolved = std::fs::canonicalize(&url).unwrap_or_else(|_| url.clone());
         let path = resolved.to_string_lossy().into_owned();
         if !paths.insert(path.clone()) {
@@ -239,7 +274,9 @@ pub fn scan_applications(scopes: &[String]) -> Vec<ScannedBundle> {
         }
         // The plists and strings read below are autoreleased; each bundle drains its own.
         result.push(autoreleasepool(|_| {
-            let info = info(&url);
+            let BundleMetadata { info, version } = metadata
+                .remove(&url)
+                .unwrap_or_else(|| BundleMetadata::read(&url));
             let base = file_name(&url);
             let resources = url.join("Contents/Resources");
             let table = plist(&resources.join("InfoPlist.loctable"));
@@ -282,10 +319,7 @@ pub fn scan_applications(scopes: &[String]) -> Vec<ScannedBundle> {
                 names,
                 alternate_names,
                 declared_name: info.as_deref().and_then(display_name),
-                version: info
-                    .as_deref()
-                    .and_then(|info| string(info, "CFBundleShortVersionString"))
-                    .and_then(|version| bundle_names::named(Some(&version))),
+                version: bundle_names::named(version.as_deref()),
                 installed_at: installed_at(&url),
             }
         }));
@@ -482,5 +516,44 @@ pub(crate) fn quit_all_applications(targets: &[i32]) {
         if targets.contains(&app.processIdentifier()) {
             app.terminate();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::fs;
+
+    use super::*;
+
+    thread_local! {
+        pub(super) static INFO_READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn scan_reads_each_bundle_info_once_and_keeps_version_order() {
+        let folder = tempfile::tempdir().unwrap();
+        for (name, version) in [("First", "2.0"), ("Second", "10.0")] {
+            let contents = folder.path().join(format!("{name}.app/Contents"));
+            fs::create_dir_all(&contents).unwrap();
+            fs::write(
+                contents.join("Info.plist"),
+                format!(
+                    "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>\
+                     <key>CFBundleIdentifier</key><string>test.apps.{name}</string>\
+                     <key>CFBundleShortVersionString</key><string>{version}</string>\
+                     </dict></plist>"
+                ),
+            )
+            .unwrap();
+        }
+        INFO_READS.set(0);
+        let bundles = scan_applications(&[folder.path().to_str().unwrap().to_owned()]);
+        assert_eq!(bundles.len(), 2);
+        assert_eq!(bundles[0].bundle_id.as_deref(), Some("test.apps.Second"));
+        assert_eq!(bundles[0].version.as_deref(), Some("10.0"));
+        assert_eq!(bundles[1].bundle_id.as_deref(), Some("test.apps.First"));
+        assert_eq!(bundles[1].version.as_deref(), Some("2.0"));
+        assert_eq!(INFO_READS.get(), 2);
     }
 }
