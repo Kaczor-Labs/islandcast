@@ -136,7 +136,7 @@ fn lost_release_holds_the_lease_until_confirmed_death() {
 }
 
 #[test]
-fn delivery_rechecks_session_generation_and_target() {
+fn delivery_rechecks_session_and_target() {
     let mut speech = Coordinator::default();
     let mut session = Session::default();
     let old = session.start().unwrap();
@@ -172,20 +172,6 @@ fn delivery_rechecks_session_generation_and_target() {
         Some(Destination::Copy),
     );
 
-    let replacement = Session::default().start().unwrap();
-    assert_eq!(speech.reserve_dictation(replacement), Ok(None));
-    assert!(!old_result.is_current(&speech));
-    assert_eq!(
-        speech.dictation_delivery(
-            &old_result,
-            &session,
-            Destination::Paste,
-            PasteTarget::Matches
-        ),
-        None,
-    );
-    assert_eq!(speech.cancel_dictation(replacement), None);
-
     session.cancel();
     let token = session.start().unwrap();
     assert!(session.finish());
@@ -202,6 +188,56 @@ fn delivery_rechecks_session_generation_and_target() {
     );
     assert_eq!(speech.cancel_dictation(token), None);
     assert!(!result.is_current(&speech));
+}
+
+#[test]
+fn completion_rejects_old_dictation_with_reused_token() {
+    let mut speech = Coordinator::default();
+    let mut original = Session::default();
+    let token = original.start().unwrap();
+    speech.reserve_dictation(token).unwrap();
+    assert!(original.finish());
+    let worker = FakeWorker(speech.grant_dictation(token, pid(1)).unwrap());
+    let old_result = worker.finish(&mut speech).unwrap();
+    assert!(old_result.is_current(&speech));
+
+    let mut replacement = Session::default();
+    let reused = replacement.start().unwrap();
+    assert_eq!(reused, token);
+    speech.reserve_dictation(reused).unwrap();
+    assert!(replacement.finish());
+    let worker = FakeWorker(speech.grant_dictation(reused, pid(2)).unwrap());
+    let new_result = worker.finish(&mut speech).unwrap();
+
+    let deliver = |result| {
+        speech.dictation_delivery(
+            result,
+            &replacement,
+            Destination::Paste,
+            PasteTarget::Matches,
+        )
+    };
+    assert_eq!(deliver(&new_result), Some(Destination::Paste));
+    assert_eq!(
+        (old_result.is_current(&speech), deliver(&old_result)),
+        (false, None)
+    );
+}
+
+#[test]
+fn completion_rejects_http_after_generation_advances() {
+    let mut speech = Coordinator::default();
+    speech.queue_http().unwrap();
+    let worker = FakeWorker(speech.grant_http(pid(1)).unwrap());
+    let result = worker.finish(&mut speech).unwrap();
+    assert!(result.is_current(&speech));
+
+    let mut session = Session::default();
+    assert_eq!(speech.reserve_dictation(session.start().unwrap()), Ok(None));
+    assert!(
+        !result.is_current(&speech),
+        "the HTTP result predates Dictation"
+    );
 }
 
 #[test]

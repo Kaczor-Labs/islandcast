@@ -60,7 +60,10 @@ impl Lease {
         self.worker_pid
     }
 
-    /// Checks the limit on a worker's in-memory mono 16 kHz input.
+    /// Checks the 4,800,000-sample limit for one in-memory mono 16 kHz worker batch.
+    ///
+    /// The limit covers the whole Dictation capture. HTTP uploads can hold up to
+    /// one hour of audio and are decoded in bounded batches.
     #[must_use]
     pub fn accepts_audio(self, samples: &[f32]) -> bool {
         samples.len() <= MAX_DICTATION_SAMPLES
