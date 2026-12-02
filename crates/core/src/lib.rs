@@ -34,6 +34,7 @@ pub mod taildrop;
 pub mod text_items;
 pub mod timer;
 mod tint;
+pub mod transcription_server;
 pub mod url_cleaner;
 pub mod window_management;
 

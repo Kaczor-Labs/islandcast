@@ -21,6 +21,7 @@ pub mod taildrop;
 pub mod text_items;
 pub mod theme;
 pub mod timer;
+pub mod transcription_server;
 
 pub mod clipboard;
 pub mod display_sound;

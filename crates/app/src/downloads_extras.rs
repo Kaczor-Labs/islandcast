@@ -125,12 +125,12 @@ struct Runtime {
     handlers: Vec<String>,
 }
 
-pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
+pub(super) fn setup(island: &Rc<Island>, speech: SpeechUse, cx: &mut App) {
     let folders = super::data_folder().zip(std::env::var_os("HOME"));
     let Some((folder, home)) = folders else {
         return;
     };
-    let runtime = Runtime::open(island.clone(), &folder, PathBuf::from(home));
+    let runtime = Runtime::open(island.clone(), &folder, PathBuf::from(home), speech);
     let runtime = match runtime {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -247,7 +247,12 @@ pub(super) fn accept(
 }
 
 impl Runtime {
-    fn open(island: Rc<Island>, folder: &Path, home: PathBuf) -> Result<Self, StoreError> {
+    fn open(
+        island: Rc<Island>,
+        folder: &Path,
+        home: PathBuf,
+        speech: SpeechUse,
+    ) -> Result<Self, StoreError> {
         let mut store = Store::open(folder)?;
         let settings = Settings::load(&store)?;
         let mut regular = Queue::open(&mut store, QueueKind::Downloads, now())?;
@@ -260,7 +265,7 @@ impl Runtime {
             downloads: home.join("Downloads"),
             scratch: folder.join("Download Work"),
         };
-        let model = home.join("Library/Caches/Islandcast/Speech");
+        let model = super::speech_models(&home);
         let desktop = Desktop::new(torrents::Directories {
             downloads: directories.downloads.clone(),
             state: folder.join("Torrents"),
@@ -291,7 +296,7 @@ impl Runtime {
             directories,
             model,
             desktop,
-            speech: SpeechUse::default(),
+            speech,
             model_jobs: Vec::new(),
             manual_model: None,
             manual_progress: None,

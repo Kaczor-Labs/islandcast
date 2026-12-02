@@ -123,10 +123,29 @@ impl Speech for ManagedParakeet {
     }
 
     fn recognize(&mut self, chunk: &Path, cancellation: &Cancellation) -> Result<String, Error> {
+        self.check(cancellation)?;
+        self.recognize_samples(&wave(chunk)?, cancellation)
+    }
+
+    fn release(&mut self) {
+        self.recognizer = None;
+        self.lease = None;
+    }
+}
+
+impl ManagedParakeet {
+    pub(crate) fn check(&self, cancellation: &Cancellation) -> Result<(), Error> {
+        self.lease.as_ref().ok_or(Error::Model)?.check(cancellation)
+    }
+
+    pub(crate) fn recognize_samples(
+        &self,
+        samples: &[f32],
+        cancellation: &Cancellation,
+    ) -> Result<String, Error> {
         let recognizer = self.recognizer.as_ref().ok_or(Error::Model)?;
         let lease = self.lease.as_ref().ok_or(Error::Model)?;
         lease.check(cancellation)?;
-        let samples = wave(chunk)?;
         let mut start = 0;
         let mut texts = Vec::new();
         while start < samples.len() {
@@ -157,11 +176,6 @@ impl Speech for ManagedParakeet {
         }
         lease.check(cancellation)?;
         Ok(texts.join(" "))
-    }
-
-    fn release(&mut self) {
-        self.recognizer = None;
-        self.lease = None;
     }
 }
 

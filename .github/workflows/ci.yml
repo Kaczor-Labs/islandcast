@@ -50,6 +50,8 @@ jobs:
       # stream a test program also writes to.
       - run: cargo $GC test -p islandcast-ui --lib --no-run --locked
       - run: cargo test -p islandcast-ui --lib --locked
+      - run: cargo $GC test -p islandcast-mac --lib transcription_server --no-run --locked
+      - run: cargo test -p islandcast-mac --lib transcription_server --locked
       - run: cargo $GC build --release --locked
       - name: Check bare executable metadata
         run: |

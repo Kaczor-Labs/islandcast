@@ -28,6 +28,7 @@ const DATABASES: &[(&str, &str)] = &[
     ("quicklinks.sqlite3", "quicklinks"),
     (WINDOW_DATABASE, "shortcuts"),
 ];
+// Transcription sharing preferences stay on this Mac and are never accepted from an archive.
 const JSON: &[&str] = &[
     stored::FILE_NAME,
     ranking::FILE_NAME,

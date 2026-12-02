@@ -2,6 +2,8 @@
 
 The backend lives in `crates/core/src/downloads_extras` and `crates/mac/src/downloads_extras`. The app supplies its storage and worker directories. The desktop entry points run only on a user command, while scheduled work is active, or during backup recovery.
 
+The [local transcription server](transcription-server.md) uses the same Parakeet Ultra cache and speech gate as download jobs.
+
 ## Invariants
 
 - Downloads, Fast Downloads, Timestamps, Torrents, Wi-Fi plus iPhone, Small Tools, and Script Commands start off. Distill and [Island Timer](timer.md) start on. A hidden command retains its binding. A disabled feature blocks its command dispatch.
