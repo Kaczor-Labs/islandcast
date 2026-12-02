@@ -63,7 +63,7 @@ impl Run<'_> {
                         WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
                     ) {
                         Err(Errno::INTR) => {}
-                        result => break result,
+                        result => break result.map(|_| ()),
                     }
                 };
                 drop(notify);
