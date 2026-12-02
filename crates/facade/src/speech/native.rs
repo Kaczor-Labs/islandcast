@@ -8,11 +8,13 @@ use std::sync::{Arc, Mutex};
 use core_rules::downloads_extras::Cancellation;
 use core_rules::speech::Busy;
 use core_rules::transcription_server::{Preferences, Response};
+#[cfg(not(test))]
 use islandcast_mac::downloads_extras::parakeet;
 use islandcast_mac::transcription_server::{Pcm, Server, SpeechDispatch};
 
 use super::dictation::Dictation;
 use super::host::{DownloadError, Host};
+use super::infer::MAX_TRANSCRIPT;
 use crate::{INTERNAL, INVALID_ARGUMENT, IcBuf, Status, boundary, frame, path_from_bytes};
 
 pub(super) const SPEECH_BUSY: Status = -12;
@@ -74,6 +76,16 @@ fn worker_command() -> io::Result<Command> {
     Ok(command)
 }
 
+#[cfg(not(test))]
+fn prepare_model(path: &Path, cancellation: &Cancellation) -> io::Result<()> {
+    parakeet::prepare(path, cancellation, |_| {}).map_err(io::Error::other)
+}
+
+#[cfg(test)]
+fn prepare_model(_: &Path, _: &Cancellation) -> io::Result<()> {
+    Ok(())
+}
+
 struct HttpError(Response);
 
 impl From<Busy> for HttpError {
@@ -97,7 +109,7 @@ impl SpeechDispatch for Host {
         let result = self.http::<HttpError>(cancellation, |frame, job| {
             if decoder.is_none() {
                 let input = Pcm::open(file).map_err(HttpError)?;
-                parakeet::prepare(self.model(), job, |_| {}).map_err(|_| {
+                prepare_model(self.model(), job).map_err(|_| {
                     HttpError(Response::error(
                         503,
                         "Parakeet Ultra could not be prepared.",
@@ -111,6 +123,8 @@ impl SpeechDispatch for Host {
                 .read(frame)
                 .map_err(HttpError)
         });
+        #[cfg(test)]
+        tests::preempt_before_http_delivery(self);
         result
             .map_err(|error| error.0)?
             .filter(|result| self.is_current(result))
@@ -221,8 +235,7 @@ pub(super) unsafe extern "C" fn ic_speech_download(
         };
         let prepared = speech.host.prepare_download().map_err(|_| SPEECH_BUSY)?;
         let mut decoder = Pcm::open(path).map_err(|_| INVALID_ARGUMENT)?;
-        parakeet::prepare(speech.host.model(), &Cancellation::default(), |_| {})
-            .map_err(|_| INTERNAL)?;
+        prepare_model(speech.host.model(), &Cancellation::default()).map_err(|_| INTERNAL)?;
         let result = speech.host.download_with(prepared, |frame, _| {
             decoder
                 .read(frame)
@@ -236,7 +249,7 @@ pub(super) unsafe extern "C" fn ic_speech_download(
                 return Err(INTERNAL);
             }
         };
-        let bytes = IcBuf::from_bytes(result.text.into_bytes())?;
+        let bytes = IcBuf::from_bytes_bounded(result.text.into_bytes(), MAX_TRANSCRIPT)?;
         // SAFETY: The output slot is exclusively borrowed for the call.
         unsafe { out.write(bytes) };
         Ok(())
@@ -245,6 +258,12 @@ pub(super) unsafe extern "C" fn ic_speech_download(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::thread;
+
+    use core_rules::dictation::{Session, Token};
+
+    use super::super::tests::{Fixture, reply};
     use std::os::unix::ffi::OsStrExt;
     use std::ptr;
 
@@ -255,6 +274,77 @@ mod tests {
     use crate::{FRAME_TOO_LARGE, OK, ic_buf_free};
 
     use super::*;
+
+    thread_local! {
+        static PREEMPT_DELIVERY: Cell<Option<Token>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn preempt_before_http_delivery(host: &Host) {
+        if let Some(token) = PREEMPT_DELIVERY.take() {
+            host.reserve_dictation(token).unwrap();
+        }
+    }
+
+    fn assert_download_transcript(expected: &str) {
+        let fixture = Fixture::new();
+        let audio = fixture.audio_file();
+        let folder = tempfile::tempdir().unwrap();
+        let speech = IcSpeech::open(folder.path().to_owned(), fixture.path.clone());
+        thread::scope(|scope| {
+            let download = scope.spawn(|| {
+                let path = audio.as_os_str().as_bytes();
+                let mut out = IcBuf::default();
+                // SAFETY: The speech handle and input path stay live through the ABI call.
+                let status = unsafe {
+                    ic_speech_download(&speech, path.as_ptr(), path.len() as u32, &mut out)
+                };
+                assert_eq!(status, OK);
+                assert_eq!(out.len as usize, expected.len());
+                if !expected.is_empty() {
+                    assert!(!out.data.is_null());
+                    // SAFETY: On success, the library owns a readable allocation of out.len bytes.
+                    let result = unsafe { std::slice::from_raw_parts(out.data, out.len as usize) };
+                    assert_eq!(result, expected.as_bytes());
+                }
+                let null = out.data.is_null();
+                // SAFETY: The buffer came from the ABI. This call consumes it exactly once.
+                assert_eq!(unsafe { ic_buf_free(out) }, OK);
+                assert_eq!(null, expected.is_empty());
+            });
+            let (_, model) = fixture.decoding();
+            reply(model, expected);
+            download.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn download_abi_frees_an_empty_transcript() {
+        assert_download_transcript("");
+    }
+
+    #[test]
+    fn download_abi_returns_and_frees_a_transcript_at_the_speech_limit() {
+        assert_download_transcript(&"é".repeat(MAX_TRANSCRIPT / 2));
+    }
+
+    #[test]
+    fn http_dispatch_drops_a_transcript_when_dictation_changes_the_generation() {
+        let fixture = Fixture::new();
+        let audio = fixture.audio_file();
+        let host = fixture.host();
+        let token = Session::default().start().unwrap();
+        thread::scope(|scope| {
+            let request = scope.spawn(|| {
+                PREEMPT_DELIVERY.set(Some(token));
+                SpeechDispatch::transcribe(&host, &audio, &Cancellation::default())
+            });
+            let (_, model) = fixture.decoding();
+            reply(model, "stale HTTP transcript");
+            let result = request.join().unwrap();
+            let response = result.unwrap_err();
+            assert_eq!(response.encode(), Response::busy().encode());
+        });
+    }
 
     #[test]
     fn speech_abi_caps_dictation_and_rejects_superseded_sessions() {
@@ -289,6 +379,10 @@ mod tests {
             assert_eq!(ic_speech_rotate_token(speech), INVALID_ARGUMENT);
             assert_eq!(ic_dictation_begin(speech, 2, &mut token, &mut target), OK);
             assert_ne!(token, 0);
+            assert_eq!(
+                ic_dictation_pcm(speech, token, &f32::NAN, 1, &mut cap),
+                INVALID_ARGUMENT
+            );
             assert_eq!(
                 ic_speech_download(speech, data.as_ptr(), data.len() as u32, &mut copy),
                 SPEECH_BUSY

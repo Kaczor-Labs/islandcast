@@ -56,14 +56,14 @@ fn app_entry() {
     host.download(generation, &SAMPLES).unwrap();
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     _folder: tempfile::TempDir,
     listener: UnixListener,
-    path: PathBuf,
+    pub(super) path: PathBuf,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         // Keep the address under the platform's Unix socket path limit.
         let folder = tempfile::tempdir_in("/tmp").unwrap();
         let path = folder.path().join("model");
@@ -75,11 +75,34 @@ impl Fixture {
         }
     }
 
-    fn host(&self) -> Host {
+    pub(super) fn host(&self) -> Host {
         Host::new(self.path.clone(), worker_command)
     }
 
-    fn decoding(&self) -> (Pid, UnixStream) {
+    #[cfg(target_os = "macos")]
+    pub(super) fn audio_file(&self) -> PathBuf {
+        let path = self._folder.path().join("input.wav");
+        let sample_rate = core_rules::dictation::SAMPLE_RATE as u32;
+        let audio_bytes = (SAMPLES.len() * size_of::<i16>()) as u32;
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + audio_bytes).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16_u32.to_le_bytes());
+        wav.extend(1_u16.to_le_bytes());
+        wav.extend(1_u16.to_le_bytes());
+        wav.extend(sample_rate.to_le_bytes());
+        wav.extend((sample_rate * 2).to_le_bytes());
+        wav.extend(2_u16.to_le_bytes());
+        wav.extend(16_u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend(audio_bytes.to_le_bytes());
+        wav.resize(44 + audio_bytes as usize, 0);
+        std::fs::write(&path, wav).unwrap();
+        path
+    }
+
+    pub(super) fn decoding(&self) -> (Pid, UnixStream) {
         use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
         let timeout = Timespec {
@@ -100,7 +123,7 @@ impl Fixture {
     }
 }
 
-fn reply(mut model: UnixStream, text: &str) {
+pub(super) fn reply(mut model: UnixStream, text: &str) {
     model.write_all(text.as_bytes()).unwrap();
     model.shutdown(std::net::Shutdown::Write).unwrap();
 }
@@ -300,4 +323,69 @@ fn a_reaped_workers_done_cannot_cross_the_next_dictation_generation() {
         host.cancel_dictation(token);
         assert!(host.prepare_download().is_ok());
     });
+}
+
+#[test]
+fn dictation_reaps_a_competing_worker_that_never_replies() {
+    let fixture = Fixture::new();
+    let host = fixture.host();
+    let generation = host.prepare_download().unwrap();
+    let token = Session::default().start().unwrap();
+    thread::scope(|scope| {
+        let competing = scope.spawn(|| host.download(generation, &SAMPLES));
+        let (pid, mut model) = fixture.decoding();
+        host.reserve_dictation(token).unwrap();
+        let recording = scope.spawn(|| host.dictation(token, &SAMPLES));
+
+        let eof = model.read(&mut [0]);
+        // On test failure, unblock the job so the scoped threads can always finish.
+        if eof.is_err() {
+            host.cancel_dictation(token);
+            let _ = kill_process(pid, Signal::KILL);
+        }
+        assert_eq!(eof.unwrap(), 0);
+        assert!(competing.join().unwrap().unwrap().is_none());
+        assert_eq!(
+            rustix::process::test_kill_process(pid),
+            Err(rustix::io::Errno::SRCH)
+        );
+
+        let (_, model) = fixture.decoding();
+        reply(model, "dictation");
+        assert_eq!(
+            recording.join().unwrap().unwrap().unwrap().text,
+            "dictation"
+        );
+    });
+}
+
+#[test]
+fn speech_worker_rejects_a_grant_for_another_pid() {
+    use std::os::unix::ffi::OsStrExt;
+
+    use core_rules::worker::{Kind, Message};
+
+    use super::process::ChildWorker;
+    use crate::worker::IcWorker;
+
+    let fixture = Fixture::new();
+    let (mut child, socket) = ChildWorker::spawn(&mut worker_command().unwrap()).unwrap();
+    let wrong_pid = std::process::id();
+    assert_ne!(wrong_pid, child.pid().get());
+    let mut grant = vec![1];
+    grant.extend(wrong_pid.to_be_bytes());
+    grant.extend(0_u64.to_be_bytes());
+    grant.extend(fixture.path.as_os_str().as_bytes());
+    let worker = IcWorker::open(socket, 1, Kind::Speech, &grant)
+        .ok()
+        .unwrap();
+    assert_eq!(worker.read().unwrap().message, Message::Hello);
+    let response = worker.read().unwrap();
+    child.reap(response.message != Message::Error).unwrap();
+    assert_eq!(response.message, Message::Error);
+    assert!(
+        response
+            .payload
+            .starts_with(b"speech grant belongs to another worker")
+    );
 }

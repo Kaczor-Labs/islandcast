@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define IC_ABI_VERSION 4
+#define IC_ABI_VERSION 5
 #define IC_MAX_FRAME_BYTES 65536
 #define IC_MAX_PENDING_EFFECTS 32
 
@@ -182,7 +182,8 @@ int32_t ic_speech_close(ic_speech *speech);
  * The caller owns persistence of a new preference. */
 int32_t ic_speech_listen(const ic_speech *speech, uint16_t port);
 int32_t ic_speech_rotate_token(const ic_speech *speech);
-/* Call off the main thread. The response is plain UTF-8. Release with ic_buf_free. */
+/* Call off the main thread. The response is plain UTF-8, up to 1 MiB.
+ * An empty successful result has null data and length zero. Release with ic_buf_free. */
 int32_t ic_speech_download(const ic_speech *speech, const uint8_t *path, uint32_t len,
                            ic_buf *out_text);
 
