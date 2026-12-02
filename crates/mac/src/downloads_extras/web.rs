@@ -103,7 +103,7 @@ pub(super) fn http(
     Ok(response)
 }
 
-fn pinned(
+pub(super) fn pinned(
     url: &Url,
     deadline: Instant,
     cap: usize,
