@@ -47,6 +47,16 @@ final class TextHost {
         case arguments, quicklink, snippet, secret
     }
 
+    @MainActor
+    struct PasteEnvironment {
+        var frontmost: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        var changeCount: () -> Int = { NSPasteboard.general.changeCount }
+        var secureInput: () -> Bool = { IsSecureEventInputEnabled() }
+        var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+        var write: ([String: Any], Int) -> Int? = { HostPasteboard.write($0, ifVersion: $1) }
+    }
+
+    private let pasteEnvironment: PasteEnvironment
     let storage = TextStorage()
     @ObservationIgnored private(set) lazy var clipboard = ClipboardHistory { [weak self] in await self?.request($0) ?? [:] }
     private var target: PasteTarget?
@@ -85,7 +95,8 @@ final class TextHost {
     private var opensForKeyword = false
     private var workspaceObserver: NSObjectProtocol?
 
-    init() {
+    init(pasteEnvironment: PasteEnvironment = .init()) {
+        self.pasteEnvironment = pasteEnvironment
         clipboard.onChange = { [weak self] in self?.refreshClipboard() }
         clipboard.onError = { [weak self] error in self?.report(error) }
     }
@@ -122,6 +133,7 @@ final class TextHost {
     }
 
     func stop() {
+        paste?.cancel()
         clipboard.stopRecognition()
         snippetReload?.cancel()
         snippetWatcher?.cancel()
@@ -132,7 +144,6 @@ final class TextHost {
 
     func remember(_ application: NSRunningApplication?, window: NSWindow?) {
         targetRevision += 1
-        paste?.cancel()
         pendingPastePID = nil
         target = application.map { PasteTarget($0, window: window) }
     }
@@ -215,7 +226,7 @@ final class TextHost {
             if key == "escape" { dismissForm(); return true }
             return false
         }
-        if page == nil {
+        guard let page else {
             if key == "escape", notice != nil { notice = nil; onChange(); return true }
             return false
         }
@@ -226,13 +237,18 @@ final class TextHost {
         case "down": selection = min(max(0, rows.count - 1), selection + 1)
         case "return":
             if rows.indices.contains(selection) {
-                let action = flags.contains(.command) && flags.contains(.control) ? "plain"
-                    : flags.contains(.command) ? "copy" : flags.contains(.option) ? "keep_open" : nil
-                run(rows[selection], action: action)
+                run(rows[selection], action: Self.returnAction(for: page, flags: flags))
             }
         default: return false
         }
         return true
+    }
+
+    nonisolated static func returnAction(for page: Page, flags: NSEvent.ModifierFlags) -> String? {
+        if flags.contains(.command) {
+            return flags.contains(.control) && (page == .clipboard || page == .files) ? "plain" : "copy"
+        }
+        return flags.contains(.option) ? "keep_open" : nil
     }
 
     func run(_ row: Row, action: String? = nil) {
@@ -249,7 +265,7 @@ final class TextHost {
                                            "action": action ?? "paste"])
                 guard revision == actionRevision else { return }
                 if let text = reply["text"] as? String {
-                    deliver(["text": text, "internal": true], reply: reply, version: version, to: captured)
+                    deliver(["text": text, "internal": true], reply: reply, version: version, to: captured?.destination)
                 } else if let error = reply["error"] as? String { report(error) }
             case .clipboard, .files:
                 let version = NSPasteboard.general.changeCount
@@ -268,16 +284,16 @@ final class TextHost {
                 } else if let error = reply["error"] as? String {
                     report(error)
                 } else if let write = reply["write"] as? [String: Any] {
-                    deliver(write, reply: reply, version: version, to: captured)
+                    deliver(write, reply: reply, version: version, to: captured?.destination)
                 }
             case .calculator:
                 if let text = row.text {
                     deliver(["text": text], reply: ["close": true],
-                            version: NSPasteboard.general.changeCount, to: captured)
+                            version: NSPasteboard.general.changeCount, to: captured?.destination)
                 }
             case .quicklinks:
                 if action == "copy", let text = row.subtitle {
-                    deliver(["text": text], reply: ["close": true], version: NSPasteboard.general.changeCount, to: captured)
+                    deliver(["text": text], reply: ["close": true], version: NSPasteboard.general.changeCount, to: captured?.destination)
                 } else {
                     startTextAction(id: row.id, quicklink: true, copy: false, target: captured)
                 }
@@ -316,7 +332,7 @@ final class TextHost {
                 let reply = await items("quicklinks", ["query": ""])
                 if let row = (reply["rows"] as? [[String: Any]])?.first(where: { $0["id"] as? String == nativeID }),
                    let template = row["subtitle"] as? String {
-                    deliver(["text": template], reply: ["close": true], version: NSPasteboard.general.changeCount, to: target)
+                    deliver(["text": template], reply: ["close": true], version: NSPasteboard.general.changeCount, to: target?.destination)
                 }
             }
             return
@@ -489,33 +505,41 @@ final class TextHost {
         }
     }
 
-    private func deliver(_ value: [String: Any], reply: [String: Any], version: Int, to destination: PasteTarget?) {
+    @discardableResult
+    func deliver(_ value: [String: Any], reply: [String: Any], version: Int,
+                 to destination: PasteDestination?) -> Task<Void, Never>? {
         let delay = reply["delay_ms"] as? Int
-        if delay != nil && destination?.isCurrent != true {
-            report("The paste target changed.")
-            return
+        if delay != nil {
+            guard let destination, canPaste(to: destination) else {
+                report("The paste target changed or is secure.")
+                return nil
+            }
         }
-        guard let written = HostPasteboard.write(value, ifVersion: version) else {
+        guard let written = pasteEnvironment.write(value, version) else {
             report("The clipboard changed or the item could not be copied.")
-            return
+            return nil
         }
+        let revision = targetRevision
         if reply["close"] as? Bool == true {
             if delay != nil { closeForPaste() } else { closeLauncher() }
         }
-        guard let delay, let destination else { return }
-        let ticket = PasteGuard(target: destination.pid, clipboard: written)
-        let revision = targetRevision
+        guard let delay, let destination, targetRevision == revision else { return nil }
         paste?.cancel()
         pendingPastePID = destination.pid
-        paste = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(delay))
+        let sleep = pasteEnvironment.sleep
+        let delivery = Task { [weak self] in
+            await sleep(.milliseconds(delay))
             guard !Task.isCancelled, let self, targetRevision == revision else { return }
-            self.pendingPastePID = nil
-            guard ticket.canDeliver(frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                                    changeCount: NSPasteboard.general.changeCount,
-                                    terminated: destination.application.isTerminated) else { return }
-            _ = destination.postPaste()
+            pendingPastePID = nil
+            guard canPaste(to: destination), pasteEnvironment.changeCount() == written else { return }
+            destination.post()
         }
+        paste = delivery
+        return delivery
+    }
+
+    private func canPaste(to destination: PasteDestination) -> Bool {
+        !pasteEnvironment.secureInput() && !destination.isTerminated() && pasteEnvironment.frontmost() == destination.pid
     }
 
     private func refreshClipboard() {
@@ -636,7 +660,7 @@ final class TextHost {
         } else if let text = reply["text"] as? String {
             clearForm()
             if copy {
-                deliver(["text": text], reply: ["close": true], version: version, to: target)
+                deliver(["text": text], reply: ["close": true], version: version, to: target?.destination)
             } else {
                 await replaceSnippet(text, cursor: reply["cursor"], trigger: trigger, target: target, revision: revision)
             }
@@ -709,7 +733,7 @@ final class TextHost {
 
     private func keyword(_ event: NSEvent) {
         guard !keywordPrompt, event.cgEvent?.getIntegerValueField(.eventSourceUserData) != PasteTarget.eventTag else { return }
-        guard !IsSecureEventInputEnabled(),
+        guard !pasteEnvironment.secureInput(),
               let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
             Task { await resetKeyword() }

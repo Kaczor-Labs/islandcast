@@ -8,14 +8,14 @@ enum HostPasteboard {
     private static let privateTypes = Set([marker.rawValue, "org.nspasteboard.ConcealedType",
                                            "org.nspasteboard.TransientType", "com.apple.is-sensitive"])
     private static let promiseTypes = Set(["com.apple.pasteboard.promised-file-url", "com.apple.NSFilePromiseItemMetaData"])
-    private static let maxBytes = 32_000_000
+    nonisolated private static let maxBytes = 32_000_000
 
     static func text(_ board: NSPasteboard = .general) -> String? {
         guard !(board.types ?? []).contains(where: { privateTypes.contains($0.rawValue) && $0 != marker }) else { return nil }
         return board.string(forType: .string)
     }
 
-    static func snapshot(version: Int, board: NSPasteboard = .general) -> (packet: [String: Any], image: Data?)? {
+    static func snapshot(version: Int, board: NSPasteboard = .general) -> (packet: [String: Any], imageBoard: String?)? {
         guard board.changeCount == version else { return nil }
         let types = Set((board.types ?? []).map(\.rawValue))
         let isPrivate = !types.isDisjoint(with: privateTypes) || !types.isDisjoint(with: promiseTypes)
@@ -35,22 +35,20 @@ enum HostPasteboard {
                 return flavor
             }
         }
-        let image: Data?
-        if items.count == 1, remaining > 0, !types.contains(NSPasteboard.PasteboardType.fileURL.rawValue) {
-            image = (items[0].data(forType: .png) ?? items[0].data(forType: .tiff)).flatMap {
-                $0.count <= maxBytes ? $0 : nil
-            }
-            if image != nil {
-                var flavors = (packet["items"] as? [[[String: Any]]])?.first ?? []
-                flavors.removeAll { $0["name"] as? String == NSPasteboard.PasteboardType.png.rawValue }
-                flavors.append(["name": NSPasteboard.PasteboardType.png.rawValue])
-                packet["items"] = [flavors]
-            }
-        } else {
-            image = nil
-        }
+        let hasImage = items.count == 1 && remaining > 0 &&
+            !types.contains(NSPasteboard.PasteboardType.fileURL.rawValue) &&
+            (types.contains(NSPasteboard.PasteboardType.png.rawValue) ||
+             types.contains(NSPasteboard.PasteboardType.tiff.rawValue))
         guard board.changeCount == version else { return nil }
-        return (packet, image)
+        return (packet, hasImage ? board.name.rawValue : nil)
+    }
+
+    nonisolated static func imageData(version: Int, boardName: String) -> Data? {
+        let board = NSPasteboard(name: .init(boardName))
+        guard board.changeCount == version,
+              let data = board.data(forType: .png) ?? board.data(forType: .tiff),
+              board.changeCount == version, data.count <= maxBytes else { return nil }
+        return data
     }
 
     nonisolated static func stagePNG(_ data: Data) -> URL? {

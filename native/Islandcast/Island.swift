@@ -35,7 +35,7 @@ final class Island: NSObject, NSApplicationDelegate {
         }
         text.setClipboardMonitor = { [weak self] in self?.clipboard.setEnabled($0) }
         clipboard.baseline = { [weak self] in self?.text.clipboard.baseline($0) }
-        clipboardChanges = clipboard.changes.sink { [weak self] in self?.text.clipboard.capture($0) }
+        clipboardChanges = clipboard.changes.sink { [weak self] in _ = self?.text.clipboard.capture($0) }
         launcher.load()
         launcher.showSettings = { [weak self] about in
             guard let self else { return }

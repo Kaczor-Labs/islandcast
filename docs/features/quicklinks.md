@@ -33,4 +33,4 @@ Quicklinks are saved destinations with an optional app, icon, shortcut and templ
 
 ## Native host
 
-The native launcher opens saved quicklinks and gathers arguments before requesting selection. The Quicklinks Settings page and launcher use the same Rust writer and importer for JSON transfer. A successful root request updates the launcher's shared ranking. Cancelling an argument prompt leaves the destination and ranking untouched.
+The native launcher opens saved quicklinks and gathers arguments before requesting selection. It can read a nonsecure selection from any focused Accessibility element, including web content and PDFs. The Quicklinks Settings page and launcher use the same Rust writer and importer for JSON transfer. A successful root request updates the launcher's shared ranking. Cancelling an argument prompt leaves the destination and ranking untouched.

@@ -60,7 +60,7 @@ The first eleven pull requests target `native-cutover`. Position 12 rehearses ro
 
 Native text features for rows 4, 8, 13, 18, 21, 24, 27 and 33 use ABI version 5. Their headless fixtures cover an archive staged and restored on restart, a retired OCR completion, changed paste targets and versions, accepted calculator results, literal and encoded substitutions, duplicate imports, concurrent snippet edits and clipboard echo. The signed-process release checks still exercise system delivery and downgrade readability.
 
-The native Clipboard host observes input and session events with one-shot checks. It does not keep the active-session fallback timer described in row 7. A clipboard version written during silence is first visible at the next observed event.
+The native Clipboard host observes input and session events with one-shot checks. The row 7 fallback runs only in an enabled, active session without a keyboard monitor. Installing the keyboard monitor or resigning the session cancels it.
 
 Row 17 records the epic's private-symbol condition. [Keyboard and Mouse](../features/keyboard-mouse.md) also requires runtime lookup of MultitouchSupport for trackpad gestures. [The owner of row 17](https://github.com/Kaczor-Labs/islandcast/issues/206) needs to reconcile those requirements before marking it passed.
 

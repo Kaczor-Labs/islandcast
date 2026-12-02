@@ -379,6 +379,34 @@ fn native_text_actions_preserve_templates_and_transfer_duplicates() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn native_backup_refuses_unlocked_confirm_and_traversal() {
+    let directory = tempfile::tempdir().unwrap();
+    let data = directory.path().join("Data");
+    std::fs::create_dir(&data).unwrap();
+    let settings = data.join("settings.json");
+    std::fs::write(&settings, "{}").unwrap();
+    let token = format!("{}fixture", core_rules::backup::STAGE_PREFIX);
+    let stage = directory.path().join(&token);
+    std::fs::create_dir(&stage).unwrap();
+    with_native(&data, |update| {
+        assert_eq!(
+            update(json!({"kind":"backup","event":"confirm","token":token}))["error"],
+            "Restore needs the data lock."
+        );
+        assert!(stage.is_dir());
+        for attempt in ["../Data".to_owned(), format!("{token}/../Data")] {
+            assert_eq!(
+                update(json!({"kind":"backup","event":"cancel","token":attempt}))["error"],
+                "Invalid restore identifier."
+            );
+        }
+        assert_eq!(std::fs::read_to_string(settings).unwrap(), "{}");
+        assert!(stage.is_dir());
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn native_backup_validates_queues_and_applies_the_staged_archive_once() {
     let directory = tempfile::tempdir().unwrap();
     let data = directory.path().join("Data");

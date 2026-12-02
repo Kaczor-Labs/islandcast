@@ -1,56 +1,82 @@
 import AppKit
 import Carbon
 
-struct PasteGuard {
-    let target: pid_t
-    let clipboard: Int
-
-    func canDeliver(frontmost: pid_t?, changeCount: Int, terminated: Bool) -> Bool {
-        !terminated && frontmost == target && changeCount == clipboard
-    }
+@MainActor
+struct PasteDestination {
+    let pid: pid_t
+    let isTerminated: () -> Bool
+    let post: () -> Void
 }
 
 @MainActor
 final class PasteTarget {
     static let eventTag: Int64 = 0x49534354
 
-    let application: NSRunningApplication
+    @MainActor
+    struct Environment {
+        var frontmost: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        var secureInput: () -> Bool = { IsSecureEventInputEnabled() }
+        var focused: (pid_t) -> AXUIElement? = { PasteTarget.focusedField($0) }
+        var attribute: (AXUIElement, String) -> CFTypeRef? = { PasteTarget.attribute($0, $1) }
+    }
+
+    let pid: pid_t
     let field: AXUIElement?
+    private let application: NSRunningApplication?
+    private let environment: Environment
     private weak var responder: NSResponder?
     private weak var window: NSWindow?
 
-    init(_ application: NSRunningApplication, window: NSWindow? = nil) {
-        self.application = application
-        self.window = window
-        responder = window?.firstResponder
-        field = Self.focusedField(application.processIdentifier)
+    convenience init(_ application: NSRunningApplication, window: NSWindow? = nil) {
+        self.init(pid: application.processIdentifier, application: application, window: window)
     }
 
-    var pid: pid_t { application.processIdentifier }
-    var isLocal: Bool { pid == ProcessInfo.processInfo.processIdentifier }
-    var isCurrent: Bool {
-        !application.isTerminated && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    init(pid: pid_t, application: NSRunningApplication? = nil, window: NSWindow? = nil,
+         environment: Environment = .init()) {
+        self.pid = pid
+        self.application = application
+        self.environment = environment
+        self.window = window
+        responder = window?.firstResponder
+        field = environment.secureInput() ? nil : environment.focused(pid)
+    }
+
+    var destination: PasteDestination {
+        PasteDestination(pid: pid, isTerminated: { self.application?.isTerminated == true },
+                         post: { _ = self.postPaste() })
+    }
+
+    private var isLocal: Bool { pid == ProcessInfo.processInfo.processIdentifier }
+    private var isCurrent: Bool {
+        application?.isTerminated != true && environment.frontmost() == pid
     }
 
     var selectedText: String? {
-        guard let field, hasSameEditableField else { return nil }
-        if let text = Self.attribute(field, kAXSelectedTextAttribute) as? String { return text }
-        guard let snapshot = snapshot(),
-              let range = Range(snapshot.range, in: snapshot.value) else { return nil }
-        return String(snapshot.value[range])
+        guard let field, matchesFocus(forSelection: true) else { return nil }
+        let text: String
+        if let selected = environment.attribute(field, kAXSelectedTextAttribute) as? String, !selected.isEmpty {
+            text = selected
+        } else {
+            guard matchesFocus(forSelection: true), let snapshot = read(field),
+                  let range = Range(snapshot.range, in: snapshot.value) else { return nil }
+            text = String(snapshot.value[range])
+        }
+        return matchesFocus(forSelection: true) ? text : nil
     }
 
     var hasSameEditableField: Bool {
-        guard isCurrent, !IsSecureEventInputEnabled(), let field,
-              let focused = Self.focusedField(pid), CFEqual(field, focused) else { return false }
-        let role = Self.attribute(field, kAXRoleAttribute) as? String
-        let subrole = Self.attribute(field, kAXSubroleAttribute) as? String
-        return Self.isEditable(role: role, subrole: subrole, secureInput: false)
+        guard let field, matchesFocus(forSelection: false) else { return false }
+        let role = environment.attribute(field, kAXRoleAttribute) as? String
+        return !environment.secureInput() && [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role ?? "")
     }
 
-    static func isEditable(role: String?, subrole: String?, secureInput: Bool) -> Bool {
-        !secureInput && subrole != kAXSecureTextFieldSubrole &&
-            [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role ?? "")
+    private func matchesFocus(forSelection: Bool) -> Bool {
+        guard !environment.secureInput(), application?.isTerminated != true, let field else { return false }
+        let frontmost = environment.frontmost()
+        guard frontmost == pid || (forSelection && frontmost == ProcessInfo.processInfo.processIdentifier),
+              let focused = environment.focused(pid), CFEqual(field, focused) else { return false }
+        let subrole = environment.attribute(field, kAXSubroleAttribute) as? String
+        return !environment.secureInput() && subrole != kAXSecureTextFieldSubrole
     }
 
     struct Snapshot: Equatable {
@@ -59,9 +85,13 @@ final class PasteTarget {
     }
 
     func snapshot() -> Snapshot? {
-        guard hasSameEditableField, let field,
-              let value = Self.attribute(field, kAXValueAttribute) as? String,
-              let selection = Self.attribute(field, kAXSelectedTextRangeAttribute),
+        guard hasSameEditableField, let field else { return nil }
+        return read(field)
+    }
+
+    private func read(_ field: AXUIElement) -> Snapshot? {
+        guard let value = environment.attribute(field, kAXValueAttribute) as? String,
+              let selection = environment.attribute(field, kAXSelectedTextRangeAttribute),
               CFGetTypeID(selection) == AXValueGetTypeID() else { return nil }
         var range = CFRange()
         let axValue = unsafeDowncast(selection, to: AXValue.self)
@@ -81,13 +111,14 @@ final class PasteTarget {
         return snapshot() == Snapshot(value: value, range: NSRange(location: caret, length: 0))
     }
 
-    func postPaste() -> Bool {
+    private func postPaste() -> Bool {
+        guard !environment.secureInput(), isCurrent else { return false }
         if isLocal {
             guard let window, window.isKeyWindow, let responder,
                   window.firstResponder === responder else { return false }
             return NSApp.sendAction(#selector(NSText.paste(_:)), to: responder, from: nil)
         }
-        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), isCurrent,
+        guard AXIsProcessTrusted(),
               let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { return false }
         for event in [down, up] {
@@ -105,10 +136,14 @@ final class PasteTarget {
     }
 
     private static func focusedField(_ pid: pid_t) -> AXUIElement? {
-        guard AXIsProcessTrusted(),
-              let field = attribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute),
-              CFGetTypeID(field) == AXUIElementGetTypeID() else { return nil }
-        return unsafeDowncast(field, to: AXUIElement.self)
+        guard AXIsProcessTrusted() else { return nil }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.15)
+        guard let value = attribute(application, kAXFocusedUIElementAttribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let field = unsafeDowncast(value, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(field, 0.15)
+        return field
     }
 
     private static func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {

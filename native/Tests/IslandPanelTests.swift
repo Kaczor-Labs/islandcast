@@ -188,9 +188,13 @@ extension IslandPanelTests {
     }
 
     @MainActor
-    func testClipboardChecksOnlyWhenTheSessionIsActiveAndAnEventArrives() {
+    func testClipboardFallbackRunsOnlyInActiveSessionWithoutKeyboardMonitor() throws {
         var version = 17
-        let clipboard = ClipboardMonitor(changeCount: { version })
+        @MainActor final class Keyboard { var available = false }
+        let keyboard = Keyboard()
+        let clipboard = ClipboardMonitor(changeCount: { version }, installKeyboard: { _ in
+            keyboard.available ? {} : nil
+        })
         var baselines: [Int] = []
         var changes: [Int] = []
         clipboard.baseline = { baselines.append($0) }
@@ -200,20 +204,35 @@ extension IslandPanelTests {
             subscription.cancel()
         }
         clipboard.setEnabled(true)
-        clipboard.launcherOpened()
+        clipboard.screenWake()
         XCTAssertTrue(baselines.isEmpty)
+        XCTAssertNil(clipboard.fallbackTimer)
+
         clipboard.sessionWake()
         XCTAssertEqual(baselines, [17])
+        let fallback = try XCTUnwrap(clipboard.fallbackTimer)
         version = 18
-        XCTAssertTrue(changes.isEmpty)
-        clipboard.launcherOpened()
+        fallback.fire()
         XCTAssertEqual(changes, [18])
-        clipboard.sessionResigned()
+
+        keyboard.available = true
+        clipboard.activity()
+        XCTAssertNil(clipboard.fallbackTimer)
+        XCTAssertFalse(fallback.isValid)
         version = 19
-        clipboard.launcherOpened()
         XCTAssertEqual(changes, [18])
+        clipboard.launcherOpened()
+        XCTAssertEqual(changes, [18, 19])
+
+        clipboard.sessionResigned()
+        keyboard.available = false
+        clipboard.screenWake()
+        XCTAssertNil(clipboard.fallbackTimer)
         clipboard.sessionWake()
-        XCTAssertEqual(baselines, [17, 19])
+        let next = try XCTUnwrap(clipboard.fallbackTimer)
+        clipboard.sessionResigned()
+        XCTAssertFalse(next.isValid)
+        XCTAssertNil(clipboard.fallbackTimer)
     }
 
     @MainActor
@@ -309,12 +328,54 @@ extension IslandPanelTests {
 }
 
 extension IslandPanelTests {
-    func testDelayedPasteKeepsTheCapturedProcessAndClipboardVersion() {
-        let paste = PasteGuard(target: 42, clipboard: 7)
-        XCTAssertTrue(paste.canDeliver(frontmost: 42, changeCount: 7, terminated: false))
-        XCTAssertFalse(paste.canDeliver(frontmost: 43, changeCount: 7, terminated: false))
-        XCTAssertFalse(paste.canDeliver(frontmost: 42, changeCount: 8, terminated: false))
-        XCTAssertFalse(paste.canDeliver(frontmost: 42, changeCount: 7, terminated: true))
+    @MainActor
+    func testDelayedPasteKeepsTheCapturedProcessAndClipboardVersion() async {
+        var frontmost: pid_t? = 42
+        var changeCount = 7
+        var secureInput = false
+        var waits: [Duration] = []
+        var posts = 0
+        var writes = 0
+        var slept: () -> Void = {}
+        let host = TextHost(pasteEnvironment: .init(
+            frontmost: { frontmost }, changeCount: { changeCount }, secureInput: { secureInput },
+            sleep: { waits.append($0); slept() },
+            write: { _, version in
+                guard changeCount == version else { return nil }
+                writes += 1
+                changeCount += 1
+                return changeCount
+            }))
+        let target = PasteDestination(pid: 42, isTerminated: { false }, post: { posts += 1 })
+        let reply = ["delay_ms": 80]
+        frontmost = 43
+        XCTAssertNil(host.deliver(["text": "test"], reply: reply, version: changeCount, to: target))
+        XCTAssertEqual(writes, 0)
+        frontmost = 42
+        secureInput = true
+        XCTAssertNil(host.deliver(["text": "test"], reply: reply, version: changeCount, to: target))
+        XCTAssertEqual(writes, 0)
+        secureInput = false
+
+        for interrupt in [
+            { frontmost = 43 },
+            { changeCount += 1 },
+            { secureInput = true },
+            { host.remember(nil, window: nil) },
+        ] {
+            frontmost = 42
+            secureInput = false
+            slept = interrupt
+            let delivery = host.deliver(["text": "test"], reply: reply, version: changeCount, to: target)
+            await delivery?.value
+            XCTAssertEqual(posts, 0)
+        }
+        slept = {}
+        let delivery = host.deliver(["text": "test"], reply: reply, version: changeCount, to: target)
+        await delivery?.value
+        XCTAssertEqual(posts, 1)
+        XCTAssertEqual(writes, 5)
+        XCTAssertEqual(waits, Array(repeating: .milliseconds(80), count: 5))
     }
 
     @MainActor
@@ -331,10 +392,91 @@ extension IslandPanelTests {
     }
 
     @MainActor
-    func testSnippetsRefuseSecureFieldsAndSecureInput() {
-        XCTAssertTrue(PasteTarget.isEditable(role: "AXTextField", subrole: nil, secureInput: false))
-        XCTAssertFalse(PasteTarget.isEditable(role: "AXTextField", subrole: "AXSecureTextField", secureInput: false))
-        XCTAssertFalse(PasteTarget.isEditable(role: "AXTextArea", subrole: nil, secureInput: true))
-        XCTAssertFalse(PasteTarget.isEditable(role: "AXButton", subrole: nil, secureInput: false))
+    func testSelectionCanReadWebContentButRespectsSecureInput() {
+        let element = AXUIElementCreateApplication(42)
+        var secureInput = false
+        var subrole: String?
+        var role = "AXWebArea"
+        var textReads = 0
+        let target = PasteTarget(pid: 42, environment: .init(
+            frontmost: { 42 }, secureInput: { secureInput }, focused: { _ in element },
+            attribute: { _, name in
+                switch name {
+                case kAXRoleAttribute: role as CFString
+                case kAXSubroleAttribute: subrole.map { $0 as CFString }
+                case kAXSelectedTextAttribute:
+                    { textReads += 1; return "web selection" as CFString }()
+                default: nil
+                }
+            }))
+        XCTAssertEqual(target.selectedText, "web selection")
+        XCTAssertFalse(target.hasSameEditableField)
+        role = kAXTextFieldRole
+        XCTAssertTrue(target.hasSameEditableField)
+        secureInput = true
+        XCTAssertNil(target.selectedText)
+        XCTAssertFalse(target.hasSameEditableField)
+        secureInput = false
+        subrole = kAXSecureTextFieldSubrole
+        XCTAssertNil(target.selectedText)
+        XCTAssertFalse(target.hasSameEditableField)
+        XCTAssertEqual(textReads, 1)
+    }
+
+    @MainActor
+    func testSecretPromptPausesCaptureAndDropsInFlightRecognition() async throws {
+        let board = NSPasteboard(name: .init(UUID().uuidString))
+        defer { board.releaseGlobally() }
+        var events: [String] = []
+        var finish: CheckedContinuation<Data?, Never>?
+        let started = expectation(description: "recognition started")
+        let history = ClipboardHistory(board: board, recognize: { _ in
+            await withCheckedContinuation { continuation in
+                finish = continuation
+                started.fulfill()
+            }
+        }, request: { input in
+            let event = input["event"] as? String ?? ""
+            events.append(event)
+            if event == "ocr_next" { return ["ticket": UInt64(1), "path": "fixture"] }
+            return [:]
+        })
+        let recognition = await history.startRecognition()
+        await fulfillment(of: [started], timeout: 2)
+        await history.beginSecret()
+        XCTAssertTrue(recognition?.isCancelled == true)
+        XCTAssertTrue(board.setString("fixture", forType: .string))
+        XCTAssertNil(history.capture(board.changeCount))
+        await history.finishSecret(nil)
+        finish?.resume(returning: Data(#"{"text":"stale"}"#.utf8))
+        await recognition?.value
+        XCTAssertEqual(events, ["ocr_next", "secret_begin", "secret_end"])
+        await history.capture(board.changeCount)?.value
+        XCTAssertEqual(events.last, "capture")
+    }
+
+    @MainActor
+    func testCaptureReadsImageOnlyForTheAdvertisedVersion() async throws {
+        let board = NSPasteboard(name: .init(UUID().uuidString))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        let bytes = Data([1, 2, 3])
+        XCTAssertTrue(board.setData(bytes, forType: .png))
+        let version = board.changeCount
+        let snapshot = try XCTUnwrap(HostPasteboard.snapshot(version: version, board: board))
+        let name = try XCTUnwrap(snapshot.imageBoard)
+        let first = await Task.detached { HostPasteboard.imageData(version: version, boardName: name) }.value
+        XCTAssertEqual(first, bytes)
+        board.clearContents()
+        XCTAssertTrue(board.setData(Data([4]), forType: .png))
+        let stale = await Task.detached { HostPasteboard.imageData(version: version, boardName: name) }.value
+        XCTAssertNil(stale)
+    }
+
+    func testPlainPasteShortcutIsOnlyUsedForClipboardHistory() {
+        let flags: NSEvent.ModifierFlags = [.control, .command]
+        XCTAssertEqual(TextHost.returnAction(for: .clipboard, flags: flags), "plain")
+        XCTAssertEqual(TextHost.returnAction(for: .files, flags: flags), "plain")
+        XCTAssertEqual(TextHost.returnAction(for: .emoji, flags: flags), "copy")
     }
 }

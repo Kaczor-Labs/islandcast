@@ -2,6 +2,8 @@ import AppKit
 
 @MainActor
 final class ClipboardHistory {
+    private let board: NSPasteboard
+    private let recognize: @MainActor (Data) async -> Data?
     private let request: @MainActor ([String: Any]) async -> [String: Any]
     private var clipboardGeneration = 0
     private var paused = false
@@ -12,7 +14,11 @@ final class ClipboardHistory {
     var onChange: () -> Void = {}
     var onError: (String) -> Void = { _ in }
 
-    init(request: @escaping @MainActor ([String: Any]) async -> [String: Any]) {
+    init(board: NSPasteboard = .general,
+         recognize: @escaping @MainActor (Data) async -> Data? = { await TextWorker.run($0) },
+         request: @escaping @MainActor ([String: Any]) async -> [String: Any]) {
+        self.board = board
+        self.recognize = recognize
         self.request = request
     }
 
@@ -20,23 +26,31 @@ final class ClipboardHistory {
         Task { _ = await send("baseline", ["version_at_end": version]) }
     }
 
-    func capture(_ version: Int) {
-        guard !paused, let snapshot = HostPasteboard.snapshot(version: version) else { return }
+    @discardableResult
+    func capture(_ version: Int) -> Task<Void, Never>? {
+        guard !paused, let snapshot = HostPasteboard.snapshot(version: version, board: board) else { return nil }
         let generation = clipboardGeneration
-        Task {
-            var board = snapshot.packet
+        return Task {
+            var packet = snapshot.packet
             let path: URL?
-            if let image = snapshot.image {
-                path = await Task.detached { HostPasteboard.stagePNG(image) }.value
-                board["png"] = path?.path
+            if let name = snapshot.imageBoard {
+                path = await Task.detached {
+                    HostPasteboard.imageData(version: version, boardName: name).flatMap(HostPasteboard.stagePNG)
+                }.value
+                if let path, var items = packet["items"] as? [[[String: Any]]], items.count == 1 {
+                    items[0].removeAll { $0["name"] as? String == NSPasteboard.PasteboardType.png.rawValue }
+                    items[0].append(["name": NSPasteboard.PasteboardType.png.rawValue])
+                    packet["items"] = items
+                    packet["png"] = path.path
+                }
             } else {
                 path = nil
             }
             defer { if let path { try? FileManager.default.removeItem(at: path.deletingLastPathComponent()) } }
-            guard !paused, clipboardGeneration == generation, NSPasteboard.general.changeCount == version else { return }
-            let reply = await send("capture", ["board": board])
+            guard !paused, clipboardGeneration == generation, board.changeCount == version else { return }
+            let reply = await send("capture", ["board": packet])
             guard !paused, clipboardGeneration == generation else { return }
-            if let write = reply["write"] as? [String: Any] { _ = HostPasteboard.write(write, ifVersion: version) }
+            if let write = reply["write"] as? [String: Any] { _ = HostPasteboard.write(write, ifVersion: version, board: board) }
             if let error = reply["error"] as? String { onError(error) }
             schedule(reply)
             onChange()
@@ -53,7 +67,7 @@ final class ClipboardHistory {
 
     func finishSecret(_ secret: String?) async {
         clipboardGeneration += 1
-        var input: [String: Any] = ["version_at_end": NSPasteboard.general.changeCount]
+        var input: [String: Any] = ["version_at_end": board.changeCount]
         input["secret"] = secret
         let reply = await send("secret_end", input)
         paused = false
@@ -90,8 +104,9 @@ final class ClipboardHistory {
         recognition = nil
     }
 
-    private func startRecognition() async {
-        guard !paused, recognition == nil, !startingRecognition else { return }
+    @discardableResult
+    func startRecognition() async -> Task<Void, Never>? {
+        guard !paused, recognition == nil, !startingRecognition else { return nil }
         startingRecognition = true
         let generation = clipboardGeneration
         let elapsed = CGEventSource.secondsSinceLastEventType(.combinedSessionState,
@@ -99,22 +114,26 @@ final class ClipboardHistory {
         let idle = elapsed.isFinite ? Int(max(0, min(elapsed, 86_400)) * 1_000) : 0
         let reply = await send("ocr_next", ["idle_ms": idle])
         startingRecognition = false
-        guard !paused, clipboardGeneration == generation else { return }
+        guard !paused, clipboardGeneration == generation else { return nil }
         guard let ticket = reply["ticket"] as? UInt64, let path = reply["path"] as? String,
               let input = try? JSONSerialization.data(withJSONObject: [
                 "kind": "recognize_text", "path": path, "pdf": reply["pdf"] as? Bool ?? false
-              ]) else { schedule(reply); return }
-        recognition = Task { [weak self] in
-            let data = await TextWorker.run(input)
-            guard !Task.isCancelled, let self else { return }
+              ]) else { schedule(reply); return nil }
+        let recognize = self.recognize
+        let job = Task { [weak self] in
+            let data = await recognize(input)
+            guard !Task.isCancelled, let self, !paused, clipboardGeneration == generation else { return }
             self.recognition = nil
             let result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
             var input: [String: Any] = ["ticket": ticket, "failed": result == nil]
             input["text"] = result?["text"]
             let next = await self.send("ocr_finish", input)
+            guard !paused, clipboardGeneration == generation else { return }
             self.schedule(next)
             self.onChange()
         }
+        recognition = job
+        return job
     }
 
     func healCheckpoint() {
