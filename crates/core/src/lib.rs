@@ -40,6 +40,7 @@ mod tint;
 pub mod transcription_server;
 pub mod url_cleaner;
 pub mod window_management;
+pub mod worker;
 
 pub use tint::{IconStyle, IconTint, Ramp, Rgba, TilePaint};
 

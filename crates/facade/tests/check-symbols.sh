@@ -18,6 +18,12 @@ ic_drain
 ic_gesture_decide
 ic_pill_frame
 ic_push_frame
+ic_worker_close
+ic_worker_open
+ic_worker_publish
+ic_worker_read
+ic_worker_run
+ic_worker_send
 SYMBOLS
 )
 if [[ $(uname -s) == Darwin ]]; then

@@ -1,0 +1,24 @@
+# Worker jobs
+
+The app starts its own executable in headless mode for one job. Each worker exits after its job drains. No listener, worker process or process observer stays active between jobs.
+
+## Protocol v1
+
+- Each frame starts with a 32-bit big-endian body length. The body contains a one-byte version, a one-byte message type, a 64-bit job ID, a 64-bit sequence and up to 65,536 payload bytes. IDs and sequences are nonzero. The numeric fields use big-endian order.
+- The host starts with Start (2), sequence 1. Its first payload byte selects Index (1), Speech (2), Web (3), Media (4) or Tools (5). The worker replies with Hello (1), sequence 1, for the same job. Each direction advances independently by one per transmitted frame. Both peers reject a wrong job, duplicate, gap or invalid message order.
+- The worker sends Progress (3), Question (4), Done (7) or Error (8). It keeps only the latest unsent progress and drains that slot before its single Done or Error. There can be one outstanding question. The host's Answer (5) starts with the question's worker sequence, then its binary answer. Cancel (6) has no payload.
+- An empty read at a frame boundary means EOF. EOF before a terminal reply fails the host job and cancels worker work, including a job waiting for an answer. Truncation fails the conversation. The handshake, a partial frame and a blocked frame write each have a two-second deadline. An active job can be quiet between frames.
+- The C facade transports bounded byte slices. Speech accepts blocks of mono 16 kHz Float32 little-endian PCM. Its current handler returns chunk boundaries for inference. Media accepts big-endian dimensions followed by straight-alpha RGBA and returns a bounded PNG. Capture acquisition, full-size media and speech model integration are handled by the feature work in #207 and #208. Index currently produces a name mask, Web cleans a URL and Tools runs the app-supplied absolute executable and argument vector.
+
+## Supervision and publication
+
+- The app gives the worker one end of an unnamed Unix stream socketpair on descriptor 3. Spawn closes all other inherited descriptors and redirects standard streams to `/dev/null`. The worker verifies its parent and process group before accepting the descriptor and marks it close-on-exec before taking work.
+- The host drains replies on a background executor. The worker starts no subsequent job. The host owns the worker's process group and reaps it on exit, including if replies stop being drained. Cancel sends a protocol request and escalates after one second if the group stays alive. The app drops a successful reply when cancellation won the race.
+- External tools inherit the worker group and must stay in it. The worker waits for the direct tool and reaps it on cancellation or EOF. The worker entry point also kills remaining group members on exit from a Tools job, covering host loss. The app signals the group before releasing its leader PID.
+- Publish in the app only after an accepted Done reply. A bounded result is written to a fresh private file beside the destination, synchronized and published atomically under an unused name. A retry never reads an abandoned attempt. An existing destination survives both failed writes and later publish attempts.
+
+## Privacy leases
+
+- App features request a lease after an explicit user action. The service is Screen Recording, Microphone, Accessibility or Apple Events to Finder. Consent checks and calls that use these grants execute in the app process. The worker receives only data from the granted operation, such as PCM or pixels.
+- A lease belongs to one app job and one service and can start one protected operation. Starting a newer request for that pair replaces its token. The app rechecks the grant without prompting and consumes the token before starting the protected call. The feature revokes the job's leases on cancellation or completion, including while consent is pending.
+- Headless tests use injected authorization handlers without requesting system consent. G4 is a follow-up in disposable guests with the signed build and the signed GPUI upgrade. It records OS build, designated requirement, launch method, prompt requester and owner, prompt text and count, System Settings entry and the real operation result. Keep that evidence private.

@@ -1,0 +1,229 @@
+use std::io;
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+use std::{path::Path, ptr, slice, thread};
+
+use core_rules::worker::{Frame, Kind, Message};
+
+use crate::worker::{
+    CLOSED, IcWorker, ic_worker_close, ic_worker_open, ic_worker_publish, ic_worker_read,
+    ic_worker_run, ic_worker_send, serve,
+};
+use crate::{IcBuf, OK, ic_buf_free};
+
+fn open(socket: &UnixStream, kind: Kind, payload: &[u8]) -> *mut IcWorker {
+    let mut worker = ptr::null_mut();
+    // SAFETY: The socket and payload are live, and the output is writable.
+    assert_eq!(
+        unsafe {
+            ic_worker_open(
+                socket.as_raw_fd(),
+                41,
+                kind as u8,
+                payload.as_ptr(),
+                payload.len() as u32,
+                &mut worker,
+            )
+        },
+        OK
+    );
+    worker
+}
+
+fn next(worker: *mut IcWorker) -> (i32, u8, u64, Vec<u8>) {
+    let (mut tag, mut sequence, mut buffer) = (0, 0, IcBuf::default());
+    // SAFETY: The worker is live, outputs are disjoint, and the buffer is freed once here.
+    unsafe {
+        let status = ic_worker_read(worker, &mut tag, &mut sequence, &mut buffer);
+        let bytes = if buffer.data.is_null() {
+            vec![]
+        } else {
+            slice::from_raw_parts(buffer.data, buffer.len as usize).to_vec()
+        };
+        assert_eq!(ic_buf_free(buffer), OK);
+        (status, tag, sequence, bytes)
+    }
+}
+
+fn sockets() -> (UnixStream, UnixStream) {
+    let (host, worker) = UnixStream::pair().unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    (host, worker)
+}
+
+#[test]
+fn abi_worker_routes_a_job_and_emits_only_one_terminal_frame() {
+    let (host, worker) = sockets();
+    let runner = thread::spawn(move || {
+        // SAFETY: The inherited socket is live until this synchronous call ends.
+        unsafe { ic_worker_run(worker.as_raw_fd(), &mut 0) }
+    });
+    let job = open(&host, Kind::Web, b"https://example.org/a?utm_source=x");
+    assert_eq!(next(job), (OK, Message::Hello as u8, 1, vec![]));
+    assert_eq!(
+        next(job),
+        (
+            OK,
+            Message::Done as u8,
+            2,
+            b"https://example.org/a".to_vec()
+        )
+    );
+    assert_eq!(next(job).0, CLOSED);
+    // SAFETY: The job has no overlapping calls and is closed exactly once.
+    assert_eq!(unsafe { ic_worker_close(job) }, OK);
+    assert_eq!(runner.join().unwrap(), OK);
+}
+
+#[test]
+fn abi_question_answer_and_cancel_use_the_same_running_job() {
+    let (host, worker) = sockets();
+    let runner = thread::spawn(move || {
+        serve(&worker, |_, _, control| {
+            assert_eq!(control.ask(b"next".to_vec())?, b"block");
+            assert!(control.ask(b"finish".to_vec()).is_err());
+            assert!(control.cancelled());
+            Err(io::Error::other("cancelled"))
+        })
+    });
+    let job = open(&host, Kind::Speech, b"");
+    assert_eq!(next(job), (OK, Message::Hello as u8, 1, vec![]));
+    assert_eq!(
+        next(job),
+        (OK, Message::Question as u8, 2, b"next".to_vec())
+    );
+    // SAFETY: The job is live and the payload points at five readable bytes.
+    assert_eq!(
+        unsafe { ic_worker_send(job, Message::Answer as u8, 2, b"block".as_ptr(), 5) },
+        OK
+    );
+    assert_eq!(
+        next(job),
+        (OK, Message::Question as u8, 3, b"finish".to_vec())
+    );
+    // SAFETY: The job is live, and Cancel's payload is empty.
+    assert_eq!(
+        unsafe { ic_worker_send(job, Message::Cancel as u8, 0, ptr::null(), 0) },
+        OK
+    );
+    assert_eq!(
+        next(job),
+        (OK, Message::Error as u8, 4, b"cancelled".to_vec())
+    );
+    // SAFETY: The job has no overlapping calls and is closed exactly once.
+    assert_eq!(unsafe { ic_worker_close(job) }, OK);
+    runner.join().unwrap().unwrap();
+}
+
+#[test]
+fn host_death_unblocks_a_worker_waiting_for_an_answer() {
+    let (host, worker) = sockets();
+    let runner = thread::spawn(move || {
+        serve(&worker, |_, _, control| {
+            assert!(control.ask(b"next".to_vec()).is_err());
+            assert!(control.cancelled());
+            Err(io::Error::other("cancelled"))
+        })
+    });
+    let job = open(&host, Kind::Index, b"");
+    assert_eq!(next(job).1, Message::Hello as u8);
+    assert_eq!(next(job).1, Message::Question as u8);
+    // SAFETY: The job has no overlapping calls and is closed exactly once.
+    assert_eq!(unsafe { ic_worker_close(job) }, OK);
+    drop(host);
+    assert!(runner.join().unwrap().is_err());
+}
+
+#[test]
+fn a_stalled_writer_cancels_the_job_and_discards_later_progress() {
+    let (mut host, worker) = sockets();
+    let start = Frame {
+        job: 41,
+        sequence: 1,
+        message: Message::Start,
+        payload: vec![Kind::Media as u8],
+    };
+    start.write(&mut host).unwrap();
+    let runner = thread::spawn(move || {
+        serve(&worker, |_, _, control| {
+            while !control.cancelled() {
+                control.progress(vec![0; core_rules::worker::MAX_PAYLOAD]);
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(io::Error::other("cancelled"))
+        })
+    });
+    assert!(runner.join().unwrap().is_err());
+}
+
+#[test]
+fn abi_publication_never_replaces_an_existing_destination() {
+    let folder = tempfile::tempdir().unwrap();
+    let destination = folder.path().join("output");
+    let publish = |path: &Path, bytes: &[u8]| {
+        let path = path.as_os_str().as_encoded_bytes();
+        // SAFETY: Both borrowed slices remain live for the call.
+        unsafe {
+            ic_worker_publish(
+                path.as_ptr(),
+                path.len() as u32,
+                bytes.as_ptr(),
+                bytes.len() as u32,
+            )
+        }
+    };
+    assert_eq!(publish(&destination, b"first"), OK);
+    assert_ne!(publish(&destination, b"second"), OK);
+    assert_eq!(std::fs::read(destination).unwrap(), b"first");
+}
+
+#[test]
+fn closing_the_host_kills_and_reaps_a_running_tool() {
+    use std::fs;
+    use std::time::Instant;
+
+    use rustix::io::Errno;
+    use rustix::process::{Pid, WaitOptions, waitpid};
+
+    let folder = tempfile::tempdir().unwrap();
+    let marker = folder.path().join("tool-pid");
+    let payload = serde_json::json!({
+        "executable": "/bin/sh",
+        "arguments": ["-c", "echo $$ > \"$1\"; exec /bin/sleep 600", "sh", marker]
+    })
+    .to_string();
+    let (host, worker) = sockets();
+    let runner = thread::spawn(move || {
+        let mut group = 0;
+        // SAFETY: The inherited socket and output stay live for the call.
+        let status = unsafe { ic_worker_run(worker.as_raw_fd(), &mut group) };
+        assert_eq!(group, 1);
+        assert_ne!(status, OK);
+    });
+    let job = open(&host, Kind::Tools, payload.as_bytes());
+    assert_eq!(next(job).1, Message::Hello as u8);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let pid = loop {
+        if let Some(pid) = fs::read_to_string(&marker)
+            .ok()
+            .and_then(|bytes| bytes.trim().parse().ok())
+            .and_then(Pid::from_raw)
+        {
+            break Some(pid);
+        }
+        if Instant::now() >= deadline {
+            break None;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    // SAFETY: The job has no overlapping calls and is closed exactly once.
+    assert_eq!(unsafe { ic_worker_close(job) }, OK);
+    drop(host);
+    runner.join().unwrap();
+    let pid = pid.expect("worker did not launch its tool");
+    assert_eq!(
+        waitpid(Some(pid), WaitOptions::NOHANG).unwrap_err(),
+        Errno::CHILD
+    );
+}
