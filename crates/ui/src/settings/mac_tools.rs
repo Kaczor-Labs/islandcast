@@ -265,7 +265,7 @@ mod tests {
         cx.update(gpui_kit::init);
         let asked = Rc::new(RefCell::new(Vec::new()));
         let seen = asked.clone();
-        let (handle, page) = cx
+        let (handle, _) = cx
             .update(|cx| {
                 gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                     let page = cx.new(|cx| MacTools::new(Values::default(), window, cx));
@@ -274,13 +274,11 @@ mod tests {
                             seen.borrow_mut().push(*change);
                         })
                         .detach();
+                    page.update(cx, |page, cx| page.request(Change::UndoAll, cx));
                     page
                 })
             })
             .expect("the test page opens");
-        cx.update(|cx| {
-            page.update(cx, |page, cx| page.request(Change::UndoAll, cx));
-        });
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .expect("the test page is open");
         cx.run_until_parked();
