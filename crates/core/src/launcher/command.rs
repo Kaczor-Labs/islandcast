@@ -28,10 +28,14 @@ pub enum Command {
     PastePlainText,
     CopyPath,
     RenameInFinder,
+    NoiseControlAnc,
+    NoiseControlTransparency,
+    NoiseControlAdaptive,
+    NoiseControlOff,
 }
 
 impl Command {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 20] = [
         Self::Settings,
         Self::About,
         Self::Quit,
@@ -48,6 +52,10 @@ impl Command {
         Self::PastePlainText,
         Self::CopyPath,
         Self::RenameInFinder,
+        Self::NoiseControlAnc,
+        Self::NoiseControlTransparency,
+        Self::NoiseControlAdaptive,
+        Self::NoiseControlOff,
     ];
 
     /// The entry's id, and the value stored for it.
@@ -69,6 +77,10 @@ impl Command {
             Self::PastePlainText => "command:paste-plain-text",
             Self::CopyPath => "command:copy-path",
             Self::RenameInFinder => "command:finder-rename",
+            Self::NoiseControlAnc => "command:noise-control-anc",
+            Self::NoiseControlTransparency => "command:noise-control-transparency",
+            Self::NoiseControlAdaptive => "command:noise-control-adaptive",
+            Self::NoiseControlOff => "command:noise-control-off",
         }
     }
 
@@ -96,6 +108,10 @@ impl Command {
             Self::PastePlainText => "Paste Plain Text",
             Self::CopyPath => "Copy Path",
             Self::RenameInFinder => "Rename in Finder",
+            Self::NoiseControlAnc => "Noise Control: Active Noise Cancellation",
+            Self::NoiseControlTransparency => "Noise Control: Transparency",
+            Self::NoiseControlAdaptive => "Noise Control: Adaptive",
+            Self::NoiseControlOff => "Noise Control: Off",
         }
     }
 
@@ -117,6 +133,10 @@ impl Command {
             Self::PastePlainText => "doc.plaintext",
             Self::CopyPath => "doc.on.clipboard",
             Self::RenameInFinder => "pencil",
+            Self::NoiseControlAnc
+            | Self::NoiseControlTransparency
+            | Self::NoiseControlAdaptive
+            | Self::NoiseControlOff => "airpodspro",
         }
     }
 
@@ -136,6 +156,10 @@ impl Command {
             | Self::PastePlainText
             | Self::CopyPath
             | Self::RenameInFinder => IconTint::Indigo,
+            Self::NoiseControlAnc
+            | Self::NoiseControlTransparency
+            | Self::NoiseControlAdaptive
+            | Self::NoiseControlOff => IconTint::Gray,
         }
     }
 
@@ -157,6 +181,16 @@ impl Command {
             Self::PastePlainText => &["unformatted", "clipboard", "rich text"],
             Self::CopyPath => &["finder", "file", "folder", "url", "link", "document"],
             Self::RenameInFinder => &["rename", "file"],
+            Self::NoiseControlAnc
+            | Self::NoiseControlTransparency
+            | Self::NoiseControlAdaptive
+            | Self::NoiseControlOff => &[
+                "headphones",
+                "airpods",
+                "anc",
+                "listening mode",
+                "bluetooth",
+            ],
             _ => &[],
         }
     }
@@ -201,6 +235,10 @@ mod tests {
                 "Export Quicklinks",
                 "Import Quicklinks",
                 "Islandcast Settings",
+                "Noise Control: Active Noise Cancellation",
+                "Noise Control: Adaptive",
+                "Noise Control: Off",
+                "Noise Control: Transparency",
                 "Paste Plain Text",
                 "Paste Sequentially",
                 "Quit Islandcast",

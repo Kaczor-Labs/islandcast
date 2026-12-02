@@ -398,7 +398,14 @@ fn settings(cx: &mut HeadlessAppContext, folder: &Path, launcher: &Entity<Launch
                         cx,
                     )
                 });
-                let island = cx.new(|_| islandcast_ui::settings::island::Island::new(true));
+                let island = cx.new(|cx| {
+                    islandcast_ui::settings::island::Island::new(
+                        true,
+                        Default::default(),
+                        window,
+                        cx,
+                    )
+                });
                 let mut panes = vec![
                     (Tab::General, general.clone().into()),
                     (Tab::Backup, backup_view.into()),

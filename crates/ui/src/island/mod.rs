@@ -44,6 +44,9 @@ pub struct Pill {
     archive: Option<crate::archives::Notice>,
     archive_images: Option<crate::images::Images>,
     archive_action: Option<fn(&mut App)>,
+    bluetooth: Option<islandcast_core::bluetooth::LowBattery>,
+    bluetooth_images: Option<crate::images::Images>,
+    bluetooth_dismiss: Option<fn(&mut App)>,
 }
 
 impl Pill {
@@ -60,6 +63,9 @@ impl Pill {
             archive: None,
             archive_images: None,
             archive_action: None,
+            bluetooth: None,
+            bluetooth_images: None,
+            bluetooth_dismiss: None,
         }
     }
 
@@ -98,6 +104,22 @@ impl Pill {
         }
     }
 
+    /// Shows or clears the low-battery notice; a click on it calls `dismiss`.
+    pub fn set_bluetooth_notice(
+        &mut self,
+        notice: Option<islandcast_core::bluetooth::LowBattery>,
+        dismiss: fn(&mut App),
+        images: crate::images::Images,
+        cx: &mut Context<Self>,
+    ) {
+        self.bluetooth_dismiss = Some(dismiss);
+        if self.bluetooth != notice {
+            self.bluetooth_images.get_or_insert(images);
+            self.bluetooth = notice;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -121,10 +143,16 @@ impl Render for Pill {
             .filter(|_| level.is_none())
             .zip(self.archive_images.as_mut())
             .map(|(notice, images)| crate::archives::activity(notice, images));
+        let bluetooth = self
+            .bluetooth
+            .as_ref()
+            .filter(|_| level.is_none() && archive.is_none())
+            .zip(self.bluetooth_images.as_mut())
+            .map(|(notice, images)| crate::bluetooth::activity(notice, images));
         let download = self
             .download_activity
             .as_ref()
-            .filter(|_| level.is_none() && archive.is_none())
+            .filter(|_| level.is_none() && archive.is_none() && bluetooth.is_none())
             .map(crate::downloads_extras::island_activity);
         div()
             .size_full()
@@ -144,6 +172,16 @@ impl Render for Pill {
                     {
                         action(cx);
                     } else if pill.archive.is_none()
+                        && pill.bluetooth.is_some()
+                        && let Some(dismiss) = pill.bluetooth_dismiss
+                        && pill
+                            .level_indicator
+                            .as_ref()
+                            .is_none_or(|level| !level.read(cx).is_showing(cx))
+                    {
+                        dismiss(cx);
+                    } else if pill.archive.is_none()
+                        && pill.bluetooth.is_none()
                         && pill
                             .level_indicator
                             .as_ref()
@@ -167,6 +205,7 @@ impl Render for Pill {
             // A level being shown takes the pill for as long as it shows.
             .children(level)
             .children(archive)
+            .children(bluetooth)
             .children(download)
     }
 }

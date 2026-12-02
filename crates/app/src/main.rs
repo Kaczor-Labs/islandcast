@@ -1,6 +1,7 @@
 mod app_hotkeys;
 mod archives;
 mod backup;
+mod bluetooth;
 mod display_sound;
 mod hyper_key;
 mod text_items;
@@ -291,6 +292,7 @@ fn start(cx: &mut App) {
         pill_view,
         download_pill_width: Cell::new(PILL_WIDTH),
         archive_pill_width: Cell::new(PILL_WIDTH),
+        bluetooth_pill_width: Cell::new(PILL_WIDTH),
         launcher_search_expires: Cell::new(None),
         application_scan: RefCell::new(None),
         previous_app_pid: Cell::new(None),
@@ -459,6 +461,7 @@ fn start(cx: &mut App) {
     capture::setup(&bound, cx);
     downloads_extras::setup(&bound, cx);
     archives::setup(&bound, cx);
+    bluetooth::setup(&bound, cx);
 }
 
 /// Does what the Applications page's Search Scopes ask: opens the panel that adds some, and
@@ -517,8 +520,14 @@ fn open_settings(
         let (views, launcher) = (views.clone(), launcher.clone());
         let display_sound = display_sound.clone();
         move |window, cx| {
-            let island_settings =
-                cx.new(|_| IslandSettings::new(values.preferences.island_shows_in_captures));
+            let island_settings = cx.new(|cx| {
+                IslandSettings::new(
+                    values.preferences.island_shows_in_captures,
+                    bluetooth::settings(),
+                    window,
+                    cx,
+                )
+            });
             let general = cx.new(|cx| General::new(values, images(), window, cx));
             let calculator_rows = downloads_extras::calculator_rows(cx);
             general.update(cx, |general, _| {
@@ -756,6 +765,12 @@ fn perform(island: &Rc<Island>, view: &Entity<Launcher>, effect: Effect, cx: &mu
                 | Command::CopyPath
                 | Command::RenameInFinder),
             ) => clipboard::run(command),
+            Some(
+                command @ (Command::NoiseControlAnc
+                | Command::NoiseControlTransparency
+                | Command::NoiseControlAdaptive
+                | Command::NoiseControlOff),
+            ) => bluetooth::run(island, command, cx),
             Some(_) => text_items::command(&id, cx),
             None if islandcast_core::taildrop::owns_command(&id) => {
                 clipboard::run_taildrop(&id, cx)
@@ -980,6 +995,7 @@ struct Island {
     pill_view: Entity<Pill>,
     download_pill_width: Cell<f64>,
     archive_pill_width: Cell<f64>,
+    bluetooth_pill_width: Cell<f64>,
     launcher_search_expires: Cell<Option<Instant>>,
     application_scan: RefCell<Option<Task<()>>>,
     previous_app_pid: Cell<Option<i32>>,
@@ -1059,6 +1075,7 @@ impl Island {
         if !self.launcher.is_visible() {
             cx.update(text_items::launcher_opening);
             cx.update(clipboard::launcher_opened);
+            cx.update(bluetooth::refresh);
         }
         let running = islandcast_mac::running_applications();
         let preserve_search = self

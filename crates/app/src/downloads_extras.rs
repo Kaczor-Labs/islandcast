@@ -1078,12 +1078,14 @@ impl Island {
         &self,
         mut frame: islandcast_core::Rect,
     ) -> islandcast_core::Rect {
-        let archive = self.archive_pill_width.get();
-        let width = if archive > islandcast_core::island::PILL_WIDTH {
-            archive
-        } else {
-            self.download_pill_width.get()
-        };
+        let rest = islandcast_core::island::PILL_WIDTH;
+        let width = [
+            self.archive_pill_width.get(),
+            self.bluetooth_pill_width.get(),
+        ]
+        .into_iter()
+        .find(|&width| width > rest)
+        .unwrap_or_else(|| self.download_pill_width.get());
         frame.x -= (width - frame.width) / 2.0;
         frame.width = width;
         frame

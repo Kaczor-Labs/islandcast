@@ -556,6 +556,17 @@ pub static ENTRIES: &[Entry] = &[
         "Show in screenshots and videos",
         &["screen recording", "screen sharing", "capture", "hide"],
     ),
+    Entry::row(
+        Anchor::ISLAND,
+        "Low Bluetooth battery",
+        &[
+            "island notices",
+            "headphones",
+            "airpods",
+            "mouse",
+            "keyboard",
+        ],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -1037,6 +1048,7 @@ mod tests {
             [
                 "Island",
                 "Show in screenshots and videos",
+                "Low Bluetooth battery",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",
