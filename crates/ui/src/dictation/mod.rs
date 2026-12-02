@@ -1,5 +1,5 @@
 // Behavior reference: Tinycast/Features/Dictation/Settings/DictationSettingsView.swift
-// and Tinycast/Features/Notchcast/DictationIslandScenes.swift.
+// and DictationIslandScenes.swift.
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::{

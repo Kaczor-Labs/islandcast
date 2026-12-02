@@ -1,5 +1,5 @@
 // Behavior reference: Tinycast/Features/Dictation/Service/DictationCoordinator.swift and
-// Tinycast/Features/Notchcast/DictationIslandCoordinator.swift.
+// DictationIslandCoordinator.swift.
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
