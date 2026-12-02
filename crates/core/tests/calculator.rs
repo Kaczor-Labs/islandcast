@@ -454,3 +454,19 @@ fn a_currency_per_unit_needs_no_rates() {
         assert_eq!(shown.as_deref(), Some(expected), "{query}: {card:?}");
     }
 }
+
+#[test]
+fn parenthesized_compound_unit_prefix_does_not_recurse_unboundedly() {
+    let env = Environment {
+        unix_seconds: 1_784_853_480,
+        time_zone: "UTC".into(),
+        region: None,
+        twelve_hour_clock: false,
+        meridiem: None,
+        calendar_names: None,
+        week_rules: WeekRules::default(),
+        numbers: NumberFormat::ENGLISH,
+    };
+    assert_eq!(calculate("(5 usd/gal) z", &env, None), None);
+    assert_eq!(calculate("(-5 usd/gal) z", &env, None), None);
+}
