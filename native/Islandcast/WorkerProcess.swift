@@ -219,7 +219,7 @@ enum WorkerEntry {
             return 2
         }
         var toolGroup: UInt8 = 0
-        let status = ic_worker_run(workerDescriptor, &toolGroup)
+        let status = ic_worker_run_media(workerDescriptor, &toolGroup, MediaWorker.codec)
         close(workerDescriptor)
         // The direct tool has been reaped. This also covers descendants after host loss.
         if toolGroup == 1 { _ = kill(0, SIGKILL) }

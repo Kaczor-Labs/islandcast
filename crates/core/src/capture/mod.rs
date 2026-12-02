@@ -14,12 +14,12 @@ mod system;
 
 pub use image::{
     DisplayStill, Frozen, Image, Pixels, Selection, Window, WindowStills, composited_window,
-    covering_display, same_window_frame,
+    covering_display, gesture_pixels, same_window_frame,
 };
 pub use recognize::{Color, ColorFormat, Observation, order_text, preferred_languages};
 pub use recording::{
     Codec, Container, RECORDING_NAME_FORMAT, RecordingSettings, RecordingTarget, RecordingTargets,
-    Trim, recording_export_stem, recording_size,
+    Trim, pending_recording_owner, recording_export_stem, recording_size,
 };
 #[cfg(feature = "storage")]
 pub use session::{Capture, Job, Notice, Output, Start};

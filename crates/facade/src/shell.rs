@@ -8,11 +8,22 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
-struct IcRect {
+pub(super) struct IcRect {
     x: f64,
     y: f64,
     width: f64,
     height: f64,
+}
+
+impl From<IcRect> for Rect {
+    fn from(rect: IcRect) -> Self {
+        Self {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        }
+    }
 }
 
 impl From<Rect> for IcRect {

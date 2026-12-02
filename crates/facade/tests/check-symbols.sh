@@ -11,6 +11,9 @@ expected=$(cat <<'SYMBOLS'
 ic_abi_version
 ic_buf_free
 ic_call
+ic_capture_crop
+ic_capture_edit
+ic_capture_settings
 ic_chord_decide
 ic_core_close
 ic_core_open
@@ -23,6 +26,7 @@ ic_worker_open
 ic_worker_publish
 ic_worker_read
 ic_worker_run
+ic_worker_run_media
 ic_worker_send
 SYMBOLS
 )

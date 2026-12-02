@@ -52,6 +52,7 @@ pub(crate) fn serve_with_writer(
             answer: None,
             stop: None,
             tool: None,
+            committed: false,
         }),
         changed: Condvar::new(),
     };
@@ -97,6 +98,7 @@ struct State {
     answer: Option<Vec<u8>>,
     stop: Option<Stop>,
     tool: Option<Pid>,
+    committed: bool,
 }
 
 impl State {
@@ -152,6 +154,15 @@ impl Control {
         self.lock().stop.is_some()
     }
 
+    pub(super) fn begin_publish(&self) -> io::Result<()> {
+        let mut state = self.lock();
+        if state.stop.is_some() {
+            return Err(io::Error::new(ErrorKind::Interrupted, "worker cancelled"));
+        }
+        state.committed = true;
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn wait_until_cancelled(&self) {
         drop(
@@ -195,7 +206,7 @@ impl Control {
 
     fn finish(&self, result: io::Result<Vec<u8>>) {
         let mut state = self.lock();
-        let reply = if state.stop == Some(Stop::Cancelled) {
+        let reply = if state.stop == Some(Stop::Cancelled) && !state.committed {
             Err(b"cancelled".to_vec())
         } else {
             result.map_err(|error| error.to_string().into_bytes())

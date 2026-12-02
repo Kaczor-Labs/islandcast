@@ -7,6 +7,7 @@ import SwiftUI
 final class Island: NSObject, NSApplicationDelegate {
     private var panel: NSPanel?
     private var core: OpaquePointer?
+    private var capture: CaptureHost?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         var version: UInt32 = 0
@@ -24,10 +25,16 @@ final class Island: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        let capture = CaptureHost(directory: FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Islandcast", isDirectory: true))
+        capture.onSharing = { [weak self] share in self?.panel?.sharingType = share ? .readOnly : .none }
+        self.capture = capture
         applicationDidChangeScreenParameters(notification)
+        capture.prepare()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        capture?.shutdown()
         if let core {
             _ = ic_core_close(core)
             self.core = nil
@@ -60,13 +67,14 @@ final class Island: NSObject, NSApplicationDelegate {
             return
         }
         let bounds = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
-        let window = panel ?? Self.makePanel()
+        guard let capture else { return }
+        let window = panel ?? Self.makePanel(capture)
         panel = window
         window.setFrame(bounds, display: true)
         window.orderFrontRegardless()
     }
 
-    private static func makePanel() -> NSPanel {
+    private static func makePanel(_ capture: CaptureHost) -> NSPanel {
         let window = NSPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: true
@@ -75,20 +83,25 @@ final class Island: NSObject, NSApplicationDelegate {
         window.backgroundColor = .clear
         window.level = .statusBar
         window.hidesOnDeactivate = false
-        window.ignoresMouseEvents = true
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         window.appearance = NSAppearance(named: .darkAqua)
-        window.contentView = NSHostingView(rootView: RestingPill())
+        window.contentView = NSHostingView(rootView: RestingPill(capture: capture))
         return window
     }
 }
 
 private struct RestingPill: View {
+    @ObservedObject var capture: CaptureHost
+
     var body: some View {
-        if #available(macOS 26, *) {
-            Color.clear.glassEffect(.regular, in: .capsule)
-        } else {
-            Capsule().fill(.black)
+        Group {
+            if #available(macOS 26, *) {
+                Color.clear.glassEffect(.regular, in: .capsule)
+            } else {
+                Capsule().fill(RoleTokens.islandSurface)
+            }
         }
+        .contentShape(.capsule)
+        .contextMenu { capture.menu }
     }
 }
