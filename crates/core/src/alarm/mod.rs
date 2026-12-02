@@ -367,7 +367,14 @@ fn next_time(alarm: &Alarm, now: i64, clock: &impl Clock) -> Option<i64> {
         }
         let local = day.checked_mul(DAY)?.checked_add(seconds)?;
         let guess = local.checked_sub(i64::from(clock.offset(local)))?;
-        let unix = local.checked_sub(i64::from(clock.offset(guess)))?;
+        let offset = clock.offset(guess);
+        let unix = local.checked_sub(i64::from(offset))?;
+        // In a skipped hour the two guesses straddle the jump. Keep the later one.
+        let unix = if guess > unix && clock.offset(unix) < offset {
+            guess
+        } else {
+            unix
+        };
         (unix > now).then_some(unix)
     })
 }

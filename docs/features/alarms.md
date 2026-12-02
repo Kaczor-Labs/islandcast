@@ -13,7 +13,7 @@ Code: `crates/core/src/alarm` (what a typed alarm means, when each alarm rings n
 ## Invariants
 
 - Idle CPU stays 0.0%. At most one wake is pending: the earliest deadline of an enabled alarm. With no alarm armed, with only a one-off alarm ringing, or with the switch off, nothing is scheduled. Every change replaces the pending wake.
-- The rules in core read no clock. They take a `Clock` that gives the Unix time and the local offset at a moment, so tests run on fixed times. Local times turn into UTC with the offset in force at that moment, so a daylight-saving change before the alarm moves it with the wall clock.
+- The rules in core read no clock. They take a `Clock` that gives the Unix time and the local offset at a moment, so tests run on fixed times. Local times turn into UTC with the offset in force at that moment, so a daylight-saving change before the alarm moves it with the wall clock. When the clock skips the alarm's time, the alarm moves forward by the size of the jump.
 - A wake is a delay that stops while the Mac sleeps. An alarm whose time passed during sleep rings when the wake fires after waking. A change of the system clock or time zone takes effect at the next change to the alarms.
 - A typed alarm is the word `alarm`, then a time, then optional repeat words, then an optional label. A time is `H:MM` or `HH:MM` on the 24-hour clock, or `H`, `H:MM` with `am` or `pm`, joined or apart. Repeat words are `daily`, `every day`, `weekdays`, `weekends` and day names such as `mon`, `wednesday` or `mon,wed,fri`. The label is cut to 40 characters. A time that cannot be read shows why on the launcher row.
 - The list holds at most 32 alarms. A full list shows why on the launcher row, and choosing the row opens the Alarms page.
