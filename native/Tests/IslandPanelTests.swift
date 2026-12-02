@@ -17,6 +17,12 @@ final class IslandPanelTests: XCTestCase {
         XCTAssertFalse(editor.hasMarkedText())
         XCTAssertEqual(editor.string, "a日本")
         XCTAssertEqual(queries, ["a", "a日本"])
+
+        editor.setMarkedText("語", selectedRange: NSRange(location: 1, length: 0), replacementRange: automatic)
+        editor.discardComposition()
+        XCTAssertFalse(editor.hasMarkedText())
+        XCTAssertEqual(editor.string, "a日本")
+        XCTAssertEqual(queries, ["a", "a日本"])
     }
 }
 

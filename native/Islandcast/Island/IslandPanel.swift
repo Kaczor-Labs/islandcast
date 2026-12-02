@@ -230,7 +230,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         savedKeyWindow = nil
         surface?.acceptsKeys = false
         editor?.wantsFocus = false
-        if editor?.hasMarkedText() == true { editor?.inputContext?.discardMarkedText() }
+        editor?.discardComposition()
         surface?.makeFirstResponder(nil)
         if surface?.isKeyWindow == true { surface?.resignKey() }
         if restoreFocus, let previous, !previous.isTerminated,

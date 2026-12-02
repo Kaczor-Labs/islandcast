@@ -36,6 +36,16 @@ final class SearchEditor: NSTextView {
         publish()
     }
 
+    func discardComposition() {
+        guard hasMarkedText() else { return }
+        let committed = published
+        inputDepth += 1
+        inputContext?.discardMarkedText()
+        super.unmarkText()
+        display(committed)
+        inputDepth -= 1
+    }
+
     func display(_ query: String) {
         guard !hasMarkedText(), string != query else { return }
         published = query
