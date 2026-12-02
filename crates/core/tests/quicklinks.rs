@@ -473,6 +473,30 @@ fn export_replaces_the_destination_without_writing_through_a_link() {
 }
 
 #[test]
+fn export_keeps_the_existing_mode_and_reports_io_errors_once() {
+    use std::{error::Error as _, fs, os::unix::fs::PermissionsExt as _};
+
+    let folder = tempfile::tempdir().unwrap();
+    let mut links = Quicklinks::open(folder.path()).unwrap();
+    links
+        .create(&draft("Fixture", "https://example.invalid/"), 0)
+        .unwrap();
+    let destination = folder.path().join("Quicklinks.json");
+    fs::write(&destination, b"existing export").unwrap();
+    fs::set_permissions(&destination, fs::Permissions::from_mode(0o640)).unwrap();
+    links.export_to(&destination).unwrap();
+    let mode = fs::metadata(&destination).unwrap().permissions().mode() & 0o777;
+    let directory = folder.path().join("not-a-file");
+    fs::create_dir(&directory).unwrap();
+    let error = links.export_to(&directory).unwrap_err();
+    assert!(error.source().is_some());
+    assert_eq!(
+        (mode, error.to_string().as_str()),
+        (0o640, "could not write quicklink export")
+    );
+}
+
+#[test]
 fn import_database_failure_rolls_back_and_keeps_old_rows() {
     let temp = tempfile::tempdir().unwrap();
     let mut store = Quicklinks::open(temp.path()).unwrap();

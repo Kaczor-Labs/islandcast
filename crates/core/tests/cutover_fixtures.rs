@@ -244,13 +244,7 @@ fn format_2_restore_recovers_from_a_kill_on_each_side_of_the_swap() {
     if let Some(data) = std::env::var_os(RESTORE_TEST_DATA) {
         backup::install_pending(Path::new(&data), |replacement, live| {
             if std::env::var(RESTORE_TEST_PHASE).unwrap() == "after" {
-                rustix::fs::renameat_with(
-                    rustix::fs::CWD,
-                    replacement,
-                    rustix::fs::CWD,
-                    live,
-                    rustix::fs::RenameFlags::EXCHANGE,
-                )?;
+                exchange_dirs(replacement, live)?;
             }
             println!("{RESTORE_TEST_BOUNDARY}");
             loop {
@@ -277,20 +271,7 @@ fn format_2_restore_recovers_from_a_kill_on_each_side_of_the_swap() {
     let dictation_path = data.join(islandcast_core::dictation::PREFERENCES_FILE);
     fs::write(&dictation_path, dictation.to_json()).unwrap();
 
-    let stage = tempfile::Builder::new()
-        .prefix(backup::STAGE_PREFIX)
-        .tempdir_in(working.path())
-        .unwrap();
-    let bundle = stage.path().join(backup::RESTORE_PAYLOAD);
-    fs::create_dir(&bundle).unwrap();
-    for file in ["manifest.json", CLIPBOARD, DOWNLOADS, "settings.json"] {
-        fs::copy(
-            Path::new(FIXTURES).join("backup-format-2").join(file),
-            bundle.join(file),
-        )
-        .unwrap();
-    }
-    backup::queue_restore(&data, stage.path()).unwrap();
+    queue_fixture_restore(&data);
 
     kill_restore_at_boundary(&data, "before");
     assert_eq!(
@@ -331,6 +312,95 @@ fn format_2_restore_recovers_from_a_kill_on_each_side_of_the_swap() {
         fs::read_to_string(previous[0].path().join("settings.json")).unwrap(),
         "{}"
     );
+}
+
+const PENDING_RESTORE: &str = ".islandcast-pending-restore";
+
+#[test]
+fn a_failed_restore_leaves_live_data_and_clears_the_pending_copy() {
+    let working = tempfile::tempdir().unwrap();
+    let data = working.path().join("Islandcast");
+    fs::create_dir(&data).unwrap();
+    let settings = data.join("settings.json");
+    fs::write(&settings, "{}").unwrap();
+    let pending = working.path().join(PENDING_RESTORE);
+
+    queue_fixture_restore(&data);
+    fs::remove_file(pending.join(backup::RESTORE_PAYLOAD).join("settings.json")).unwrap();
+    let never_swap = |_: &Path, _: &Path| panic!("a damaged restore cannot swap");
+    let error = backup::install_pending(&data, never_swap).unwrap_err();
+    assert!(matches!(
+        error.get_ref().and_then(|error| error.downcast_ref()),
+        Some(backup::Error::Damaged)
+    ));
+    assert!(!pending.exists());
+    assert!(!backup::install_pending(&data, never_swap).unwrap());
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "{}");
+
+    queue_fixture_restore(&data);
+    let error = backup::install_pending(&data, |_, _| Err(std::io::Error::other("swap failed")))
+        .unwrap_err();
+    assert_eq!(error.to_string(), "swap failed");
+    assert!(!pending.exists());
+    assert!(!backup::install_pending(&data, never_swap).unwrap());
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "{}");
+}
+
+#[test]
+fn a_completed_restore_reports_success_and_retries_failed_cleanup() {
+    let working = tempfile::tempdir().unwrap();
+    let data = working.path().join("Islandcast");
+    fs::create_dir(&data).unwrap();
+    fs::write(data.join("settings.json"), "{}").unwrap();
+    queue_fixture_restore(&data);
+
+    let incomplete = data.join(backup::INCOMPLETE);
+    assert!(
+        backup::install_pending(&data, |replacement, live| {
+            let marker = replacement.join(backup::INCOMPLETE);
+            fs::remove_file(&marker)?;
+            fs::create_dir(&marker)?;
+            exchange_dirs(replacement, live)
+        })
+        .unwrap()
+    );
+    read_settings(&data);
+    let pending = working.path().join(PENDING_RESTORE);
+    assert!(pending.is_dir());
+
+    fs::remove_dir(incomplete).unwrap();
+    let never_swap = |_: &Path, _: &Path| panic!("restore was already installed");
+    assert!(backup::install_pending(&data, never_swap).unwrap());
+    assert!(!pending.exists());
+    assert!(!backup::install_pending(&data, never_swap).unwrap());
+}
+
+fn queue_fixture_restore(data: &Path) {
+    let stage = tempfile::Builder::new()
+        .prefix(backup::STAGE_PREFIX)
+        .tempdir_in(data.parent().unwrap())
+        .unwrap();
+    let bundle = stage.path().join(backup::RESTORE_PAYLOAD);
+    fs::create_dir(&bundle).unwrap();
+    for file in ["manifest.json", CLIPBOARD, DOWNLOADS, "settings.json"] {
+        fs::copy(
+            Path::new(FIXTURES).join("backup-format-2").join(file),
+            bundle.join(file),
+        )
+        .unwrap();
+    }
+    backup::queue_restore(data, stage.path()).unwrap();
+}
+
+fn exchange_dirs(replacement: &Path, live: &Path) -> std::io::Result<()> {
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        replacement,
+        rustix::fs::CWD,
+        live,
+        rustix::fs::RenameFlags::EXCHANGE,
+    )?;
+    Ok(())
 }
 
 const RESTORE_TEST_DATA: &str = "ISLANDCAST_RESTORE_TEST_DATA";

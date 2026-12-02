@@ -762,11 +762,26 @@ fn secret_prompt_retires_recognition_claimed_before_it_opened() -> Result<(), Hi
     assert!(!queue.has_work(&history));
     assert!(queue.next(&history, 3, idle, kind)?.is_none());
     history.end_secret_prompt(&FakeBoard::default(), None)?;
-    queue.finish(&mut history, old, OcrResult::Text("stale OCR".into()), 4)?;
+    assert!(queue.next(&history, 4, idle, kind)?.is_none());
+    let deadline = old.deadline;
+    assert!(queue.next(&history, deadline, idle, kind)?.is_none());
+    queue.finish(
+        &mut history,
+        old,
+        OcrResult::Text("stale OCR".into()),
+        deadline,
+    )?;
     assert_eq!(history.search("stale OCR", TypeFilter::Image)?.entries, []);
 
-    let fresh = queue.next(&history, 5, idle, kind)?.expect("fresh OCR");
-    queue.finish(&mut history, fresh, OcrResult::Text("fresh OCR".into()), 6)?;
+    let fresh = queue
+        .next(&history, deadline + 1, idle, kind)?
+        .expect("fresh OCR");
+    queue.finish(
+        &mut history,
+        fresh,
+        OcrResult::Text("fresh OCR".into()),
+        deadline + 2,
+    )?;
     assert_eq!(
         history.search("fresh OCR", TypeFilter::Image)?.entries[0].id,
         photo.id

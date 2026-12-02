@@ -78,12 +78,11 @@ impl OcrQueue {
         }
         let capture_ticket = history.capture.image_ticket();
         if let Some(pending) = &self.in_flight {
-            if pending.capture_ticket == capture_ticket {
-                if now < pending.deadline {
-                    return Ok(None);
-                }
-                self.failed(pending.entry, now);
+            // Invalidating the result cannot stop the worker. Wait for its completion.
+            if pending.capture_ticket != capture_ticket || now < pending.deadline {
+                return Ok(None);
             }
+            self.failed(pending.entry, now);
             self.in_flight = None;
         }
         if self.earliest.is_some_and(|due| now < due) {

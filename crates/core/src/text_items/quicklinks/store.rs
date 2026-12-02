@@ -3,7 +3,8 @@
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::io::Write as _;
+use std::fs;
+use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
@@ -254,6 +255,15 @@ impl Quicklinks {
             .unwrap_or_else(|| Path::new("."));
         let mut staged = tempfile::NamedTempFile::new_in(directory).map_err(Error::WriteArchive)?;
         staged.write_all(&bytes).map_err(Error::WriteArchive)?;
+        match fs::symlink_metadata(destination) {
+            Ok(metadata) if metadata.is_file() => staged
+                .as_file()
+                .set_permissions(metadata.permissions())
+                .map_err(Error::WriteArchive)?,
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(Error::WriteArchive(error)),
+        }
         staged.as_file().sync_all().map_err(Error::WriteArchive)?;
         staged
             .persist(destination)

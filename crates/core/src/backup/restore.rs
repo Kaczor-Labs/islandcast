@@ -28,8 +28,9 @@ pub fn queue_restore(data: &Path, stage: &Path) -> io::Result<()> {
 /// installed or had already been installed by an interrupted run.
 ///
 /// # Errors
-/// Returns an error if staging, validation, installation or cleanup fails. An installed restore
-/// keeps its receipt while cleanup is pending, so a retry only cleans up.
+/// Returns an error if startup preparation, validation or installation fails. The installer
+/// attempts to discard a failed request. After installation, cleanup failures are logged and
+/// the receipt prevents a pending request from being applied again.
 pub fn install_pending(
     data: &Path,
     swap: impl FnOnce(&Path, &Path) -> io::Result<()>,
@@ -37,12 +38,33 @@ pub fn install_pending(
     let parent = data_parent(data)?;
     sweep_stages(parent)?;
     let pending = parent.join(PENDING);
-    let token = match fs::read_to_string(pending.join(TOKEN)) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound && !pending.try_exists()? => {
-            return Ok(false);
+    if !pending.try_exists()? {
+        return Ok(false);
+    }
+    if let Err(error) = apply_pending(data, parent, &pending, swap) {
+        if let Err(cleanup) = discard_pending(parent, &pending) {
+            eprintln!("Islandcast could not clear the failed restore: {cleanup}");
         }
-        token => token?,
-    };
+        return Err(error);
+    }
+    let cleanup = (|| {
+        remove_if_present(&data.join(INCOMPLETE))?;
+        discard_pending(parent, &pending)?;
+        remove_if_present(&data.join(INSTALLED))
+    })();
+    if let Err(error) = cleanup {
+        eprintln!("Islandcast could not clear the finished restore: {error}");
+    }
+    Ok(true)
+}
+
+fn apply_pending(
+    data: &Path,
+    parent: &Path,
+    pending: &Path,
+    swap: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let token = fs::read_to_string(pending.join(TOKEN))?;
     let exists = match fs::symlink_metadata(data) {
         Ok(attributes) if attributes.is_dir() => true,
         Ok(_) => {
@@ -53,31 +75,32 @@ pub fn install_pending(
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(error),
     };
-    let receipt = data.join(INSTALLED);
-    if fs::read_to_string(&receipt).as_deref().ok() != Some(&token) {
-        let bundle = pending.join(RESTORE_PAYLOAD);
-        validate(&bundle).map_err(io::Error::other)?;
-        remove_if_present(&data.join(INCOMPLETE))?;
-        let replacement = tempfile::Builder::new()
-            .prefix(BEFORE_RESTORE_PREFIX)
-            .tempdir_in(parent)?;
-        fs::write(replacement.path().join(INCOMPLETE), "")?;
-        prepare_install(&bundle, data, replacement.path()).map_err(io::Error::other)?;
-        fs::write(replacement.path().join(INSTALLED), token)?;
-        if exists {
-            swap(replacement.path(), data)?;
-            let _ = replacement.keep();
-        } else {
-            fs::rename(replacement.path(), data)?;
-        }
+    if fs::read_to_string(data.join(INSTALLED)).as_deref().ok() == Some(&token) {
+        return Ok(());
     }
+    let bundle = pending.join(RESTORE_PAYLOAD);
+    validate(&bundle).map_err(io::Error::other)?;
     remove_if_present(&data.join(INCOMPLETE))?;
+    let replacement = tempfile::Builder::new()
+        .prefix(BEFORE_RESTORE_PREFIX)
+        .tempdir_in(parent)?;
+    fs::write(replacement.path().join(INCOMPLETE), "")?;
+    prepare_install(&bundle, data, replacement.path()).map_err(io::Error::other)?;
+    fs::write(replacement.path().join(INSTALLED), token)?;
+    if exists {
+        swap(replacement.path(), data)?;
+        let _ = replacement.keep();
+    } else {
+        fs::rename(replacement.path(), data)?;
+    }
+    Ok(())
+}
+
+fn discard_pending(parent: &Path, pending: &Path) -> io::Result<()> {
     let cleanup = tempfile::Builder::new()
         .prefix(STAGE_PREFIX)
         .tempdir_in(parent)?;
-    fs::rename(pending, cleanup.path().join(RESTORE_PAYLOAD))?;
-    let _ = fs::remove_file(receipt);
-    Ok(true)
+    fs::rename(pending, cleanup.path().join(RESTORE_PAYLOAD))
 }
 
 fn data_parent(data: &Path) -> io::Result<&Path> {
