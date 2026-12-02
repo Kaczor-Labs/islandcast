@@ -44,6 +44,9 @@ pub struct Pill {
     archive: Option<crate::archives::Notice>,
     archive_images: Option<crate::images::Images>,
     archive_action: Option<fn(&mut App)>,
+    script_card: Option<islandcast_core::script_commands::Card>,
+    script_card_images: Option<crate::images::Images>,
+    script_card_action: Option<fn(&mut App)>,
 }
 
 impl Pill {
@@ -60,6 +63,9 @@ impl Pill {
             archive: None,
             archive_images: None,
             archive_action: None,
+            script_card: None,
+            script_card_images: None,
+            script_card_action: None,
         }
     }
 
@@ -98,6 +104,22 @@ impl Pill {
         }
     }
 
+    /// Shows a script command's card, or takes it down with `None`. A click on it runs `action`.
+    pub fn set_script_card(
+        &mut self,
+        card: Option<islandcast_core::script_commands::Card>,
+        action: fn(&mut App),
+        images: crate::images::Images,
+        cx: &mut Context<Self>,
+    ) {
+        self.script_card_action = Some(action);
+        if self.script_card != card {
+            self.script_card_images.get_or_insert(images);
+            self.script_card = card;
+            cx.notify();
+        }
+    }
+
     /// Installs the Finder action for completed downloads.
     pub fn on_reveal_download(&mut self, action: fn(&std::path::Path)) {
         self.reveal_download = Some(action);
@@ -121,10 +143,16 @@ impl Render for Pill {
             .filter(|_| level.is_none())
             .zip(self.archive_images.as_mut())
             .map(|(notice, images)| crate::archives::activity(notice, images));
+        let script = self
+            .script_card
+            .as_ref()
+            .filter(|_| level.is_none() && archive.is_none())
+            .zip(self.script_card_images.as_mut())
+            .map(|(card, images)| crate::script_commands::island_card(card, images, cx));
         let download = self
             .download_activity
             .as_ref()
-            .filter(|_| level.is_none() && archive.is_none())
+            .filter(|_| level.is_none() && archive.is_none() && script.is_none())
             .map(crate::downloads_extras::island_activity);
         div()
             .size_full()
@@ -137,6 +165,15 @@ impl Render for Pill {
                 cx.listener(|pill, _, _, cx| {
                     if pill.archive.is_some()
                         && let Some(action) = pill.archive_action
+                        && pill
+                            .level_indicator
+                            .as_ref()
+                            .is_none_or(|level| !level.read(cx).is_showing(cx))
+                    {
+                        action(cx);
+                    } else if pill.archive.is_none()
+                        && pill.script_card.is_some()
+                        && let Some(action) = pill.script_card_action
                         && pill
                             .level_indicator
                             .as_ref()
@@ -167,6 +204,7 @@ impl Render for Pill {
             // A level being shown takes the pill for as long as it shows.
             .children(level)
             .children(archive)
+            .children(script)
             .children(download)
     }
 }

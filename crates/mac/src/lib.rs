@@ -6,6 +6,7 @@ pub mod backup;
 pub mod capture;
 pub mod clipboard;
 pub mod downloads_extras;
+pub mod script_commands;
 mod settings_window;
 mod shortcut;
 mod symbols;

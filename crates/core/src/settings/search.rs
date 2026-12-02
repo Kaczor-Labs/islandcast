@@ -245,6 +245,11 @@ pub static ENTRIES: &[Entry] = &[
         "Learned ranking",
         &["reset", "history", "order", "privacy"],
     ),
+    Entry::row(
+        Anchor::GENERAL_SCRIPT_FOLDER,
+        "Commands folder",
+        &["script commands", "raycast", "scripts", "reload"],
+    ),
     // Applications
     Entry::pane(Tab::Applications, &["apps", "index", "launcher"]),
     Entry::row(

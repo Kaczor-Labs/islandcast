@@ -1,0 +1,42 @@
+# Script Commands
+
+Executable files in one folder become launcher commands. Islandcast reads the same comment header as Raycast's Script Commands, so an existing Raycast script works unchanged. This is separate from the custom commands on the Script Commands Settings page, which are saved shell lines.
+
+## Folder
+
+- The folder is `~/.config/islandcast/commands/` until the General page's Script Folder section chooses another. The choice is one path in `script-commands-folder` in the app's data folder.
+- The folder is read only when the launcher opens and when Reload is pressed. Nothing watches it and no timer reads it, so idle cost stays at zero.
+- Only the top level is read, at most 512 files. Hidden files, folders, FIFOs and devices are ignored. A linked script counts.
+- A file without an execute bit is skipped, and so is a file whose header is invalid. The folder row counts both.
+- Only the first 64 KB of a file is read for its header. Commands are listed by title, caseless, then by path.
+
+## Header
+
+- A header line is a comment (`#`, `//` or `--`) holding `@raycast.<key> <value>` or `@islandcast.<key> <value>`. An `@islandcast` key wins over the same `@raycast` key. The first line for a key wins.
+- `title` and `mode` are required. `schemaVersion`, when present, must be `1`.
+- `mode` is `silent`, `compact`, `fullOutput` or `islandCard`. Raycast's `inline` runs once, like `compact`, because Islandcast never re-runs a script on a timer.
+- `description` and `packageName` are search words. `packageName` is the row's subtitle.
+- `icon` is used when it is an SF Symbol name. An emoji, file or URL icon falls back to the terminal symbol.
+- `argument1` to `argument3` are JSON objects with `type` (`text`, `password` or `dropdown`), `placeholder`, `optional`, `percentEncoded` and, for a dropdown, `data`. A number cannot be skipped. A dropdown needs at least one value.
+- A `password` field is not masked yet; it reads like a text field.
+
+## Running
+
+- The launcher shows the declared arguments inline on the selected row. An empty required field blocks the run and takes the caret.
+- The script runs as itself with `Command::new`. Each value is its own argument and no shell reads it. An empty optional value is passed as an empty string, so later positions stay put. A `percentEncoded` value is encoded like `encodeURIComponent`. A dropdown value must be one of its listed values.
+- The working folder is the script's folder. The environment is Islandcast's, plus `ISLANDCAST=1`. Standard input is empty.
+- The script runs in its own process group. After 15 seconds the group gets SIGTERM, then SIGKILL 2 seconds later.
+- The first 256 KB of stdout and of stderr are kept. The rest is read and dropped, so a chatty script never blocks.
+- Runs happen off the main thread and wait on the process and its pipes, never on a polling loop.
+
+## Output
+
+- `silent` closes the launcher and shows the last output line on the island, if there is one.
+- `compact` closes the launcher and shows the last output line on the island.
+- `fullOutput` keeps the launcher open on a scrollable page with stdout, then stderr. The page says when output was cut. Escape or Back closes it.
+- `islandCard` closes the launcher and shows the card the script prints as one JSON object: `title` (required), `subtitle`, `progress` (clamped to `0..=1`), `badge`, `tone` (`neutral`, `info`, `success`, `warning`, `danger`), `detail` and `action` or `actions` (`{ "title", "url" }`). Output that is not such an object becomes a text card: the first line is the title, the rest is the detail.
+- Only an `http` or `https` link without credentials becomes the card's action. Any other link is dropped.
+- A failed run shows a danger card with the last error line and the exit status. A `fullOutput` run adds the status at the end of its page.
+- Card text is limited: title 80 characters, subtitle 120, badge 16, detail 2,000. Terminal escape codes are removed.
+- A card widens the pill to fit, up to 460 points. A level being shown and an archive notice take precedence over it; it takes precedence over a download.
+- A card stays 6 seconds, with one timer that a newer card replaces. A click opens its link, or else its detail as a page, and takes it down.
