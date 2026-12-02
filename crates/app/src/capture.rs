@@ -113,7 +113,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
             runtime.warm(cx);
         }
         runtime.register_all(&island, cx);
-        recording::recover(cx);
+        recording::recover(&runtime, &island, cx);
     })
     .detach();
 }

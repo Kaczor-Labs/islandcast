@@ -73,22 +73,17 @@ pub enum Error {
 }
 
 /// Cancellation shared between a session and its capture worker.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Cancellation(Arc<AtomicBool>);
 
 impl Cancellation {
-    #[cfg(feature = "storage")]
-    pub(super) fn new() -> Self {
-        Self(Arc::new(AtomicBool::new(false)))
-    }
-
     /// Whether the worker should stop before reading more pixels or running OCR.
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
 
-    #[cfg(feature = "storage")]
-    pub(super) fn cancel(&self) {
+    /// Tell the worker to stop.
+    pub fn cancel(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
 }

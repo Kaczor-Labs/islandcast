@@ -120,6 +120,11 @@ impl Trimmer {
         }
     }
 
+    pub fn set_frames(&mut self, frames: &[Image], cx: &mut Context<Self>) {
+        self.frames = frames.iter().map(picture).collect();
+        cx.notify();
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
     }

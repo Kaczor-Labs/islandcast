@@ -2,7 +2,7 @@
 // RecordingOptions,RecordingEncoding,RecordingTrim}.swift (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
 // AGPL-3.0-or-later.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::Rect;
 
@@ -53,6 +53,21 @@ impl Container {
             Self::Mp4 => "mp4",
         }
     }
+}
+
+/// Date format used in both the pending filename and the final export.
+pub const RECORDING_NAME_FORMAT: &str = "Screen Recording %Y-%m-%d at %H.%M.%S";
+
+/// Use the start time kept in a pending filename, falling back for older recordings.
+pub fn recording_export_stem(source: &Path, fallback: impl FnOnce() -> String) -> String {
+    source
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("pending-"))
+        .and_then(|name| name.split_once('@'))
+        .map(|(_, stem)| stem)
+        .filter(|stem| chrono::NaiveDateTime::parse_from_str(stem, RECORDING_NAME_FORMAT).is_ok())
+        .map_or_else(fallback, str::to_owned)
 }
 
 /// A Quartz capture target, with an area in global points.
@@ -184,6 +199,18 @@ impl Trim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_uses_the_pending_recording_start_time_and_accepts_old_names() {
+        let expected = "Screen Recording 2026-01-02 at 03.04.05";
+        let fallback = || "Screen Recording 2026-01-02 at 04.00.00".to_owned();
+        let new = PathBuf::from(format!(
+            "pending-100-7ff58317-8ff7-44e4-ae4d-5fc78056ba59@{expected}.mov"
+        ));
+        assert_eq!(recording_export_stem(&new, fallback), expected);
+        let old = Path::new("pending-100-7ff58317-8ff7-44e4-ae4d-5fc78056ba59.mov");
+        assert_eq!(recording_export_stem(old, fallback), fallback());
+    }
 
     #[test]
     fn trims_keep_their_minimum_distance_or_the_whole_short_clip() {

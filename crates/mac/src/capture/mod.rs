@@ -1,6 +1,8 @@
 //! Native still capture, Vision, clipboard, eyedropper and file dialogs.
 
 pub mod recording;
+mod recording_events;
+mod recording_file;
 mod screen;
 mod surface;
 mod text;

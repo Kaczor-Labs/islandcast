@@ -163,7 +163,7 @@ impl Capture {
 
         let job = self.next_job();
         let sharing = WindowSharing::from(&self.preferences);
-        let cancellation = Cancellation::new();
+        let cancellation = Cancellation::default();
         let (stage, start) = match command {
             Command::Area | Command::Text => (
                 Stage::Freezing(command),
