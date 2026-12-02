@@ -13,7 +13,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - id: diff
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            exit 0
+          fi
+          if ! GIT_NO_LAZY_FETCH=1 git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA"
+          fi
+          paths=$(mktemp)
+          trap 'rm -f -- "$paths"' EXIT
+          git diff --name-only --no-renames -z "$BASE_SHA" HEAD -- > "$paths"
+          [[ -s "$paths" ]] || exit 0
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              docs/*|*.md|LICENSE) ;;
+              *) exit 0 ;;
+            esac
+          done < "$paths"
+          echo "docs_only=true" >> "$GITHUB_OUTPUT"
+
   linux:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    timeout-minutes: 8
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -28,6 +64,9 @@ jobs:
       - run: cargo clippy -p islandcast-mac --all-targets --target aarch64-apple-darwin --locked -- -D warnings
 
   macos:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    timeout-minutes: 25
     # Our own Macs take this job, because GitHub's free Macs often queue for minutes. Code from a
     # fork must never run on our machines, so a pull request from a fork gets a GitHub-hosted Mac.
     runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["macos-26"]' || '["self-hosted", "macOS", "pool"]') }}

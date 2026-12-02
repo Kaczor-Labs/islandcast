@@ -89,3 +89,36 @@ fn rule_files_state_the_native_app_boundaries() {
     }
     assert!(missing.is_empty(), "missing rules:\n{}", missing.join("\n"));
 }
+
+#[test]
+fn ci_build_jobs_have_timeouts_and_wait_for_the_docs_check() {
+    for name in ["linux", "macos"] {
+        let header = format!("  {name}:");
+        let settings = CI
+            .lines()
+            .skip_while(|line| *line != header)
+            .skip(1)
+            .take_while(|line| line.is_empty() || line.starts_with("    "))
+            .filter_map(|line| line.strip_prefix("    "))
+            .collect::<Vec<_>>();
+
+        assert!(
+            settings.contains(&"needs: changes"),
+            "{name} must wait for changes"
+        );
+        assert!(
+            settings.iter().any(|line| {
+                line.starts_with("if: ")
+                    && line.contains("needs.changes.outputs.docs_only != 'true'")
+            }),
+            "{name} must skip docs-only changes"
+        );
+        assert!(
+            settings
+                .iter()
+                .filter_map(|line| line.strip_prefix("timeout-minutes: "))
+                .any(|value| value.parse::<u16>().is_ok_and(|minutes| minutes > 0)),
+            "{name} must have a positive timeout"
+        );
+    }
+}
