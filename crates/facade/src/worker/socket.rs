@@ -8,7 +8,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub(super) fn configure(socket: &UnixStream) -> io::Result<()> {
+pub(crate) fn configure(socket: &UnixStream) -> io::Result<()> {
     if rustix::net::sockopt::socket_type(socket)? != rustix::net::SocketType::STREAM
         || !socket.local_addr()?.is_unnamed()
         || !socket.peer_addr()?.is_unnamed()

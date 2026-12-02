@@ -4,7 +4,7 @@ Cargo builds `libislandcast_core.a` from `crates/facade`. The [C header](../../c
 
 ## Invariants
 
-- The ABI is at version 3. The palette JSON envelope, the push socket frame and the [worker protocol](workers.md) each use version 1. An ABI change raises the version in the Rust facade and C header and updates the checked header and module map hashes.
+- The ABI is at version 4. The palette JSON envelope, the push socket frame and the [worker protocol](workers.md) each use version 1. An ABI change raises the version in the Rust facade and C header and updates the checked header and module map hashes.
 - Each palette has one serial owner. Submit a storage request on the host's serial storage executor. Schedule a drain when the wake flag is 1, then apply effects on the main actor. A full queue rejects the next call without advancing the revision. The boundary has no callbacks, timers or polling.
 - Discard effects for a palette generation that has closed or been replaced. Revisions increase for the lifetime of a handle. Request and generation IDs come from the caller.
 - Inputs are borrowed byte ranges. JSON is UTF-8. Directory paths use Unix filesystem bytes. The buffer returned by a drain belongs to the caller until it uses `ic_buf_free`. Close a poisoned handle and open a fresh one.
@@ -37,3 +37,6 @@ bash crates/facade/tests/run-c.sh
 swift test --package-path crates/facade --scratch-path "$PWD/target/swift-facade" -Xlinker "-L$PWD/target/debug"
 cargo test -p islandcast-core --test storage_matrix --locked -- --nocapture
 ```
+
+
+On macOS, the native host opens one speech handle. It owns the listener, Dictation sessions and worker arbitration. Swift can send bounded Dictation PCM and request delivery from the main thread. The Rust macOS crate is statically linked into the facade for Core ML inference and host services.

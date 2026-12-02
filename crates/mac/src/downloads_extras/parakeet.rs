@@ -181,6 +181,35 @@ pub fn transcribe_dictation(
     })
 }
 
+/// A Core ML recognizer owned by a worker for one speech grant.
+pub struct WorkerModel(Recognizer);
+
+impl std::fmt::Debug for WorkerModel {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WorkerModel")
+            .finish_non_exhaustive()
+    }
+}
+
+impl WorkerModel {
+    /// Loads the installed model. The caller must already own the speech grant.
+    pub fn open(root: &Path) -> Result<Self, Error> {
+        autoreleasepool(|_| Recognizer::load(&root.join(DIRECTORY))).map(Self)
+    }
+
+    /// Transcribes a bounded batch, checking for cancellation between model predictions.
+    pub fn recognize(&self, samples: &[f32], cancellation: &Cancellation) -> Result<String, Error> {
+        decode_samples(&self.0, samples, || {
+            if cancellation.is_cancelled() {
+                Err(Error::Cancelled)
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
 fn decode_samples(
     recognizer: &Recognizer,
     samples: &[f32],

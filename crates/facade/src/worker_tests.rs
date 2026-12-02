@@ -228,3 +228,19 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
         Errno::CHILD
     );
 }
+
+#[test]
+fn speech_worker_refuses_to_start_without_a_grant() {
+    let (host, worker) = sockets();
+    let runner = thread::spawn(move || {
+        let mut group = 0;
+        // SAFETY: The socket and the writable flag live through this call.
+        unsafe { ic_worker_run(worker.as_raw_fd(), &mut group) }
+    });
+    let job = open(&host, Kind::Speech, b"");
+    assert_eq!(next(job).1, Message::Hello as u8);
+    assert_eq!(next(job).1, Message::Error as u8);
+    // SAFETY: This test exclusively owns the live handle.
+    assert_eq!(unsafe { ic_worker_close(job) }, OK);
+    assert_eq!(runner.join().unwrap(), OK);
+}

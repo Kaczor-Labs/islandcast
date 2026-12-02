@@ -11,9 +11,25 @@ use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, waitid};
 
 use super::socket;
 
+#[cfg(test)]
 pub(crate) fn serve(
     stream: &UnixStream,
     handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
+) -> io::Result<()> {
+    serve_with(stream, handle, false)
+}
+
+pub(crate) fn serve_process(
+    stream: &UnixStream,
+    handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
+) -> io::Result<()> {
+    serve_with(stream, handle, true)
+}
+
+fn serve_with(
+    stream: &UnixStream,
+    handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
+    dedicated_process: bool,
 ) -> io::Result<()> {
     socket::configure(stream)?;
     let start = socket::read(stream, true)?
@@ -43,9 +59,13 @@ pub(crate) fn serve(
             question: None,
             answer: None,
             stop: None,
+            finished: false,
             tool: None,
         }),
         changed: Condvar::new(),
+        exit_on_disconnect: dedicated_process && kind == Kind::Speech,
+        #[cfg(target_os = "macos")]
+        speech_cancellation: Default::default(),
     };
     thread::scope(|scope| {
         let ingress = thread::Builder::new().spawn_scoped(scope, || control.receive(stream))?;
@@ -88,6 +108,7 @@ struct State {
     question: Option<Vec<u8>>,
     answer: Option<Vec<u8>>,
     stop: Option<Stop>,
+    finished: bool,
     tool: Option<Pid>,
 }
 
@@ -103,6 +124,9 @@ impl State {
 pub(crate) struct Control {
     state: Mutex<State>,
     changed: Condvar,
+    exit_on_disconnect: bool,
+    #[cfg(target_os = "macos")]
+    speech_cancellation: core_rules::downloads_extras::Cancellation,
 }
 
 impl Control {
@@ -183,13 +207,32 @@ impl Control {
         } else {
             result.map_err(|error| error.to_string().into_bytes())
         };
+        state.finished = true;
         state.replies.finish(reply);
         self.changed.notify_all();
     }
 
     fn stop(&self, reason: Stop) {
-        self.lock().stop(reason);
+        let mut state = self.lock();
+        if self.exit_on_disconnect && reason == Stop::Disconnected && !state.finished {
+            // Core ML can be inside an uninterruptible prediction when the app dies.
+            // SAFETY: This process owns only the worker. Exit immediately without waiting
+            // for inference or running cleanup callbacks in the worker.
+            unsafe { libc::_exit(1) };
+        }
+        self.stop_locked(&mut state, reason);
+    }
+
+    fn stop_locked(&self, state: &mut State, reason: Stop) {
+        state.stop(reason);
+        #[cfg(target_os = "macos")]
+        self.speech_cancellation.cancel();
         self.changed.notify_all();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn speech_cancellation(&self) -> &core_rules::downloads_extras::Cancellation {
+        &self.speech_cancellation
     }
 
     fn receive(&self, stream: &UnixStream) {
@@ -204,9 +247,10 @@ impl Control {
                     self.changed.notify_all();
                 }
                 Message::Cancel => {
-                    state.stop(Stop::Cancelled);
-                    self.changed.notify_all();
-                    return;
+                    self.stop_locked(&mut state, Stop::Cancelled);
+                    if !self.exit_on_disconnect {
+                        return;
+                    }
                 }
                 _ => break,
             }

@@ -30,6 +30,8 @@ if [[ $(uname -s) == Darwin ]]; then
     # Inspect the native archive members without reading Rust's embedded bitcode.
     nm_flags=(--no-llvm-bc -gU)
     macho=1
+    expected=$(printf '%s\n' "$expected"         ic_dictation_begin ic_dictation_cancel ic_dictation_deliver ic_dictation_finish ic_dictation_pcm         ic_speech_close ic_speech_download ic_speech_listen ic_speech_open ic_speech_rotate_token |
+        LC_ALL=C sort)
 else
     nm_flags=(--defined-only --extern-only)
     macho=0

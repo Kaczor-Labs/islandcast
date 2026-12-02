@@ -11,15 +11,15 @@ for arch in $archs; do
     symbols=$(xcrun nm -arch "$arch" --no-llvm-bc -P "$binary")
     map="${map_prefix}-${arch}.txt"
     map_entries=$(sed -E '/^# Path:/d; s@^(\[[[:space:]]*[0-9]+\][[:space:]]+).*/@\1@' "$map")
-    if grep -Eiq 'gpui|objc2' <<< "$dependencies"$'\n'"$symbols" || grep -Eiq 'gpui|objc2' <<< "$map_entries"; then
-        echo "$arch: found GPUI or objc2 linkage" >&2
+    if grep -Eiq 'gpui|objc2' <<< "$dependencies" || grep -Eiq 'gpui' <<< "$symbols"$'\n'"$map_entries"; then
+        echo "$arch: found GPUI or dynamically linked objc2" >&2
         exit 1
     fi
     if ! grep -Eq 'libislandcast_core[.]a\(islandcast_core[.-][^)]*[.]o\)' "$map"; then
         echo "$arch: link map is missing libislandcast_core.a facade objects" >&2
         exit 1
     fi
-    for symbol in ic_abi_version ic_core_open ic_pill_frame ic_push_frame ic_worker_run; do
+    for symbol in ic_abi_version ic_core_open ic_pill_frame ic_push_frame ic_worker_run ic_speech_open; do
         if ! grep -Eq "^_${symbol} [Tt] " <<< "$symbols" ||
            ! awk -v sym="_$symbol" '
                /^# Symbols:/ { live = 1 }
@@ -31,5 +31,5 @@ for arch in $archs; do
             exit 1
         fi
     done
-    echo "$arch: Rust facade is linked without GPUI or objc2"
+    echo "$arch: Rust facade is statically linked without GPUI"
 done

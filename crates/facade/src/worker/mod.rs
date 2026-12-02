@@ -1,8 +1,8 @@
 //! Versioned C entry points for an inherited worker socket.
 
 mod jobs;
-mod serve;
-mod socket;
+pub(crate) mod serve;
+pub(crate) mod socket;
 
 use std::io::Write;
 use std::net::Shutdown;
@@ -21,9 +21,9 @@ use crate::{
 #[cfg(test)]
 pub(super) use serve::serve;
 
-pub(super) const CLOSED: Status = -10;
+pub(crate) const CLOSED: Status = -10;
 
-pub(super) struct IcWorker {
+pub(crate) struct IcWorker {
     socket: UnixStream,
     job: u64,
     state: Mutex<Host>,
@@ -37,7 +37,12 @@ struct Host {
 }
 
 impl IcWorker {
-    fn open(socket: UnixStream, job: u64, kind: Kind, bytes: &[u8]) -> Result<Self, Status> {
+    pub(crate) fn open(
+        socket: UnixStream,
+        job: u64,
+        kind: Kind,
+        bytes: &[u8],
+    ) -> Result<Self, Status> {
         let start = Frame {
             job,
             sequence: 1,
@@ -59,7 +64,7 @@ impl IcWorker {
         })
     }
 
-    fn send(&self, message: Message, payload: Vec<u8>) -> Result<(), Status> {
+    pub(crate) fn send(&self, message: Message, payload: Vec<u8>) -> Result<(), Status> {
         let mut state = self.state.lock().map_err(|_| INTERNAL)?;
         if state.closed {
             return Err(CLOSED);
@@ -81,7 +86,7 @@ impl IcWorker {
         Ok(())
     }
 
-    fn read(&self) -> Result<Frame, Status> {
+    pub(crate) fn read(&self) -> Result<Frame, Status> {
         let state = self.state.lock().map_err(|_| INTERNAL)?;
         if state.closed {
             return Err(CLOSED);
@@ -240,7 +245,7 @@ pub(super) unsafe extern "C" fn ic_worker_run(fd: i32, tool_group: *mut u8) -> S
         // SAFETY: The inherited descriptor stays live across this synchronous function.
         let socket = socket::duplicate(unsafe { BorrowedFd::borrow_raw(fd) })
             .map_err(|_| INVALID_ARGUMENT)?;
-        serve::serve(&socket, |kind, bytes, control| {
+        serve::serve_process(&socket, |kind, bytes, control| {
             // SAFETY: The flag is still exclusively borrowed and written only by this thread.
             unsafe { tool_group.write(u8::from(kind == Kind::Tools)) };
             jobs::run(kind, bytes, control)

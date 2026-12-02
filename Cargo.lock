@@ -4032,6 +4032,8 @@ name = "islandcast-facade"
 version = "0.1.0"
 dependencies = [
  "islandcast-core",
+ "islandcast-mac",
+ "libc",
  "rustix",
  "serde",
  "serde_json",

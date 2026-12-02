@@ -7,6 +7,7 @@ import SwiftUI
 final class Island: NSObject, NSApplicationDelegate {
     private var panel: NSPanel?
     private var core: OpaquePointer?
+    private var speech: OpaquePointer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         var version: UInt32 = 0
@@ -24,10 +25,23 @@ final class Island: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        if let modelRoot = homePath("Library/Caches/Islandcast/Speech") {
+            let status = dataRoot.withUnsafeBufferPointer { data in
+                modelRoot.withUnsafeBufferPointer { model in
+                    ic_speech_open(data.baseAddress, UInt32(data.count),
+                                   model.baseAddress, UInt32(model.count), &speech)
+                }
+            }
+            if status != IC_OK { writeError("Islandcast could not open speech services") }
+        }
         applicationDidChangeScreenParameters(notification)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let speech {
+            _ = ic_speech_close(speech)
+            self.speech = nil
+        }
         if let core {
             _ = ic_core_close(core)
             self.core = nil

@@ -11,9 +11,25 @@ use crate::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct JobId(u64);
 
+impl JobId {
+    /// Returns the job number carried by the worker protocol.
+    #[must_use]
+    pub fn wire(self) -> u64 {
+        self.0
+    }
+}
+
 /// Changes when Dictation takes priority, invalidating earlier work.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Generation(u64);
+
+impl Generation {
+    /// Returns the generation carried by the worker protocol.
+    #[must_use]
+    pub fn wire(self) -> u64 {
+        self.0
+    }
+}
 
 /// Identifies the caller that owns a grant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -141,6 +157,18 @@ impl Coordinator {
         Ok(active.and_then(|lease| self.cancel(lease)))
     }
 
+    /// Checks whether this session still owns the right to start one job.
+    #[must_use]
+    pub fn dictation_waiting(&self, token: DictationToken) -> bool {
+        self.dictation == Some((token, DictationJob::Reserved))
+    }
+
+    /// Checks whether this capture can start a worker without displacing another grant.
+    #[must_use]
+    pub fn ready_for_dictation(&self, token: DictationToken) -> bool {
+        self.active.is_none() && self.dictation_waiting(token)
+    }
+
     /// Grants the captured session one job after any preempted worker has stopped.
     ///
     /// # Errors
@@ -151,7 +179,7 @@ impl Coordinator {
         token: DictationToken,
         worker_pid: NonZeroU32,
     ) -> Result<Lease, Busy> {
-        if self.active.is_some() || self.dictation != Some((token, DictationJob::Reserved)) {
+        if !self.ready_for_dictation(token) {
             return Err(Busy);
         }
         self.dictation = Some((token, DictationJob::Running));
@@ -194,6 +222,12 @@ impl Coordinator {
     /// Withdraws a queued HTTP request. For an active request, the host cancels its grant.
     pub fn withdraw_http(&mut self, id: JobId) -> bool {
         self.http.remove(|job| *job == id).is_some()
+    }
+
+    /// Checks whether this request is next and can start a worker.
+    #[must_use]
+    pub fn ready_for_http(&self, id: JobId) -> bool {
+        !self.dictation_reserved() && self.active.is_none() && self.http.front() == Some(&id)
     }
 
     /// Grants the oldest waiting HTTP request when speech is free.
