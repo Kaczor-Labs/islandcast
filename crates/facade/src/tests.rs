@@ -147,3 +147,50 @@ fn invalid_pointer_pairs_are_rejected_without_dereferencing() {
         );
     }
 }
+
+#[test]
+fn header_constants_match_rust_values() {
+    use std::collections::BTreeMap;
+
+    let header = include_str!("../include/islandcast_core.h");
+    let constants: BTreeMap<_, _> = header
+        .lines()
+        .filter_map(|line| line.strip_prefix("#define IC_"))
+        .map(|definition| {
+            let (name, value) = definition.split_once(' ').unwrap();
+            let value: i64 = value.trim().trim_matches(['(', ')']).parse().unwrap();
+            (name, value)
+        })
+        .collect();
+    let expected = BTreeMap::from([
+        ("ABI_VERSION", i64::from(ABI_VERSION)),
+        ("MAX_FRAME_BYTES", i64::from(MAX_FRAME_BYTES)),
+        (
+            "MAX_PENDING_EFFECTS",
+            i64::try_from(protocol::MAX_EFFECTS).unwrap(),
+        ),
+        ("OK", i64::from(OK)),
+        ("PANIC", i64::from(PANIC)),
+        ("POISONED", i64::from(POISONED)),
+        ("INVALID_ARGUMENT", i64::from(INVALID_ARGUMENT)),
+        ("FRAME_TOO_LARGE", i64::from(FRAME_TOO_LARGE)),
+        ("INVALID_UTF8", i64::from(INVALID_UTF8)),
+        ("INVALID_ENVELOPE", i64::from(INVALID_ENVELOPE)),
+        ("UNSUPPORTED_VERSION", i64::from(UNSUPPORTED_VERSION)),
+        ("QUEUE_FULL", i64::from(QUEUE_FULL)),
+        ("INTERNAL", i64::from(INTERNAL)),
+        ("MOD_COMMAND", i64::from(decision::COMMAND)),
+        ("MOD_OPTION", i64::from(decision::OPTION)),
+        ("MOD_CONTROL", i64::from(decision::CONTROL)),
+        ("MOD_SHIFT", i64::from(decision::SHIFT)),
+        ("MOD_FUNCTION", i64::from(decision::FUNCTION)),
+        ("CHORD_IGNORE", i64::from(decision::CHORD_IGNORE)),
+        ("CHORD_CANCEL", i64::from(decision::CHORD_CANCEL)),
+        ("CHORD_CLEAR", i64::from(decision::CHORD_CLEAR)),
+        ("CHORD_BIND", i64::from(decision::CHORD_BIND)),
+        ("GESTURE_PLAIN", i64::from(decision::GESTURE_PLAIN)),
+        ("GESTURE_MIDDLE", i64::from(decision::GESTURE_MIDDLE)),
+        ("GESTURE_BOUNCE", i64::from(decision::GESTURE_BOUNCE)),
+    ]);
+    assert_eq!(constants, expected);
+}

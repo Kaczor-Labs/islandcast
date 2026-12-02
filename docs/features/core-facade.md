@@ -30,6 +30,7 @@ From the repository root:
 cargo build -p islandcast-facade --locked
 bash crates/facade/tests/check-contract.sh
 bash crates/facade/tests/check-symbols.sh
+bash crates/facade/tests/check-symbol-mutations.sh
 bash crates/facade/tests/run-c.sh
 swift test --package-path crates/facade --scratch-path "$PWD/target/swift-facade" -Xlinker "-L$PWD/target/debug"
 cargo test -p islandcast-core --test storage_matrix --locked -- --nocapture

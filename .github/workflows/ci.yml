@@ -28,6 +28,7 @@ jobs:
       - run: cargo test -p islandcast-core -p islandcast-facade --locked -- --show-output
       - run: cargo build -p islandcast-facade --locked
       - run: bash crates/facade/tests/check-symbols.sh
+      - run: bash crates/facade/tests/check-symbol-mutations.sh
       - run: bash crates/facade/tests/run-c.sh
       - run: cargo build -p islandcast-core --no-default-features --locked
       # Type-checks the macOS calls without linking them. gpui's macOS backend only builds on a
@@ -80,5 +81,6 @@ jobs:
       - run: 'cargo test -p islandcast-mac --lib --locked backup::'
       - run: cargo $GC build -p islandcast-facade --locked
       - run: bash crates/facade/tests/check-symbols.sh
+      - run: bash crates/facade/tests/check-symbol-mutations.sh
       - run: swift test --jobs 3 --package-path crates/facade --scratch-path "$PWD/target/swift-facade" -Xlinker "-L$PWD/target/debug"
       - run: cargo $GC build --release --locked

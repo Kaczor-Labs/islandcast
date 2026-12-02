@@ -20,16 +20,24 @@ SYMBOLS
 )
 if [[ $(uname -s) == Darwin ]]; then
     # Inspect the native archive members without reading Rust's embedded bitcode.
-    nm_flags=(--no-llvm-bc -gU -P)
+    nm_flags=(--no-llvm-bc -gU)
     macho=1
 else
-    nm_flags=(--defined-only --extern-only --format=posix)
+    nm_flags=(--defined-only --extern-only)
     macho=0
 fi
-actual=$(nm "${nm_flags[@]}" "$archive" | awk -v macho="$macho" '
-    NF >= 3 {
-        if (macho) sub(/^_/, "", $1)
-        if ($1 ~ /^ic_/) print $1
-    }
-' | LC_ALL=C sort)
+
+cd "$(dirname "$archive")"
+facade_symbols() {
+    nm -A -P "${nm_flags[@]}" "$@" libislandcast_core.a |
+        awk '$1 ~ /(\[|\(|:)(lib)?islandcast_core[.-][[:alnum:]_.-]+[.]rcgu[.]o(\]|\))?:$/' |
+        LC_ALL=C sort
+}
+
+# Linker names that survive demangling are the unmangled globals in these members.
+raw=$(facade_symbols)
+demangled=$(facade_symbols --demangle)
+actual=$(LC_ALL=C comm -12 <(printf '%s\n' "$raw") <(printf '%s\n' "$demangled") |
+    awk -v macho="$macho" 'NF >= 4 { if (macho) sub(/^_/, "", $2); print $2 }' |
+    LC_ALL=C sort)
 diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")

@@ -3,12 +3,20 @@ use core_rules::keyboard_mouse::middle_click::{ThreeFingerPress, press};
 
 use crate::{INVALID_ARGUMENT, IcCore, Status, with_core};
 
-const COMMAND: u8 = 1 << 0;
-const OPTION: u8 = 1 << 1;
-const CONTROL: u8 = 1 << 2;
-const SHIFT: u8 = 1 << 3;
-const FUNCTION: u8 = 1 << 4;
+pub(super) const COMMAND: u8 = 1 << 0;
+pub(super) const OPTION: u8 = 1 << 1;
+pub(super) const CONTROL: u8 = 1 << 2;
+pub(super) const SHIFT: u8 = 1 << 3;
+pub(super) const FUNCTION: u8 = 1 << 4;
 const MODIFIERS: u8 = COMMAND | OPTION | CONTROL | SHIFT | FUNCTION;
+
+pub(super) const CHORD_IGNORE: u8 = 0;
+pub(super) const CHORD_CANCEL: u8 = 1;
+pub(super) const CHORD_CLEAR: u8 = 2;
+pub(super) const CHORD_BIND: u8 = 3;
+pub(super) const GESTURE_PLAIN: u8 = 0;
+pub(super) const GESTURE_MIDDLE: u8 = 1;
+pub(super) const GESTURE_BOUNCE: u8 = 2;
 
 /// # Safety
 /// The handle must satisfy `with_core`. A non-null output must be writable
@@ -37,10 +45,10 @@ pub(super) unsafe extern "C" fn ic_chord_decide(
                 },
             };
             out.write(match chord::capture(chord) {
-                Capture::Ignore => 0,
-                Capture::Cancel => 1,
-                Capture::Clear => 2,
-                Capture::Bind(_) => 3,
+                Capture::Ignore => CHORD_IGNORE,
+                Capture::Cancel => CHORD_CANCEL,
+                Capture::Clear => CHORD_CLEAR,
+                Capture::Bind(_) => CHORD_BIND,
             });
             Ok(())
         })
@@ -75,9 +83,9 @@ pub(super) unsafe extern "C" fn ic_gesture_decide(
             let since_last_middle = (has_last_middle == 1).then_some(since_last_middle);
             out.write(
                 match press(three_down == 1, frame_age, settled_for, since_last_middle) {
-                    ThreeFingerPress::Plain => 0,
-                    ThreeFingerPress::Middle => 1,
-                    ThreeFingerPress::Bounce => 2,
+                    ThreeFingerPress::Plain => GESTURE_PLAIN,
+                    ThreeFingerPress::Middle => GESTURE_MIDDLE,
+                    ThreeFingerPress::Bounce => GESTURE_BOUNCE,
                 },
             );
             Ok(())

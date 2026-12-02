@@ -8,6 +8,7 @@ license.workspace = true
 [lib]
 name = "islandcast_core"
 crate-type = ["staticlib"]
+doc = false
 
 [lints]
 workspace = true

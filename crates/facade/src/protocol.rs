@@ -8,7 +8,7 @@ use crate::{
     UNSUPPORTED_VERSION,
 };
 
-const MAX_EFFECTS: usize = 32;
+pub(super) const MAX_EFFECTS: usize = 32;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
