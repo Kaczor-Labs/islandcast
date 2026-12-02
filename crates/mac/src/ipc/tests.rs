@@ -75,3 +75,41 @@ fn a_slow_or_oversized_writer_is_cut_off() {
     drop(server);
     let _ = writer.join();
 }
+
+#[test]
+fn dropping_an_older_listener_keeps_a_replaced_socket() {
+    let home = tempfile::tempdir().expect("a temporary folder");
+    let path = home.path().join("island.sock");
+    let (first_tx, _) = mpsc::channel();
+    let first = listen(&path, move |event| {
+        let _ = first_tx.send(event);
+    })
+    .expect("first listener binds");
+    fs::remove_file(&path).expect("unlinks the first socket");
+    let (second_tx, second_rx) = mpsc::channel();
+    let second = listen(&path, move |event| {
+        let _ = second_tx.send(event);
+    })
+    .expect("second listener binds");
+    drop(first);
+    assert!(path.exists(), "dropping old listener keeps replaced socket");
+    send(&path, &notice()).expect("replaced listener takes pushes");
+    assert_eq!(second_rx.recv_timeout(CLIENT_DEADLINE), Ok(notice()));
+    drop(second);
+}
+
+#[test]
+fn a_newline_counts_toward_the_wire_frame_limit() {
+    let (mut client, mut server) = UnixStream::pair().expect("a pair");
+    let writer = thread::spawn(move || {
+        let mut payload = vec![b'x'; MAX_FRAME];
+        payload.push(b'\n');
+        let _ = client.write_all(&payload);
+    });
+    assert_eq!(
+        read_frame(&mut server, CLIENT_DEADLINE),
+        Err(ipc::FrameError::TooLarge.to_string())
+    );
+    drop(server);
+    let _ = writer.join();
+}

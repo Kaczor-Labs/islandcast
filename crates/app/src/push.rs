@@ -195,8 +195,12 @@ impl Push {
             })
             .detach();
         }
+        self.arm_expiry(next, Duration::ZERO, cx);
+    }
+
+    fn arm_expiry(self: &Rc<Self>, next: Option<Duration>, min_wait: Duration, cx: &mut App) {
         let wake = next.map(|at| {
-            let wait = at.saturating_sub(self.now());
+            let wait = at.saturating_sub(self.now()).max(min_wait);
             let timer = cx.background_executor().timer(wait);
             let push = self.clone();
             cx.spawn(async move |cx| {
@@ -208,6 +212,8 @@ impl Push {
                     let now = push.now();
                     if push.board.borrow_mut().expire(now) {
                         push.publish(cx);
+                    } else if let Some(at) = push.board.borrow().next_expiry() {
+                        push.arm_expiry(Some(at), Duration::from_millis(1), cx);
                     }
                 });
             })

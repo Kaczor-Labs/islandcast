@@ -4,7 +4,7 @@
 
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,7 +29,13 @@ pub fn socket_path() -> Option<PathBuf> {
 #[derive(Debug)]
 pub struct Listener {
     path: PathBuf,
+    inode: (u64, u64),
     stopped: Arc<AtomicBool>,
+}
+
+fn same_socket(path: &Path, inode: (u64, u64)) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_type().is_socket() && (meta.dev(), meta.ino()) == inode)
 }
 
 /// Binds `path` and hands each valid frame to `on_event` on the listener's own thread.
@@ -45,15 +51,33 @@ pub fn listen(path: &Path, on_event: impl Fn(PushEvent) + Send + 'static) -> io:
         }
         match DirBuilder::new().mode(0o700).create(folder) {
             Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
-            _ => fs::set_permissions(folder, Permissions::from_mode(0o700))?,
+            _ => {
+                if !fs::symlink_metadata(folder)?.file_type().is_dir() {
+                    return Err(io::Error::new(
+                        ErrorKind::AlreadyExists,
+                        format!("{} is not a directory", folder.display()),
+                    ));
+                }
+                fs::set_permissions(folder, Permissions::from_mode(0o700))?;
+            }
         }
     }
     remove_stale(path)?;
     let listener = UnixListener::bind(path)?;
-    fs::set_permissions(path, Permissions::from_mode(0o600))?;
+    let meta = fs::symlink_metadata(path)?;
+    let inode = (meta.dev(), meta.ino());
+    let cleanup_on_err = || {
+        if same_socket(path, inode) {
+            let _ = fs::remove_file(path);
+        }
+    };
+    if let Err(error) = fs::set_permissions(path, Permissions::from_mode(0o600)) {
+        cleanup_on_err();
+        return Err(error);
+    }
     let stopped = Arc::new(AtomicBool::new(false));
     let running = stopped.clone();
-    thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name("islandcast-ipc".into())
         .spawn(move || {
             for stream in listener.incoming() {
@@ -75,9 +99,14 @@ pub fn listen(path: &Path, on_event: impl Fn(PushEvent) + Send + 'static) -> io:
                 let _ = stream.set_write_timeout(Some(CLIENT_DEADLINE));
                 let _ = stream.write_all(answer.as_bytes());
             }
-        })?;
+        })
+    {
+        cleanup_on_err();
+        return Err(error);
+    }
     Ok(Listener {
         path: path.to_owned(),
+        inode,
         stopped,
     })
 }
@@ -85,9 +114,11 @@ pub fn listen(path: &Path, on_event: impl Fn(PushEvent) + Send + 'static) -> io:
 impl Drop for Listener {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
-        // Wakes the blocked accept so the thread sees the flag and ends.
-        let _ = UnixStream::connect(&self.path);
-        let _ = fs::remove_file(&self.path);
+        if same_socket(&self.path, self.inode) {
+            // Wakes the blocked accept so the thread sees the flag and ends.
+            let _ = UnixStream::connect(&self.path);
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -103,13 +134,15 @@ fn remove_stale(path: &Path) -> io::Result<()> {
             format!("{} is not a socket", path.display()),
         ));
     }
-    if UnixStream::connect(path).is_ok() {
-        return Err(io::Error::new(
+    match UnixStream::connect(path) {
+        Ok(_) => Err(io::Error::new(
             ErrorKind::AddrInUse,
             "another Islandcast is listening",
-        ));
+        )),
+        Err(error) if error.kind() == ErrorKind::ConnectionRefused => fs::remove_file(path),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
-    fs::remove_file(path)
 }
 
 /// Reads one newline-terminated frame within `deadline`, so a slow writer cannot hold the
@@ -133,7 +166,7 @@ fn read_frame(stream: &mut UnixStream, deadline: Duration) -> Result<PushEvent, 
         };
         let end = chunk[..read].iter().position(|byte| *byte == b'\n');
         frame.extend_from_slice(&chunk[..end.unwrap_or(read)]);
-        if frame.len() > MAX_FRAME {
+        if frame.len() + usize::from(end.is_some()) > MAX_FRAME {
             return Err(ipc::FrameError::TooLarge.to_string());
         }
         if read == 0 || end.is_some() {
