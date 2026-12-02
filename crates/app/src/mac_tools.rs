@@ -41,7 +41,7 @@ fn run(page: Entity<MacTools>, tweaks: Tweaks, change: Change, cx: &mut App) {
     let work = cx.background_spawn(async move { perform(tweaks.as_deref(), change) });
     cx.spawn(async move |cx| {
         let values = work.await;
-        let _ = page.update(cx, |page, cx| page.set_values(values, cx));
+        page.update(cx, |page, cx| page.set_values(values, cx));
     })
     .detach();
 }

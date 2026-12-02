@@ -143,6 +143,7 @@ impl SudoTouchIdBackend for SudoLocal {
                 "do shell script (item 1 of argv) with administrator privileges",
                 "-e",
                 "end run",
+                "--",
                 &command,
             ],
             PROMPT_LIMIT,

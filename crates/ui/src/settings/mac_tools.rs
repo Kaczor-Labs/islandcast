@@ -47,6 +47,7 @@ pub struct MacTools {
     values: Values,
     /// The first drawing asked for a reading.
     requested: bool,
+    pending: Option<Change>,
     scroll: ScrollHandle,
     _activation: Subscription,
 }
@@ -63,21 +64,32 @@ impl MacTools {
         Self {
             values,
             requested: false,
+            pending: None,
             scroll: ScrollHandle::new(),
             _activation: activation,
         }
     }
 
     pub fn set_values(&mut self, values: Values, cx: &mut Context<Self>) {
-        if values != self.values {
-            self.values = values;
+        let changed = values != self.values;
+        self.values = values;
+        if let (false, Some(next)) = (self.values.busy, self.pending) {
+            self.pending = None;
+            self.request(next, cx);
+            return;
+        }
+        if changed {
             cx.notify();
         }
     }
 
     /// Sends `change` unless one is already running; the page shows it as working.
     pub fn request(&mut self, change: Change, cx: &mut Context<Self>) {
+        self.requested = true;
         if self.values.busy {
+            if change == Change::UndoAll {
+                self.pending = Some(change);
+            }
             return;
         }
         self.values.busy = true;
@@ -245,6 +257,64 @@ mod tests {
             *asked.borrow(),
             [Change::Refresh, Change::Switch(Tweak::PathBar, true)]
         );
+        cx.update(|cx| assert!(page.read(cx).values.busy));
+    }
+
+    #[gpui_kit::test]
+    fn undo_all_before_first_render_skips_duplicate_refresh(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let seen = asked.clone();
+        let (handle, page) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    let page = cx.new(|cx| MacTools::new(Values::default(), window, cx));
+                    window
+                        .subscribe(&page, cx, move |_, change, _, _| {
+                            seen.borrow_mut().push(*change);
+                        })
+                        .detach();
+                    page
+                })
+            })
+            .expect("the test page opens");
+        cx.update(|cx| {
+            page.update(cx, |page, cx| page.request(Change::UndoAll, cx));
+        });
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .expect("the test page is open");
+        cx.run_until_parked();
+        assert_eq!(*asked.borrow(), [Change::UndoAll]);
+    }
+
+    #[gpui_kit::test]
+    fn undo_all_while_initial_refresh_is_busy_runs_after_refresh(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let seen = asked.clone();
+        let (handle, page) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    let page = cx.new(|cx| MacTools::new(Values::default(), window, cx));
+                    window
+                        .subscribe(&page, cx, move |_, change, _, _| {
+                            seen.borrow_mut().push(*change);
+                        })
+                        .detach();
+                    page
+                })
+            })
+            .expect("the test page opens");
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .expect("the test page is open");
+        cx.run_until_parked();
+        assert_eq!(*asked.borrow(), [Change::Refresh]);
+        cx.update(|cx| assert!(page.read(cx).values.busy));
+        cx.update(|cx| {
+            page.update(cx, |page, cx| page.request(Change::UndoAll, cx));
+            page.update(cx, |page, cx| page.set_values(Values::default(), cx));
+        });
+        assert_eq!(*asked.borrow(), [Change::Refresh, Change::UndoAll]);
         cx.update(|cx| assert!(page.read(cx).values.busy));
     }
 }
