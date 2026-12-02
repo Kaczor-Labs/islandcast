@@ -323,6 +323,7 @@ fn disabling_music_block_forgets_processes_that_may_exit_while_disabled() {
 #[derive(Debug)]
 pub(super) struct FakeAudio {
     output: Cell<Option<OutputId>>,
+    uid: Cell<&'static str>,
     controls: Vec<(VolumeControl, Fraction)>,
     channels: Vec<u32>,
     muted: Option<bool>,
@@ -332,6 +333,8 @@ pub(super) struct FakeAudio {
     reject_channel: Option<VolumeControl>,
     round_below: Option<Fraction>,
     swap_on_readback: bool,
+    change_uid_on_readback: bool,
+    change_uid_on_read: Cell<bool>,
     writes: Vec<(VolumeControl, Fraction)>,
     waits: Cell<u32>,
 }
@@ -340,6 +343,7 @@ impl Default for FakeAudio {
     fn default() -> Self {
         Self {
             output: Cell::new(Some(OutputId(1))),
+            uid: Cell::new("original"),
             controls: vec![(VolumeControl::Main, Fraction::HALF)],
             channels: Vec::new(),
             muted: Some(false),
@@ -349,6 +353,8 @@ impl Default for FakeAudio {
             reject_channel: None,
             round_below: None,
             swap_on_readback: false,
+            change_uid_on_readback: false,
+            change_uid_on_read: Cell::new(false),
             writes: Vec::new(),
             waits: Cell::new(0),
         }
@@ -362,6 +368,10 @@ impl AudioOutput for FakeAudio {
 
     fn default_output(&self) -> Option<OutputId> {
         self.output.get()
+    }
+
+    fn output_uid(&self, _: OutputId) -> Option<String> {
+        Some(self.uid.get().into())
     }
 
     fn stereo_channels(&self, _: OutputId) -> Vec<u32> {
@@ -397,6 +407,9 @@ impl AudioOutput for FakeAudio {
     }
 
     fn muted(&self, _: OutputId) -> Option<bool> {
+        if self.change_uid_on_read.replace(false) {
+            self.uid.set("reconnected");
+        }
         self.muted
     }
 
@@ -413,6 +426,9 @@ impl AudioOutput for FakeAudio {
         self.waits.set(self.waits.get() + 1);
         if self.swap_on_readback {
             self.output.set(Some(OutputId(2)));
+        }
+        if self.change_uid_on_readback {
+            self.uid.set("replacement");
         }
     }
 }
@@ -555,6 +571,29 @@ fn blocked_missing_or_replaced_output_does_not_report_success() {
 }
 
 #[test]
+fn a_reused_output_id_cancels_the_step_when_its_uid_changes() {
+    let mut levels = AudioLevels::default();
+    let mut audio = FakeAudio {
+        muted: Some(true),
+        change_uid_on_readback: true,
+        ..FakeAudio::default()
+    };
+    assert_eq!(
+        levels.run(
+            AudioAction::Step(Direction::Up, Step::Normal),
+            &mut audio,
+            || false
+        ),
+        Err(AudioError::Cancelled)
+    );
+    assert_eq!(audio.output.get(), Some(OutputId(1)));
+    assert_eq!(audio.uid.get(), "replacement");
+    assert_eq!(audio.writes.len(), 1);
+    assert_eq!(audio.waits.get(), 1);
+    assert_eq!(audio.muted, Some(true), "never unmute the replacement");
+}
+
+#[test]
 fn unchanging_end_stop_and_explicit_audio_actions_return_actual_levels() {
     let mut levels = AudioLevels::default();
     let mut audio = FakeAudio {
@@ -606,6 +645,23 @@ fn audio_observation_stays_quiet_on_first_read_same_value_or_device_change() {
     audio.controls[0].1 = fraction(0.3);
     assert_eq!(levels.observe(&audio, Switch::Off), None);
     assert_eq!(levels.observe(&audio, Switch::On), None);
+}
+
+#[test]
+fn audio_observation_ignores_a_reused_output_id() {
+    let mut levels = AudioLevels::default();
+    let mut audio = FakeAudio::default();
+    assert_eq!(levels.observe(&audio, Switch::On), None);
+
+    audio.uid.set("replacement");
+    audio.controls[0].1 = fraction(0.25);
+    assert_eq!(levels.observe(&audio, Switch::On), None);
+
+    audio.controls[0].1 = fraction(0.75);
+    assert_eq!(levels.observe(&audio, Switch::On), Some(sound(0.75, false)));
+
+    audio.change_uid_on_read.set(true);
+    assert_eq!(AudioLevels::read(&audio), None);
 }
 
 #[test]

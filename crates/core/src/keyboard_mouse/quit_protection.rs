@@ -178,12 +178,10 @@ impl Engine {
     /// When the pending confirmation fires (hold) or lapses (double press), in uptime seconds.
     #[must_use]
     pub fn deadline(&self) -> Option<f64> {
-        self.pending.as_ref().map(|pending| {
-            pending.started
-                + match pending.mode {
-                    QuitMode::Hold => HOLD_INTERVAL,
-                    QuitMode::DoublePress => DOUBLE_PRESS_INTERVAL,
-                }
+        self.pending.as_ref().map(|pending| match pending.mode {
+            QuitMode::Hold => pending.started + HOLD_INTERVAL,
+            // The last valid double press is inclusive.
+            QuitMode::DoublePress => (pending.started + DOUBLE_PRESS_INTERVAL).next_up(),
         })
     }
 
@@ -329,21 +327,19 @@ impl Engine {
         let (Some(pending), Some(deadline)) = (&self.pending, self.deadline()) else {
             return Decision::Pass;
         };
-        if pending.mode == QuitMode::DoublePress {
-            if timestamp > deadline {
-                self.pending = None;
-            }
-            return Decision::Pass;
-        }
         if timestamp < deadline {
             return Decision::Pass;
         }
-        let action = Action {
-            target: pending.target.clone(),
-            key_code: pending.key.code,
+        let decision = if pending.mode == QuitMode::Hold {
+            Decision::Quit(Action {
+                target: pending.target.clone(),
+                key_code: pending.key.code,
+            })
+        } else {
+            Decision::Pass
         };
         self.pending = None;
-        Decision::Quit(action)
+        decision
     }
 }
 
@@ -356,12 +352,24 @@ pub struct Action {
     pub key_code: u16,
 }
 
+impl Action {
+    /// Requests termination only for the original front app and returns the key to replay on refusal.
+    pub fn replay_after_request(
+        &self,
+        frontmost: Option<&Target>,
+        request_termination: impl FnOnce(i32) -> bool,
+    ) -> Option<u16> {
+        (frontmost == Some(&self.target) && !request_termination(self.target.process_identifier))
+            .then_some(self.key_code)
+    }
+}
+
 /// What the main thread has to do after the tap thread's events.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     /// The quits confirmed since the last drain, oldest first.
     pub actions: Vec<Action>,
-    /// The engine's deadline; the ticker runs while there is one.
+    /// The engine's next one-shot deadline in uptime seconds, if a confirmation is pending.
     pub deadline: Option<f64>,
 }
 
@@ -472,6 +480,37 @@ mod tests {
     }
 
     #[test]
+    fn double_press_expires_at_its_one_shot_deadline() {
+        let mut engine = Engine::new(Configuration {
+            mode: QuitMode::DoublePress,
+            ..Configuration::default()
+        });
+        let app = target();
+        let down = Event::KeyDown {
+            key: key(QUIT_KEY_CODE),
+            modifiers: Modifiers::COMMAND,
+            is_repeat: false,
+        };
+        engine.consume(down.clone(), 1.0, Some(&app));
+        engine.consume(Event::KeyUp(key(QUIT_KEY_CODE)), 1.1, Some(&app));
+        let deadline = engine.deadline().unwrap();
+        assert!(
+            deadline > 2.0,
+            "the second press is valid through 2 seconds"
+        );
+        let mut confirmed = engine.clone();
+        assert!(matches!(
+            confirmed.consume(down, 2.0, Some(&app)),
+            Decision::Quit(_)
+        ));
+        assert_eq!(
+            engine.consume(Event::Tick, deadline, Some(&app)),
+            Decision::Pass
+        );
+        assert_eq!(engine.deadline(), None, "the expiry needs only one wake");
+    }
+
+    #[test]
     fn confirmed_hold_replays_the_physical_key_that_started_it() {
         let mut session = Session {
             target: Some(target()),
@@ -494,6 +533,26 @@ mod tests {
                 .swallow
         );
         assert!(session.consume(Event::KeyUp(layout_q), 2.0).swallow);
-        assert_eq!(session.drain(2.1).actions[0].key_code, 42);
+        let snapshot = session.drain(2.1);
+        assert_eq!(snapshot.deadline, None);
+        let action = &snapshot.actions[0];
+        let front = target();
+        assert_eq!(
+            action.replay_after_request(Some(&front), |pid| {
+                assert_eq!(pid, front.process_identifier);
+                false
+            }),
+            Some(42)
+        );
+        assert_eq!(action.replay_after_request(Some(&front), |_| true), None);
+        let replacement = Target {
+            bundle_identifier: "other.app".into(),
+            ..front
+        };
+        assert_eq!(
+            action.replay_after_request(Some(&replacement), |_| panic!("quit for stale target")),
+            None
+        );
+        assert!(session.drain(2.2).actions.is_empty(), "confirm only once");
     }
 }
