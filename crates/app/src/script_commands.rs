@@ -47,7 +47,11 @@ fn directory() -> PathBuf {
 }
 
 pub(super) fn folder_row(cx: &mut App) -> AnyView {
-    let row = cx.new(|_| FolderRow::new(directory().display().to_string(), "Not read yet".into()));
+    let (path, summary) = cx
+        .try_global::<Active>()
+        .map(|active| active.0.read(cx).row_state())
+        .unwrap_or_else(|| (directory().display().to_string(), "Not read yet".into()));
+    let row = cx.new(|_| FolderRow::new(path, summary));
     cx.subscribe(&row, |_, intent: &FolderIntent, cx| {
         let intent = *intent;
         update(cx, move |runtime, cx| runtime.intent(intent, cx));
@@ -104,31 +108,34 @@ impl Runtime {
     }
 
     fn apply(&mut self, catalog: Catalog, cx: &mut Context<Self>) {
-        if catalog == self.catalog {
-            return;
+        if catalog != self.catalog {
+            let entries = catalog.entries();
+            self.island.view.update(cx, |view, cx| {
+                view.palette_mut()
+                    .index
+                    .replace_commands(|id| id.starts_with(ENTRY_PREFIX), entries);
+                cx.notify();
+            });
+            self.catalog = catalog;
         }
-        let entries = catalog.entries();
-        self.island.view.update(cx, |view, cx| {
-            view.palette_mut()
-                .index
-                .replace_commands(|id| id.starts_with(ENTRY_PREFIX), entries);
-            cx.notify();
-        });
-        self.catalog = catalog;
         self.refresh_row(cx);
     }
 
-    fn refresh_row(&self, cx: &mut App) {
-        let Some(row) = cx.try_global::<Row>().map(|row| row.0.clone()) else {
-            return;
-        };
+    fn row_state(&self) -> (String, String) {
         let count =
             |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         let mut summary = count(self.catalog.commands.len(), "command", "commands");
         if !self.catalog.skipped.is_empty() {
             summary.push_str(&format!(", {} skipped", self.catalog.skipped.len()));
         }
-        let path = self.directory.display().to_string();
+        (self.directory.display().to_string(), summary)
+    }
+
+    fn refresh_row(&self, cx: &mut App) {
+        let Some(row) = cx.try_global::<Row>().map(|row| row.0.clone()) else {
+            return;
+        };
+        let (path, summary) = self.row_state();
         row.update(cx, |row, cx| row.set_state(path, summary, cx));
     }
 
@@ -144,7 +151,6 @@ impl Runtime {
                     cx.update(|cx| {
                         update(cx, |runtime, cx| {
                             runtime.directory = chosen;
-                            runtime.catalog = Catalog::default();
                             runtime.refresh_row(cx);
                             runtime.reload(cx);
                         });

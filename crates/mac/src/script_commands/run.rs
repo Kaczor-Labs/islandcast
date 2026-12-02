@@ -55,7 +55,7 @@ pub(super) fn run_within(
             };
         }
     };
-    let group = i32::try_from(child.id()).ok();
+    let group = i32::try_from(child.id()).ok().filter(|&id| id > 0);
     let (send, receive) = mpsc::channel();
     let stdout = drain(child.stdout.take(), limit, send.clone());
     let stderr = drain(child.stderr.take(), limit, send.clone());

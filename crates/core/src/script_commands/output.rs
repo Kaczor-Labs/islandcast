@@ -87,8 +87,9 @@ pub fn presentation(title: &str, mode: Mode, finished: &Finished) -> Presentatio
                 .unwrap_or(&status)
                 .to_owned(),
         );
-        if card.title != status {
-            card.subtitle = Some(status);
+        let subtitle = super::card::line_text(&status);
+        if card.title != subtitle {
+            card.subtitle = Some(subtitle);
         }
         card.tone = Tone::Danger;
         return Presentation::Card(card);

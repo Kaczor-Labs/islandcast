@@ -380,3 +380,33 @@ fn a_scan_lists_valid_executables_by_title_and_skips_the_rest() {
     assert_eq!(catalog.entries().len(), 2);
     assert!(scan(&folder.path().join("missing")).commands.is_empty());
 }
+
+#[test]
+fn duplicate_placeholders_skip_already_used_suffixes() {
+    let command = command(
+        "# @raycast.title T\n# @raycast.mode silent\n\
+         # @raycast.argument1 { \"type\": \"text\", \"placeholder\": \"A\" }\n\
+         # @raycast.argument2 { \"type\": \"text\", \"placeholder\": \"A 3\" }\n\
+         # @raycast.argument3 { \"type\": \"text\", \"placeholder\": \"A\" }\n",
+    );
+    let names: Vec<String> = command
+        .fields()
+        .into_iter()
+        .map(|field| field.name)
+        .collect();
+    assert_eq!(names, ["A", "A 3", "A 4"]);
+}
+
+#[test]
+fn failure_status_subtitle_is_capped_to_line_limit() {
+    let long_title = "x".repeat(150);
+    let Presentation::Card(card) = presentation(
+        &long_title,
+        Mode::Compact,
+        &finished(Exit::Code(2), "", "boom\n"),
+    ) else {
+        panic!("a failure is shown");
+    };
+    let subtitle = card.subtitle.expect("subtitle holds failure status");
+    assert_eq!(subtitle.chars().count(), 120);
+}

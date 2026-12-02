@@ -64,7 +64,15 @@ impl ScriptCommand {
         for (index, spec) in self.header.arguments.iter().enumerate() {
             let mut name = spec.placeholder.clone();
             if fields.iter().any(|field| field.name == name) {
-                name = format!("{name} {}", index + 1);
+                let mut suffix = index + 1;
+                loop {
+                    let candidate = format!("{name} {suffix}");
+                    if !fields.iter().any(|field| field.name == candidate) {
+                        name = candidate;
+                        break;
+                    }
+                    suffix += 1;
+                }
             }
             fields.push(Argument {
                 name,

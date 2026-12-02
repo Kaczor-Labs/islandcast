@@ -162,6 +162,10 @@ fn optional(text: Option<String>, limit: usize, single_line: bool) -> Option<Str
     })
 }
 
+pub(crate) fn line_text(text: &str) -> String {
+    line(text, LINE_LIMIT)
+}
+
 fn line(text: &str, limit: usize) -> String {
     text.split_whitespace()
         .collect::<Vec<_>>()
