@@ -214,7 +214,10 @@ impl Snippets {
 
 fn snippet(id: Id, draft: Draft, source: &str) -> Snippet {
     // The parser keeps the body as a byte-exact suffix of the source.
-    let revision_header = source[..source.len() - draft.body.len()].to_owned();
+    let revision_header = source
+        .strip_suffix(draft.body.as_str())
+        .expect("the snippet body must be an exact suffix of its source")
+        .to_owned();
     Snippet {
         id,
         content: Arc::new(SnippetContent {
@@ -299,6 +302,19 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "the snippet body must be an exact suffix of its source")]
+    fn rejects_a_body_that_is_not_the_source_suffix() {
+        snippet(
+            Id(PathBuf::from("entry.md")),
+            Draft {
+                body: "Z".into(),
+                ..Draft::default()
+            },
+            "éX",
+        );
+    }
 
     #[test]
     fn clones_share_the_body_and_keep_exact_revision_checks() {

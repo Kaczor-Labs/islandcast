@@ -1,5 +1,6 @@
 // Ported from Tinycast, Tinycast/Features/Emoji/UI/EmojiGridView.swift and Tinycast/Palette/RootPaletteView.swift, ea30b309809b1337a7716c4239a28a119d831fc5, AGPL-3.0-or-later.
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{Disableable, Selectable, Sizable};
@@ -275,6 +276,10 @@ impl Launcher {
                 .when_some(self.emoji.storage_warning, |view, warning| {
                     view.child(
                         div()
+                            .id("emoji-storage-warning")
+                            .test_support()
+                            .role(gpui_kit::accesskit::Role::Status)
+                            .aria_label(warning)
                             .flex_none()
                             .mb(px(spacing::SM))
                             .px(px(spacing::SM))

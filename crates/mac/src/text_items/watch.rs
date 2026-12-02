@@ -16,7 +16,8 @@ use objc2_core_services::{
     FSEventStreamSetDispatchQueue, FSEventStreamStart, FSEventStreamStop,
     kFSEventStreamCreateFlagFileEvents, kFSEventStreamCreateFlagWatchRoot,
     kFSEventStreamEventFlagEventIdsWrapped, kFSEventStreamEventFlagMustScanSubDirs,
-    kFSEventStreamEventFlagRootChanged, kFSEventStreamEventIdSinceNow,
+    kFSEventStreamEventFlagRootChanged, kFSEventStreamEventFlagUnmount,
+    kFSEventStreamEventIdSinceNow,
 };
 
 /// Seconds the stream gathers changes before reporting them, so a burst of writes reloads once.
@@ -173,7 +174,10 @@ unsafe extern "C-unwind" fn receive(
         )
     };
     let lost = flags.iter().any(|&flag| {
-        flag & (kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagEventIdsWrapped) != 0
+        flag & (kFSEventStreamEventFlagRootChanged
+            | kFSEventStreamEventFlagEventIdsWrapped
+            | kFSEventStreamEventFlagUnmount)
+            != 0
     });
     let changed = flags
         .iter()
@@ -207,8 +211,9 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::SnippetWatch;
+    use super::{Context, NonNull, Path, SnippetWatch, receive};
     use islandcast_core::text_items::snippets::Snippets;
+    use objc2_core_services::kFSEventStreamEventFlagUnmount;
 
     /// The longest the system may take to report a change; a passing run returns far sooner.
     const DELIVERY: Duration = Duration::from_secs(5);
@@ -232,6 +237,36 @@ mod tests {
 
         std::fs::write(&external, "after").unwrap();
         assert_eq!(changes.recv_timeout(DELIVERY), Ok(true));
+    }
+
+    #[test]
+    fn reports_a_lost_watch_when_a_volume_unmounts() {
+        let (sender, changes) = mpsc::channel();
+        let mut context = Context {
+            folder: Path::new("/test-volume/library").to_owned(),
+            linked_paths: Vec::new(),
+            on_change: std::sync::Mutex::new(Box::new(move |result| sender.send(result).unwrap())),
+        };
+        let mut path = c"/test-volume".as_ptr();
+        let mut flags = kFSEventStreamEventFlagUnmount;
+        let mut id = 0;
+        // SAFETY: The callback reads a live context and one valid path, flag, and event ID.
+        unsafe {
+            receive(
+                std::ptr::null(),
+                NonNull::from(&mut context).cast().as_ptr(),
+                1,
+                NonNull::from(&mut path).cast(),
+                NonNull::from(&mut flags),
+                NonNull::from(&mut id),
+            );
+        }
+        assert!(
+            changes
+                .try_recv()
+                .expect("unmount reports a lost watch")
+                .is_err()
+        );
     }
 
     #[test]

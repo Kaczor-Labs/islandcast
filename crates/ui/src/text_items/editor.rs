@@ -608,20 +608,21 @@ pub(super) fn argument_fields(
         .map(|argument| {
             // An options list has no empty state, so it starts on its first choice
             // (Tinycast/Features/Snippets/UI/SnippetArgumentsState.swift:17-18).
-            let value = values
+            let preferred = values
                 .get(&argument.name)
                 .map(String::as_str)
-                .or(argument.default.as_deref())
-                .or(argument
-                    .options
-                    .first()
-                    .filter(|_| first_option)
-                    .map(String::as_str))
-                .unwrap_or_default();
+                .or(argument.default.as_deref());
+            let first_choice = argument.options.first().filter(|_| first_option);
+            let value = match first_choice {
+                Some(first) => preferred
+                    .filter(|value| argument.options.iter().any(|option| option == *value))
+                    .unwrap_or(first),
+                None => preferred.unwrap_or_default(),
+            };
             let input = input(value, &argument.name, window, cx);
             let options_focus =
                 (!argument.options.is_empty()).then(|| cx.focus_handle().tab_stop(true));
-            let choice_only = first_option && options_focus.is_some();
+            let choice_only = first_choice.is_some();
             ArgumentField {
                 argument,
                 input,
@@ -655,9 +656,10 @@ pub(super) fn composing(fields: &[ArgumentField], cx: &App) -> bool {
 }
 
 pub(super) fn argument_focused(fields: &[ArgumentField], window: &Window, cx: &App) -> bool {
-    fields
-        .iter()
-        .any(|field| field.input.read(cx).focus_handle(cx).is_focused(window))
+    option_focused(fields, window)
+        || fields
+            .iter()
+            .any(|field| field.input.read(cx).focus_handle(cx).is_focused(window))
 }
 
 pub(super) fn option_focused(fields: &[ArgumentField], window: &Window) -> bool {

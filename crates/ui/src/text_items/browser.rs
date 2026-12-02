@@ -659,7 +659,7 @@ mod tests {
     use crate::text_items::{Page, Screen, tests::open};
 
     #[gpui_kit::test]
-    fn tab_cycles_between_search_and_quicklink_arguments(cx: &mut TestAppContext) {
+    fn quicklink_arguments_keep_focus_during_keyboard_navigation(cx: &mut TestAppContext) {
         let (window, view, _) = open(Screen::Browse(LibraryKind::Quicklinks), cx);
         cx.update_window(window, |_, window, cx| {
             let stops = view.update(cx, |page, cx| {
@@ -709,6 +709,22 @@ mod tests {
                     "{key} should focus stop {expected}"
                 );
             }
+
+            stops[2].focus(window, cx);
+            window.press("escape", cx);
+            let escape_returns_to_search = stops[0].is_focused(window);
+
+            stops[2].focus(window, cx);
+            window.press("down", cx);
+            window.press("up", cx);
+            let arrows_keep_arguments = matches!(
+                &view.read(cx).page,
+                Page::Browse(browser) if browser.arguments.is_some()
+            );
+            assert_eq!(
+                (escape_returns_to_search, arrows_keep_arguments),
+                (true, true)
+            );
         })
         .unwrap();
     }

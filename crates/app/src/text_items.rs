@@ -618,6 +618,10 @@ impl Runtime {
                 self.linked_paths.take();
             }
             self.snippets.replace(Some(library));
+        } else {
+            self.snippets.take();
+            self.watch.take();
+            self.linked_paths.take();
         }
         let snapshot = match load.result {
             Ok((snapshot, linked_paths)) => {
@@ -1003,6 +1007,31 @@ fn epoch() -> i64 {
 mod tests {
     use super::*;
     use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn failed_snippet_open_discards_the_library_and_watch(cx: &mut TestAppContext) {
+        let data = tempfile::tempdir().unwrap();
+        let folder = snippets::Preferences::default().folder(data.path());
+        let library = snippets::Snippets::open(&folder).unwrap();
+        let watch = SnippetWatch::start(library.folder(), |_| {}).unwrap();
+        std::fs::rename(&folder, data.path().join("moved")).unwrap();
+        std::fs::write(&folder, "not a directory").unwrap();
+
+        cx.update(|cx| {
+            let (events, _) = async_channel::unbounded();
+            let runtime = Runtime::new(&Rc::default(), data.path().to_owned(), events, cx);
+            runtime.snippets.replace(Some(library));
+            runtime.watch.replace(Some(watch));
+            runtime.linked_paths.replace(Some(Vec::new()));
+
+            runtime.apply_snippet_load(SnippetLoad::read(folder, true), true);
+
+            assert!(runtime.snippet_error.borrow().is_some());
+            assert!(runtime.snippets.borrow().is_none());
+            assert!(runtime.watch.borrow().is_none());
+            assert!(runtime.linked_paths.borrow().is_none());
+        });
+    }
 
     #[gpui_kit::test]
     fn snippet_reload_can_return_before_loading_the_folder(cx: &mut TestAppContext) {

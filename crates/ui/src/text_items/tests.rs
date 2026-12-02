@@ -212,14 +212,14 @@ fn settings_lists_snippets_by_name_while_the_browser_keeps_pins_first() {
 }
 
 #[gpui_kit::test]
-fn a_required_choice_starts_on_its_first_option(cx: &mut TestAppContext) {
+fn snippet_choice_clamps_its_default_and_accepts_a_dropdown_selection(cx: &mut TestAppContext) {
     let (window, _, events) = open(
         Screen::Arguments(
             "Status".into(),
             vec![Argument {
                 name: "Mood".into(),
                 options: vec!["calm".into(), "busy".into()],
-                default: None,
+                default: Some("undeclared".into()),
                 required: true,
             }],
             Arguments::new(),
@@ -231,13 +231,18 @@ fn a_required_choice_starts_on_its_first_option(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.input("arbitrary text", cx);
         window.press("enter", cx);
+        window.click("argument-options-Mood", cx);
+        assert!(window.within("popup-menu").find(1usize).visible());
+        window.within("popup-menu").click(1usize, cx);
+        window.click("submit-arguments", cx);
     })
     .expect("the prompt is open");
     let events = events.borrow();
-    let [Request::Submit(values)] = events.as_slice() else {
-        panic!("one answer should be sent");
+    let [Request::Submit(initial), Request::Submit(changed)] = events.as_slice() else {
+        panic!("both submissions should be sent");
     };
-    assert_eq!(values.get("Mood").map(String::as_str), Some("calm"));
+    assert_eq!(initial.get("Mood").map(String::as_str), Some("calm"));
+    assert_eq!(changed.get("Mood").map(String::as_str), Some("busy"));
 }
 
 #[gpui_kit::test]
