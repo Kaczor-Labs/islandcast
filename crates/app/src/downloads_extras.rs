@@ -337,7 +337,7 @@ impl Runtime {
         });
         let scripts = Scripts::list(&self.store).unwrap_or_default();
         // A switched-off script holds no shortcut, as its row leaves with its module
-        // (Tinycast/Features/Notchcast/Core/Service/NotchcastController.swift:186).
+        // (Tinycast/Features/…/Core/Service/…Controller.swift:186).
         let scripts = scripts.iter().filter_map(|row| {
             row.title()?;
             (self.settings.scripts && row.draft.enabled).then_some(())?;
@@ -572,7 +572,7 @@ impl Runtime {
                 self.settings.markdown_folder = None;
             }
             // Settings runs the same command as the launcher
-            // (Tinycast/Features/Notchcast/Downloads/Service/DownloadsModule+DistillQueue.swift:18).
+            // (Tinycast/Features/…/Downloads/Service/DownloadsModule+DistillQueue.swift:18).
             Intent::ReleaseDistill => self.queue_command(Builtin::RunDistill, cx),
             Intent::Retry(kind, jobs) => {
                 let queue = if kind == QueueKind::Distill {

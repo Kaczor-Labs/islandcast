@@ -3,7 +3,7 @@
 // Tinycast/Features/Launcher/Service/VisibilityStore.swift. AGPL-3.0-or-later.
 //
 // Changed in the port: the source keeps both sets in `UserDefaults`; here the app stores them.
-// Hotkey gating is not ported, because Islandcast has no per-entry hotkeys.
+// Hotkey gating lives with the hot keys (`app_hotkeys.rs`): a hidden row keeps its hot key.
 
 //! Which entries and categories the launcher lists.
 

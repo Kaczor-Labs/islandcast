@@ -744,3 +744,36 @@ fn return_on_a_root_snippet_pastes_it() {
         ))
     );
 }
+
+#[test]
+fn a_hidden_application_leaves_search_but_keeps_its_alias_and_hot_key() {
+    let nothing = HashSet::new();
+    let mut palette = palette();
+    let chord = crate::chord::Chord {
+        key_code: 46,
+        modifiers: crate::chord::Modifiers {
+            command: true,
+            ..Default::default()
+        },
+    };
+    palette.aliases.set_alias("ml", "com.example.mail");
+    palette.app_hotkeys.set("com.example.mail", Some(chord));
+    palette
+        .visibility
+        .set_item_visible(false, "com.example.mail");
+    for query in ["mail", "ml"] {
+        palette.set_query(query);
+        assert!(
+            !names(&palette, &nothing).contains(&"Mail".to_owned()),
+            "query {query:?}"
+        );
+    }
+    let registered: Vec<_> = palette
+        .app_hotkeys
+        .registrations(&palette.visibility)
+        .collect();
+    assert_eq!(registered, [("com.example.mail", chord)]);
+    assert_eq!(palette.aliases.alias("com.example.mail"), Some("ml"));
+    let listed = palette.settings_items(Kind::Application, "mail", NOW);
+    assert_eq!(listed.len(), 1, "Settings still lists the hidden row");
+}

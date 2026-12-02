@@ -748,7 +748,7 @@ fn host_matches(host: &str, domain: &str) -> bool {
 }
 
 /// One part of a transcript's file name, cleaned as
-/// Tinycast/Features/Notchcast/Downloads/Model/DistillTranscript.swift:38 does: `: ` becomes
+/// Tinycast/Features/…/Downloads/Model/DistillTranscript.swift:38 does: `: ` becomes
 /// ` - `, other unsafe characters `-`, at most 100 bytes.
 fn transcript_part(value: &str) -> String {
     let replaced: String = value

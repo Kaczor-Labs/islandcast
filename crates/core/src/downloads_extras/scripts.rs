@@ -123,7 +123,7 @@ impl Row {
     }
 
     /// The launcher row: the terminal glyph, found by `script` and `shell` too
-    /// (Tinycast/Features/Notchcast/ScriptCommands/Service/ScriptCommandsModule.swift:9 and :121).
+    /// (Tinycast/Features/…/ScriptCommands/Service/ScriptCommandsModule.swift:9 and :121).
     pub fn entry(&self) -> Option<crate::launcher::index::Entry> {
         use crate::launcher::index::{Entry, Kind};
 

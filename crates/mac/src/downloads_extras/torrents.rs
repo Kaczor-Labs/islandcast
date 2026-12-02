@@ -167,7 +167,7 @@ impl System for Aria2 {
             "followedBy",
             "errorMessage",
             // The torrent's name, once a magnet's metadata arrives
-            // (Tinycast/Features/Notchcast/Downloads/Service/Aria2Session.swift:70).
+            // (Tinycast/Features/…/Downloads/Service/Aria2Session.swift:70).
             "bittorrent"
         ]);
         let result = match session.rpc("tellStatus", vec![json!(gid), fields]) {

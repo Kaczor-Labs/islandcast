@@ -473,7 +473,7 @@ impl Page {
                 .disabled(!on),
             );
         }
-        // Only Distill rows can be removed (Tinycast/Features/Notchcast/Downloads/UI/
+        // Only Distill rows can be removed (Tinycast/Features/…/Downloads/UI/
         // DistillQueueView.swift:115); regular rows leave after a week on their own.
         if queue == QueueKind::Distill {
             row = row.trailing(
