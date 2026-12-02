@@ -121,6 +121,7 @@ pub struct Preferences {
     pub island_shows_in_captures: bool,
     #[serde(deserialize_with = "or_default")]
     pub island_appearance: crate::island::Appearance,
+    pub system_notices: crate::system_notices::Settings,
 }
 
 impl Default for Preferences {
@@ -132,6 +133,7 @@ impl Default for Preferences {
             animations_enabled: true,
             island_shows_in_captures: true,
             island_appearance: crate::island::Appearance::default(),
+            system_notices: crate::system_notices::Settings::default(),
         }
     }
 }

@@ -590,6 +590,16 @@ pub static ENTRIES: &[Entry] = &[
         "Reset to Defaults",
         &["island", "appearance", "pill", "placement"],
     ),
+    Entry::row(
+        Anchor::ISLAND_NOTICES,
+        "Low disk space",
+        &["storage", "free space", "notice", "alert"],
+    ),
+    Entry::row(
+        Anchor::ISLAND_NOTICES,
+        "Low battery",
+        &["power", "charge", "notice", "alert"],
+    ),
     Entry::pane(Tab::KeyboardMouse, &["islandcast", "addons"]),
     Entry::row(
         Anchor::KEYBOARD_MOUSE,
@@ -1148,6 +1158,8 @@ mod tests {
                 "Resting pill size",
                 "Resting pill opacity",
                 "Reset to Defaults",
+                "Low disk space",
+                "Low battery",
                 "Keyboard & Mouse",
                 "Hide with ⌘M",
                 "Show Desktop with F3",

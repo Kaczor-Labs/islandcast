@@ -1,4 +1,4 @@
-//! The island's capture-sharing and appearance preferences.
+//! The island's capture-sharing and appearance preferences, and the notices it shows.
 
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::select::{SelectEvent, SelectState};
@@ -23,6 +23,7 @@ pub struct Island {
     size: Picker,
     opacity: Picker,
     scroll: ScrollHandle,
+    notices: Option<gpui_kit::AnyView>,
 }
 
 impl EventEmitter<ShowInCaptures> for Island {}
@@ -63,7 +64,13 @@ impl Island {
                 cx,
             ),
             scroll: ScrollHandle::new(),
+            notices: None,
         }
+    }
+
+    /// Shows the low disk and low battery settings under the Island section.
+    pub fn attach_notices(&mut self, view: gpui_kit::AnyView) {
+        self.notices = Some(view);
     }
 
     pub fn set_shows(&mut self, shows: bool, cx: &mut Context<Self>) {
@@ -194,17 +201,15 @@ impl Render for Island {
                 .ok();
             },
         );
-        form::page(
-            "settings-island",
-            &self.scroll,
-            vec![
-                form::section(Some("Island"), vec![sharing.build()]),
-                form::section(
-                    Some("Appearance"),
-                    vec![displays.build(), size.build(), opacity.build(), reset],
-                ),
-            ],
-        )
+        let mut sections = vec![
+            form::section(Some("Island"), vec![sharing.build()]),
+            form::section(
+                Some("Appearance"),
+                vec![displays.build(), size.build(), opacity.build(), reset],
+            ),
+        ];
+        sections.extend(self.notices.clone().map(IntoElement::into_any_element));
+        form::page("settings-island", &self.scroll, sections)
     }
 }
 

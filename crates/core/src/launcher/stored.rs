@@ -215,6 +215,10 @@ mod tests {
                 size: crate::island::PillSize::Wide,
                 ..Default::default()
             },
+            system_notices: crate::system_notices::Settings {
+                battery_percent: 25,
+                ..Default::default()
+            },
         };
         palette.preferences = preferences.clone();
         let json = Stored::of(&palette, Some(DEFAULT_SHORTCUT)).to_json();
