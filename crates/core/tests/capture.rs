@@ -365,6 +365,21 @@ fn edit(capture: &mut Capture, fake: &Fake) -> (Job, Image) {
 }
 
 #[test]
+fn last_screenshot_holds_no_png_bytes_and_still_reopens() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut capture = Capture::new(Store::open(dir.path()).unwrap()).unwrap();
+    let fake = Fake::default();
+    assert!(capture.last_screenshot().is_none());
+    screen(&mut capture, &fake).unwrap();
+    let shot = capture.last_screenshot().unwrap().to_owned();
+    let image = solid(100, 100, 2.0, [40, 80, 120, 255]);
+    assert_eq!(fs::read(&shot).unwrap(), image.png().unwrap());
+    assert_eq!(edit(&mut capture, &fake).1, image);
+    drop(capture);
+    assert!(!shot.exists(), "the file goes with the session");
+}
+
+#[test]
 fn file_output_uses_density_and_never_clobbers_or_copies_after_write_failure() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();

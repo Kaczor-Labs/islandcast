@@ -1,15 +1,15 @@
 // Ported from Tinycast v0.17.0 (c2690533874e22df6bef89e8288b2e4e246bc258), AGPL-3.0-or-later.
 // Tinycast/Features/FileSearch/UI/FileSearchList.swift and Tinycast/Platform/Images/FileIconStamp.swift.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, Image, ImageFormat, ObjectFit, div, img,
-    prelude::*, px,
+    AnyElement, App, AppContext, Context, Entity, ObjectFit, RenderImage, div, img, prelude::*, px,
 };
+use islandcast_core::cache::BoundedCache;
 
+use crate::images::{decode_png, release};
 use crate::theme::{self, radius, size};
 
 const POINTS: f32 = size::RESULT_ROW_ICON;
@@ -18,10 +18,11 @@ const MAX_ICONS: usize = 8 * 1024 * 1024 / (PIXELS as usize * PIXELS as usize * 
 
 type Loader = Arc<dyn Fn(&Path, u32) -> Option<Vec<u8>> + Send + Sync>;
 
-/// Transient file-result icons. A close invalidates anything still being decoded.
+/// Transient file-result icons, decoded off the main thread and given back when evicted or
+/// cleared. A close invalidates anything still being decoded.
 pub struct FileIcons {
     load: Loader,
-    images: HashMap<PathBuf, Option<Arc<Image>>>,
+    images: BoundedCache<PathBuf, Option<Arc<RenderImage>>>,
     generation: u64,
 }
 
@@ -29,16 +30,24 @@ impl FileIcons {
     pub fn new(load: impl Fn(&Path, u32) -> Option<Vec<u8>> + Send + Sync + 'static) -> Self {
         Self {
             load: Arc::new(load),
-            images: HashMap::new(),
+            images: BoundedCache::new(MAX_ICONS),
             generation: 0,
         }
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if !self.images.is_empty() {
-            self.images.clear();
+            for picture in self.images.clear().into_iter().flatten() {
+                release(picture, cx);
+            }
             self.generation = self.generation.wrapping_add(1);
             cx.notify();
+        }
+    }
+
+    fn keep(&mut self, path: PathBuf, picture: Option<Arc<RenderImage>>, cx: &mut App) {
+        for old in self.images.insert(path, picture).into_iter().flatten() {
+            release(old, cx);
         }
     }
 
@@ -46,22 +55,20 @@ impl FileIcons {
         if self.images.contains_key(&path) {
             return;
         }
-        if self.images.len() >= MAX_ICONS {
-            self.clear(cx);
-        }
-        self.images.insert(path.clone(), None);
+        self.keep(path.clone(), None, cx);
         let load = self.load.clone();
         let work_path = path.clone();
         let generation = self.generation;
-        let task = cx.background_spawn(async move { load(&work_path, PIXELS) });
+        let task =
+            cx.background_spawn(async move { load(&work_path, PIXELS).and_then(decode_png) });
         cx.spawn(async move |view, cx| {
-            let image = task
-                .await
-                .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+            let picture = task.await;
             view.update(cx, |view, cx| {
                 if view.generation == generation {
-                    view.images.insert(path, image);
+                    view.keep(path, picture, cx);
                     cx.notify();
+                } else if let Some(picture) = picture {
+                    release(picture, cx);
                 }
             })
             .ok();

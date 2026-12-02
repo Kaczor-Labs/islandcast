@@ -48,7 +48,7 @@ pub enum StoreError {
 /// Persistent settings, custom sizes and shortcuts in one SQLite database.
 #[derive(Debug)]
 pub struct WindowStore {
-    db: Connection,
+    pub(crate) db: Connection,
 }
 
 impl WindowStore {
@@ -66,6 +66,7 @@ impl WindowStore {
     }
 
     fn from_connection(db: Connection) -> Result<Self, StoreError> {
+        crate::cache::limit_page_cache(&db, crate::cache::SMALL_STORE_KIB)?;
         db.execute_batch(
             "BEGIN;
              CREATE TABLE IF NOT EXISTS settings (

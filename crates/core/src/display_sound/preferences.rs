@@ -44,7 +44,7 @@ impl From<rusqlite::Error> for PreferencesError {
 
 /// The SQLite store for Display & Sound settings.
 #[derive(Debug)]
-pub struct Preferences(Connection);
+pub struct Preferences(pub(crate) Connection);
 
 impl Preferences {
     /// Opens or creates the feature database in the supplied directory.
@@ -58,6 +58,7 @@ impl Preferences {
     }
 
     fn initialize(connection: Connection) -> Result<Self, PreferencesError> {
+        crate::cache::limit_page_cache(&connection, crate::cache::SMALL_STORE_KIB)?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS toggles (
                 key TEXT PRIMARY KEY NOT NULL,

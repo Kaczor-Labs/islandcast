@@ -248,6 +248,15 @@ impl Launcher {
         }
     }
 
+    /// The launcher was hidden: it lets go of the page and every picture until it is shown
+    /// again. `present` would drop the page then anyway.
+    pub fn let_go(&mut self, cx: &mut Context<Self>) {
+        self.page = None;
+        self.page_focus = None;
+        self.images.clear(cx);
+        self.clear_file_images(cx);
+    }
+
     pub fn has_page(&self) -> bool {
         self.page.is_some()
     }
@@ -1247,7 +1256,6 @@ impl Launcher {
             bottom_distance: f64::from(max_scroll - scrolled),
             can_scroll: max_scroll > 0.0,
         };
-        let entries = self.palette.index.entries().to_vec();
         let mut children = Vec::with_capacity(items.len());
         for (item, (top, height)) in items.iter().zip(tops) {
             let middle = f64::from(top + height / 2.0 - scrolled);
@@ -1356,14 +1364,11 @@ impl Launcher {
                         Entry::new("fallback:search-files", command.name(), Kind::Command);
                     self.entry_row(*row, &fallback, None, *row == selection, opacity, cx)
                 }
-                ListItem::Entry { row, entry, slot } => self.entry_row(
-                    *row,
-                    &entries[*entry],
-                    *slot,
-                    *row == selection,
-                    opacity,
-                    cx,
-                ),
+                ListItem::Entry { row, entry, slot } => {
+                    // Only the rows in view are copied, not the whole index.
+                    let entry = self.palette.index.entries()[*entry].clone();
+                    self.entry_row(*row, &entry, *slot, *row == selection, opacity, cx)
+                }
             });
         }
         div()
@@ -1800,12 +1805,10 @@ impl Render for Launcher {
                 .into_any_element();
         }
         let now = (self.clock)();
-        let running = self.running.clone();
-        let version = self.version.clone();
         let environment = Environment {
             now,
-            running: &running,
-            version: &version,
+            running: &self.running,
+            version: &self.version,
         };
         let screen = self.palette.screen(environment);
         let selection = self.palette.selection(&screen);

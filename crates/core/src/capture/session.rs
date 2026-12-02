@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempPath};
 
 use super::editor::Editor;
 use super::{
@@ -80,7 +80,8 @@ pub struct Capture {
     still: Option<(Job, Stage)>,
     worker: Option<Cancellation>,
     sampler: Option<Job>,
-    original: Option<(Vec<u8>, f64)>,
+    /// The last screenshot, kept on disk rather than in memory, and its scale.
+    original: Option<(TempPath, f64)>,
 }
 
 impl Capture {
@@ -104,6 +105,11 @@ impl Capture {
     /// Access command settings, launcher matches and recent colors.
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// The private file holding the last screenshot for Edit Last Screenshot.
+    pub fn last_screenshot(&self) -> Option<&Path> {
+        self.original.as_ref().map(|(path, _)| path.as_ref())
     }
 
     /// Access the running preferences.
@@ -174,8 +180,9 @@ impl Capture {
                 Start::Screen(job, sharing, cancellation.clone()),
             ),
             Command::Edit => {
-                let (png, scale) = self.original.as_ref().ok_or(Error::NoOriginal)?;
-                let mut editor = Editor::new(Image::from_original(png, *scale)?);
+                let (path, scale) = self.original.as_ref().ok_or(Error::NoOriginal)?;
+                let png = std::fs::read(path).map_err(|_| Error::NoOriginal)?;
+                let mut editor = Editor::new(Image::from_original(&png, *scale)?);
                 editor.set_blur_seed(system.editor_seed()?);
                 (Stage::Editing, Start::Edit(job, Box::new(editor)))
             }
@@ -436,7 +443,7 @@ impl Capture {
         system: &impl System,
     ) -> Result<Output, Error> {
         if self.preferences.edit_after_capture {
-            self.original = Some((png, image.scale()));
+            self.original = keep_original(&png, image.scale());
             let mut editor = Editor::new(image);
             editor.set_blur_seed(system.editor_seed()?);
             self.still = Some((job, Stage::Editing));
@@ -449,7 +456,7 @@ impl Capture {
                 let _ = system.copy_png(&png);
             }),
         };
-        self.original = Some((png, image.scale()));
+        self.original = keep_original(&png, image.scale());
         result.map(|()| Output::Silent)
     }
 
@@ -468,6 +475,14 @@ impl Drop for Capture {
     fn drop(&mut self) {
         self.clear_still();
     }
+}
+
+/// Writes the last screenshot to a private temporary file, deleted when the session lets go.
+/// Without one, Edit Last Screenshot has nothing to open, as before any capture.
+fn keep_original(png: &[u8], scale: f64) -> Option<(TempPath, f64)> {
+    let mut file = NamedTempFile::new().ok()?;
+    file.write_all(png).ok()?;
+    Some((file.into_temp_path(), scale))
 }
 
 pub(super) fn write_unique(folder: &Path, stem: &str, png: &[u8]) -> Result<PathBuf, Error> {

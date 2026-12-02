@@ -39,7 +39,7 @@ impl From<rusqlite::Error> for StoreError {
 /// SQLite-backed settings, ordered favorites, and capped history.
 #[derive(Debug)]
 pub struct Store {
-    connection: Connection,
+    pub(crate) connection: Connection,
     pending_usage: Vec<Usage>,
 }
 
@@ -63,6 +63,7 @@ impl Store {
     }
 
     fn initialize(mut connection: Connection) -> Result<Self, StoreError> {
+        crate::cache::limit_page_cache(&connection, crate::cache::SMALL_STORE_KIB)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(
             "CREATE TABLE IF NOT EXISTS pins (

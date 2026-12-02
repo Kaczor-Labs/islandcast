@@ -6,6 +6,7 @@ pub mod backup;
 pub mod capture;
 pub mod clipboard;
 pub mod downloads_extras;
+mod memory;
 mod settings_window;
 mod shortcut;
 mod symbols;
@@ -20,6 +21,7 @@ pub use applications::{
     quit_application, running_applications, scan_applications, show_in_finder, toggle_application,
 };
 pub(crate) use downloads_extras::locate_executable;
+pub use memory::release_memory;
 pub use settings_window::SettingsWindow;
 pub use shortcut::{
     ActionShortcut, KeyCapture, ShortcutError, on_launcher_shortcut, set_launcher_shortcut,

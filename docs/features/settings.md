@@ -42,7 +42,7 @@ Code: `crates/core/src/settings` (pages, groups, back and forward, the window's 
 - An application's recorder refuses a chord that is taken and says who holds it for a second and a half: the launcher, a window command or another application by name, any other command as "another shortcut". While it waits, the launcher's shortcut, the window commands and the applications' hot keys are unregistered so the chord in force can be pressed again.
 - Changing Include Shift of the Hyper Key moves the launcher's and applications' Hyper hot keys to the new chord when it is available.
 - An alias is stored on Return, on Tab (which goes on to the item below) and on a click anywhere else. Escape puts the stored one back. A blank alias removes it.
-- The Settings window has no idle animation or timer. A hidden Settings window draws nothing.
+- The Settings window has no idle animation or timer. A hidden Settings window draws nothing. Closing it asks malloc to return the freed pages (`islandcast_mac::release_memory`).
 - The capture setting applies the same AppKit sharing type to the pill, launcher and Settings windows. macOS and capture tools may ignore the legacy exclusion flag.
 - After a visible change, render the pages offscreen and look at them: `cargo run -p islandcast --example shots -- <folder>`.
 

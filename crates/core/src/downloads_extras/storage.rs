@@ -22,7 +22,7 @@ pub enum StoreError {
 
 /// The feature's SQLite file in a caller-supplied directory.
 #[derive(Debug)]
-pub struct Store(Connection);
+pub struct Store(pub(crate) Connection);
 
 impl Store {
     /// Opens or creates the feature database and its tables.
@@ -36,6 +36,7 @@ impl Store {
     fn from_connection(connection: Connection) -> Result<Self, StoreError> {
         // The launcher also uses this store on the main thread.
         connection.busy_timeout(Duration::from_millis(250))?;
+        crate::cache::limit_page_cache(&connection, crate::cache::SMALL_STORE_KIB)?;
         connection.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = FULL;

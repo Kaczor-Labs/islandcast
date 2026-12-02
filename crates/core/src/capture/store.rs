@@ -15,7 +15,7 @@ pub struct StoreError(#[from] rusqlite::Error);
 
 /// SQLite preferences and a five-entry color history in the caller's data directory.
 #[derive(Debug)]
-pub struct Store(Connection);
+pub struct Store(pub(crate) Connection);
 
 impl Store {
     /// Open or create the capture database in an existing data directory.
@@ -27,6 +27,7 @@ impl Store {
     }
 
     fn initialize(mut connection: Connection) -> Result<Self, StoreError> {
+        crate::cache::limit_page_cache(&connection, crate::cache::SMALL_STORE_KIB)?;
         let migration = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         migration.execute_batch(
             "CREATE TABLE IF NOT EXISTS preferences (

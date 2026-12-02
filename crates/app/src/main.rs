@@ -366,13 +366,22 @@ fn start(cx: &mut App) {
     {
         let executor = cx.foreground_executor().clone();
         let app = cx.to_async();
-        let view = view.clone();
+        let island = Rc::downgrade(&bound);
         islandcast_mac::on_running_applications_changed(move || {
-            let (view, mut app) = (view.clone(), app.clone());
+            let (island, mut app) = (island.clone(), app.clone());
             executor
                 .spawn(async move {
+                    // A hidden launcher reads the list when it is next shown.
+                    let Some(island) = island
+                        .upgrade()
+                        .filter(|island| island.launcher.is_visible())
+                    else {
+                        return;
+                    };
                     let running = islandcast_mac::running_applications();
-                    view.update(&mut app, |view, cx| view.set_running(running, cx));
+                    island
+                        .view
+                        .update(&mut app, |view, cx| view.set_running(running, cx));
                 })
                 .detach();
         });
@@ -663,6 +672,14 @@ fn outline_rect(outline: Outline) -> Rect {
         width: f64::from(outline.width),
         height: f64::from(outline.height),
     }
+}
+
+/// Hands freed memory back to the system once the pictures released this turn are gone: they
+/// are dropped in deferred calls, which run in order.
+fn release_memory(cx: &mut App) {
+    cx.defer(|_| {
+        islandcast_mac::release_memory();
+    });
 }
 
 fn later_hide(island: &Rc<Island>, cx: &mut App) {
@@ -1155,6 +1172,10 @@ impl Island {
         display_sound::place_feedback(island, cx);
         clipboard::place_notice(cx);
         cx.update(text_items::launcher_closed);
+        // Its page and pictures are built again on the next summon.
+        island.view.update(cx, |view, cx| view.let_go(cx));
+        clipboard::shrink_memory();
+        cx.update(release_memory);
         // The next summon lists what is installed now.
         Self::rescan(island, cx);
     }
@@ -1235,6 +1256,7 @@ impl Island {
         settings.native.close();
         display_sound::place_feedback(self, cx);
         clipboard::place_notice(cx);
+        cx.update(release_memory);
     }
 
     /// Ends every Settings shortcut recorder, which resumes the shortcuts it paused.

@@ -6,6 +6,7 @@
 pub mod archives;
 #[cfg(feature = "storage")]
 pub mod backup;
+pub mod cache;
 pub mod capture;
 pub mod chord;
 pub mod clipboard;

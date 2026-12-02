@@ -47,6 +47,21 @@ pub fn history_pace(since_input: Duration, backlog: Backlog) -> Pace {
         Pace::Poll
     }
 }
+
+/// How many failed retries of a privacy purge's checkpoint may keep History's timer awake.
+pub const SECRET_CHECKPOINT_RETRIES: u32 = 20;
+
+/// The backlog a pending checkpoint leaves after `failures` failed retries. Past the limit it
+/// stops holding the timer; the next poll after input still retries it.
+#[must_use]
+pub fn checkpoint_backlog(failures: u32) -> Backlog {
+    if failures < SECRET_CHECKPOINT_RETRIES {
+        Backlog::Pending
+    } else {
+        Backlog::Clear
+    }
+}
+
 const MAX_FILES: usize = 32;
 const MAX_CAPTURE_HTML: usize = 256 * 1_024;
 

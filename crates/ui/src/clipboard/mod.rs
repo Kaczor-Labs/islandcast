@@ -28,7 +28,7 @@ use islandcast_core::clipboard::{
     filter_rows, info_rows, list_rows, matching, menu_header, offers_copy_text, row_title,
 };
 
-use crate::images::{Images, Weight};
+use crate::images::{Images, Weight, release};
 use crate::launcher::{back_button, page_header, page_search};
 use crate::theme::{self, font, radius, size, spacing};
 
@@ -58,12 +58,6 @@ pub fn decode(png: Vec<u8>, renderer: SvgRenderer) -> Option<Arc<RenderImage>> {
     Image::from_bytes(ImageFormat::Png, png)
         .to_image_data(renderer)
         .ok()
-}
-
-/// Gives a picture's pixels back, with its copy in every window's atlas.
-fn release(picture: Arc<RenderImage>, cx: &mut gpui_kit::App) {
-    // Deferred: a window being drawn is not among those the atlas copy is dropped from.
-    cx.defer(move |cx| cx.drop_image(picture, None));
 }
 
 /// What the screen asks of the app; the view itself never reads or writes the history.
@@ -105,7 +99,8 @@ pub struct Presented {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inspection {
     pub details: Details,
-    pub source_icon: Option<Arc<Image>>,
+    /// The source app's icon, from [`decode`]; the screen gives it back when it goes.
+    pub source_icon: Option<Arc<RenderImage>>,
     /// A referenced file that is no longer where it was copied from.
     pub is_missing: bool,
 }
@@ -257,7 +252,7 @@ impl History {
         self.entries = Vec::new();
         self.rows = Vec::new();
         self.landing = None;
-        self.inspection = None;
+        self.drop_inspection(cx);
         self.preview_text = None;
         self.asked = HashSet::new();
         self.drawn = HashSet::new();
@@ -267,7 +262,18 @@ impl History {
         if let Some((_, picture)) = self.preview.take() {
             release(picture, cx);
         }
+        self.images.clear(cx);
         cx.notify();
+    }
+
+    fn drop_inspection(&mut self, cx: &mut gpui_kit::App) {
+        if let Some(icon) = self
+            .inspection
+            .take()
+            .and_then(|(_, shown)| shown.source_icon)
+        {
+            release(icon, cx);
+        }
     }
 
     /// Whether the screen is the one on show, and so takes the keys.
@@ -350,8 +356,11 @@ impl History {
 
     pub fn set_inspection(&mut self, id: EntryId, inspection: Inspection, cx: &mut Context<Self>) {
         if self.is_shown && self.selected == Some(id) {
+            self.drop_inspection(cx);
             self.inspection = Some((id, inspection));
             cx.notify();
+        } else if let Some(icon) = inspection.source_icon {
+            release(icon, cx);
         }
     }
 
@@ -442,7 +451,7 @@ impl History {
         self.selected = id;
         self.follows = true;
         if self.inspection.as_ref().map(|(shown, _)| *shown) != id {
-            self.inspection = None;
+            self.drop_inspection(cx);
         }
         if self
             .preview

@@ -140,6 +140,9 @@ pub struct History {
     saves: bool,
 }
 
+/// The clipboard's page cache in KiB: larger than the other stores' for its search index.
+const PAGE_CACHE_KIB: u32 = 1_024;
+
 #[derive(Debug)]
 struct Store {
     db: Connection,
@@ -577,6 +580,18 @@ impl History {
         Ok(())
     }
 
+    /// Gives the pages SQLite no longer needs back to the system.
+    pub fn shrink_memory(&self) {
+        if let Some(store) = &self.store {
+            let _ = store.db.execute_batch("PRAGMA shrink_memory");
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connection(&self) -> Option<&Connection> {
+        self.store.as_ref().map(|store| &store.db)
+    }
+
     fn store_ref(&self) -> Result<&Store, HistoryError> {
         self.store.as_ref().ok_or(HistoryError::Disabled)
     }
@@ -662,6 +677,7 @@ impl Store {
         session: Option<TempDir>,
     ) -> Result<Self, HistoryError> {
         db.busy_timeout(std::time::Duration::ZERO)?;
+        crate::cache::limit_page_cache(&db, PAGE_CACHE_KIB)?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(ORDER_SCHEMA)?;

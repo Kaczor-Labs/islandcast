@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, AppContext, AsyncApp, Entity, ForegroundExecutor, Image,
-    ImageFormat, PathPromptOptions, Window,
+    AnyView, AnyWindowHandle, App, AppContext, AsyncApp, Entity, ForegroundExecutor,
+    PathPromptOptions, Window,
 };
 use islandcast::{images, now};
 use islandcast_core::clipboard::{
@@ -32,7 +32,7 @@ use islandcast_core::clipboard::{
     HistoryAction, HistoryDelivery, HistoryEffect, HistoryError, HistoryTarget, ImageCapture,
     ImageKeyRoute, ImageSaveError, ImageSaves, MAX_TEXT_LENGTH, OcrQueue, PREVIEW_PIXELS,
     PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteResult, ROW_PIXELS,
-    RenameFront, Settings, Switch, TypeFilter, notice,
+    RenameFront, Settings, Switch, TypeFilter, checkpoint_backlog, notice,
 };
 use islandcast_core::island::notice::{self as island_notice, Notice as IslandNotice, Stack};
 use islandcast_core::launcher::command::{self, Command as LauncherCommand};
@@ -132,7 +132,8 @@ struct Clipboard {
     /// The History screen was summoned by its shortcut, so Escape puts the launcher away.
     summoned: Cell<bool>,
     last_version: Cell<i64>,
-    secret_checkpoint: Cell<bool>,
+    /// A privacy purge's checkpoint still to be retried, with the retries that failed so far.
+    secret_checkpoint: Cell<Option<u32>>,
     /// A switch is on that needs Accessibility access the app does not have yet.
     awaits_trust: Cell<bool>,
     /// Advances when work on another thread is no longer wanted.
@@ -199,7 +200,7 @@ pub(crate) fn setup(island: &Rc<Island>, cx: &mut App) {
         applications: RefCell::new(HashMap::new()),
         target: Cell::new(HistoryTarget::Session),
         summoned: Cell::new(false),
-        secret_checkpoint: Cell::new(false),
+        secret_checkpoint: Cell::new(None),
         last_version: Cell::new(-1),
         awaits_trust: Cell::new(false),
         epoch: Arc::new(AtomicU64::new(0)),
@@ -350,6 +351,18 @@ pub(crate) fn run(command: LauncherCommand) {
     if let Some(clipboard) = CLIPBOARD.with(|slot| slot.borrow().clone()) {
         clipboard.later(move |clipboard, cx| clipboard.run(command, Origin::Launcher, cx));
     }
+}
+
+/// Gives back the pages SQLite cached for History while the launcher was open.
+pub(crate) fn shrink_memory() {
+    CLIPBOARD.with_borrow(|slot| {
+        if let Some(history) = slot
+            .as_ref()
+            .and_then(|clipboard| clipboard.history.try_borrow().ok())
+        {
+            history.shrink_memory();
+        }
+    });
 }
 
 pub(crate) fn run_taildrop(id: &str, cx: &mut App) {
@@ -877,11 +890,11 @@ pub(crate) fn end_secret_prompt(secret: Option<&str>, cx: &mut App) {
             .borrow_mut()
             .end_secret_prompt(&board, secret)
         {
-            Ok(truncated) => clipboard.secret_checkpoint.set(!truncated),
+            Ok(truncated) => clipboard.secret_checkpoint.set((!truncated).then_some(0)),
             Err(HistoryError::SecretKept) => {
                 clipboard.notify(notice::SECRET_KEPT, Tone::Danger, cx);
             }
-            Err(_) => clipboard.secret_checkpoint.set(true),
+            Err(_) => clipboard.secret_checkpoint.set(Some(0)),
         }
         if clipboard.screen_is_open(cx) {
             clipboard.refresh(cx);
@@ -902,20 +915,20 @@ impl Clipboard {
             }
             CaptureEvent::Stop => self.history.borrow_mut().capture().stop(),
             CaptureEvent::Poll => {
-                if self.secret_checkpoint.get()
-                    && self
+                if let Some(failures) = self.secret_checkpoint.get() {
+                    let done = self
                         .history
                         .borrow()
                         .retry_secret_checkpoint()
-                        .is_ok_and(|done| done)
-                {
-                    self.secret_checkpoint.set(false);
+                        .is_ok_and(|done| done);
+                    self.secret_checkpoint
+                        .set((!done).then(|| failures.saturating_add(1)));
                 }
                 let version = board.version();
                 let changed = self.last_version.replace(version) != version;
-                let indexes = self.history.borrow().settings().index_text;
+                let reads = self.has_ocr_work();
                 let trusted = self.awaits_trust.get() && mac::accessibility_granted();
-                if changed || indexes || trusted {
+                if changed || reads || trusted {
                     self.later(move |clipboard, cx| {
                         if trusted {
                             clipboard.settle(cx);
@@ -923,7 +936,9 @@ impl Clipboard {
                         if changed {
                             clipboard.poll(cx);
                         }
-                        clipboard.recognize(cx);
+                        if clipboard.has_ocr_work() {
+                            clipboard.recognize(cx);
+                        }
                     });
                 }
             }
@@ -933,16 +948,23 @@ impl Clipboard {
     /// Work that needs the History timer even while nobody is at the Mac: a privacy purge that
     /// must be retried, or text recognition with copies left to read.
     fn backlog(&self) -> Backlog {
-        let pending = self.secret_checkpoint.get()
-            || match (self.history.try_borrow(), self.ocr.try_borrow()) {
-                (Ok(history), Ok(ocr)) => ocr.has_work(&history),
-                // A borrow held elsewhere means work is under way.
-                _ => true,
-            };
-        if pending {
+        let checkpoint = self
+            .secret_checkpoint
+            .get()
+            .map_or(Backlog::Clear, checkpoint_backlog);
+        if checkpoint == Backlog::Pending || self.has_ocr_work() {
             Backlog::Pending
         } else {
             Backlog::Clear
+        }
+    }
+
+    /// Whether text recognition has copies left to read; off, it never has.
+    fn has_ocr_work(&self) -> bool {
+        match (self.history.try_borrow(), self.ocr.try_borrow()) {
+            (Ok(history), Ok(ocr)) => ocr.has_work(&history),
+            // A borrow held elsewhere means work is under way.
+            _ => true,
         }
     }
 
@@ -1390,7 +1412,7 @@ fn inspection(entry: &Entry, home: String) -> Inspection {
     });
     let source_icon = application
         .and_then(|application| application.icon)
-        .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Tiff, bytes)));
+        .and_then(islandcast_ui::images::decode_png);
     let mut details = Details {
         source,
         home,
