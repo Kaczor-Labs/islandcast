@@ -92,6 +92,93 @@ fn round_trip_with_real_stores_and_uncheckpointed_wal() {
 }
 
 #[test]
+fn rejects_missing_or_incompatible_window_management_tables() {
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    let database = "window-management.sqlite3";
+    window_management::WindowStore::open(source.path()).unwrap();
+    compose(source.path(), bundle.path(), "1.2.3").unwrap();
+    let path = bundle.path().join(database);
+    let valid = fs::read(&path).unwrap();
+    let mut accepted = Vec::new();
+    for table in ["settings", "sizes", "shortcuts"] {
+        for replacement in ["", " (unexpected TEXT)"] {
+            fs::write(&path, &valid).unwrap();
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(&format!("DROP TABLE {table}"))
+                .unwrap();
+            if !replacement.is_empty() {
+                connection
+                    .execute_batch(&format!("CREATE TABLE {table}{replacement}"))
+                    .unwrap();
+            }
+            drop(connection);
+            if !matches!(validate(bundle.path()), Err(Error::Damaged)) {
+                accepted.push((table, replacement));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "accepted invalid tables: {accepted:?}");
+}
+
+#[test]
+fn restore_imports_window_management_records_into_a_fresh_store() {
+    use window_management::{ActionId, BuiltIn, Chord, Modifiers, Settings, Shortcut, SizeDraft};
+
+    let source = tempdir().unwrap();
+    let bundle = tempdir().unwrap();
+    let install = tempdir().unwrap();
+    let database = "window-management.sqlite3";
+    let action = ActionId::BuiltIn(BuiltIn::MoveLeft);
+    let shortcut = Shortcut::Chord(Chord {
+        key_code: 0,
+        modifiers: Modifiers {
+            command: true,
+            ..Default::default()
+        },
+    });
+    let mut store = window_management::WindowStore::open(source.path()).unwrap();
+    store
+        .set_settings(Settings {
+            enabled: true,
+            ..Settings::default().with_gap(12)
+        })
+        .unwrap();
+    store
+        .create_size(SizeDraft {
+            name: "Example".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    store.set_shortcut(action, Some(shortcut), &[]).unwrap();
+    let expected = store.export_backup().unwrap();
+    let raw = Connection::open(source.path().join(database)).unwrap();
+    raw.execute_batch(
+        "CREATE TABLE unrelated (value TEXT);
+         INSERT INTO sizes VALUES ('invalid id', '{}');
+         INSERT INTO shortcuts VALUES ('unknown action', '{}');",
+    )
+    .unwrap();
+    compose(source.path(), bundle.path(), "1.2.3").unwrap();
+    assert_eq!(validate(bundle.path()).unwrap(), 1);
+    prepare_install(bundle.path(), source.path(), install.path()).unwrap();
+
+    let restored = window_management::WindowStore::open(install.path()).unwrap();
+    assert_eq!(restored.export_backup().unwrap(), expected);
+    let raw = Connection::open(install.path().join(database)).unwrap();
+    let counts: (i64, i64, i64) = raw
+        .query_row(
+            "SELECT (SELECT count(*) FROM sizes), (SELECT count(*) FROM shortcuts),
+                (SELECT count(*) FROM sqlite_schema WHERE name = 'unrelated')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(counts, (1, 1, 0));
+}
+
+#[test]
 fn backup_restores_hyper_key_preferences_but_keeps_the_local_recovery_journal() {
     use crate::hyper_key::{PhysicalKey, Preferences, QuickPress};
 

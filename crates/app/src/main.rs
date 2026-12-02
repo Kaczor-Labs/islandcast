@@ -6,6 +6,7 @@ mod hyper_key;
 mod text_items;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -31,7 +32,7 @@ use islandcast_core::launcher::stored::{self, Stored};
 use islandcast_core::launcher::system_action::{self, Confirmation, SystemAction};
 use islandcast_core::launcher::{PANEL_HEIGHT, PANEL_WIDTH};
 use islandcast_core::settings::tab::Tab;
-use islandcast_core::settings::{WINDOW_HEIGHT, WINDOW_WIDTH};
+use islandcast_core::settings::{WINDOW_HEIGHT, WINDOW_WIDTH, valid_json_file};
 use islandcast_mac::hyper_key::KeyCapture;
 use islandcast_mac::{
     Panel, displays, on_displays_changed, on_launcher_shortcut, set_launcher_shortcut,
@@ -99,10 +100,31 @@ fn write(file: &str, text: &str) {
 }
 
 fn write_settings_file(folder: &Path, file: &str, text: &str) -> io::Result<()> {
-    std::fs::create_dir_all(folder)?;
+    let path = folder.join(file);
+    match fs::read(&path) {
+        Ok(previous) if previous == text.as_bytes() => return Ok(()),
+        Ok(previous) if !valid_json_file(file, &previous) => {
+            let backup = folder.join(format!("{file}.corrupt"));
+            let mut temporary = tempfile::Builder::new()
+                .prefix(&format!("{file}.corrupt-"))
+                .tempfile_in(folder)?;
+            temporary.write_all(&previous)?;
+            match temporary.persist_noclobber(backup) {
+                Ok(_) => {}
+                Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                    error.file.keep()?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir_all(folder)?,
+        Err(error) => return Err(error),
+    }
+
     let mut temporary = tempfile::NamedTempFile::new_in(folder)?;
     temporary.write_all(text.as_bytes())?;
-    temporary.persist(folder.join(file))?;
+    temporary.persist(path)?;
     Ok(())
 }
 
@@ -1524,14 +1546,91 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let name = "settings.json";
         let path = folder.path().join(name);
-        std::fs::write(&path, "previous settings").unwrap();
+        std::fs::write(&path, r#"{"favoriteApps":["previous.test"]}"#).unwrap();
         let mut previous = std::fs::File::open(&path).unwrap();
 
-        write_settings_file(folder.path(), name, "updated settings").unwrap();
+        write_settings_file(folder.path(), name, "{}").unwrap();
 
         let mut snapshot = String::new();
         previous.read_to_string(&mut snapshot).unwrap();
-        assert_eq!(snapshot, "previous settings");
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "updated settings");
+        assert_eq!(snapshot, r#"{"favoriteApps":["previous.test"]}"#);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "{}");
+        assert!(!folder.path().join("settings.json.corrupt").exists());
+    }
+    #[test]
+    fn saving_only_replaces_the_settings_file_that_changed() {
+        use std::os::unix::fs::MetadataExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let settings = "settings.json";
+        let ranking = "launcher-ranking.json";
+        let unchanged = r#"{"favoriteApps":["example.test"]}"#;
+        let path = folder.path().join(settings);
+        std::fs::write(&path, unchanged).unwrap();
+        let original = std::fs::File::open(&path).unwrap();
+        std::fs::write(folder.path().join(ranking), "{}").unwrap();
+
+        write_settings_file(folder.path(), settings, unchanged).unwrap();
+        write_settings_file(
+            folder.path(),
+            ranking,
+            r#"{"example.test":{"anchor":2,"openedAt":1,"searchTerms":[]}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            std::fs::metadata(path).unwrap().ino(),
+            original.metadata().unwrap().ino()
+        );
+        assert_ne!(
+            std::fs::read_to_string(folder.path().join(ranking)).unwrap(),
+            "{}"
+        );
+    }
+
+    #[test]
+    fn saving_repaired_settings_keeps_the_damaged_bytes() {
+        let folder = tempfile::tempdir().unwrap();
+        let damage = [
+            (
+                "settings.json",
+                br#"{"favoriteApps":false,"launcherShowsSuggestions":false}"#.as_slice(),
+            ),
+            ("hyper-key.json", b"\xff"),
+            ("archive-settings.json", br#"{"enabled":"broken"}"#),
+            ("launcher-ranking.json", br#"{"example.test":false}"#),
+        ];
+        for (name, bytes) in damage {
+            std::fs::write(folder.path().join(name), bytes).unwrap();
+            write_settings_file(folder.path(), name, "{}").unwrap();
+        }
+        let missing: Vec<_> = damage
+            .into_iter()
+            .filter(|(name, bytes)| {
+                std::fs::read(folder.path().join(format!("{name}.corrupt")))
+                    .as_deref()
+                    .ok()
+                    != Some(*bytes)
+            })
+            .map(|(name, _)| name)
+            .collect();
+        assert!(missing.is_empty(), "missing original bytes for {missing:?}");
+
+        let name = "settings.json";
+        let second_damage = b"{";
+        std::fs::write(folder.path().join(name), second_damage).unwrap();
+        write_settings_file(folder.path(), name, "{}").unwrap();
+        assert_eq!(
+            std::fs::read(folder.path().join("settings.json.corrupt")).unwrap(),
+            damage[0].1
+        );
+        assert!(std::fs::read_dir(folder.path()).unwrap().any(|entry| {
+            let entry = entry.unwrap();
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("settings.json.corrupt-")
+                && std::fs::read(entry.path()).unwrap() == second_damage
+        }));
     }
 }

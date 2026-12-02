@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use islandcast_core::archives::{
     Cancellation, Command, CompressionPlan, Error, ExtractionEnd, Fingerprint, Format, Job,
-    Question, Route, Settings, name,
+    Question, Route, SETTINGS_FILE_NAME, Settings, name,
 };
 use islandcast_core::chord::{self, Capture, Chord};
 use islandcast_core::island::PILL_WIDTH;
@@ -25,7 +25,6 @@ use islandcast_ui::archives::{Change, Notice, Prompt, QuestionView, SettingsSect
 
 use super::{Island, clipboard, data_folder, images, read, write};
 
-const PREFS: &str = "archive-settings.json";
 const JOURNAL: &str = "archives.json";
 const ENTRY_PREFIX: &str = "archive:";
 
@@ -74,7 +73,7 @@ pub(super) fn section(window: &mut Window, cx: &mut App) -> AnyView {
 
 pub(super) fn setup(island: &Rc<Island>, cx: &mut App) {
     let Some(folder) = data_folder() else { return };
-    let settings = Settings::decode(&read(PREFS).unwrap_or_default());
+    let settings = Settings::decode(&read(SETTINGS_FILE_NAME).unwrap_or_default());
     let jobs = Job::decode(&read(JOURNAL).unwrap_or_default());
     let runtime = cx.new(|_| Runtime {
         island: island.clone(),
@@ -1003,7 +1002,7 @@ impl Runtime {
     }
 
     fn save_settings(&self) {
-        write(PREFS, &self.settings.encode());
+        write(SETTINGS_FILE_NAME, &self.settings.encode());
     }
 
     fn publish_settings(&self, cx: &mut Context<Self>) {

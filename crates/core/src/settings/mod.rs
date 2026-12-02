@@ -23,6 +23,30 @@ pub fn from_json_by_key<T: serde::de::DeserializeOwned + Default>(text: &str) ->
     serde_json::from_value(keys.into()).unwrap_or_default()
 }
 
+/// Checks a settings or launcher ranking file against the format its store reads.
+pub fn valid_json_file(file: &str, bytes: &[u8]) -> bool {
+    use crate::{
+        archives, hyper_key,
+        launcher::{ranking, stored},
+    };
+
+    if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return false;
+    }
+    match file {
+        stored::FILE_NAME => serde_json::from_slice::<stored::Stored>(bytes).is_ok(),
+        hyper_key::PREFERENCES_FILE_NAME => {
+            serde_json::from_slice::<hyper_key::Preferences>(bytes).is_ok()
+        }
+        archives::SETTINGS_FILE_NAME => serde_json::from_slice::<archives::Settings>(bytes).is_ok(),
+        ranking::FILE_NAME => serde_json::from_slice::<
+            std::collections::BTreeMap<String, ranking::LauncherVisit>,
+        >(bytes)
+        .is_ok(),
+        _ => serde_json::from_slice::<serde_json::Value>(bytes).is_ok(),
+    }
+}
+
 /// The window's opening size and its resize floor in AppKit points, Tinycast's
 /// `Theme.Size.settingsWindow`.
 pub const WINDOW_WIDTH: f64 = 900.0;

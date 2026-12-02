@@ -12,7 +12,6 @@ use super::{Screen, SpaceDirection};
 pub struct WindowState {
     pub frame: Rect,
     pub can_move: bool,
-    pub can_resize: bool,
     pub fullscreen: Option<bool>,
 }
 
@@ -36,8 +35,11 @@ pub trait WindowBackend {
     /// Refreshes the displays and the coordinate conversion used by subsequent frame operations.
     fn screens(&mut self) -> Vec<Screen>;
 
-    /// Reads the current frame and write capabilities.
+    /// Reads the frame, position writability and fullscreen state.
     fn state(&mut self, window: &Self::Window) -> Option<WindowState>;
+
+    /// Reads size writability before a placement that changes size.
+    fn can_resize(&mut self, window: &Self::Window) -> bool;
 
     /// Reads the current frame without repeating capability queries.
     fn frame(&mut self, window: &Self::Window) -> Option<Rect>;
