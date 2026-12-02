@@ -20,7 +20,7 @@ The CLI calls and their parsers are ported from [rust-llm-quota](https://github.
 ## Invariants
 
 - Idle CPU stays at 0.0% ([Island](island.md)). Nothing runs on a timer and nothing polls. Opening the page draws the cached values at once and re-reads only the accounts not checked in the last 60 seconds. **Refresh** re-reads every account. A countdown is computed when the page draws and does not tick.
-- Each read runs the CLI once on a thread of its own and kills it after 30 seconds. The thread ends with the CLI. No async runtime is used.
+- Each read runs the CLI once, in a process group of its own, on a thread of its own. The whole group is killed when the answer arrives or after 30 seconds, including a CLI that closed its output but kept running, so a wrapper script leaves nothing behind. No async runtime is used.
 - A failed read keeps the account's last report on its card and shows why the read failed. A missing binary, a CLI that fails, an answer that is not a quota and a timeout are each reported this way.
 - `core` holds every rule that can be tested without a screen and builds and tests on Linux.
 - The account list and the cache are JSON files in Islandcast's data folder. A save writes a new file and renames it over the old one. An account list that cannot be read is renamed to `ai-usage-accounts.json.invalid`, so nothing overwrites it, and the Settings page says so. A cache that cannot be read is treated as empty.

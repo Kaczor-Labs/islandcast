@@ -81,6 +81,30 @@ fn pace_compares_use_with_time_gone() {
 }
 
 #[test]
+fn extreme_times_and_lengths_never_overflow() {
+    let huge = window(50.0, None, Some(i64::MAX), Some(i64::MAX));
+    assert_eq!(pace(&huge, 0), Pace::Unknown);
+    let early = window(50.0, Some(i64::MIN), Some(i64::MAX), None);
+    assert_eq!(pace(&early, 0), Pace::Unknown);
+    assert_eq!(
+        pace(&window(50.0, None, Some(i64::MIN + 1), Some(1)), i64::MIN),
+        Pace::Unknown
+    );
+    assert_eq!(countdown(i64::MAX), "106751991167300d 15h");
+    let accounts = vec![account(Provider::Claude, "a")];
+    let mut cache = Cache::default();
+    cache.record(accounts[0].id, Err(Error::Other("x".into())), i64::MIN);
+    assert_eq!(cache.due(&accounts, i64::MAX), [accounts[0].id]);
+}
+
+#[test]
+fn a_used_up_window_that_has_reset_reads_as_unknown() {
+    let spent = window(100.0, None, Some(1_000), Some(300));
+    assert_eq!(pace(&spent, 999), Pace::Exhausted);
+    assert_eq!(pace(&spent, 1_000), Pace::Unknown);
+}
+
+#[test]
 fn countdown_reads_in_the_largest_two_units() {
     let cases = [
         (-5, "now"),

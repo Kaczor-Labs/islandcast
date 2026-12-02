@@ -197,9 +197,12 @@ fn refresh(ids: Vec<Uuid>, cx: &mut App) {
             continue;
         }
         cx.spawn(async move |cx| {
-            let Ok(fetched) = result.recv().await else {
-                return;
-            };
+            // A worker that died without answering must not leave the account checking forever.
+            let fetched = result.recv().await.unwrap_or_else(|_| {
+                Err(ai_usage::Error::Other(
+                    "check thread stopped unexpectedly".into(),
+                ))
+            });
             cx.update(|cx| {
                 page.update(cx, |page, cx| page.record(id, fetched, seconds(), cx));
                 save_cache(store.as_ref(), &page, cx);

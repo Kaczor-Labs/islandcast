@@ -55,8 +55,8 @@ pub(super) fn window_duration_label(window_minutes: i64) -> Option<String> {
         10_080 => "Weekly".to_string(),
         43_200 => "Monthly".to_string(),
         m if m < 60 => format!("{m}-minute"),
-        m if m < 1_440 => format!("{}-hour", (m + 30) / 60),
-        m => format!("{}-day", (m + 720) / 1_440),
+        m if m < 1_440 => format!("{}-hour", m.saturating_add(30) / 60),
+        m => format!("{}-day", m.saturating_add(720) / 1_440),
     };
     Some(label)
 }
@@ -66,7 +66,8 @@ fn parse_window(prefix: Option<&str>, slot: &str, raw: &Value) -> Option<Window>
     let used_percent = obj
         .get("usedPercent")
         .or_else(|| obj.get("used_percent"))
-        .and_then(Value::as_f64)?;
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite() && *value >= 0.0)?;
     let window_minutes = obj
         .get("windowDurationMins")
         .or_else(|| obj.get("window_minutes"))
@@ -213,6 +214,17 @@ mod tests {
         assert!(
             matches!(parse_rpc_response(&failed), Err(Error::Target(message)) if message.contains("not signed in"))
         );
+        assert_eq!(
+            window_duration_label(i64::MAX),
+            Some("6405119470038038-day".into())
+        );
+        let negative = json!({ "id": 2, "result": { "rateLimits": {
+            "primary": { "usedPercent": -5, "windowDurationMins": 300 }
+        } } });
+        assert!(matches!(
+            parse_rpc_response(&negative),
+            Err(Error::Target(_))
+        ));
         let empty = json!({ "id": 2, "result": { "rateLimits": {} } });
         assert!(matches!(parse_rpc_response(&empty), Err(Error::Target(_))));
     }

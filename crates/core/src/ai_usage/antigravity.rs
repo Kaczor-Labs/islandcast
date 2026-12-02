@@ -22,6 +22,9 @@ pub(super) fn command(command: &mut Command) {
     }
 }
 
+/// How much of an unreadable answer an error quotes.
+const PREVIEW_CHARS: usize = 200;
+
 fn slugify(value: &str) -> String {
     let mut out = String::new();
     let mut prev_sep = false;
@@ -103,6 +106,10 @@ pub(super) fn parse_usage_output(stdout: &str) -> Result<Fetched, Error> {
 
     if windows.is_empty() {
         let preview = stdout.trim();
+        let preview = match preview.char_indices().nth(PREVIEW_CHARS) {
+            Some((cut, _)) => format!("{}…", &preview[..cut]),
+            None => preview.to_owned(),
+        };
         return Err(Error::Target(if preview.is_empty() {
             "antigravity CLI returned no quota rows".to_string()
         } else {
@@ -139,6 +146,20 @@ Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
         assert_eq!(windows[2].period_type, "claude_gpt_weekly");
         assert_eq!(windows[2].used_percent, 0.0);
         assert_eq!(windows[2].resets_at, None);
+    }
+
+    #[test]
+    fn a_long_unparseable_answer_is_cut_in_the_error() {
+        let noise = "é".repeat(1_000);
+        let Err(Error::Target(message)) = parse_usage_output(&noise) else {
+            panic!("noise is rejected");
+        };
+        assert!(
+            message.chars().count() < 300,
+            "{} chars",
+            message.chars().count()
+        );
+        assert!(message.ends_with('…'), "{message}");
     }
 
     #[test]

@@ -63,7 +63,7 @@ impl Cache {
             .filter(|account| {
                 self.entries
                     .get(&account.id)
-                    .is_none_or(|entry| now - entry.checked_at >= MIN_REFRESH_SECS)
+                    .is_none_or(|entry| now.saturating_sub(entry.checked_at) >= MIN_REFRESH_SECS)
             })
             .map(|account| account.id)
             .collect()
@@ -93,29 +93,36 @@ pub enum Pace {
 
 /// Compares the share of the window used with the share of its time gone.
 pub fn pace(window: &Window, now: i64) -> Pace {
+    // A cached report of a window that has since reset says nothing about the new one.
+    if window.resets_at.is_some_and(|reset| now >= reset) {
+        return Pace::Unknown;
+    }
     if window.remaining_percent <= 0.0 {
         return Pace::Exhausted;
     }
     let Some(reset) = window.resets_at else {
         return Pace::Unknown;
     };
-    let Some(start) = window
-        .starts_at
-        .or_else(|| window.minutes.map(|minutes| reset - minutes * 60))
-    else {
+    let start = window.starts_at.or_else(|| {
+        window
+            .minutes
+            .and_then(|minutes| minutes.checked_mul(60))
+            .and_then(|length| reset.checked_sub(length))
+    });
+    let Some(start) = start.filter(|start| *start < reset) else {
         return Pace::Unknown;
     };
-    if now >= reset || reset <= start {
+    let (Some(length), Some(elapsed)) = (reset.checked_sub(start), now.checked_sub(start)) else {
         return Pace::Unknown;
-    }
-    let elapsed = (now - start).clamp(0, reset - start);
+    };
+    let elapsed = elapsed.clamp(0, length);
     let used = window.used_percent;
-    let time_gone = elapsed as f64 * 100.0 / (reset - start) as f64;
+    let time_gone = elapsed as f64 * 100.0 / length as f64;
     if elapsed == 0 || used <= time_gone + PACE_TOLERANCE {
         return Pace::Steady;
     }
     Pace::Ahead {
-        runs_out_at: start + (elapsed as f64 * 100.0 / used).round() as i64,
+        runs_out_at: start.saturating_add((elapsed as f64 * 100.0 / used).round() as i64),
     }
 }
 
@@ -124,7 +131,7 @@ pub fn countdown(seconds: i64) -> String {
     if seconds <= 0 {
         return "now".to_owned();
     }
-    let minutes = (seconds + 59) / 60;
+    let minutes = seconds.saturating_add(59) / 60;
     match minutes {
         m if m < 60 => format!("{m}m"),
         m if m < 24 * 60 => format!("{}h {}m", m / 60, m % 60),

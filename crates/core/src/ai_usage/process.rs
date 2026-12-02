@@ -22,7 +22,13 @@ const STDERR_LIMIT: usize = 16_384;
 /// How long stderr may stay open after the CLI has finished or been killed.
 const STDERR_GRACE: Duration = Duration::from_millis(500);
 
+/// How often a CLI that closed stdout is checked for its exit until the deadline.
+const EXIT_CHECK: Duration = Duration::from_millis(10);
+
 fn spawn(command: &mut Command, label: &str) -> Result<Child, Error> {
+    // Its own process group, so `finish` also ends what a wrapper script started.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
     command.spawn().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             Error::Missing(format!("{label}: {error}"))
@@ -58,6 +64,13 @@ fn collect(reader: impl Read + Send + 'static, limit: usize) -> Receiver<String>
 }
 
 fn finish(child: &mut Child) {
+    #[cfg(unix)]
+    if let Some(group) = i32::try_from(child.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -68,6 +81,7 @@ pub(super) fn run_command_stdout(
     timeout: Duration,
     label: &str,
 ) -> Result<String, Error> {
+    let deadline = Instant::now() + timeout;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -78,7 +92,7 @@ pub(super) fn run_command_stdout(
         return Err(Error::Other(format!("missing pipes for {label}")));
     };
     let stderr = collect(stderr, STDERR_LIMIT);
-    // Stdout closes when the CLI exits, so its end bounds the wait.
+    // Stdout closes when the CLI exits. One that closes it early is still held to the deadline.
     let stdout = match collect(stdout, OUTPUT_LIMIT).recv_timeout(timeout) {
         Ok(stdout) => stdout,
         Err(_) => {
@@ -89,11 +103,25 @@ pub(super) fn run_command_stdout(
             )));
         }
     };
-    let status = child
-        .wait()
-        .map_err(|error| Error::Other(format!("failed waiting for {label}: {error}")))?;
-    let stderr = stderr.recv_timeout(STDERR_GRACE).unwrap_or_default();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(EXIT_CHECK),
+            Ok(None) => {
+                finish(&mut child);
+                return Err(Error::Timeout(format!(
+                    "{label} timed out after {}s",
+                    timeout.as_secs()
+                )));
+            }
+            Err(error) => {
+                finish(&mut child);
+                return Err(Error::Other(format!("failed waiting for {label}: {error}")));
+            }
+        }
+    };
     if !status.success() {
+        let stderr = stderr.recv_timeout(STDERR_GRACE).unwrap_or_default();
         let detail = match stderr.trim() {
             "" => stdout.trim(),
             detail => detail,
@@ -177,12 +205,13 @@ pub(super) fn run_json_line_exchange(
 
     drop(stdin);
     finish(&mut child);
-    let detail = stderr.recv_timeout(STDERR_GRACE).unwrap_or_default();
-    let detail = detail.trim();
-    read.map_err(|error| match error {
-        _ if detail.is_empty() => error,
-        Error::Timeout(message) => Error::Timeout(format!("{message}: {detail}")),
-        error => Error::Target(format!("{error}: {detail}")),
+    read.map_err(|error| {
+        let detail = stderr.recv_timeout(STDERR_GRACE).unwrap_or_default();
+        match (error, detail.trim()) {
+            (error, "") => error,
+            (Error::Timeout(message), detail) => Error::Timeout(format!("{message}: {detail}")),
+            (error, detail) => Error::Target(format!("{error}: {detail}")),
+        }
     })
 }
 
@@ -219,6 +248,31 @@ mod tests {
             "cli",
         );
         assert!(matches!(missing, Err(Error::Missing(_))), "{missing:?}");
+    }
+
+    #[test]
+    fn a_cli_that_closes_stdout_but_keeps_running_times_out() {
+        let started = Instant::now();
+        let lingering = run_command_stdout(
+            shell("exec >&-; exec sleep 5"),
+            Duration::from_millis(300),
+            "sh",
+        );
+        assert!(matches!(lingering, Err(Error::Timeout(_))), "{lingering:?}");
+        // A wrapper that leaves a child holding the pipes still ends within the budget.
+        let wrapped = run_json_line_exchange(
+            shell("sleep 5 & exec sleep 5"),
+            &[],
+            Duration::from_millis(300),
+            "sh",
+            |_| true,
+        );
+        assert!(matches!(wrapped, Err(Error::Timeout(_))), "{wrapped:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
