@@ -2,6 +2,14 @@
 
 A Dynamic Island for macOS in Rust with GPUI Kit. Keep it lean: the smallest code that does the job.
 
+## Product philosophy
+
+- Make the pill on a notchless display comfortable to use first.
+- Aim for zero idle wake-ups. React to events and keep polling out.
+- Use stock GPUI Kit components and its default theme. Keep the interface simple and skip gimmicks.
+- Base performance decisions on repeatable benchmarks of release builds.
+- Keep public work AGPL-3.0-or-later compatible and private details out of every artifact.
+
 ## Layout
 
 - The README's Map says what each crate holds. A feature is a module folder with the same name in `core` (its rules) and in `ui` (its view), and uses its own folder and the crate roots, never another feature's folder.
