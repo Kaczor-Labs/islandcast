@@ -7,7 +7,8 @@
 extern "C" {
 #endif
 
-#define IC_ABI_VERSION 2
+#define IC_ABI_VERSION 4
+#define IC_NATIVE_SCHEMA_VERSION 1
 #define IC_MAX_FRAME_BYTES 65536
 #define IC_MAX_PENDING_EFFECTS 32
 
@@ -112,6 +113,15 @@ int32_t ic_pill_frame(const ic_display *displays, uint32_t count, ic_rect *out_f
  * IC_INVALID_ENVELOPE and IC_INTERNAL may return a UTF-8 diagnostic instead.
  * out_buf must hold no live buffer. Release either output with ic_buf_free. */
 int32_t ic_push_frame(const uint8_t *args, uint32_t len, ic_buf *out_buf);
+
+/* Update one native shell feature using a UTF-8 JSON object with "version"
+ * (IC_NATIVE_SCHEMA_VERSION) and "kind". A missing or malformed version
+ * returns IC_INVALID_ENVELOPE. An unsupported version returns
+ * IC_UNSUPPORTED_VERSION. The request version also selects the snapshot
+ * schema. Changing either JSON shape raises both version constants.
+ * Input limit, output ownership and serial access are as for ic_call and
+ * ic_drain. */
+int32_t ic_native_update(ic_core *core, const uint8_t *json, uint32_t json_len, ic_buf *out_buf);
 
 #ifdef __cplusplus
 }

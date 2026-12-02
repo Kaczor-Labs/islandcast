@@ -4,7 +4,7 @@ Local tools tell the island what is going on: a notice, the progress of some wor
 
 Code: `crates/core/src/ipc` (the frame, the command line and the board), `crates/mac/src/ipc` (the socket), `crates/ui/src/ipc` (the Waiting page and the pill's badge), `crates/app/src/push.rs` (the wiring and `islandcast push`).
 
-The native executable dispatches `push` before AppKit, encodes the frame through the C facade and sends it to the same socket. It can talk to the legacy listener. The native listener and Waiting page belong to the native island port.
+The native executable dispatches `push` before AppKit, encodes the frame through the C facade and sends it to the same socket. It can talk to the legacy listener. The native panel binds the same socket, dispatches valid frames to the core board, and shows its badge and Waiting page. It schedules a single wake for the next expiry.
 
 ## Sending
 
@@ -22,7 +22,7 @@ The frame on the socket is one line: `{"v":1,"event":{"kind":"alert","id":"pr-7"
 
 ## Invariants
 
-- Idle CPU stays 0.0%. The listener is one thread blocked in `accept`, and the app awaits a channel from it. Nothing polls. The only timer is one wake for the next entry whose `ttl_secs` runs out, set again after every change; with no such entry there is none. Time to live runs on `CLOCK_MONOTONIC`, so time asleep counts.
+- Idle CPU stays 0.0%. The legacy listener blocks in `accept`. The native listener uses a dispatch read source for the listening socket and reads each client on its serial queue. Nothing polls. The only timer is one wake for the next entry whose `ttl_secs` runs out, set again after every change; with no such entry there is none. Time to live runs on `CLOCK_MONOTONIC`, so time asleep counts.
 - `islandcast push` runs before anything starts GPUI or AppKit: it opens no window and no Dock icon, writes one frame and exits.
 - The socket is `~/.local/state/islandcast/island.sock`, its folder `0700` and the socket `0600`. At start a socket that answers a connection belongs to another running island and is left alone, a socket that does not is removed, and a file that is not a socket is never removed. Quitting removes the socket.
 - A frame is at most 16 KB with its newline, one line, version 1, with no unknown kinds or fields. Ids are at most 128 characters, sources 64, titles 200, details 2,000 and links 2,048. `ttl_secs` is 1 to 604,800. A progress `fraction` is clamped to 0 through 1 and NaN is refused. Anything else is refused whole.
