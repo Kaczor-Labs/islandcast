@@ -6,4 +6,6 @@ Pointer input, key input when already observable, another app becoming active, o
 
 Copies from Universal Clipboard or scripts during a quiet stretch are picked up at the next observed wake. If several arrive before that, History can capture only the latest content. Keyboard input in other apps is observable only if Accessibility is already granted. Without it, a keyboard-only copy after the timer stops waits for an observable wake such as moving the pointer, switching apps or opening the launcher. A second copy before that wake replaces the first. History adds no privacy permission prompts.
 
+The native shell reads the existing history preference without opening a writable store. The monitor publishes pasteboard version changes to the host. Content capture, storage and recognition are wired with the native Clipboard and Files port (#205).
+
 An earlier clean History-on measurement recorded 20.0 total process wake-ups per minute and 0.0 idle wake-ups per minute (IDLEW). Mac measurements for the changes described here are unverified.

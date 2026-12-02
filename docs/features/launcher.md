@@ -6,6 +6,8 @@ The launcher is based on Tinycast, with a window that grows out of the island pi
 
 Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the matcher every search shares), `crates/ui/src/launcher` (the view), `crates/ui/src/island` (the grow and shrink), `crates/ui/src/theme.rs` (Tinycast's sizes and colours), `crates/mac/src/applications.rs`, `symbols.rs`, `system_actions.rs` and `shortcut.rs` (macOS), `crates/app` (wiring and stored settings).
 
+The native launcher uses the core palette for rows, keys and effects. The IME owns marked text and its keys while a composition is active. Search and action-menu filtering keep the last committed query during composition. Committing inserts or replaces the marked range and publishes the resulting query once. A key that commits an IME candidate never activates a launcher result. Dismissing the panel discards pending composition.
+
 ## Invariants
 
 - The rules are ports. Each file names its Tinycast source and what the port changed. Change a rule by porting the source's change, and keep the source's tests passing.
