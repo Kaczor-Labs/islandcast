@@ -161,8 +161,10 @@ unsafe extern "C" fn ic_push_frame(args: *const u8, len: u32, out: *mut IcBuf) -
 
 #[cfg(test)]
 mod tests {
+    use std::ptr;
+
     use super::*;
-    use crate::{OK, ic_buf_free};
+    use crate::{FRAME_TOO_LARGE, MAX_FRAME_BYTES, OK, ic_buf_free};
 
     #[test]
     fn shell_calls_use_core_geometry_and_push_v1() {
@@ -209,6 +211,96 @@ mod tests {
                 assert_eq!(ic_buf_free(frame), OK);
                 frame = IcBuf::default();
             }
+        }
+    }
+
+    #[test]
+    fn pill_frame_rejects_bad_abi_inputs() {
+        let display = IcDisplay {
+            frame: IcRect {
+                width: 1200.0,
+                height: 800.0,
+                ..IcRect::default()
+            },
+            menu_bar_height: 30.0,
+            built_in: 0,
+        };
+        let mut rect = IcRect::default();
+        let mut visible = 0;
+        // SAFETY: All non-null pointers are live, aligned and disjoint.
+        unsafe {
+            assert_eq!(
+                ic_pill_frame(ptr::null(), 1, &mut rect, &mut visible),
+                INVALID_ARGUMENT
+            );
+            assert_eq!(
+                ic_pill_frame(&display, 1, ptr::null_mut(), &mut visible),
+                INVALID_ARGUMENT
+            );
+            assert_eq!(
+                ic_pill_frame(&display, 1, &mut rect, ptr::null_mut()),
+                INVALID_ARGUMENT
+            );
+            for invalid in [
+                IcDisplay {
+                    frame: IcRect {
+                        x: f64::NAN,
+                        ..display.frame
+                    },
+                    ..display
+                },
+                IcDisplay {
+                    menu_bar_height: f64::INFINITY,
+                    ..display
+                },
+                IcDisplay {
+                    built_in: 2,
+                    ..display
+                },
+            ] {
+                rect = display.frame;
+                visible = 1;
+                assert_eq!(
+                    ic_pill_frame(&invalid, 1, &mut rect, &mut visible),
+                    INVALID_ARGUMENT,
+                    "display {invalid:?}"
+                );
+                assert_eq!(
+                    (visible, rect.x, rect.y, rect.width, rect.height),
+                    (0, 0.0, 0.0, 0.0, 0.0)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn push_frame_rejects_bad_abi_inputs() {
+        let oversized = vec![b'x'; MAX_FRAME_BYTES as usize + 1];
+        let unterminated = b"--kind\0clear-all";
+        let mut out = IcBuf::default();
+        // SAFETY: All non-null inputs have the stated length and are disjoint from the output.
+        unsafe {
+            assert_eq!(ic_push_frame(ptr::null(), 1, &mut out), INVALID_ARGUMENT);
+            assert!(out.data.is_null());
+            assert_eq!(out.len, 0);
+            assert_eq!(
+                ic_push_frame(ptr::null(), 0, ptr::null_mut()),
+                INVALID_ARGUMENT
+            );
+            assert_eq!(
+                ic_push_frame(oversized.as_ptr(), oversized.len() as u32, &mut out),
+                FRAME_TOO_LARGE
+            );
+            assert!(out.data.is_null());
+            assert_eq!(out.len, 0);
+            assert_eq!(
+                ic_push_frame(unterminated.as_ptr(), unterminated.len() as u32, &mut out),
+                INVALID_ENVELOPE
+            );
+            assert!(!out.data.is_null());
+            let diagnostic = std::slice::from_raw_parts(out.data, out.len as usize);
+            assert_eq!(diagnostic, b"arguments must end with NUL");
+            assert_eq!(ic_buf_free(out), OK);
         }
     }
 }

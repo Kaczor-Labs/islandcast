@@ -14,7 +14,7 @@ The Xcode app builds the facade for each requested architecture and links the re
 
 ## Store health request
 
-Send one object with the ABI `version`, unsigned 64-bit `request_id` and `generation_id`, and `kind: "store_health"`. Each drain returns an object with the ABI `version` and effects in revision order. Each effect contains the request and generation IDs, an unsigned 64-bit `revision`, the effect `kind` and `storage`.
+Send one object with envelope `version` 1, unsigned 64-bit `request_id` and `generation_id`, and `kind: "store_health"`. Each drain returns an object with envelope `version` 1 and effects in revision order. Each effect contains the request and generation IDs, an unsigned 64-bit `revision`, the effect `kind` and `storage`.
 
 The `storage` payload reports `clipboard` and `downloads` separately. Each state is `ready`, `missing`, `busy` or `unavailable`. The `indexed` flag is true when both Clipboard History FTS tables accept a search. The host can show unavailable indexing while the base store remains readable. A health read leaves repair, migration and writes to the store owner.
 

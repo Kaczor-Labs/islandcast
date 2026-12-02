@@ -44,9 +44,14 @@ for key in (
 
 with (baseline / "entitlements.plist").open("rb") as source:
     expected_entitlements = plistlib.load(source)
-actual_entitlements = plistlib.loads(subprocess.check_output(
-    ["codesign", "-d", "--entitlements", ":-", str(app)], stderr=subprocess.DEVNULL,
-))
+signature_entitlements = subprocess.run(
+    ["codesign", "-d", "--entitlements", ":-", str(app)], capture_output=True,
+)
+if signature_entitlements.returncode:
+    sys.exit("Could not read signed entitlements from the app")
+if not signature_entitlements.stdout.strip():
+    sys.exit("Missing signed entitlements")
+actual_entitlements = plistlib.loads(signature_entitlements.stdout)
 
 failed = False
 for label, expected, actual in (

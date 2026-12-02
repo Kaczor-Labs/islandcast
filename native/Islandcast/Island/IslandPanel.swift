@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import OSLog
 import QuartzCore
 import SwiftUI
 
@@ -157,7 +158,10 @@ final class PanelController: NSObject, NSWindowDelegate {
         let placement: Placement? = core.update([
             "kind": "placement", "displays": displays, "appearance": preferences.appearance, "active": active
         ])
-        if placement == nil { writeError("Islandcast could not place the island panel") }
+        if placement == nil {
+            Logger(subsystem: "com.kaczor-labs.islandcast", category: "Island")
+                .error("Hiding the pill after a placement error")
+        }
         guard let placement, var frame = placement.bounds?.frame,
               let screen = screens.first(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else {
             resting = nil
