@@ -23,6 +23,7 @@ pub struct Tools {
     locate: Locate,
     copy: MoveItem,
     fallback_move: MoveItem,
+    pub(super) run: fn(Command, &Cancellation) -> Result<ResultText, Error>,
 }
 
 impl Tools {
@@ -31,6 +32,7 @@ impl Tools {
             locate,
             copy,
             fallback_move,
+            run: process::run,
         }
     }
 
@@ -98,7 +100,8 @@ impl Tools {
                 }
             }
         }
-        let result = process::run(command, cancel)?;
+        let result = (self.run)(command, cancel)?;
+        cancel.check()?;
         if result.status != 0 {
             return Err(Error::Tool(result.detail("Compression failed.")));
         }
@@ -264,6 +267,7 @@ impl Tools {
             if work.in_place && keep_only {
                 work.in_place = false;
                 (work.ask)(Question::InPlaceChanged(false));
+                work.cancel.check()?;
             }
             let result = match route.engine {
                 Engine::HatchZip => {
@@ -285,7 +289,7 @@ impl Tools {
                 Engine::Bsdtar => {
                     let mut command = Command::new(&extractor);
                     command.arg("-xf").arg(archive).arg("-C").arg(&work.staging);
-                    process::run(command, work.cancel)?
+                    (self.run)(command, work.cancel)?
                 }
                 Engine::Unar => {
                     let mut command = Command::new(&extractor);
@@ -294,7 +298,7 @@ impl Tools {
                         .arg(&work.staging)
                         .args(["-D", "-q"])
                         .arg(archive);
-                    process::run(command, work.cancel)?
+                    (self.run)(command, work.cancel)?
                 }
                 _ => {
                     if matches!(route.stem.as_str(), "." | "..") {
@@ -307,9 +311,10 @@ impl Tools {
                         .arg(archive)
                         .arg(work.staging.join(&route.stem))
                         .arg(listing::output_blocks(size).to_string());
-                    process::run(command, work.cancel)?
+                    (self.run)(command, work.cancel)?
                 }
             };
+            work.cancel.check()?;
             match (route.engine, result.status) {
                 (Engine::HatchZip, 5) if password.is_none() || asking_at_extract => {
                     asking_at_extract = true;
@@ -330,7 +335,9 @@ impl Tools {
                     if !accepted {
                         return check_result(route.engine, &result).map(|_| None);
                     }
-                    if (work.ask)(Question::InPlaceChanged(true)).is_none() {
+                    let saved = (work.ask)(Question::InPlaceChanged(true)).is_some();
+                    work.cancel.check()?;
+                    if !saved {
                         return Err(Error::Tool("Could not save the extraction queue.".into()));
                     }
                     work.in_place = true;
@@ -385,7 +392,7 @@ impl Tools {
             .arg(staging)
             .args(flags);
         set_password(&mut command, password);
-        process::run(command, cancel)
+        (self.run)(command, cancel)
     }
 
     fn find(self, tool: &'static str, install: &'static str) -> Result<PathBuf, Error> {
