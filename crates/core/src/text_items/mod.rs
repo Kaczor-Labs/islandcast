@@ -4,7 +4,7 @@ use caseless::Caseless as _;
 use unicode_normalization::UnicodeNormalization as _;
 
 #[cfg(feature = "storage")]
-mod database;
+pub(crate) mod database;
 
 pub mod launcher;
 pub mod placeholders;

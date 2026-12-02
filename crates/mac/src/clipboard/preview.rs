@@ -5,6 +5,7 @@ use std::path::Path;
 
 use block2::RcBlock;
 use objc2::AnyThread;
+use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
 use objc2_core_foundation::CFData;
 use objc2_foundation::{NSBundle, NSError, NSFileManager, NSString};
@@ -18,7 +19,10 @@ use objc2_quick_look_thumbnailing::{
 use super::board::file_url;
 use super::image::{image_dimensions, image_source, png_bytes, thumbnail};
 
-/// Name, bundle identifier and icon bytes for a clipboard source or application exclusion.
+/// The source icon's side in pixels: drawn at 16 points, twice that on a Retina display.
+const ICON_PIXELS: f64 = 32.0;
+
+/// Name, bundle identifier and icon PNG for a clipboard source or application exclusion.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApplicationInfo {
     pub name: String,
@@ -28,16 +32,19 @@ pub struct ApplicationInfo {
 
 /// Reads a selected application bundle without launching it.
 pub fn application_at(path: &Path) -> Option<ApplicationInfo> {
-    let url = file_url(path)?;
-    let bundle = NSBundle::bundleWithURL(&url)?;
-    let bundle_id = bundle.bundleIdentifier()?.to_string();
-    let name = NSFileManager::defaultManager()
-        .displayNameAtPath(&NSString::from_str(path.to_str()?))
-        .to_string();
-    Some(ApplicationInfo {
-        name,
-        bundle_id,
-        icon: file_icon(path),
+    // Callers run on worker threads with no pool of their own; drain AppKit's objects here.
+    autoreleasepool(|_| {
+        let url = file_url(path)?;
+        let bundle = NSBundle::bundleWithURL(&url)?;
+        let bundle_id = bundle.bundleIdentifier()?.to_string();
+        let name = NSFileManager::defaultManager()
+            .displayNameAtPath(&NSString::from_str(path.to_str()?))
+            .to_string();
+        Some(ApplicationInfo {
+            name,
+            bundle_id,
+            icon: file_icon(path),
+        })
     })
 }
 
@@ -48,10 +55,9 @@ pub fn application_info(bundle_id: &str) -> Option<ApplicationInfo> {
     application_at(Path::new(&url.path()?.to_string()))
 }
 
-/// Reads the native icon as TIFF bytes for files without a usable thumbnail.
+/// The native icon as a small PNG, not the multi-size TIFF the icon holds.
 pub fn file_icon(path: &Path) -> Option<Vec<u8>> {
-    let icon = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path.to_str()?));
-    Some(icon.TIFFRepresentation()?.to_vec())
+    autoreleasepool(|_| crate::file_icon_png(path.to_str()?, ICON_PIXELS))
 }
 
 /// Gets a captured image's first-frame dimensions without loading its pixels.

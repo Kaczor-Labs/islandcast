@@ -10,10 +10,11 @@ pub(super) type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 const VERSION: i32 = 1;
 
-pub(super) fn open(folder: &Path) -> Result<Connection, Failure> {
+pub(crate) fn open(folder: &Path) -> Result<Connection, Failure> {
     fs::create_dir_all(folder)?;
     let mut connection = Connection::open(folder.join("quicklinks.sqlite3"))?;
     connection.busy_timeout(Duration::ZERO)?;
+    crate::cache::limit_page_cache(&connection, crate::cache::SMALL_STORE_KIB)?;
     let version = version(&connection)?;
     if version != VERSION {
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;

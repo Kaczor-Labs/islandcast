@@ -22,7 +22,7 @@ use islandcast_core::launcher::bundle_names;
 use islandcast_core::launcher::index::ScannedBundle;
 use islandcast_core::launcher::order::standard_compare;
 use islandcast_core::launcher::search_scopes;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{
@@ -237,55 +237,58 @@ pub fn scan_applications(scopes: &[String]) -> Vec<ScannedBundle> {
         if !paths.insert(path.clone()) {
             continue;
         }
-        let info = info(&url);
-        let base = file_name(&url);
-        let resources = url.join("Contents/Resources");
-        let table = plist(&resources.join("InfoPlist.loctable"));
-        // Finder's rule: LaunchServices ignores a display name the file name contradicts.
-        let names = bundle_names::names(
-            &base,
-            info.as_deref()
-                .and_then(|info| string(info, "CFBundleDevelopmentRegion"))
-                .as_deref(),
-            &languages,
-            |code| {
-                let from_table = table.as_deref().and_then(|table| {
-                    let translated = table.objectForKey(&NSString::from_str(code))?;
-                    let translated = translated.downcast::<NSDictionary>().ok()?;
-                    // SAFETY: the keys of a property list dictionary are strings.
-                    display_name(unsafe { translated.cast_unchecked::<NSString, AnyObject>() })
-                });
-                let strings = plist(&resources.join(format!("{code}.lproj/InfoPlist.strings")));
-                let from_strings = strings.as_deref().and_then(display_name);
-                from_table.into_iter().chain(from_strings).collect()
-            },
-        );
-        let alternate_names = info
-            .as_deref()
-            .and_then(|info| info.objectForKey(&NSString::from_str("CFBundleAlternateNames")))
-            .and_then(|names| names.downcast::<NSArray>().ok())
-            .map(|names| {
-                names
-                    .iter()
-                    .filter_map(|name| name.downcast::<NSString>().ok())
-                    .map(|name| name.to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        result.push(ScannedBundle {
-            path,
-            bundle_id: info
+        // The plists and strings read below are autoreleased; each bundle drains its own.
+        result.push(autoreleasepool(|_| {
+            let info = info(&url);
+            let base = file_name(&url);
+            let resources = url.join("Contents/Resources");
+            let table = plist(&resources.join("InfoPlist.loctable"));
+            // Finder's rule: LaunchServices ignores a display name the file name contradicts.
+            let names = bundle_names::names(
+                &base,
+                info.as_deref()
+                    .and_then(|info| string(info, "CFBundleDevelopmentRegion"))
+                    .as_deref(),
+                &languages,
+                |code| {
+                    let from_table = table.as_deref().and_then(|table| {
+                        let translated = table.objectForKey(&NSString::from_str(code))?;
+                        let translated = translated.downcast::<NSDictionary>().ok()?;
+                        // SAFETY: the keys of a property list dictionary are strings.
+                        display_name(unsafe { translated.cast_unchecked::<NSString, AnyObject>() })
+                    });
+                    let strings = plist(&resources.join(format!("{code}.lproj/InfoPlist.strings")));
+                    let from_strings = strings.as_deref().and_then(display_name);
+                    from_table.into_iter().chain(from_strings).collect()
+                },
+            );
+            let alternate_names = info
                 .as_deref()
-                .and_then(|info| string(info, "CFBundleIdentifier")),
-            names,
-            alternate_names,
-            declared_name: info.as_deref().and_then(display_name),
-            version: info
-                .as_deref()
-                .and_then(|info| string(info, "CFBundleShortVersionString"))
-                .and_then(|version| bundle_names::named(Some(&version))),
-            installed_at: installed_at(&url),
-        });
+                .and_then(|info| info.objectForKey(&NSString::from_str("CFBundleAlternateNames")))
+                .and_then(|names| names.downcast::<NSArray>().ok())
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(|name| name.downcast::<NSString>().ok())
+                        .map(|name| name.to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            ScannedBundle {
+                path,
+                bundle_id: info
+                    .as_deref()
+                    .and_then(|info| string(info, "CFBundleIdentifier")),
+                names,
+                alternate_names,
+                declared_name: info.as_deref().and_then(display_name),
+                version: info
+                    .as_deref()
+                    .and_then(|info| string(info, "CFBundleShortVersionString"))
+                    .and_then(|version| bundle_names::named(Some(&version))),
+                installed_at: installed_at(&url),
+            }
+        }));
     }
     result
 }

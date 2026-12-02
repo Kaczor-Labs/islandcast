@@ -6,14 +6,14 @@
 
 //! The pictures the views show: SF Symbols and file icons, drawn by the app and kept here.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::{
-    AnyElement, Hsla, Image, ImageFormat, Rgba as Color, div, img, linear_color_stop,
-    linear_gradient, prelude::*, px,
+    AnyElement, App, Hsla, Image, ImageFormat, RenderImage, Rgba as Color, SvgRenderer, div, img,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
+use islandcast_core::cache::BoundedCache;
 use islandcast_core::{IconStyle, IconTint, Ramp, Rgba};
 
 use crate::theme;
@@ -24,6 +24,23 @@ const GLYPH_RATIO: f32 = 0.6;
 const EDGE_RATIO: f32 = 0.02;
 /// An app icon's body on its canvas, 824 of 1024, so a tile in a row of apps is their size.
 const APP_ICON_BODY: f32 = 824.0 / 1024.0;
+/// The pictures one view keeps; past it the oldest go.
+const MAX_PICTURES: usize = 1_024;
+
+/// Decodes PNG bytes into pixels the caller owns, so it can give them back with [`release`]:
+/// gpui's own cache never lets go of an `Image` drawn with `img`.
+pub fn decode_png(png: Vec<u8>) -> Option<Arc<RenderImage>> {
+    // No SVG is decoded here, so the renderer needs no assets.
+    Image::from_bytes(ImageFormat::Png, png)
+        .to_image_data(SvgRenderer::new(Arc::new(())))
+        .ok()
+}
+
+/// Gives a picture's pixels back, with its copy in every window's atlas.
+pub fn release(picture: Arc<RenderImage>, cx: &mut App) {
+    // Deferred: a window being drawn is not among those the atlas copy is dropped from.
+    cx.defer(move |cx| cx.drop_image(picture, None));
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Weight {
@@ -66,11 +83,14 @@ pub struct Picture {
 }
 
 type Loader = Box<dyn Fn(&Request) -> Option<Picture>>;
+type Drawn = Option<(Arc<RenderImage>, f32, f32)>;
 
-/// Draws each picture once and keeps it for the life of the view.
+/// Draws each picture once and keeps it until [`Images::clear`].
 pub struct Images {
     loader: Loader,
-    loaded: HashMap<Request, Option<(Arc<Image>, f32, f32)>>,
+    loaded: BoundedCache<Request, Drawn>,
+    /// Pictures the cap pushed out, given back at the next `clear`.
+    evicted: Vec<Arc<RenderImage>>,
     style: IconStyle,
 }
 
@@ -78,8 +98,18 @@ impl Images {
     pub fn new(loader: impl Fn(&Request) -> Option<Picture> + 'static) -> Self {
         Self {
             loader: Box::new(loader),
-            loaded: HashMap::new(),
+            loaded: BoundedCache::new(MAX_PICTURES),
+            evicted: Vec::new(),
             style: IconStyle::STANDARD,
+        }
+    }
+
+    /// Gives back every picture drawn so far; they are drawn again when next asked for.
+    pub fn clear(&mut self, cx: &mut App) {
+        let drawn = self.loaded.clear().into_iter().flatten();
+        let pictures: Vec<_> = drawn.map(|(picture, ..)| picture).collect();
+        for picture in pictures.into_iter().chain(self.evicted.drain(..)) {
+            release(picture, cx);
         }
     }
 
@@ -94,16 +124,16 @@ impl Images {
         Self::new(|_| None)
     }
 
-    fn get(&mut self, request: Request) -> Option<(Arc<Image>, f32, f32)> {
-        let loader = &self.loader;
-        self.loaded
-            .entry(request)
-            .or_insert_with_key(|request| {
-                let picture = loader(request)?;
-                let image = Arc::new(Image::from_bytes(ImageFormat::Png, picture.png));
-                Some((image, picture.width, picture.height))
-            })
-            .clone()
+    fn get(&mut self, request: Request) -> Drawn {
+        if let Some(drawn) = self.loaded.get(&request) {
+            return drawn.clone();
+        }
+        let drawn = (self.loader)(&request)
+            .and_then(|picture| Some((decode_png(picture.png)?, picture.width, picture.height)));
+        let evicted = self.loaded.insert(request, drawn.clone());
+        self.evicted
+            .extend(evicted.into_iter().flatten().map(|(picture, ..)| picture));
+        drawn
     }
 
     /// A system glyph centred in a square `slot` points wide.

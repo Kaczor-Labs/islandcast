@@ -1032,6 +1032,26 @@ fn history_rests_only_when_left_alone_with_nothing_waiting() {
 }
 
 #[test]
+fn checkpoint_retry_stops_after_the_limit() {
+    assert_eq!(checkpoint_backlog(0), Backlog::Pending);
+    assert_eq!(
+        checkpoint_backlog(SECRET_CHECKPOINT_RETRIES - 1),
+        Backlog::Pending
+    );
+    assert_eq!(
+        checkpoint_backlog(SECRET_CHECKPOINT_RETRIES),
+        Backlog::Clear
+    );
+    assert_eq!(
+        history_pace(
+            HISTORY_REST_AFTER,
+            checkpoint_backlog(SECRET_CHECKPOINT_RETRIES)
+        ),
+        Pace::Rest
+    );
+}
+
+#[test]
 fn ocr_runs_only_when_idle_and_keeps_recognition_out_of_the_payload() -> Result<(), HistoryError> {
     let temp = tempfile::tempdir()?;
     let mut history = History::open(temp.path(), 0)?;

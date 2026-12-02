@@ -43,7 +43,7 @@ impl std::error::Error for StoreError {
 
 /// Stores keyboard and mouse preferences in one file under a caller-supplied folder.
 #[derive(Debug)]
-pub struct Store(Connection);
+pub struct Store(pub(crate) Connection);
 
 impl Store {
     /// Opens `keyboard-mouse.sqlite3`, creating the folder and schema if needed.
@@ -58,6 +58,7 @@ impl Store {
     }
 
     fn initialize(connection: Connection) -> rusqlite::Result<Self> {
+        crate::cache::limit_page_cache(&connection, crate::cache::SMALL_STORE_KIB)?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS keyboard_mouse_settings (
                 key TEXT PRIMARY KEY NOT NULL,

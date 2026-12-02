@@ -14,7 +14,8 @@ mod store;
 pub use capture::{
     Backlog, Board, BoardError, BoardItem, BoardWrite, Capture, CaptureEnvironment, Captured, Copy,
     Flavor, Format, Frame, HISTORY_INTERVAL, HISTORY_REST_AFTER, HISTORY_TOLERANCE, ImageCapture,
-    Pace, Snapshot, SnapshotItem, WriteOrigin, history_pace, write_if_current,
+    Pace, SECRET_CHECKPOINT_RETRIES, Snapshot, SnapshotItem, WriteOrigin, checkpoint_backlog,
+    history_pace, write_if_current,
 };
 pub use entry::{
     Calendar, Content, Entry, EntryId, Group, MAX_TEXT_LENGTH, PasteAction, ReturnKey, TypeFilter,
