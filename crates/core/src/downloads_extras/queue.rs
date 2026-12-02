@@ -366,7 +366,7 @@ impl Queue {
         let text = match result {
             Enqueued::NoLinks => "No Web Links in Clipboard".into(),
             // The notice counts every held link, not only the new ones
-            // (Tinycast/Features/Notchcast/Downloads/Service/DownloadsModule.swift:134).
+            // (Tinycast/Features/…/Downloads/Service/DownloadsModule.swift:134).
             Enqueued::Added(_) if kind == JobKind::Distill => {
                 let held = self
                     .list(store)?
@@ -664,7 +664,7 @@ impl Queue {
             .map(|job| (job.source.clone(), (job.completed, job.id)))
             .collect();
         // Only real failures fold under a later save and count for the bulk controls; cancelled
-        // and interrupted rows stay (Tinycast/Features/Notchcast/Downloads/Model/
+        // and interrupted rows stay (Tinycast/Features/…/Downloads/Model/
         // DistillQueueList.swift:32 and :63).
         let failure = |job: &Job| matches!(job.state, State::Failed(_));
         rows.retain(|job| {

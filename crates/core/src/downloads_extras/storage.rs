@@ -80,7 +80,7 @@ impl Store {
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         // An earlier recovery moves to a numbered name first, so no payload is lost
-        // (Tinycast/Features/Notchcast/Downloads/Service/DownloadQueue.swift:278).
+        // (Tinycast/Features/…/Downloads/Service/DownloadQueue.swift:278).
         let bad = format!("{name}.bad");
         let older: i64 = transaction.query_row(
             "SELECT COUNT(*) FROM feature_records WHERE name = ?1 OR name LIKE ?1 || '.%'",

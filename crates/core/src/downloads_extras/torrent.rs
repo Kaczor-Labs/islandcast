@@ -775,7 +775,7 @@ pub fn claim(
     has_aria2: bool,
 ) -> Result<(), HandlerError> {
     // Without aria2 nothing could start the download, so links stay with their app
-    // (Tinycast/Features/Notchcast/Downloads/Model/TorrentDefaultPolicy.swift:31).
+    // (Tinycast/Features/…/Downloads/Model/TorrentDefaultPolicy.swift:31).
     if !has_aria2 {
         return Ok(());
     }

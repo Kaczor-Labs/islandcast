@@ -120,7 +120,7 @@ fn save_journal(store: &Store, entry: &Journal) -> Result<(), Error> {
 
 #[cfg(feature = "storage")]
 /// A journal that loads again ends the quiet skip
-/// (Tinycast/Features/Notchcast/IPhoneBackup/Service/IPhoneBackupStore.swift:82 and :150).
+/// (Tinycast/Features/…/IPhoneBackup/Service/IPhoneBackupStore.swift:82 and :150).
 fn clear_skip(store: &Store) -> Result<(), StoreError> {
     let mut state = state(store)?;
     if state.skip_corrupt_restore {
