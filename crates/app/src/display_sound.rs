@@ -17,7 +17,7 @@ use gpui_kit::{App, AppContext, AsyncApp, Entity, Task, Window, div, prelude::*,
 use islandcast_core::{
     Rect,
     display_sound::{
-        AudioAction, AudioError, AudioLevels, BrightnessKeys, DisplayId, DisplaySpeakers,
+        AudioAction, AudioError, AudioLevels, BrightnessKeys, Ddc, DisplayId, DisplaySpeakers,
         Disposition, Fraction, Key, KeyAction, KeyFeedback, KeyState, LastPlayer, Level,
         LevelPresentation, MediaKeys, MusicApplications, MusicBlock, MusicLaunch, Preferences,
         Press, Screen, Switch, TapAvailability, Toggle,
