@@ -62,6 +62,14 @@ For row 17, the owner requires runtime lookup of the Dock and MultitouchSupport 
 
 The system adapter slice covers the host for rows 5, 11, 15, 17, 19, 22 and 34. Row 25 has a host catalogue and validated job input. Child execution, cancellation and output collection belong to the `tools` worker. The island pages, live consent and hardware checks, and signed idle measurements have their own acceptance runs.
 
+## File worker coverage
+
+- Row 3 exercises question and write cancellation through a headless Tools worker. The existing output and its resource fork survive.
+- Row 12 exercises staging, worker loss, retry, no-overwrite publication, and torrent handoff with the launcher closed. Signed offscreen WebKit and the app's queue, torrent session and speech wiring still need their integration checks.
+- Row 14 exercises staged replacement, helper loss before commit, legacy-format rollback, the authorized app crawler and unmount filtering. Signed Full Disk Access attribution and the native search UI still need their integration checks.
+- Row 30 exercises target validation, the host selection question and send cancellation. Finder consent and UI remain in the host slice.
+- G8 and the signed G4 checks remain release gates.
+
 ## Capture fixtures
 
 The hostless Xcode suite uses a display with a negative origin and 2× backing scale, a drag that ends on the adjacent display, and window IDs from both the app and other processes. The C facade and native editor tests exercise 60 undo steps on a fake Retina still. The worker tests start the real `--worker` executable with generated RGBA and movie frames. They check density, cancellation at the publication prompt, a filename collision, and recovery of a pending movie from an exited owner. Rust tests check cancellation during writing, both sides of the commit point, live-owner rejection, and staging-directory validation. Signed capture, live surfaces and output under real display configurations still need verification.

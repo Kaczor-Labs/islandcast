@@ -80,39 +80,7 @@ impl Aria2 {
 
 impl System for Aria2 {
     fn read(&mut self, input: &Input) -> Result<Vec<u8>, Error> {
-        match input {
-            Input::File(file) => {
-                let meta = fs::metadata(file).map_err(transfer_error)?;
-                if !meta.is_file() || meta.len() > METADATA_LIMIT as u64 {
-                    return Err(Error::NoInput);
-                }
-                let mut data = Vec::new();
-                File::open(file)
-                    .map_err(transfer_error)?
-                    .take(METADATA_LIMIT as u64 + 1)
-                    .read_to_end(&mut data)
-                    .map_err(transfer_error)?;
-                if data.len() > METADATA_LIMIT {
-                    return Err(Error::NoInput);
-                }
-                Ok(data)
-            }
-            Input::Remote(url) => {
-                let url = public_url(url).map_err(transfer_error)?;
-                let reply = web::pinned(
-                    &url,
-                    Instant::now() + Duration::from_secs(30),
-                    web::Body::Full(METADATA_LIMIT),
-                    &Cancellation::default(),
-                )
-                .map_err(transfer_error)?;
-                if !(200..300).contains(&reply.status) {
-                    return Err(Error::NoInput);
-                }
-                Ok(reply.body)
-            }
-            Input::Magnet(_) => Err(Error::NoInput),
-        }
+        read_metadata(input, &Cancellation::default())
     }
 
     fn start(&mut self) -> Result<Option<BondedPair>, Error> {
@@ -272,6 +240,43 @@ impl System for Aria2 {
 
     fn pair_is_live(&self, pair: &BondedPair) -> bool {
         with_interfaces(|interfaces| pair.is_live(interfaces))
+    }
+}
+
+/// Reads a torrent file through the same bounds and address checks as the legacy session.
+pub fn read_metadata(input: &Input, cancel: &Cancellation) -> Result<Vec<u8>, Error> {
+    match input {
+        Input::File(file) => {
+            let meta = fs::metadata(file).map_err(transfer_error)?;
+            if !meta.is_file() || meta.len() > METADATA_LIMIT as u64 {
+                return Err(Error::NoInput);
+            }
+            let mut data = Vec::new();
+            File::open(file)
+                .map_err(transfer_error)?
+                .take(METADATA_LIMIT as u64 + 1)
+                .read_to_end(&mut data)
+                .map_err(transfer_error)?;
+            if data.len() > METADATA_LIMIT {
+                return Err(Error::NoInput);
+            }
+            Ok(data)
+        }
+        Input::Remote(url) => {
+            let url = public_url(url).map_err(transfer_error)?;
+            let reply = web::pinned(
+                &url,
+                Instant::now() + Duration::from_secs(30),
+                web::Body::Full(METADATA_LIMIT),
+                cancel,
+            )
+            .map_err(transfer_error)?;
+            if !(200..300).contains(&reply.status) {
+                return Err(Error::NoInput);
+            }
+            Ok(reply.body)
+        }
+        Input::Magnet(_) => Err(Error::NoInput),
     }
 }
 
