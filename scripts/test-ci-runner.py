@@ -158,6 +158,15 @@ class WorkflowRunnerTest(unittest.TestCase):
                     elif "self-hosted" in runs_on:
                         self.assertTrue(hosted)
 
+    def test_macos_jobs_share_the_fork_safe_runner(self):
+        runs_on = {name: re.search(r"^    runs-on: (.+)$", jobs()[name][2], re.MULTILINE)[1]
+                   for name in ("macos", "macos-archive")}
+        self.assertEqual(runs_on["macos"], runs_on["macos-archive"])
+        for case, context in {**TRUSTED, **UNTRUSTED}.items():
+            with self.subTest(case=case):
+                hosted = "self-hosted" in json.dumps(runner(runs_on["macos-archive"], {"github": context}))
+                self.assertEqual(hosted, case in TRUSTED)
+
     def test_no_workflow_runs_with_privileged_untrusted_triggers(self):
         for path in WORKFLOWS.glob("*.y*ml"):
             text = re.sub(r"#.*", "", path.read_text())
@@ -206,8 +215,9 @@ class WorkflowRunnerTest(unittest.TestCase):
                       steps["Archive native app"])
 
 
-FULL = {"changes", "linux", "facade-address-sanitizer", "macos", "cargo-deny", "gitleaks"}
-LIGHT = FULL - {"facade-address-sanitizer", "macos"}
+FULL = {"changes", "linux", "facade-address-sanitizer", "macos", "macos-archive", "cargo-deny",
+        "gitleaks"}
+LIGHT = FULL - {"facade-address-sanitizer", "macos", "macos-archive"}
 
 
 class DocsOnlyScopeTest(unittest.TestCase):
@@ -280,6 +290,18 @@ class DocsOnlyScopeTest(unittest.TestCase):
                 with self.subTest(paths=paths, forked=forked):
                     self.assertEqual(self.scheduled(github, paths), expected)
 
+    def test_native_changes_keep_ui_snapshots(self):
+        cases = {
+            ("native/Islandcast/Island/IslandPanel.swift",): {"native_changed": "true"},
+            ("docs/features/island.md", "native/README.md"): {"native_changed": "true"},
+            ("README.md",): {"docs_only": "true"},
+            ("crates/core/src/lib.rs",): {},
+            ("docs/native/notes.md",): {"docs_only": "true"},
+        }
+        for paths, expected in cases.items():
+            with self.subTest(paths=paths):
+                self.assertEqual(self.classify(paths), expected)
+
     def test_failed_change_check_runs_all_jobs(self):
         github = pull_request({"full_name": REPO, "fork": False})
         self.assertEqual(self.scheduled(github, ("README.md",), changes_fails=True), FULL)
@@ -295,7 +317,7 @@ class DocsOnlyScopeTest(unittest.TestCase):
         self.assertIn("AGENTS.md", embedded)
         for path in sorted(embedded):
             with self.subTest(path=path):
-                self.assertEqual(self.classify([path]), {})
+                self.assertNotIn("docs_only", self.classify([path]))
 
 
 if __name__ == "__main__":
