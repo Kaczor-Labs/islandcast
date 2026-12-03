@@ -97,6 +97,11 @@ final class Launcher {
     private var quitTargets: [NSRunningApplication] = []
     private let actions = SystemActions()
     var close: () -> Void = {}
+    var runPageCommand: (String, String) -> Void = { _, _ in }
+    var willOpen: () -> Void = {}
+    var runWindowAction: (String) -> Void = { _ in }
+    var runNoiseControl: (String) -> String? = { _ in nil }
+    var runVolume: (String, @escaping @MainActor @Sendable (String?) -> Void) -> Bool = { _, _ in false }
     var showSettings: (Bool) -> Void = { _ in }
     var runSystemAction: ((String, [NSRunningApplication], @escaping @MainActor @Sendable (String?) -> Void) -> Void)?
 
@@ -119,6 +124,7 @@ final class Launcher {
     }
 
     func opened() {
+        willOpen()
         error = nil
         let timeout = preferences.values["popToRootTimeout"] as? Double ?? 0
         let now = ProcessInfo.processInfo.systemUptime
@@ -270,14 +276,22 @@ final class Launcher {
             showSettings(true)
         case ("command", "command:quit"):
             NSApp.terminate(nil)
+        case ("command", let id?) where id.hasPrefix("window-command:") || id.hasPrefix("window-size:"):
+            close()
+            runWindowAction(id)
+        case ("command", let id?) where id.hasPrefix("command:noise-control-"):
+            if let message = runNoiseControl(id) { error = message } else { close() }
+        case ("command", let id?):
+            runPageCommand(id, screen.query)
         case ("system", let id?):
             let targets = quitTargets
             let run = { [weak self] in
                 guard let self else { return }
                 let execute = self.runSystemAction ?? { self.actions.run($0, targets: $1, finish: $2) }
-                execute(id, targets) { [weak self] message in
+                let finish: @MainActor @Sendable (String?) -> Void = { [weak self] message in
                     if let message { self?.error = message } else { self?.close() }
                 }
+                if !self.runVolume(id, finish) { execute(id, targets, finish) }
             }
             if let question = effect.prompt {
                 prompt = question

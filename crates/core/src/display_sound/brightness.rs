@@ -420,9 +420,11 @@ impl Brightness {
 
     /// Offers each active display its original gamma table, retaining outstanding restore debt.
     pub fn restore_all(&mut self, hardware: &mut impl DisplayHardware) -> bool {
-        for id in hardware.online_displays().unwrap_or_default() {
-            if hardware.available(&id) {
-                self.dim(&id, 1.0, hardware);
+        if self.has_restore_debt() {
+            for id in hardware.online_displays().unwrap_or_default() {
+                if hardware.available(&id) {
+                    self.dim(&id, 1.0, hardware);
+                }
             }
         }
         self.rows.clear();

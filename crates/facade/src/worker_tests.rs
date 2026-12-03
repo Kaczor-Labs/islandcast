@@ -1,9 +1,11 @@
 use std::io::{self, ErrorKind, Write};
-use std::net::Shutdown;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::sync::{
+    Mutex,
+    mpsc::{self, Receiver},
+};
+use std::time::{Duration, Instant};
 use std::{path::Path, ptr, slice, thread};
 
 use core_rules::worker::{Frame, Kind, Message};
@@ -48,7 +50,11 @@ fn next(worker: *mut IcWorker) -> (i32, u8, u64, Vec<u8>) {
     }
 }
 
-fn sockets() -> (UnixStream, UnixStream) {
+// Darwin sets close-on-exec after socketpair. Keep test spawns out of that window.
+pub(crate) static SPAWN: Mutex<()> = Mutex::new(());
+
+pub(crate) fn sockets() -> (UnixStream, UnixStream) {
+    let _spawn = SPAWN.lock().unwrap();
     let (host, worker) = UnixStream::pair().unwrap();
     host.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     (host, worker)
@@ -205,18 +211,20 @@ fn a_stalled_writer_cancels_the_job() {
 fn failed_cancel_write_does_not_turn_premature_eof_into_a_clean_end() {
     let (host, peer) = sockets();
     let job = open(&host, Kind::Web, b"");
-    // A child can hold a copy of a close-on-exec descriptor until it execs.
-    let inherited_peer = peer.try_clone().unwrap();
-    peer.shutdown(Shutdown::Both).unwrap();
     drop(peer);
+    let started = Instant::now();
     // SAFETY: The job is live, and Cancel's payload is empty.
     let send = unsafe { ic_worker_send(job, Message::Cancel as u8, 0, ptr::null(), 0) };
-    drop(inherited_peer);
+    let elapsed = started.elapsed();
     let first_read = next(job).0;
     let second_read = next(job).0;
     // SAFETY: The job is closed exactly once and has no overlapping calls.
     assert_eq!(unsafe { ic_worker_close(job) }, OK);
-    assert_eq!(send, crate::INTERNAL);
+    assert_eq!(send, crate::INTERNAL, "Cancel write took {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "Cancel write took {elapsed:?}"
+    );
     assert_eq!(first_read, crate::INVALID_ENVELOPE);
     assert_eq!(second_read, crate::INVALID_ENVELOPE);
 }
@@ -245,7 +253,6 @@ fn abi_publication_never_replaces_an_existing_destination() {
 #[test]
 fn closing_the_host_kills_and_reaps_a_running_tool() {
     use std::fs;
-    use std::time::Instant;
 
     use rustix::io::Errno;
     use rustix::process::{Pid, WaitOptions, waitpid};
@@ -266,6 +273,7 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
         assert_eq!(group, 1);
         assert_ne!(status, OK);
     });
+    let spawn = SPAWN.lock().unwrap();
     let job = open(&host, Kind::Tools, payload.as_bytes());
     assert_eq!(next(job).1, Message::Hello as u8);
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -282,6 +290,7 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
         }
         thread::sleep(Duration::from_millis(5));
     };
+    drop(spawn);
     // SAFETY: The job has no overlapping calls and is closed exactly once.
     assert_eq!(unsafe { ic_worker_close(job) }, OK);
     drop(host);

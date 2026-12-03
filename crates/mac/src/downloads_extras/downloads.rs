@@ -1,10 +1,12 @@
 //! Cancellable media tool and local speech workers for the macOS backend.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use islandcast_core::downloads_extras::Cancellation;
 use islandcast_core::downloads_extras::media::{self, Error, Output, System, Tool};
+use islandcast_core::downloads_extras::queue::Progress;
 use islandcast_core::downloads_extras::torrent::BondedPair;
 use islandcast_core::downloads_extras::web::Article;
 
@@ -12,6 +14,11 @@ use super::{find_tool, process, torrents, web};
 
 /// A shared local engine used by Dictation, Distill and transcript fallback.
 pub trait Speech {
+    /// Resolves an executable for this download environment.
+    fn find(&self, tool: Tool) -> Option<PathBuf> {
+        find_tool(tool)
+    }
+
     /// Reserves the engine and makes the chosen local model ready.
     fn acquire(&mut self, cancellation: &Cancellation) -> Result<(), Error>;
     /// Recognizes one mono 16 kHz WAV chunk locally.
@@ -28,7 +35,7 @@ pub struct Downloads<S> {
 
 impl<S: Speech> System for Downloads<S> {
     fn find(&mut self, tool: Tool) -> Option<PathBuf> {
-        find_tool(tool)
+        self.speech.find(tool)
     }
 
     fn run(
@@ -73,7 +80,7 @@ impl<S: Speech> System for Downloads<S> {
         self.speech.release();
     }
     fn webpage(&mut self, link: &str, cancellation: &Cancellation) -> Result<Article, Error> {
-        web::article(link, cancellation).map_err(web::Error::article)
+        web::article(link, cancellation, |tool| self.speech.find(tool)).map_err(web::Error::article)
     }
     fn local_day(&self) -> String {
         local_day().unwrap_or_default()
@@ -106,4 +113,43 @@ fn local_day() -> Option<String> {
         local.tm_mon + 1,
         local.tm_mday
     ))
+}
+
+/// Executes a video, audio, or offscreen webpage job in a host-owned staging directory.
+pub fn stage_in_worker(
+    request: media::StagedRequest<'_>,
+    directory: &Path,
+    tools: &BTreeMap<String, PathBuf>,
+    cancellation: &Cancellation,
+    progress: impl FnMut(Progress),
+) -> Result<PathBuf, Error> {
+    request.stage(
+        directory,
+        &mut Downloads {
+            speech: WorkerTools(tools),
+        },
+        cancellation,
+        progress,
+    )
+}
+
+struct WorkerTools<'a>(&'a BTreeMap<String, PathBuf>);
+
+impl Speech for WorkerTools<'_> {
+    fn find(&self, tool: Tool) -> Option<PathBuf> {
+        self.0
+            .get(tool.executable())
+            .cloned()
+            .or_else(|| find_tool(tool))
+    }
+
+    fn acquire(&mut self, _: &Cancellation) -> Result<(), Error> {
+        Err(Error::Model)
+    }
+
+    fn recognize(&mut self, _: &Path, _: &Cancellation) -> Result<String, Error> {
+        Err(Error::Model)
+    }
+
+    fn release(&mut self) {}
 }

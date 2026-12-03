@@ -12,3 +12,5 @@ Taildrop sends the current Finder selection to another device using its local Ta
 - The same island notice, under the open launcher, else the Settings window, else the island, shows activity until the item count is known, the fraction of items sent for a multi-item selection, and the result. Turning the switch off cancels quietly, clears the notice and removes the commands and hotkeys. Transfer errors refresh the devices. Scratch files are removed on every exit.
 
 Receiving, auto-accept and the separate AirDrop command are outside this feature.
+
+The [Tools worker](workers.md) refreshes and verifies the target before asking the app for the Finder selection. It sends with the existing Taildrop plan and returns the item count. Cancel wakes the active child, and the supervisor terminates any remaining process group members.

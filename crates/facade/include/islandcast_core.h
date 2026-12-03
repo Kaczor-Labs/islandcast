@@ -7,8 +7,8 @@
 extern "C" {
 #endif
 
-#define IC_ABI_VERSION 5
-#define IC_NATIVE_SCHEMA_VERSION 1
+#define IC_ABI_VERSION 8
+#define IC_NATIVE_SCHEMA_VERSION 3
 #define IC_MAX_FRAME_BYTES 65536
 #define IC_MAX_PENDING_EFFECTS 32
 
@@ -24,6 +24,9 @@ extern "C" {
 #define IC_INTERNAL (-9)
 #define IC_WORKER_CLOSED (-10)
 #define IC_WORKER_DESTINATION_EXISTS (-11)
+#define IC_WORKER_ACCESS_DENIED (-12)
+#define IC_WORKER_CANCELLED (-13)
+#define IC_WORKER_ARCHIVE_CANCEL_SECONDS 30
 
 #define IC_MOD_COMMAND 1
 #define IC_MOD_OPTION 2
@@ -136,8 +139,9 @@ int32_t ic_push_frame(const uint8_t *args, uint32_t len, ic_buf *out_buf);
  * returns IC_INVALID_ENVELOPE. An unsupported version returns
  * IC_UNSUPPORTED_VERSION. The request version also selects the snapshot
  * schema. Changing either JSON shape raises both version constants.
- * Input limit, output ownership and serial access are as for ic_call and
- * ic_drain. */
+ * The input limit is 9 MiB. Output ownership and serial access are as for
+ * ic_call and ic_drain. On macOS, starting system adapters binds native
+ * updates and close for that handle to the main thread until the adapters stop. */
 int32_t ic_native_update(ic_core *core, const uint8_t *json, uint32_t json_len, ic_buf *out_buf);
 
 /*
@@ -172,6 +176,29 @@ int32_t ic_worker_run(int32_t fd, uint8_t *out_tool_group);
  * file intact. A directory sync error can occur after the completed file is visible. */
 int32_t ic_worker_publish(const uint8_t *path, uint32_t path_len,
                           const uint8_t *data, uint32_t len);
+
+/* After a successful, reaped job, publish a synchronized regular file from
+ * a host-owned staging directory on the destination volume. Returns
+ * IC_WORKER_DESTINATION_EXISTS without overwriting an existing file.
+ * A directory sync error can occur after the completed file is visible. */
+int32_t ic_worker_publish_file(const uint8_t *stage, uint32_t stage_len,
+                              const uint8_t *destination, uint32_t destination_len);
+
+/* The JSON request is the Index Start data, including ICJ1 and newline.
+ * Crawl synchronously in the authorized app process only after a worker access
+ * denial. The optional cancel callback can run concurrently on crawl threads.
+ * Its context stays live until the call returns. A nonzero callback result stops
+ * the crawl with IC_WORKER_CANCELLED.
+ *
+ * Commit only after a successful worker or app crawl. The staged file and
+ * destination must be siblings. The parent directory is synchronized after
+ * rename. A sync error can occur after the replacement is visible.
+ * Other platforms return IC_INTERNAL. */
+typedef uint8_t (*ic_worker_index_cancel_fn)(void *context);
+int32_t ic_worker_index_crawl(const uint8_t *request, uint32_t len,
+                             ic_worker_index_cancel_fn cancelled, void *context);
+int32_t ic_worker_index_commit(const uint8_t *request, uint32_t len,
+                              const uint8_t *destination, uint32_t destination_len);
 
 #ifdef __cplusplus
 }

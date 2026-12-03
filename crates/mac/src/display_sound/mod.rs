@@ -5,6 +5,7 @@ mod display_hardware;
 mod displays;
 mod keys;
 mod player;
+mod runtime;
 mod workspace;
 
 pub use audio::{AudioChanges, CoreAudio};
@@ -15,6 +16,7 @@ pub use keys::{
     open_accessibility_settings, post_transport_key, replay_key,
 };
 pub use player::{ResumeError, SpotifyProcess, open_automation_settings};
+pub use runtime::{DisplayRow, Options, Runtime, Snapshot};
 pub use workspace::{MusicEvent, WorkspaceEvent, WorkspaceEvents, WorkspaceMusic, uptime};
 
 impl crate::Panel {

@@ -39,7 +39,7 @@ The first eleven positions target `native-cutover`. Position 12 adds the [rollba
 | 14 | [File Search](../features/file-search.md) | [#207](https://github.com/Kaczor-Labs/islandcast/issues/207) | Host FDA gate and previews, `index` worker | Legacy snapshot and unmount event. | Block access when disabled, rebuild an old snapshot, drop unmounted results and preserve the last valid snapshot if the helper dies before rename. |
 | 15 | [Hyper Key](../features/hyper-key.md) | [#206](https://github.com/Kaczor-Labs/islandcast/issues/206) | Host HID tap, core recovery | Secure Input and pending recovery journal. | Respect Secure Input, recover a lost modifier release and restore a journal-owned mapping after an interrupted write. |
 | 16 | [Island](../features/island.md) | [#204](https://github.com/Kaczor-Labs/islandcast/issues/204) | Host panel, core placement | Display, focus and transition event matrix. | Show all twelve priorities in order. Reverse an animation in place, honor external-only placement and restore prior focus. |
-| 17 | [Keyboard and Mouse](../features/keyboard-mouse.md) | [#206](https://github.com/Kaczor-Labs/islandcast/issues/206) | Host tap, core decisions | Input and lost-tap replay. | Reinstall a lost tap, use no private symbols, replay a confirmed quit and release a held middle button on teardown. |
+| 17 | [Keyboard and Mouse](../features/keyboard-mouse.md) | [#206](https://github.com/Kaczor-Labs/islandcast/issues/206) | Host tap, core decisions | Input and lost-tap replay. | Reinstall a lost tap, resolve optional Dock and MultitouchSupport entry points at runtime without direct imports, replay a confirmed quit and release a held middle button on teardown. |
 | 18 | [Launcher](../features/launcher.md) | [#204](https://github.com/Kaczor-Labs/islandcast/issues/204), [#205](https://github.com/Kaczor-Labs/islandcast/issues/205) | Core rank and effects, host input | Same-name bundle catalogue, cancelled action and IME input. | Keep same-named bundles distinct, discard a cancelled destructive action and preserve the existing hotkey on collision. Marked text stays with the IME. Commit updates the query once and never activates the selected result. [#204](https://github.com/Kaczor-Labs/islandcast/issues/204) covers host input. The full row also needs the ranking and clipboard work in [#205](https://github.com/Kaczor-Labs/islandcast/issues/205). |
 | 19 | [Mac Tools](../features/mac-tools.md) | [#206](https://github.com/Kaczor-Labs/islandcast/issues/206) | Host adapters, core journal | Managed defaults and recovery journal variants. | Refuse managed preference writes and writes with a corrupt journal. Preserve a later user edit during undo. |
 | 20 | [Music Player](../features/music-player.md) | [#206](https://github.com/Kaczor-Labs/islandcast/issues/206) | Host | Music and Spotify permission and timeout matrix. | Keep Spotify usable when Music access is denied, bound the permission wait and perform no idle reads. |
@@ -58,7 +58,21 @@ The first eleven positions target `native-cutover`. Position 12 adds the [rollba
 | 33 | [URL Cleaner](../features/url-cleaner.md) | [#205](https://github.com/Kaczor-Labs/islandcast/issues/205) | Core rules, host pasteboard | URL test corpus and pasteboard echo. | Keep functional parameters, produce the same output on repeated cleaning and avoid a clipboard echo loop. |
 | 34 | [Window Management](../features/window-management.md) | [#206](https://github.com/Kaczor-Labs/islandcast/issues/206) | Core placement, host AX | Display geometry and stale window targets. | Place windows on negative-origin displays, reject stale targets and preserve the existing binding after a refused hotkey. |
 
-Row 17 records the epic's private-symbol condition. [Keyboard and Mouse](../features/keyboard-mouse.md) also requires runtime lookup of MultitouchSupport for trackpad gestures. [The owner of row 17](https://github.com/Kaczor-Labs/islandcast/issues/206) needs to reconcile those requirements before marking it passed.
+For row 17, the owner requires runtime lookup of the Dock and MultitouchSupport entry points. The link check rejects direct symbol imports and private framework dependencies.
+
+The system adapter slice covers the host for rows 5, 11, 15, 17, 19, 22 and 34. Row 25 has a host catalogue and validated job input. Child execution, cancellation and output collection belong to the `tools` worker. The island pages, live consent and hardware checks, and signed idle measurements have their own acceptance runs.
+
+## Native island page fixtures
+
+The #206 pages slice covers rows 1, 2, 9, 20, 28, 29 and 31, plus the Waiting page and push badge from row 23. The host tests exercise a cached account, a delayed monitor read, Calendar denial, independent music permission and timeout results, timer and alarm deadlines, and power and disk events. The C ABI test also rejects weather for a previously selected city. The AI Usage tool job, system adapter contracts, signed consent checks and signed idle measurements remain separate.
+
+## File worker coverage
+
+- Row 3 exercises question and write cancellation through a headless Tools worker. The existing output and its resource fork survive.
+- Row 12 exercises staging, worker loss, retry, no-overwrite publication, and torrent handoff with the launcher closed. Signed offscreen WebKit and the app's queue, torrent session and speech wiring still need their integration checks.
+- Row 14 exercises staged replacement, helper loss before commit, legacy-format rollback, the authorized app crawler and unmount filtering. Signed Full Disk Access attribution and the native search UI still need their integration checks.
+- Row 30 exercises target validation, the host selection question and send cancellation. Finder consent and UI remain in the host slice.
+- Row 6, the Media worker and capture overlays remain follow-up. G8 and the signed G4 checks remain release gates.
 
 ## Baseline data
 

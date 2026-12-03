@@ -132,7 +132,7 @@ impl Hit {
 }
 
 /// Volume paths temporarily excluded from results from a still-open index.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct UnmountedVolumes(HashSet<PathBuf>);
 
 impl UnmountedVolumes {
@@ -144,6 +144,11 @@ impl UnmountedVolumes {
     /// Clears the exclusion when the volume is mounted again.
     pub fn mount(&mut self, root: &Path) {
         self.0.remove(root);
+    }
+
+    /// Reports whether all volumes can contribute results.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// Checks a candidate before it occupies a ranking slot.

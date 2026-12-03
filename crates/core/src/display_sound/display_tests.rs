@@ -556,7 +556,7 @@ fn uncontended_quit_restores_before_return_and_refuses_new_work() {
             set(brightness, rack, 0, 0.3);
         })
         .unwrap();
-    worker.close(|| false);
+    worker.restore_before_exit();
     worker.inspect_hardware(|rack| assert_eq!(rack.monitors[0].gamma, baseline()));
     assert_eq!(worker.transact(|_, _| unreachable!()), None::<()>);
 }
@@ -876,4 +876,18 @@ fn a_live_refresh_cancels_a_pending_ddc_retry() {
     let requests = rack.requests;
     state.recover(at(3), None, &mut rack);
     assert_eq!(rack.requests, requests);
+}
+
+#[test]
+fn disabling_brightness_restores_its_gamma_immediately() {
+    let mut rack = Rack::new(vec![Monitor::new(1)]);
+    let mut brightness = Brightness::default();
+    brightness.set_switches(Switch::On, Switch::On, at(0), &mut rack);
+    rack.refresh(&mut brightness, at(0));
+    set(&mut brightness, &mut rack, 0, 0.3);
+    assert_ne!(rack.monitors[0].gamma, baseline());
+
+    brightness.set_switches(Switch::Off, Switch::On, at(1), &mut rack);
+    assert_eq!(rack.monitors[0].gamma, baseline());
+    assert!(!brightness.has_restore_debt());
 }

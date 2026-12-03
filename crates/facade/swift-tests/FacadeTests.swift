@@ -109,3 +109,43 @@ func applyOrderedEffectsOnTheMainActor() async throws {
     notice.apply(effect, generation: 9)
     #expect(notice.indexingAvailable == false)
 }
+
+#if os(macOS)
+@Test
+func prepareScriptWithoutRunningIt() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let script = directory.appendingPathComponent("fixture")
+    try "#!/bin/sh\n# @islandcast.title Fixture\n# @islandcast.mode compact\nexit 99\n"
+        .write(to: script, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+
+    var handle: OpaquePointer?
+    try check(ic_core_open(nil, 0, &handle))
+    guard let handle else { throw FacadeError.missingOutput }
+    defer { #expect(ic_core_close(handle) == IC_OK) }
+    func update(_ fields: [String: Any]) throws -> [String: Any] {
+        let request = fields.merging([
+            "version": IC_NATIVE_SCHEMA_VERSION, "kind": "system", "feature": "script_commands"
+        ]) { _, required in required }
+        let bytes = try JSONSerialization.data(withJSONObject: request)
+        var buffer = ic_buf()
+        try bytes.withUnsafeBytes {
+            try check(ic_native_update(handle, $0.bindMemory(to: UInt8.self).baseAddress, UInt32($0.count), &buffer))
+        }
+        defer { #expect(ic_buf_free(buffer) == IC_OK) }
+        guard let data = buffer.data else { throw FacadeError.missingOutput }
+        let object = try JSONSerialization.jsonObject(with: Data(bytes: data, count: Int(buffer.len)))
+        return try #require(object as? [String: Any])
+    }
+
+    let scanned = try update(["event": "scan", "directory": directory.path])
+    let commands = try #require(scanned["commands"] as? [[String: Any]])
+    let id = try #require(commands.first?["id"] as? String)
+    let plan = try update(["event": "prepare", "id": id, "arguments": [:]])
+    #expect(plan["program"] as? String == script.path)
+    #expect(plan["mode"] as? String == "compact")
+    #expect(plan["arguments"] as? [String] == [])
+}
+#endif

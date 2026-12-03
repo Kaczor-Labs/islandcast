@@ -290,3 +290,22 @@ fn unreadable_recovery_data_blocks_writes_and_preserves_ownership() {
     assert!(fake.apply(None, None).0);
     assert_eq!(fake.get(1), [ORIGINAL]);
 }
+
+#[test]
+fn prior_boot_journal_does_not_restore_a_current_keyboard() {
+    let folder = tempfile::tempdir().unwrap();
+    let fake = Fake::new(&folder.path().join("journal"));
+    fake.set(1, &[ORIGINAL]);
+    assert!(fake.apply(Some(F18), None).0);
+
+    let mut recovery: Recovery =
+        serde_json::from_slice(&std::fs::read(&fake.journal).unwrap()).unwrap();
+    assert!(!recovery.keyboards.is_empty());
+    recovery.boot_session_id = "previous-boot".into();
+    std::fs::write(&fake.journal, recovery.encode()).unwrap();
+    let writes = fake.writes.get();
+
+    assert!(fake.apply(None, None).0);
+    assert_eq!(fake.writes.get(), writes);
+    assert_eq!(fake.get(1), [F18]);
+}
