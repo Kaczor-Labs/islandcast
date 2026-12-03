@@ -28,11 +28,26 @@ Tool overrides are app-supplied absolute paths keyed by executable name. A cance
 
 A worker that cannot open the Full Disk Access probe returns Error with `permission_denied`. The app checks its grant again before invoking the same crawler on a background executor. The fallback reads the app's cancellation flag between directories. After Done and a successful worker exit, or a successful app crawl, the app validates and renames the staged snapshot and synchronizes its parent directory. App cancellation gates the rename.
 
+## Script Commands and AI Usage
+
+These Tools jobs use the same `ICJ1\n` JSON envelope as file jobs.
+
+| Operation | Start fields apart from `op` | Done |
+| --- | --- | --- |
+| `script_command` | Absolute `program` and `directory`, prepared `arguments` array, and a fresh absolute `stage` directory | `exit` and `truncated`. The worker writes raw `stdout` and `stderr` files in `stage`. |
+| `ai_usage` | `account` using the account store format, and `now` in Unix seconds | The core `Report` as JSON. |
+
+When the host connects Script Commands, it must prepare the script arguments, including percent encoding, and own the attempt directory. The worker writes each stream to a new file and retains at most 256 KiB per stream. `exit` is `{"code":4}`, `{"signal":9}`, `"timed_out"` or `{"start":"reason"}`. Nonzero script exits still return Done so the host can show the output with the exit status. The host must read the files after Done and a successful worker exit, then remove the attempt directory. It must also remove the directory after failure or cancellation.
+
+When the host connects AI Usage, it must start jobs only while the page is visible. The worker resolves the CLI, runs it once and returns a parsed report or a UTF-8 Error. The host must manage visibility, freshness and the cache. An AI Usage job has one 30-second deadline and no retry. An oversized report fails with the protocol's frame limit error.
+
 ## Supervision and publication
 
 - The app gives the worker one end of an unnamed Unix stream socketpair on descriptor 3. Spawn closes all other inherited descriptors and redirects standard streams to `/dev/null`. The worker verifies its parent and process group before accepting the descriptor and marks it close-on-exec before taking work.
 - The host opens the connection and drains replies on a background executor. The worker starts no subsequent job. The host owns the worker's process group and reaps it on exit, including if replies stop being drained. Cancel sends a protocol request and escalates if the group stays alive. Archive extraction gets thirty seconds to save its checkpoint and restore or salvage files. Other jobs get one second. Reaping clears the deadline. The app drops a successful reply when cancellation won the race.
-- External tools inherit the worker group and must stay in it. The worker waits for the direct tool and reaps it on cancellation or EOF. The worker entry point kills the group on host loss during a Tools or Web job. A disconnected archive extraction gets at most the same thirty seconds to recover, including if the host sent Cancel before disconnecting. The app signals the group before releasing its leader PID.
+- File-job tools inherit the worker group and must stay in it. The worker waits for the direct tool and reaps it on cancellation or EOF. The worker entry point kills the group on host loss during a Tools or Web job. A disconnected archive extraction gets at most the same thirty seconds to recover, including if the host sent Cancel before disconnecting. The app signals the group before releasing its leader PID.
+- Script Commands and AI Usage launch a separate child process group. The worker kills that group on cancellation or EOF before it reaps the direct child. For these jobs, the worker waits for readiness and process exit instead of checking them on a timer.
+- When the host connects these jobs, it must send Cancel or close the socket and let the worker exit before sending SIGKILL to any group. The scripts and CLIs run in their own process group.
 - The app publishes staged downloads after Done and a successful worker exit. It synchronizes the staged file and renames it without overwriting an existing file. An existing destination returns the collision status. The parent directory is synchronized after publication. If that sync fails, the completed file can already be visible. A retry uses a fresh directory on the destination volume. Archive tools use their feature's keep-mode staging and exclusive placement, including the archive journal for in-place recovery.
 
 Capture uses a codec callback in the headless worker entry point. Its media jobs stage output until the host confirms publication. Cancellation before the commit prevents publishing. A completed publication still returns DONE after a late cancel.

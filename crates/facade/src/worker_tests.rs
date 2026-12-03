@@ -13,6 +13,9 @@ use crate::worker::{
 };
 use crate::{IcBuf, OK, ic_buf_free};
 
+#[path = "worker_process_tests.rs"]
+mod process;
+
 fn open(socket: &UnixStream, kind: Kind, payload: &[u8]) -> *mut IcWorker {
     let mut worker = ptr::null_mut();
     // SAFETY: The socket and payload are live, and the output is writable.

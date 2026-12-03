@@ -43,6 +43,8 @@ pub mod url_cleaner;
 pub mod window_management;
 pub mod worker;
 
+mod child_group;
+
 pub(crate) use dictation::{
     Destination as DictationDestination, MAX_SAMPLES as MAX_DICTATION_SAMPLES,
     Phase as DictationPhase, Session as DictationSession, Token as DictationToken,
