@@ -1,6 +1,10 @@
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
+from tempfile import TemporaryDirectory
+from textwrap import dedent
 import unittest
 
 WORKFLOWS = Path(__file__).resolve().parent.parent / ".github/workflows"
@@ -134,6 +138,36 @@ class WorkflowRunnerTest(unittest.TestCase):
             for trigger in ("pull_request_target", "workflow_run"):
                 with self.subTest(workflow=path.name, trigger=trigger):
                     self.assertNotIn(trigger, text)
+
+    def test_native_build_directory_is_fresh_for_each_job(self):
+        workflow = (WORKFLOWS / "ci.yml").read_text()
+        steps = dict(re.findall(
+            r"^      - name: (.+)\n        run: \|\n((?: {10}[^\n]*\n)+)",
+            workflow, re.MULTILINE,
+        ))
+        self.assertIn("Prepare native build directory", steps)
+        prepare = dedent(steps["Prepare native build directory"])
+        with TemporaryDirectory() as runner_temp:
+            build_dirs = []
+            for attempt in range(2):
+                github_env = Path(runner_temp) / f"env-{attempt}"
+                subprocess.run(
+                    ["bash", "-e", "-o", "pipefail", "-c", prepare],
+                    env={**os.environ, "RUNNER_TEMP": runner_temp, "GITHUB_ENV": str(github_env)},
+                    check=True,
+                )
+                variables = dict(line.split("=", 1) for line in github_env.read_text().splitlines())
+                build_dir = Path(variables["ISLANDCAST_NATIVE_BUILD_DIR"])
+                self.assertEqual(build_dir.parent, Path(runner_temp))
+                self.assertTrue(build_dir.is_dir())
+                build_dirs.append(build_dir)
+            self.assertNotEqual(*build_dirs)
+
+        debug = '-derivedDataPath "$ISLANDCAST_NATIVE_BUILD_DIR/islandcast-debug"'
+        self.assertIn(debug, steps["Build native app"])
+        self.assertIn(debug, steps["Run hostless Swift tests"])
+        self.assertIn('-derivedDataPath "$ISLANDCAST_NATIVE_BUILD_DIR/islandcast-release"',
+                      steps["Archive native app"])
 
 
 if __name__ == "__main__":
