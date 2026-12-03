@@ -21,7 +21,7 @@ use crate::{
     frame_with_limit, protocol, shell::IcDisplay, with_core,
 };
 
-pub(super) const SCHEMA_VERSION: u32 = 4;
+pub(super) const SCHEMA_VERSION: u32 = 5;
 const MAX_NATIVE_FRAME_BYTES: u32 = 9 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -140,7 +140,12 @@ impl Native {
             #[cfg(target_os = "macos")]
             Request::System(input) => {
                 let updates_window_commands = input.updates_window_commands();
+                let updates_script_commands = input.updates_script_commands();
                 let result = self.system.update(input, data)?;
+                if updates_script_commands {
+                    self.launcher
+                        .set_script_commands(self.system.script_entries());
+                }
                 if updates_window_commands {
                     self.launcher
                         .set_window_commands(self.system.window_entries());

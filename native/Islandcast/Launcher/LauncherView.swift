@@ -11,6 +11,19 @@ struct LauncherView: View {
         VStack(spacing: 0) {
             if waiting {
                 waitingPage
+            } else if let output = launcher.scriptOutput {
+                VStack(spacing: 0) {
+                    IslandPageHeader(title: output.title, back: launcher.closeScriptOutput)
+                    if let text = output.text {
+                        ScrollView {
+                            Text(text).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                        }
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .onExitCommand(perform: launcher.closeScriptOutput)
             } else if let features = launcher.features, features.active {
                 if features.form == nil {
                     searchBar

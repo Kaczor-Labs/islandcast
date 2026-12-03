@@ -22,7 +22,7 @@ Executable files in one folder become launcher commands. Islandcast reads the sa
 
 ## Running
 
-- The launcher shows the declared arguments inline on the selected row. An empty required field blocks the run and takes the caret.
+- The legacy launcher shows arguments inline on the selected row. The native launcher uses its existing argument form. An empty required field blocks the run.
 - The script runs as itself with `Command::new`. Each value is its own argument and no shell reads it. An empty optional value is passed as an empty string, so later positions stay put. A `percentEncoded` value is encoded like `encodeURIComponent`. A dropdown value must be one of its listed values.
 - The working folder is the script's folder. The environment is Islandcast's, plus `ISLANDCAST=1`. Standard input is empty.
 - The host scans the folder and builds the argument vector with the core parser. It sends that plan to a `tools` worker. The worker checks the current executable header and argument count before starting the script.
@@ -44,4 +44,6 @@ Executable files in one folder become launcher commands. Islandcast reads the sa
 
 ## Native host
 
-The native host scans on request and keeps the resulting catalogue for argument validation. Preparing a command returns the executable, working directory, argument vector and output mode. The `tools` worker will receive that job. The host creates no child and schedules no scan. Folder selection and catalogue presentation can call the host independently of execution.
+The native launcher scans on open and lists matching scripts with the other commands. It uses the core catalogue to prepare and validate their arguments. The host creates a fresh attempt directory for each run and sends the plan to a Tools worker. It reads the capped streams after Done and a successful worker exit, removes the attempt directory and asks core to format the output for the selected mode.
+
+The native launcher shows full output in its scrollable page. Back or Escape cancels a run on that page. Other modes close the launcher and use the pill's existing activity display. Clicking the activity opens the action or detail when present. Headless tests run fixture scripts through the native host and cover the stream caps, output formatting, cancellation, reaping and attempt cleanup.

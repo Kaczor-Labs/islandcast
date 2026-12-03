@@ -249,6 +249,17 @@ impl Launcher {
             .replace_kind(Kind::WindowCommand, commands);
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn set_script_commands(&mut self, commands: Vec<Entry>) {
+        self.palette
+            .get_or_insert_with(initial_palette)
+            .index
+            .replace_commands(
+                |id| id.starts_with(core_rules::script_commands::ENTRY_PREFIX),
+                commands,
+            );
+    }
+
     pub(super) fn update(&mut self, input: Input, data: Option<&Path>) -> Value {
         let palette = self.palette.get_or_insert_with(initial_palette);
         let env = Environment {

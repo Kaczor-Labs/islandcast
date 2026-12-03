@@ -193,6 +193,22 @@ fn system_script_catalogue_and_plan_are_headless() {
         );
         assert_eq!(result["program"], json!(script));
         assert_eq!(result["directory"], json!(folder.path()));
+        let presented = update(json!({
+            "kind":"system", "feature":"script_commands", "event":"present",
+            "title":"Fixture", "mode":"full_output", "exit":{"code":4},
+            "stdout":b"hello", "stderr":b"error", "truncated":true
+        }));
+        assert_eq!(presented["kind"], "page");
+        assert_eq!(
+            presented["text"],
+            "hello\nerror\n\nOutput cut at 256 KB.\n\nFixture failed (exit 4)"
+        );
+        let rows = update(json!({"kind":"launcher","event":"query","query":"Fixture","now":1}));
+        assert!(rows["rows"].as_array().unwrap().iter().any(|row| {
+            row["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("script-command:"))
+        }));
         assert_eq!(ic_core_close(core), OK);
     }
 }
@@ -328,12 +344,12 @@ fn island_pages_apply_deadlines_and_visibility_through_the_abi() {
     let account = core_rules::ai_usage::Account::new(
         core_rules::ai_usage::Provider::Codex,
         "Fixture",
-        "",
-        "",
+        "fake-tool",
+        "/fixture/profile",
     );
     let account_id = account.id.to_string();
     core_rules::ai_usage::Store::new(folder.path())
-        .save_accounts(&[account])
+        .save_accounts(std::slice::from_ref(&account))
         .unwrap();
     let root = folder.path().as_os_str().as_encoded_bytes();
     // SAFETY: The handle is used serially. The readable root lives through open and
@@ -486,8 +502,8 @@ fn island_pages_apply_deadlines_and_visibility_through_the_abi() {
         assert!(day("calendar", agenda(true))["weather_job"].is_object());
 
         let usage = |event| update("usage", json!({"event": event, "now": 200}));
-        assert_eq!(usage("open")["due"], json!([account_id]));
-        assert_eq!(usage("refresh")["due"], json!([account_id]));
+        assert_eq!(usage("open")["due"], json!([account]));
+        assert_eq!(usage("refresh")["due"], json!([account]));
         usage("close");
         assert_eq!(usage("refresh")["due"], json!([]));
         let late = update(
@@ -495,7 +511,7 @@ fn island_pages_apply_deadlines_and_visibility_through_the_abi() {
             json!({"event":"complete", "now":200, "id": account_id, "error":"Late"}),
         );
         assert!(late["cards"][0]["error"].is_null());
-        assert_eq!(usage("open")["due"], json!([account_id]));
+        assert_eq!(usage("open")["due"], json!([account]));
 
         let commands = update(
             "launcher",

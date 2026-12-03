@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 use core_rules::ai_usage::{self, Account, Cache, Error, Pace, Report, Store, Uuid, Window};
 use serde::Deserialize;
@@ -52,12 +52,19 @@ impl Usage {
                     self.cache = store.load_cache();
                 }
                 self.visible = true;
-                due = self.cache.due(&self.accounts, input.now);
+                let ids: HashSet<_> = self
+                    .cache
+                    .due(&self.accounts, input.now)
+                    .into_iter()
+                    .collect();
+                due = self
+                    .accounts
+                    .iter()
+                    .filter(|account| ids.contains(&account.id))
+                    .collect();
             }
             Event::Close => self.visible = false,
-            Event::Refresh if self.visible => {
-                due = self.accounts.iter().map(|account| account.id).collect()
-            }
+            Event::Refresh if self.visible => due = self.accounts.iter().collect(),
             Event::Complete { id, report, error }
                 if self.visible && self.accounts.iter().any(|account| account.id == id) =>
             {

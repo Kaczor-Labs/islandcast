@@ -17,11 +17,11 @@ The CLI calls and their parsers are ported from [rust-llm-quota](https://github.
 | Codex | `<bin> app-server`, sending `initialize`, `initialized` and `account/rateLimits/read` |
 | Grok | `<bin> agent stdio`, sending `initialize` and `_x.ai/billing` |
 
-The native AI Usage page reads the existing accounts and cache on open and displays the cache immediately. The core returns the accounts due for a check. A fake drives refresh tests through the injected fetch interface. The native app uses cached data. When the host connects that interface to the Tools job, it must submit fetches only while the page is visible.
+The native AI Usage page loads accounts and the cache through core when it opens. The page shows the cache immediately. Core returns the account configurations due for a check and the host submits one Tools job per account. The host writes successful reports and failures through core's cache path. Closing the page cancels the active check and drops the remaining checks.
 
 ## Invariants
 
-- Idle CPU stays at 0.0% ([Island](island.md)). When the host connects the Tools job, opening the page must show the cache at once and fetch only accounts whose last check was at least 60 seconds ago or that have no check yet. **Refresh** must fetch every account. The host must start those jobs only while the page is visible. A countdown is computed when the page draws and does not tick.
+- Idle CPU stays at 0.0% ([Island](island.md)). Opening the page shows the cache at once and fetches only accounts whose last check was at least 60 seconds ago or that have no check yet. **Refresh** checks every account, even when a check is still fresh. The host starts jobs only while the page is visible. A countdown is computed when the page draws and does not tick.
 - Each read runs the CLI once in its own process group. The worker waits on process exit, pipe readiness and one 30-second deadline. It kills the group and reaps the CLI after an answer, cancellation or timeout. The deadline also covers a CLI that closes stdout and keeps running.
 - A read retains up to 1 MiB of stdout and 16 KiB of stderr. The line-based providers must return a matching response within the stdout limit. Antigravity drains its pipes while keeping the capped prefix.
 - A failed read keeps the account's last report on its card and shows why the read failed. A missing binary, a CLI that fails, an answer that is not a quota and a timeout are each reported this way.
@@ -55,6 +55,6 @@ The native AI Usage page reads the existing accounts and cache on open and displ
 
 ## Platform coverage
 
-The parsers, pace, cache, files and CLI runner are tested in `core` on Linux. Worker process tests use fake CLIs to verify the protocol, output caps and timeout. The views are tested in headless windows. Reading real CLIs needs live verification on a Mac with each CLI logged in.
+The parsers, pace, cache, files and CLI runner are tested in `core` on Linux. Worker process tests use fake CLIs to verify the protocol, output caps and timeout. The native host tests check visibility, the freshness boundary and forced refresh with a fake clock and a fake CLI in a headless Tools worker. Reading real CLIs needs live verification on a Mac with each CLI logged in.
 
 Run `cargo run -p islandcast --example shots -- <folder> --ai-usage` to render the page and its Settings page with sample accounts.

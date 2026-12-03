@@ -386,6 +386,24 @@ final class TextHost {
         }
     }
 
+    func scriptArguments(_ fields: [Field], run: @escaping ([String: String]) throws -> Void) {
+        present(.arguments, fields: fields) { [weak self] values in
+            guard let self else { return }
+            do {
+                try run(values)
+            } catch {
+                report(error.localizedDescription)
+            }
+        }
+    }
+
+    func finishScriptArguments() {
+        clearForm()
+        notice = nil
+        focusSearch()
+        onChange()
+    }
+
     func submitForm() {
         guard !submitting, let submit else { return }
         submitting = true

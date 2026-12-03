@@ -1,12 +1,13 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use islandcast_core::launcher::index::Entry;
 use islandcast_core::script_commands::{Catalog, Mode, Plan, PlanError, scan};
 use islandcast_core::text_items::placeholders::Arguments;
 
 const FOLDER_FILE: &str = "script-commands-folder";
 
-/// The script catalogue and the input to the future tools worker.
+/// The script catalogue and the input to the Tools worker.
 #[derive(Debug, Default)]
 pub struct Host {
     catalogue: Catalog,
@@ -17,6 +18,11 @@ impl Host {
     pub fn reload(&mut self, directory: &Path) -> &Catalog {
         self.catalogue = scan(directory);
         &self.catalogue
+    }
+
+    /// Returns the cached commands for the launcher index.
+    pub fn entries(&self) -> Vec<Entry> {
+        self.catalogue.entries()
     }
 
     /// Validates arguments and returns a worker job without starting a child.
