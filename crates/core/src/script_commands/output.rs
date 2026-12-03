@@ -3,6 +3,7 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde::Serialize;
 
 use super::{Card, Mode, OUTPUT_LIMIT, TIMEOUT, Tone};
 
@@ -11,7 +12,8 @@ static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
         .expect("terminal escape pattern is valid")
 });
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Exit {
     Code(i32),
     Signal(i32),

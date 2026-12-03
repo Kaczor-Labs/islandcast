@@ -6,6 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use rustix::fs::{Mode, OFlags, open};
 use thiserror::Error;
 
 use super::{ArgumentKind, Header, HeaderError};
@@ -137,10 +138,13 @@ impl ScriptCommand {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum SkipReason {
+    #[error("script is not an executable file")]
     NotExecutable,
+    #[error(transparent)]
     Header(HeaderError),
+    #[error("could not read script: {0}")]
     Unreadable(String),
 }
 
@@ -196,19 +200,10 @@ pub fn scan(directory: &Path) -> Catalog {
         if !metadata.is_file() {
             continue;
         }
-        let reason = if metadata.permissions().mode() & 0o111 == 0 {
-            SkipReason::NotExecutable
-        } else {
-            match read_head(&path).map(|head| Header::parse(&head)) {
-                Ok(Ok(header)) => {
-                    catalog.commands.push(ScriptCommand { path, header });
-                    continue;
-                }
-                Ok(Err(error)) => SkipReason::Header(error),
-                Err(error) => SkipReason::Unreadable(error.to_string()),
-            }
-        };
-        catalog.skipped.push(Skip { path, reason });
+        match read_header(&path, &metadata) {
+            Ok(header) => catalog.commands.push(ScriptCommand { path, header }),
+            Err(reason) => catalog.skipped.push(Skip { path, reason }),
+        }
     }
     catalog.commands.sort_by(|a, b| {
         caseless_compare(&a.header.title, &b.header.title).then_with(|| a.path.cmp(&b.path))
@@ -216,10 +211,42 @@ pub fn scan(directory: &Path) -> Catalog {
     catalog
 }
 
-fn read_head(path: &Path) -> std::io::Result<String> {
+/// Reads a script header from an executable file, following a symlink to its target.
+///
+/// # Errors
+///
+/// Returns the reason the script cannot be listed or run.
+pub fn read_executable_header(path: &Path) -> Result<Header, SkipReason> {
+    read_header(
+        path,
+        &fs::metadata(path).map_err(|error| unreadable(&error))?,
+    )
+}
+
+fn read_header(path: &Path, metadata: &fs::Metadata) -> Result<Header, SkipReason> {
+    let valid =
+        |metadata: &fs::Metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0;
+    if !valid(metadata) {
+        return Err(SkipReason::NotExecutable);
+    }
+    // Opening nonblocking keeps a file replaced with a FIFO from stalling the scan or worker.
+    let fd = open(
+        path,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )
+    .map_err(|error| unreadable(&error))?;
+    let file = fs::File::from(fd);
+    if !valid(&file.metadata().map_err(|error| unreadable(&error))?) {
+        return Err(SkipReason::NotExecutable);
+    }
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(HEADER_BYTES)
-        .read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    file.take(HEADER_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(|error| unreadable(&error))?;
+    Header::parse(&String::from_utf8_lossy(&bytes)).map_err(SkipReason::Header)
+}
+
+fn unreadable(error: &impl std::fmt::Display) -> SkipReason {
+    SkipReason::Unreadable(error.to_string())
 }

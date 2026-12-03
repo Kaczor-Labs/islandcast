@@ -1,6 +1,6 @@
 //! Bounded HTTP and local provider calls for webpage downloads.
 
-use std::io;
+use std::io::{self, Read};
 use std::net::ToSocketAddrs;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,6 +13,8 @@ use tempfile::NamedTempFile;
 use url::Url;
 
 use super::process;
+
+const HEADER_DUMP_LIMIT: usize = 64 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Error {
@@ -120,12 +122,19 @@ fn http_captured(
             }
         }
     }
-    let raw = std::fs::read_to_string(headers.path())?;
+    let mut raw = Vec::new();
+    headers
+        .as_file()
+        .take((HEADER_DUMP_LIMIT + 1) as u64)
+        .read_to_end(&mut raw)?;
+    if raw.len() > HEADER_DUMP_LIMIT {
+        return Err(web::Error::Size.into());
+    }
     let mut response = Response {
         status: 0,
         body: result.stdout,
     };
-    for line in raw.lines() {
+    for line in String::from_utf8_lossy(&raw).lines() {
         if line.starts_with("HTTP/") {
             response.status = line
                 .split_whitespace()
@@ -368,7 +377,72 @@ pub(super) fn article(
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
+
+    fn accept_request(listener: &TcpListener) -> TcpStream {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut headers = BufReader::new(&stream);
+        loop {
+            let mut line = String::new();
+            headers.read_line(&mut line).unwrap();
+            assert!(
+                !line.is_empty(),
+                "request ended before the header terminator"
+            );
+            if line == "\r\n" {
+                break;
+            }
+        }
+        stream
+    }
+
+    fn request_with_headers(headers: &[u8]) -> Result<Response, Error> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut stream = accept_request(&listener);
+                stream
+                    .set_write_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                stream.write_all(headers).unwrap();
+            });
+            http(
+                &format!("http://{address}/"),
+                Duration::from_secs(5),
+                1024,
+                &Cancellation::default(),
+                &[],
+            )
+        })
+    }
+
+    #[test]
+    fn curl_headers_accept_non_utf8_bytes() {
+        let response = request_with_headers(
+            b"HTTP/1.1 200 OK\r\nX-Test: \xff\r\nContent-Length: 4\r\n\r\ndata",
+        )
+        .expect("a non-UTF-8 header value must not fail the request");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, b"data");
+    }
+
+    #[test]
+    fn curl_headers_reject_oversized_dump() {
+        let mut headers = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n".to_vec();
+        let header = format!("X-Test: {}\r\n", "a".repeat(1024));
+        headers.extend_from_slice(&header.as_bytes().repeat(64));
+        headers.extend_from_slice(b"\r\n");
+
+        let result = request_with_headers(&headers).map(|response| response.status);
+        assert!(
+            matches!(result, Err(Error::Web(web::Error::Size))),
+            "{result:?}"
+        );
+    }
 
     #[test]
     fn pdf_probe_reads_only_the_signature_when_the_server_ignores_range() {
@@ -376,24 +450,11 @@ mod tests {
         let address = listener.local_addr().unwrap();
         std::thread::scope(|scope| {
             let server = scope.spawn(|| {
-                let (mut stream, _) = listener.accept().unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(5)))
-                    .unwrap();
-                let mut headers = BufReader::new(&stream);
-                loop {
-                    let mut line = String::new();
-                    headers.read_line(&mut line).unwrap();
-                    assert!(!line.is_empty());
-                    if line == "\r\n" {
-                        break;
-                    }
-                }
+                let mut stream = accept_request(&listener);
                 stream.write_all(
                     b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n%PDF-"
                 ).unwrap();
                 let mut remaining = [0; 1];
-                use std::io::Read;
                 assert_eq!(stream.read(&mut remaining).unwrap(), 0);
             });
             let response = http_captured(

@@ -13,12 +13,15 @@ mod state;
 mod store;
 
 use std::ffi::OsString;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 pub use uuid::Uuid;
+
+use crate::child_group::{Completion, Run};
 
 pub use state::{Cache, Entry, MIN_REFRESH_SECS, PACE_TOLERANCE, Pace, countdown, ordered, pace};
 pub use store::{Store, StoreError};
@@ -280,6 +283,27 @@ pub fn fetch(
     timeout: Duration,
     now: i64,
 ) -> Result<Report, Error> {
+    fetch_with_cancel(account, dirs, home, timeout, now, None)
+}
+
+/// Reads a quota with the same rules as [`fetch`]. Closing the peer socket cancels the CLI.
+///
+/// # Errors
+///
+/// Returns the errors from [`fetch`] or [`Error::Other`] after cancellation.
+pub fn fetch_with_cancel(
+    account: &Account,
+    dirs: &[PathBuf],
+    home: Option<&Path>,
+    timeout: Duration,
+    now: i64,
+    cancel: Option<&UnixStream>,
+) -> Result<Report, Error> {
+    let run = Run {
+        timeout,
+        cancel,
+        completion: Completion::Cli,
+    };
     let provider = account.provider;
     let binary = resolve(
         account
@@ -305,16 +329,14 @@ pub fn fetch(
     let fetched = match provider {
         Provider::Antigravity => {
             antigravity::command(&mut command);
-            antigravity::parse_usage_output(&process::run_command_stdout(
-                command, timeout, &label,
-            )?)?
+            antigravity::parse_usage_output(&process::run_command_stdout(command, run, &label)?)?
         }
         Provider::Claude => {
             claude::command(&mut command);
             let response = process::run_json_line_exchange(
                 command,
                 &claude::requests(),
-                timeout,
+                run,
                 &label,
                 claude::is_response,
             )?;
@@ -325,7 +347,7 @@ pub fn fetch(
             let response = process::run_json_line_exchange(
                 command,
                 &codex::requests(),
-                timeout,
+                run,
                 &label,
                 codex::is_response,
             )?;
@@ -336,7 +358,7 @@ pub fn fetch(
             let response = process::run_json_line_exchange(
                 command,
                 &grok::requests(),
-                timeout,
+                run,
                 &label,
                 codex::is_response,
             )?;
