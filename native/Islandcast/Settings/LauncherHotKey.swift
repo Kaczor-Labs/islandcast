@@ -53,6 +53,7 @@ final class LauncherHotKey {
     private(set) var recording = false
     private(set) var keycaps: [String] = []
     private(set) var error: String?
+    var onChange: (LauncherChord?, Bool) -> Void = { _, _ in }
 
     init(core: NativeCore, preferences: Preferences, toggle: @escaping () -> Void) {
         self.core = core
@@ -91,6 +92,7 @@ final class LauncherHotKey {
         unregister()
         error = nil
         recording = true
+        onChange(nil, true)
     }
 
     func cancel() {
@@ -137,11 +139,15 @@ final class LauncherHotKey {
 
     private func restore() {
         unregister()
-        guard let current = configuration() else { return }
+        guard let current = configuration() else {
+            onChange(nil, false)
+            return
+        }
         keycaps = current.keycaps ?? []
         if let chord = current.chord, !register(chord) {
             error = "Could not register the launcher shortcut."
         }
+        onChange(registration == nil ? nil : current.chord, false)
     }
 
     private func register(_ chord: LauncherChord) -> Bool {

@@ -31,3 +31,7 @@ These IOBluetooth methods are not public API. A method a macOS version lacks giv
 
 - Islandcast cannot tell which modes a pair of headphones offers, so all four commands are always listed. Headphones without Adaptive may ignore that command.
 - A level that drops while an accessory stays connected is seen at the next read: the next connect or disconnect, or the next time the launcher opens.
+
+## Native host
+
+The app starts one accessory observer and removes its connect, disconnect and wake registrations at shutdown. A launcher open asks for one refresh. The host coalesces events during a HID read and feeds the newest levels to the same core battery watch. It keeps at most one dismissal deadline. After waking from sleep it reads again only if that deadline is due. The native Bluetooth snapshot reports the current notice and levels for connected accessories.

@@ -19,5 +19,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rustix = { version = "1", features = ["event", "net", "process"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+islandcast-mac.workspace = true
+tempfile = "3"
+
 [dev-dependencies]
 tempfile = "3"
