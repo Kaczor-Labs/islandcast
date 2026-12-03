@@ -52,7 +52,8 @@ def evaluate(expression, context):
         if name in ("always", "cancelled", "failure", "success") and peek()[1] == "(":
             take("(")
             take(")")
-            return name != "cancelled" and name != "failure"
+            status = context.get("status", {"success": True, "failure": False})
+            return {"always": True, "cancelled": False}.get(name, status.get(name))
         if name in ("true", "false", "null"):
             return json.loads(name)
         value = context
@@ -92,9 +93,15 @@ def evaluate(expression, context):
     return value
 
 
+STATUS_CHECK = re.compile(r"\b(?:always|cancelled|failure|success)\s*\(")
+
+
 def condition(expression, context):
     wrapped = re.fullmatch(r"\s*\$\{\{(.*)\}\}\s*", expression)
-    expression = wrapped[1] if wrapped else expression
+    expression = (wrapped[1] if wrapped else expression).strip()
+    # GitHub runs a job whose if has no status check only when every needed job succeeded.
+    if STATUS_CHECK.search(expression) is None:
+        expression = f"success() && ({expression})"
     return bool(evaluate(expression.strip(), context))
 
 
@@ -217,16 +224,26 @@ class DocsOnlyScopeTest(unittest.TestCase):
                            env={**os.environ, "RUNNER_TEMP": runner_temp, "GITHUB_OUTPUT": str(output)})
             return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
-    def scheduled(self, github, paths=()):
+    def scheduled(self, github, paths=(), changes_fails=False):
         context = {"github": github, "needs": {}}
+        results = {}
         ran = set()
         for name, (test, needs, _) in jobs().items():
-            if needs:
-                self.assertEqual(needs[1].strip(), "changes")
-            if not test or condition(test[1], context):
+            needed = [needs[1].strip()] if needs else []
+            self.assertIn(needed, ([], ["changes"]))
+            outcomes = [results[job] for job in needed]
+            context["status"] = {"success": all(outcome == "success" for outcome in outcomes),
+                                 "failure": "failure" in outcomes}
+            if condition(test[1] if test else "true", context):
                 ran.add(name)
+                results[name] = "success"
                 if name == "changes":
-                    context["needs"]["changes"] = {"outputs": self.classify(paths)}
+                    outputs = {} if changes_fails else self.classify(paths)
+                    results[name] = "failure" if changes_fails else "success"
+                    context["needs"]["changes"] = {"result": results[name], "outputs": outputs}
+            else:
+                results[name] = "skipped"
+                context["needs"][name] = {"result": "skipped", "outputs": {}}
         return ran
 
     def test_every_push_runs_all_jobs(self):
@@ -248,6 +265,7 @@ class DocsOnlyScopeTest(unittest.TestCase):
             ("native/Islandcast.xcodeproj/project.pbxproj",): FULL,
             ("native/README.md",): FULL,
             ("crates/core/README.md",): FULL,
+            ("extra/README.md",): FULL,
             ("scripts/paired-bench.py",): FULL,
             (".github/workflows/ci.yml",): FULL,
             (".cargo/config.toml",): FULL,
@@ -261,6 +279,10 @@ class DocsOnlyScopeTest(unittest.TestCase):
             for paths, expected in cases.items():
                 with self.subTest(paths=paths, forked=forked):
                     self.assertEqual(self.scheduled(github, paths), expected)
+
+    def test_failed_change_check_runs_all_jobs(self):
+        github = pull_request({"full_name": REPO, "fork": False})
+        self.assertEqual(self.scheduled(github, ("README.md",), changes_fails=True), FULL)
 
     def test_embedded_files_are_never_docs_only(self):
         root = WORKFLOWS.parent.parent

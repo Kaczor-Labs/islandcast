@@ -45,8 +45,10 @@ jobs:
             case "$path" in
               # Rust tests embed these documents with include_str!.
               AGENTS.md|docs/not-planned.md) exit 0 ;;
-              .*|crates/*|native/*|scripts/*) exit 0 ;;
-              docs/*|*.md|LICENSE) ;;
+              .*) exit 0 ;;
+              docs/*) ;;
+              */*) exit 0 ;;
+              *.md|LICENSE) ;;
               *) exit 0 ;;
             esac
           done < "$RUNNER_TEMP/changed-paths"

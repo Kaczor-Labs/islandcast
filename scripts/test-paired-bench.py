@@ -69,6 +69,19 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("median delta: -1.000000 s (-50.00%)", out)
         self.assertIn("after slower in 0 of 4 pairs, sign test p = 0.125", out)
 
+    def test_zero_baseline_has_no_percentage(self):
+        _, _, out = self.run_main([0.0, 1.0] * 3, 3)
+        self.assertIn("median delta: +1.000000 s (n/a)", out)
+
+    def test_missing_command_exits_one(self):
+        def run(command):
+            raise FileNotFoundError(2, "No such file or directory", command[0])
+
+        error = StringIO()
+        with redirect_stderr(error):
+            self.assertEqual(main(["--before", "a", "--after", "b"], run=run), 1)
+        self.assertIn("paired-bench: [Errno 2] No such file or directory: 'a'", error.getvalue())
+
     def test_failing_command_exits_one(self):
         def run(command):
             raise subprocess.CalledProcessError(3, command)
