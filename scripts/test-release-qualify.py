@@ -197,16 +197,19 @@ class ReleaseChecks(unittest.TestCase):
             ("macho", "Mach-O"),
             ("dynamic-objc2", "Mach-O"),
             ("map", "check-linkage"),
+            ("direct-objc2", "dependency graph"),
             ("static-adapter", None),
             (None, None),
         ):
             for arch in ARCHS:
                 (self.folder / f"cargo-{arch}.txt").write_text(
-                    ("objc2 v1\n" if fault in {"graph", "static-adapter", "dynamic-objc2", "gpui-with-adapter"} else "")
-                    + ("islandcast-mac v1\n" if fault in {"static-adapter", "dynamic-objc2", "gpui-with-adapter"} else "")
-                    + ("gpui v1\n" if fault == "gpui-with-adapter" else "")
-                    + ("islandcast-facade v1\n" if fault != "no-facade" else "")
-                    + "libsqlite3-sys v0.40.0\n"
+                    ("0islandcast-facade v1\n" if fault != "no-facade" else "")
+                    + ("1objc2 v1\n" if fault == "graph" else "")
+                    + ("1islandcast-mac v1\n2objc2 v1\n3objc2-encode v1\n"
+                       if fault in {"static-adapter", "dynamic-objc2", "gpui-with-adapter", "direct-objc2"} else "")
+                    + ("1islandcast-core v1\n2objc2-encode v1 (*)\n" if fault == "direct-objc2" else "")
+                    + ("1gpui v1\n" if fault == "gpui-with-adapter" else "")
+                    + "1libsqlite3-sys v0.40.0\n"
                 )
 
             def command(*args, **kwargs):
