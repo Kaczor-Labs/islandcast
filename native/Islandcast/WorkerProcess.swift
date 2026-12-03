@@ -135,6 +135,7 @@ final class WorkerJob: @unchecked Sendable {
     private var finished = false
 
     // Spawn and the Start write can block. Initialize on the background job executor.
+    // Spawn and the Start write can block. Initialize on the background job executor.
     init(id: UInt64, kind: UInt8, input: Data, executable: URL? = Bundle.main.executableURL) throws {
         guard input.count < IC_MAX_FRAME_BYTES else { throw Failure(status: IC_FRAME_TOO_LARGE) }
         guard let executable else { throw Failure(status: IC_INTERNAL) }

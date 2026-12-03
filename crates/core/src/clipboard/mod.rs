@@ -52,5 +52,11 @@ pub use store::{
     StagedImage,
 };
 
+/// Returns Clipboard History's folder inside the app data directory.
+#[must_use]
+pub fn folder(data: &std::path::Path) -> std::path::PathBuf {
+    data.join("Clipboard")
+}
+
 #[cfg(all(test, feature = "storage"))]
 mod tests;

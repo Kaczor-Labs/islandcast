@@ -74,6 +74,34 @@ final class WorkerTests: XCTestCase {
         let lease = try XCTUnwrap(granted)
         let reply = try await leases.sendFinderEvent(lease, for: 41, eventClass: 0, eventID: 0, parameters: [:])
         XCTAssertEqual(reply.stringValue, "reply")
+        do {
+            _ = try await leases.sendFinderEvent(lease, for: 41, eventClass: 0, eventID: 0, parameters: [:])
+            XCTFail("Finder lease was reused")
+        } catch PrivacyLeases.Failure.invalidLease {
+        } catch {
+            XCTFail("Expected invalidLease, got \(error)")
+        }
+    }
+
+    @MainActor
+    func testFinderPermissionLossPreventsSending() async throws {
+        let authorized = OSAllocatedUnfairLock(initialState: true)
+        let leases = PrivacyLeases(finder: .init(access: { _ in
+            authorized.withLock { $0 }
+        }, send: { _ in
+            XCTFail("Sent a Finder event after permission was lost")
+            return NSAppleEventDescriptor(string: "unexpected reply")
+        }))
+        let granted = await leases.request(.finder, for: 41)
+        let lease = try XCTUnwrap(granted)
+        authorized.withLock { $0 = false }
+        do {
+            _ = try await leases.sendFinderEvent(lease, for: 41, eventClass: 0, eventID: 0, parameters: [:])
+            XCTFail("Finder permission loss was ignored")
+        } catch PrivacyLeases.Failure.accessLost {
+        } catch {
+            XCTFail("Expected accessLost, got \(error)")
+        }
     }
 
     @MainActor
@@ -97,6 +125,68 @@ final class WorkerTests: XCTestCase {
     }
 
     @MainActor
+    func testRevocationInvalidatesMicrophoneAndFinderLeases() async throws {
+        let job: UInt64 = 41
+        let leases = PrivacyLeases(requestAccess: { _ in true }, authorized: { _ in true }, finder: .init(
+            access: { _ in true },
+            send: { _ in NSAppleEventDescriptor(string: "unexpected reply") }
+        ))
+        let microphone = await leases.request(.microphone, for: job)
+        let finder = await leases.request(.finder, for: job)
+        let microphoneLease = try XCTUnwrap(microphone)
+        let finderLease = try XCTUnwrap(finder)
+
+        leases.revoke(job: job)
+
+        XCTAssertThrowsError(try leases.perform(microphoneLease, for: job, service: .microphone) {}) {
+            XCTAssertEqual($0 as? PrivacyLeases.Failure, .invalidLease)
+        }
+        do {
+            _ = try await leases.sendFinderEvent(finderLease, for: job, eventClass: 0, eventID: 0, parameters: [:])
+            XCTFail("Revoked Finder lease was accepted")
+        } catch PrivacyLeases.Failure.invalidLease {
+        } catch {
+            XCTFail("Expected invalidLease, got \(error)")
+        }
+    }
+
+    @MainActor
+    func testCancelledFinderRequestSkipsAccessWhenItsTurnStarts() async {
+        let calls = OSAllocatedUnfairLock(initialState: [Bool]())
+        let releasePrompt = DispatchSemaphore(value: 0)
+        let (events, signal) = AsyncStream<Void>.makeStream()
+        let leases = PrivacyLeases(finder: .init(access: { prompt in
+            let count = calls.withLock {
+                $0.append(prompt)
+                return $0.count
+            }
+            if count == 2 && prompt {
+                signal.yield(())
+                XCTAssertEqual(releasePrompt.wait(timeout: .now() + .seconds(5)), .success)
+                return true
+            }
+            return false
+        }, send: { _ in NSAppleEventDescriptor(string: "unexpected reply") }))
+
+        let first = Task { await leases.request(.finder, for: 41) }
+        var iterator = events.makeAsyncIterator()
+        _ = await iterator.next()
+        let waiting = Task {
+            signal.yield(())
+            return await leases.request(.finder, for: 42)
+        }
+        _ = await iterator.next()
+        waiting.cancel()
+        releasePrompt.signal()
+
+        let granted = await first.value
+        let cancelled = await waiting.value
+        XCTAssertNotNil(granted)
+        XCTAssertNil(cancelled)
+        XCTAssertEqual(calls.withLock { $0 }, [false, true])
+    }
+
+    @MainActor
     func testLeasesRequireConsentAndAreJobScopedAndSingleUse() async throws {
         let job: UInt64 = 41
         var allowed = false
@@ -115,13 +205,12 @@ final class WorkerTests: XCTestCase {
         XCTAssertEqual(try leases.perform(lease, for: job, service: .microphone) { 42 }, 42)
         XCTAssertThrowsError(try leases.perform(lease, for: job, service: .microphone) { XCTFail() })
 
-        let second = await leases.request(.finder, for: job)
-        leases.revoke(job: job)
-        XCTAssertThrowsError(try leases.perform(XCTUnwrap(second), for: job, service: .finder) { XCTFail() })
-
-        let third = await leases.request(.accessibility, for: job)
+        let accessibility = await leases.request(.accessibility, for: job)
+        let accessibilityLease = try XCTUnwrap(accessibility)
         allowed = false
-        XCTAssertThrowsError(try leases.perform(XCTUnwrap(third), for: job, service: .accessibility) { XCTFail() })
-        XCTAssertEqual(requests, 4)
+        XCTAssertThrowsError(try leases.perform(accessibilityLease, for: job, service: .accessibility) { XCTFail() }) {
+            XCTAssertEqual($0 as? PrivacyLeases.Failure, .accessLost)
+        }
+        XCTAssertEqual(requests, 3)
     }
 }

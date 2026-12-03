@@ -6,7 +6,7 @@ use crate::{
     INTERNAL, INVALID_ARGUMENT, INVALID_ENVELOPE, INVALID_UTF8, IcBuf, Status, boundary, frame,
 };
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
 #[repr(C)]
 struct IcRect {
     x: f64,
@@ -32,9 +32,9 @@ impl From<Rect> for IcRect {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
 #[repr(C)]
-struct IcDisplay {
+pub(super) struct IcDisplay {
     frame: IcRect,
     menu_bar_height: f64,
     built_in: u8,
@@ -255,6 +255,20 @@ mod tests {
                 },
                 IcDisplay {
                     built_in: 2,
+                    ..display
+                },
+                IcDisplay {
+                    frame: IcRect {
+                        width: 0.0,
+                        ..display.frame
+                    },
+                    ..display
+                },
+                IcDisplay {
+                    frame: IcRect {
+                        height: -1.0,
+                        ..display.frame
+                    },
                     ..display
                 },
             ] {

@@ -101,6 +101,7 @@ fn abi_question_answer_and_cancel_use_the_same_running_job() {
             assert_eq!(control.ask(b"next".to_vec())?, b"block");
             assert!(control.ask(b"finish".to_vec()).is_err());
             assert!(control.cancelled());
+            control.progress(b"late progress".to_vec());
             Err(io::Error::other("cancelled"))
         })
     });
@@ -161,7 +162,7 @@ fn host_death_unblocks_a_worker_waiting_for_an_answer() {
 }
 
 #[test]
-fn a_stalled_writer_cancels_the_job_and_discards_later_progress() {
+fn a_stalled_writer_cancels_the_job() {
     let (mut host, worker) = sockets();
     let start = Frame {
         job: 41,
