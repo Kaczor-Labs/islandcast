@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Card, Mode, OUTPUT_LIMIT, TIMEOUT, Tone};
 
@@ -12,7 +12,7 @@ static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
         .expect("terminal escape pattern is valid")
 });
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Exit {
     Code(i32),
@@ -39,7 +39,7 @@ impl OutputCapture {
 }
 
 /// A run's result. Each stream holds at most [`OUTPUT_LIMIT`] bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Finished {
     pub exit: Exit,
     pub stdout: Vec<u8>,
@@ -61,7 +61,8 @@ impl Finished {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Presentation {
     Nothing,
     /// A scrollable launcher page.

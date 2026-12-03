@@ -6,7 +6,7 @@ use islandcast_core::text_items::placeholders::Arguments;
 
 const FOLDER_FILE: &str = "script-commands-folder";
 
-/// The script catalogue and the input to the future tools worker.
+/// The script catalogue and the input to the Tools worker.
 #[derive(Debug, Default)]
 pub struct Host {
     catalogue: Catalog,

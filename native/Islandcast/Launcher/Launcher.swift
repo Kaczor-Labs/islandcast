@@ -31,6 +31,11 @@ struct ActionPrompt: Decodable {
 @MainActor
 @Observable
 final class Launcher {
+    struct ScriptOutput {
+        let title: String
+        var text: String?
+    }
+
     struct Menu: Decodable {
         struct Item: Decodable {
             let title: String
@@ -97,6 +102,12 @@ final class Launcher {
     private var catalogueRevision = 0
     private var quitTargets: [NSRunningApplication] = []
     private let actions = SystemActions()
+    private let scripts: ScriptCommands
+    private var scriptScan: Task<Void, Never>?
+    private var scriptPreparation: Task<Void, Never>?
+    private var scriptTask: Task<Void, Never>?
+    private(set) var scriptOutput: ScriptOutput?
+    var showScriptCard: (ScriptCommands.Presentation) -> Void = { _ in }
     var close: () -> Void = {}
     var runPageCommand: (String, String) -> Void = { _, _ in }
     var willOpen: () -> Void = {}
@@ -109,6 +120,7 @@ final class Launcher {
     init(core: NativeCore, preferences: Preferences) {
         self.core = core
         self.preferences = preferences
+        scripts = ScriptCommands()
     }
 
     func load() {
@@ -133,6 +145,7 @@ final class Launcher {
         resetNextOpen = false
         let locale = preferences.values["calculatorNumberStyle"] as? String == "english"
             ? Locale(identifier: "en_US_POSIX") : .current
+        refreshScriptCatalogue()
         _ = update("open", [
             "reset": reset, "decimal": locale.decimalSeparator ?? ".", "grouping": locale.groupingSeparator ?? ",",
             "time_zone": TimeZone.current.identifier, "region": locale.currency?.identifier as Any? ?? NSNull()
@@ -140,6 +153,9 @@ final class Launcher {
     }
 
     func closed() {
+        scriptScan?.cancel()
+        scriptPreparation?.cancel()
+        if scriptOutput != nil { closeScriptOutput() }
         features?.closed()
         cancel()
         lastClose = ProcessInfo.processInfo.systemUptime
@@ -197,6 +213,10 @@ final class Launcher {
             showSettings(false)
             return true
         }
+        if scriptOutput != nil {
+            if key == "escape" { closeScriptOutput() }
+            return true
+        }
         if features?.key(key, flags: flags) == true { return true }
         if features?.showsFeature == true { return false }
         if key == "escape" && error != nil {
@@ -237,6 +257,92 @@ final class Launcher {
         prompt = nil
         pendingAction = nil
         onScreenChange()
+    }
+
+    func showScriptOutput(title: String, text: String) {
+        scriptOutput = ScriptOutput(title: title, text: text)
+        onScreenChange()
+    }
+
+    func closeScriptOutput() {
+        if scriptOutput?.text == nil {
+            scriptTask?.cancel()
+            scriptTask = nil
+        }
+        scriptOutput = nil
+        onScreenChange()
+    }
+
+    private func refreshScriptCatalogue() {
+        scriptScan?.cancel()
+        scriptScan = Task { [weak self, scripts] in
+            guard let commands = try? await scripts.scan(), !Task.isCancelled else { return }
+            self?.update("script_catalogue", ["commands": commands])
+        }
+    }
+
+    private func runScript(_ id: String) {
+        guard let command = scripts.commands.first(where: { $0.id == id }) else { return }
+        if command.arguments.isEmpty {
+            prepareScript(id, arguments: [:], fromForm: false)
+        } else {
+            features?.scriptArguments(command.arguments, cancel: { [weak self] in
+                self?.scriptPreparation?.cancel()
+            }) { [weak self] arguments in
+                self?.prepareScript(id, arguments: arguments, fromForm: true)
+            }
+        }
+    }
+
+    private func prepareScript(_ id: String, arguments: [String: String], fromForm: Bool) {
+        scriptPreparation?.cancel()
+        scriptPreparation = Task { [weak self, scripts] in
+            do {
+                let plan = try await scripts.prepare(id, arguments: arguments)
+                guard !Task.isCancelled, let self else { return }
+                if fromForm { features?.finishScriptArguments() }
+                scriptPreparation = nil
+                startScript(plan)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                if fromForm { features?.report(error.localizedDescription) }
+                else { self.error = error.localizedDescription }
+                scriptPreparation = nil
+            }
+        }
+    }
+
+    private func startScript(_ plan: ScriptCommands.Plan) {
+        scriptTask?.cancel()
+        let fullOutput = plan.mode == "full_output"
+        if fullOutput {
+            scriptOutput = ScriptOutput(title: plan.title)
+            onScreenChange()
+        } else {
+            close()
+        }
+        scriptTask = Task { [weak self, scripts] in
+            do {
+                let output = try await scripts.run(plan)
+                let result = try await scripts.present(plan, output: output)
+                try Task.checkCancellation()
+                switch result.kind {
+                case "page":
+                    self?.showScriptOutput(title: result.title ?? plan.title, text: result.text ?? "")
+                case "card":
+                    self?.showScriptCard(result)
+                default: break
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if fullOutput {
+                    self?.showScriptOutput(title: plan.title, text: error.localizedDescription)
+                } else {
+                    self?.showScriptCard(.failure(plan.title, detail: error.localizedDescription))
+                }
+            }
+            self?.scriptTask = nil
+        }
     }
 
     private func request(_ event: String, _ payload: [String: Any]) -> [String: Any] {
@@ -286,6 +392,8 @@ final class Launcher {
             showSettings(true)
         case ("command", "command:quit"):
             NSApp.terminate(nil)
+        case ("command", let id?) where id.hasPrefix("script-command:"):
+            runScript(id)
         case ("command", let id?) where id.hasPrefix("window-command:") || id.hasPrefix("window-size:"):
             close()
             runWindowAction(id)

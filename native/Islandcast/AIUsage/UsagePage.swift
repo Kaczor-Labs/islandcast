@@ -26,15 +26,30 @@ final class UsagePage {
         var error: String? = nil
     }
 
+    private struct Account: Codable {
+        let id: String
+        let provider: String
+        let label: String
+        let binary: String?
+        let profile: String?
+        let pinned: Bool
+    }
+
+    private struct Request: Encodable {
+        let op = "ai_usage"
+        let account: Account
+        let now: Int64
+    }
+
     private struct Reply: Decodable {
         let cards: [Card]
-        let due: [String]
+        let due: [Account]
         let load_error: Bool
     }
 
     private let core: NativeCore
     private let now: () -> Int64
-    private let fetch: (String) async -> Check?
+    private let fetch: (Account, Int64) async -> Check?
     private var task: Task<Void, Never>?
     private var visible = false
     private(set) var cards: [Card] = []
@@ -42,10 +57,23 @@ final class UsagePage {
     private(set) var workerUnavailable = false
 
     init(core: NativeCore, now: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970) },
-         fetch: @escaping (String) async -> Check? = { _ in nil }) {
+         executable: URL? = Bundle.main.executableURL, fetch: ((String) async -> Check?)? = nil) {
         self.core = core
         self.now = now
-        self.fetch = fetch
+        self.fetch = { account, now in
+            if let fetch { return await fetch(account.id) }
+            do {
+                let data = try await ToolsWorker.run(Request(account: account, now: now), executable: executable)
+                guard let report = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    throw POSIXError(.EPROTO)
+                }
+                return Check(report: report)
+            } catch is CancellationError {
+                return nil
+            } catch {
+                return Check(error: error.localizedDescription)
+            }
+        }
     }
 
     @discardableResult
@@ -62,21 +90,26 @@ final class UsagePage {
         _ = update("close")
     }
 
-    func refresh() {
-        guard visible, task == nil else { return }
-        start(update("refresh"))
+    @discardableResult
+    func refresh() -> Task<Void, Never>? {
+        guard visible else { return nil }
+        let previous = task
+        previous?.cancel()
+        task = nil
+        return start(update("refresh"), after: previous)
     }
 
     @discardableResult
-    private func start(_ due: [String]) -> Task<Void, Never>? {
+    private func start(_ due: [Account], after previous: Task<Void, Never>? = nil) -> Task<Void, Never>? {
         guard !due.isEmpty, task == nil else { return nil }
-        let task = Task { [weak self, fetch] in
-            for id in due {
+        let task = Task { [weak self, fetch, now] in
+            await previous?.value
+            for account in due {
                 guard !Task.isCancelled else { return }
-                let check = await fetch(id)
+                let check = await fetch(account, now())
                 guard !Task.isCancelled else { return }
                 if let check {
-                    var fields: [String: Any] = ["id": id]
+                    var fields: [String: Any] = ["id": account.id]
                     fields["report"] = check.report
                     fields["error"] = check.error
                     _ = self?.update("complete", fields)
@@ -90,7 +123,7 @@ final class UsagePage {
         return task
     }
 
-    private func update(_ event: String, _ fields: [String: Any] = [:]) -> [String] {
+    private func update(_ event: String, _ fields: [String: Any] = [:]) -> [Account] {
         let reply: Reply? = core.update(fields.merging(["kind": "usage", "event": event, "now": now()]) { _, new in new })
         guard let reply else { return [] }
         cards = reply.cards

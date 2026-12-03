@@ -386,6 +386,18 @@ final class TextHost {
         }
     }
 
+    func scriptArguments(_ fields: [Field], cancel: @escaping () -> Void,
+                         run: @escaping ([String: String]) -> Void) {
+        present(.arguments, fields: fields, cancel: cancel, submit: run)
+    }
+
+    func finishScriptArguments() {
+        clearForm()
+        notice = nil
+        focusSearch()
+        onChange()
+    }
+
     func submitForm() {
         guard !submitting, let submit else { return }
         submitting = true

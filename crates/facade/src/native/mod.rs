@@ -21,7 +21,7 @@ use crate::{
     frame_with_limit, protocol, shell::IcDisplay, with_core,
 };
 
-pub(super) const SCHEMA_VERSION: u32 = 4;
+pub(super) const SCHEMA_VERSION: u32 = 5;
 const MAX_NATIVE_FRAME_BYTES: u32 = 9 * 1024 * 1024;
 
 #[derive(Deserialize)]

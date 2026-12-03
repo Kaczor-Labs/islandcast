@@ -111,7 +111,12 @@ impl Host {
         if self.started
             && matches!(
                 &input,
-                Input::MacTools(_) | Input::Processes(_) | Input::ScriptCommands(_)
+                Input::MacTools(_)
+                    | Input::Processes(_)
+                    | Input::ScriptCommands(
+                        script_commands::Input::Scan { .. }
+                            | script_commands::Input::SetDirectory { .. }
+                    )
             )
         {
             return Err(INVALID_ARGUMENT);

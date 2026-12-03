@@ -185,7 +185,38 @@ final class PanelController: NSObject, NSWindowDelegate {
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
 
+    private func showScriptCard(_ card: ScriptCommands.Presentation) {
+        guard let title = card.title else { return }
+        let label = [title, card.subtitle, card.badge].compactMap { $0 }.joined(separator: " · ")
+        let symbol = switch card.tone {
+        case "danger", "warning": "exclamationmark.triangle"
+        case "success": "checkmark"
+        default: "terminal"
+        }
+        setActivity(.script, label: label, symbol: symbol) { [weak self] in
+            guard let self else { return }
+            dismissScriptCard()
+            if let url = card.action?.url {
+                NSWorkspace.shared.open(url)
+            } else {
+                let progress = card.progress?.formatted(.percent)
+                let detail = [card.subtitle, progress, card.detail].compactMap { $0 }.joined(separator: "\n")
+                if !detail.isEmpty {
+                    open()
+                    launcher.showScriptOutput(title: title, text: detail)
+                }
+            }
+        }
+        scriptCardExpiry.schedule(after: 6) { [weak self] in self?.dismissScriptCard() }
+    }
+
+    private func dismissScriptCard() {
+        scriptCardExpiry.cancel()
+        setActivity(.script, label: nil) {}
+    }
+
     func connectPages() {
+        launcher.showScriptCard = { [weak self] card in self?.showScriptCard(card) }
         pages.present = { [weak self] page in self?.open(page: page) }
         launcher.runPageCommand = { [weak pages] id, query in pages?.run(id, query: query) }
         pages.alarms.onBadge = { [weak self] label in
@@ -227,11 +258,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         place()
     }
 
+    private let scriptCardExpiry = OneShot()
+
     func setActivity(_ role: Role, label: String?, symbol: String? = nil, dimmed: Bool = false, action: @escaping () -> Void) {
         let previous = activities[role]
         guard label != nil || previous != nil else { return }
-        guard previous?.label != label || previous?.symbol != symbol || previous?.dimmed != label.map({ _ in dimmed }) else { return }
         activities[role] = label.map { Activity(label: $0, symbol: symbol, dimmed: dimmed, action: action) }
+        guard previous?.label != label || previous?.symbol != symbol || previous?.dimmed != label.map({ _ in dimmed }) else { return }
         place()
     }
 
@@ -469,7 +502,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard let resting, let display, let surface else { return }
         let size = CGSize(width: min(PanelLayout.width, display.visibleFrame.width),
                           height: min(PanelLayout.height, resting.maxY - display.visibleFrame.minY))
-        let full = launcher.features?.active == true || canvas.page != nil || !launcher.screen.compact || launcher.prompt != nil || launcher.error != nil
+        let full = launcher.features?.active == true || launcher.scriptOutput != nil || canvas.page != nil || !launcher.screen.compact || launcher.prompt != nil || launcher.error != nil
         let height = full ? size.height : PanelLayout.searchHeight
         if expanded {
             canvas.width = size.width

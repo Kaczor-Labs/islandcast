@@ -161,6 +161,7 @@ final class WorkerJob: @unchecked Sendable {
         guard input.count < IC_MAX_FRAME_BYTES else { throw Failure(status: IC_FRAME_TOO_LARGE) }
         guard let executable else { throw Failure(status: IC_INTERNAL) }
         let child = try WorkerChild.spawn(executable: executable.path, arguments: ["--worker"])
+        let operation = Self.operation(for: kind, input: input)
         var handle: OpaquePointer?
         let status = input.withUnsafeBytes {
             ic_worker_open(child.connection.fileDescriptor, id, kind,
@@ -171,18 +172,16 @@ final class WorkerJob: @unchecked Sendable {
         self.child = child
         self.kind = kind
         worker = handle
-        cancellationGrace = Self.grace(for: kind, input: input)
+        // HatchZip may save a checkpoint on SIGINT, then restore or salvage files.
+        cancellationGrace = .seconds(operation == "extract" ? Int(IC_WORKER_ARCHIVE_CANCEL_SECONDS) : 1)
     }
 
-    private static func grace(for kind: UInt8, input: Data) -> DispatchTimeInterval {
+    private static func operation(for kind: UInt8, input: Data) -> String? {
         let marker = Data("ICJ1\n".utf8)
-        if kind == IC_WORKER_TOOLS, input.starts(with: marker),
-           let request = (try? JSONSerialization.jsonObject(with: input.dropFirst(marker.count))) as? [String: Any],
-           request["op"] as? String == "extract" {
-            // HatchZip may save a checkpoint on SIGINT, then restore or salvage files.
-            return .seconds(Int(IC_WORKER_ARCHIVE_CANCEL_SECONDS))
-        }
-        return .seconds(1)
+        guard kind == IC_WORKER_TOOLS, input.starts(with: marker),
+              let request = (try? JSONSerialization.jsonObject(with: input.dropFirst(marker.count))) as? [String: Any]
+        else { return nil }
+        return request["op"] as? String
     }
 
     // One background reader drains replies. Answer and cancel may run concurrently.
@@ -320,6 +319,41 @@ final class WorkerJob: @unchecked Sendable {
     }
 
     deinit { _ = ic_worker_close(worker) }
+}
+
+enum ToolsWorker {
+    struct Failure: LocalizedError {
+        let detail: String
+        var errorDescription: String? { detail }
+    }
+
+    static func run(_ request: some Encodable, executable: URL?) async throws -> Data {
+        try Task.checkCancellation()
+        let input = Data("ICJ1\n".utf8) + (try JSONEncoder().encode(request))
+        let task = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let job = try WorkerJob(id: 1, kind: UInt8(IC_WORKER_TOOLS), input: input, executable: executable)
+            return try await withTaskCancellationHandler {
+                while let reply = try job.next() {
+                    switch reply.message {
+                    case UInt8(IC_WORKER_DONE):
+                        try Task.checkCancellation()
+                        return reply.data
+                    case UInt8(IC_WORKER_ERROR):
+                        try Task.checkCancellation()
+                        throw Failure(detail: String(decoding: reply.data, as: UTF8.self))
+                    default: continue
+                    }
+                }
+                throw Failure(detail: "The Tools worker exited before finishing.")
+            } onCancel: { job.cancel() }
+        }
+        return try await withTaskCancellationHandler {
+            let result = try await task.value
+            try Task.checkCancellation()
+            return result
+        } onCancel: { task.cancel() }
+    }
 }
 
 // A one-shot owner for a background build and the app-owned staging file.

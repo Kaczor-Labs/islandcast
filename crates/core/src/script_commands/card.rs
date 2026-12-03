@@ -1,13 +1,14 @@
 //! The declarative card an `islandCard` script prints as JSON.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const TITLE_LIMIT: usize = 80;
 const LINE_LIMIT: usize = 120;
 const BADGE_LIMIT: usize = 16;
 const DETAIL_LIMIT: usize = 2000;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tone {
     #[default]
     Neutral,
@@ -30,13 +31,13 @@ impl Tone {
 }
 
 /// A web link the card opens when clicked.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Action {
     pub title: String,
     pub url: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Card {
     pub title: String,
     pub subtitle: Option<String>,

@@ -166,6 +166,149 @@ final class EntryPointTests: XCTestCase {
         XCTAssertEqual(writer.status, .completed)
     }
 
+    @MainActor
+    func testUsageHostChecksOnlyVisibleDueAccountsAndRefreshesAll() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let tool = try script("""
+            printf 'check\\n' >> "$(dirname "$0")/checks"
+            IFS= read -r initialize
+            IFS= read -r initialized
+            IFS= read -r usage
+            printf '%s\\n' '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":8,"windowDurationMins":300}}}}'
+            """, under: home)
+        let first = "00000000-0000-0000-0000-000000000001"
+        let second = "00000000-0000-0000-0000-000000000002"
+        let accounts = [first, second].map {
+            ["id": $0, "provider": "codex", "label": $0, "binary": tool.path]
+        }
+        try JSONSerialization.data(withJSONObject: ["accounts": accounts])
+            .write(to: home.appendingPathComponent("ai-usage-accounts.json"))
+        try Data("""
+        {"entries":{"\(first)":{"checked_at":100},"\(second)":{"checked_at":101}}}
+        """.utf8).write(to: home.appendingPathComponent("ai-usage-cache.json"))
+        let core = NativeCore()
+        XCTAssertTrue(core.open(dataRoot: Array(home.path.utf8)))
+        defer { core.close() }
+        var now: Int64 = 159
+        let page = UsagePage(core: core, now: { now }, executable: workerExecutable)
+        let checks = home.appendingPathComponent("checks")
+        XCTAssertNil(page.refresh())
+        XCTAssertNil(page.open())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: checks.path))
+        page.close()
+
+        now = 160
+        await page.open()?.value
+        XCTAssertEqual(page.cards[0].windows.first?.remaining_percent, 92)
+        XCTAssertTrue(page.cards[1].windows.isEmpty)
+        XCTAssertEqual(try String(contentsOf: checks, encoding: .utf8), "check\n")
+        await page.refresh()?.value
+        XCTAssertEqual(page.cards[1].windows.first?.remaining_percent, 92)
+        XCTAssertEqual(try String(contentsOf: checks, encoding: .utf8), "check\ncheck\ncheck\n")
+        page.close()
+        XCTAssertNil(page.refresh())
+    }
+
+    @MainActor
+    func testScriptHostPreparesReturnsCappedOutputAndRemovesAttempt() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        _ = try script("""
+            # @raycast.title Fixture
+            # @raycast.mode fullOutput
+            # @raycast.argument1 {"type":"text","placeholder":"Value","percentEncoded":true}
+            printf '%s\\n' "$1"
+            /usr/bin/head -c 300000 /dev/zero
+            /usr/bin/head -c 300000 /dev/zero >&2
+            exit 4
+            """, under: home)
+        let commands = ScriptCommands(executable: workerExecutable, attempts: home,
+                                      root: Array(home.path.utf8))
+        try await commands.scan(directory: home)
+        let id = try XCTUnwrap(commands.commands.first?.id)
+        let plan = try await commands.prepare(id, arguments: ["Value": "one & two"])
+        let output = try await commands.run(plan)
+        let argument = Data("one%20%26%20two\n".utf8)
+        XCTAssertEqual(output.stdout.prefix(argument.count), argument)
+        XCTAssertEqual(output.stdout.count, 256 * 1024)
+        XCTAssertEqual(output.stderr.count, 256 * 1024)
+        XCTAssertTrue(output.truncated)
+        let presentation = try await commands.present(plan, output: output)
+        XCTAssertTrue(presentation.text?.contains("Output cut at 256 KB.") == true)
+        XCTAssertTrue(presentation.text?.contains("Fixture failed (exit 4)") == true)
+        await commands.stop()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path), ["fake-tool"])
+    }
+
+    @MainActor
+    func testCancelledScriptScanKeepsTheLastCatalogue() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        _ = try script("""
+            # @raycast.title Fixture
+            # @raycast.mode compact
+            """, under: home)
+        let commands = ScriptCommands(root: Array(home.path.utf8))
+        try await commands.scan(directory: home)
+        let ids = commands.commands.map(\.id)
+        XCTAssertEqual(ids.count, 1)
+
+        let scan = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                try await commands.scan(directory: home)
+                XCTFail("Cancelled scan returned a catalogue")
+            } catch is CancellationError {}
+        }
+        try await scan.value
+        XCTAssertEqual(commands.commands.map(\.id), ids)
+        await commands.stop()
+    }
+
+    @MainActor
+    func testScriptHostCancelReapsWorkerAndRemovesAttempt() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let ready = try SignalPipe(home)
+        _ = try script("""
+            # @raycast.title Fixture
+            # @raycast.mode compact
+            printf '%s %s\\n' "$PPID" "$$" > ready
+            exec /bin/sleep 90
+            """, under: home)
+        let commands = ScriptCommands(executable: workerExecutable, attempts: home,
+                                      root: Array(home.path.utf8))
+        try await commands.scan(directory: home)
+        let id = try XCTUnwrap(commands.commands.first?.id)
+        let plan = try await commands.prepare(id, arguments: [:])
+        let task = Task { try await commands.run(plan) }
+        defer { task.cancel() }
+        let pids = try await Task.detached { [fd = ready.fd] in
+            var probe = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&probe, 1, 2_000) == 1 else { throw POSIXError(.ETIMEDOUT) }
+            var bytes = [UInt8](repeating: 0, count: 32)
+            let count = read(fd, &bytes, bytes.count)
+            guard count > 0 else { throw POSIXError(.EIO) }
+            return String(decoding: bytes.prefix(count), as: UTF8.self).split(whereSeparator: \.isWhitespace)
+                .compactMap { pid_t(String($0)) }
+        }.value
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path)
+            .filter { $0.hasPrefix(".islandcast-script.") }.count, 1)
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Cancelled run returned output")
+        } catch is CancellationError {}
+        XCTAssertEqual(pids.count, 2)
+        for pid in pids {
+            XCTAssertEqual(kill(pid, 0), -1)
+            XCTAssertEqual(errno, ESRCH)
+        }
+        await commands.stop()
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: home.path)), ["fake-tool", "ready"])
+    }
+
     func testToolsWorkerStagesScriptOutput() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
