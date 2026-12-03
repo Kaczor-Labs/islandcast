@@ -89,6 +89,29 @@ extension IslandPanelTests {
 }
 
 extension IslandPanelTests {
+    func testPushListenerDescriptorsAreCloseOnExec() throws {
+        var template = Array("/tmp/ic-push-test.XXXXXX".utf8CString)
+        let name = template.withUnsafeMutableBufferPointer {
+            mkdtemp($0.baseAddress!).map { String(cString: $0) }
+        }
+        let directory = URL(fileURLWithPath: try XCTUnwrap(name))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("island.sock").path
+        let inspected = expectation(description: "Inspect both push descriptors")
+        let listener = try PushListener(path: path, inspectDescriptors: { listener, client in
+            XCTAssertEqual(fcntl(listener, F_GETFD), FD_CLOEXEC, "Listening socket")
+            XCTAssertEqual(fcntl(client, F_GETFD), FD_CLOEXEC, "Accepted socket")
+            inspected.fulfill()
+        }) { _ in nil }
+        try withExtendedLifetime(listener) {
+            let client = try connectPush(path)
+            defer { close(client) }
+            XCTAssertEqual(send(client, "{}\n", 3, 0), 3)
+            XCTAssertEqual(try reply(client), "ok\n")
+            wait(for: [inspected], timeout: 1)
+        }
+    }
+
     func testPushListenerPreservesExistingPathsAndReleasesSlowWriters() throws {
         var template = Array("/tmp/ic-push-test.XXXXXX".utf8CString)
         let name = template.withUnsafeMutableBufferPointer {

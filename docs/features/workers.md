@@ -49,6 +49,7 @@ When the host connects AI Usage, it must start jobs only while the page is visib
 - Script Commands and AI Usage launch a separate child process group. The worker kills that group on cancellation or EOF before it reaps the direct child. For these jobs, the worker waits for readiness and process exit instead of checking them on a timer.
 - When the host connects these jobs, it must send Cancel or close the socket and let the worker exit before sending SIGKILL to any group. The scripts and CLIs run in their own process group.
 - The app publishes staged downloads after Done and a successful worker exit. It synchronizes the staged file and renames it without overwriting an existing file. An existing destination returns the collision status. The parent directory is synchronized after publication. If that sync fails, the completed file can already be visible. A retry uses a fresh directory on the destination volume. Archive tools use their feature's keep-mode staging and exclusive placement, including the archive journal for in-place recovery.
+- The publication code opens the staged download file with close-on-exec.
 
 Capture uses a codec callback in the headless worker entry point. Its media jobs stage output until the host confirms publication. Cancellation before the commit prevents publishing. A completed publication still returns DONE after a late cancel.
 
