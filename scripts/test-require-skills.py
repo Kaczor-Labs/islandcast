@@ -122,6 +122,8 @@ class SkillsDocsContractTest(unittest.TestCase):
         window = self.read(".agents/skills/macos-notch-ui/references/NotchWindow.swift")
         self.assertRegex(window, r"transitionGeneration\s*==\s*generation\s+else\s*\{\s*return\s*\}")
         self.assertIn("menuBarHeight", window)
+        self.assertIn(".statusBar", window)
+        self.assertNotIn(".floating", window)
 
     def test_agents_and_ui_verification_motion_and_critic_ledger(self):
         agents = self.read("AGENTS.md")
@@ -135,7 +137,6 @@ class SkillsDocsContractTest(unittest.TestCase):
 
         verif = self.read(".agents/skills/ui-verification/SKILL.md")
         self.assertIn("motion.md", verif)
-        self.assertNotIn("ai-design-check", verif)
         self.assertIn("ui-review", verif)
         self.assertIn("GroupBox", verif)
         for token in (

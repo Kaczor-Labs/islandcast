@@ -64,13 +64,13 @@ Drive open and close choreography through retargetable frame transitions (`Panel
 
 **Close (exit-before-enter):**
 1. Collapse expanded body content synchronously when closing begins so inner content unmounts cleanly before the outline shrinks.
-2. Shrink the outline back toward the resting pill using the pinned shrink timing token in `native/Islandcast/Design/` (or snap immediately when Reduce Motion is enabled).
+2. Shrink the outline back toward the resting pill using the pinned shrink timing token in `native/Islandcast/Design/` (or snap immediately when Reduce Motion or `showsAnimations == false` is active).
 3. If the user reopens mid-shrink or mid-fade, invalidate any in-flight completion token (`transitionGeneration`) and reverse cleanly from the current frame instead of restarting or ordering out on a stale completion.
 4. Keep mouse clicks pass-through (`ignoresMouseEvents = true`) outside active interactive bounds and return keyboard focus on launcher dismiss.
 
 ## Top-Edge Placement Across Displays
 
-Islandcast computes pill placement in `crates/core/src/island/mod.rs` (`pill_frame_with`) following `docs/features/island.md`:
+Islandcast computes pill placement in `crates/core/src/island/mod.rs` (`pill_frame_with`) following `docs/features/island.md`, using `CGDisplayIsBuiltin` (`built_in`) to distinguish built-in displays from external displays. Independently, `NSScreen.main.safeAreaInsets.top > 0` detects whether a built-in display has a hardware camera cutout for flush `NotchShape` overlay mode:
 
 ```swift
 var hasNotch: Bool {
@@ -81,8 +81,8 @@ var hasNotch: Bool {
 
 | Display | Horizontal Origin | Vertical Rule (`pill_frame_with`) | Top Gap Formula | Window Level |
 | ------- | ----------------- | --------------------------------- | --------------- | ------------ |
-| External / notchless display | `floor(screen.x + (screen.width - width) / 2)` | Pill bottom edge sits on menu bar's bottom edge (`screen.maxY - topGap - height`) | `floor(max(0, menuBarHeight - height))` | `.floating` |
-| Built-in display (`built_in` / notch) | `floor(screen.x + (screen.width - width) / 2)` | Hangs just below menu bar, clear of camera housing (`screen.maxY - topGap - height`) | `ceil(max(0, menuBarHeight))` | `.floating` (or `CGShieldingWindowLevel()` for flush `NotchShape` hardware-notch overlay) |
+| External / notchless display | `floor(screen.x + (screen.width - width) / 2)` | Pill bottom edge sits on menu bar's bottom edge (`screen.maxY - topGap - height`) | `floor(max(0, menuBarHeight - height))` | `.statusBar` |
+| Built-in display (`built_in`) | `floor(screen.x + (screen.width - width) / 2)` | Hangs just below menu bar, clear of any camera housing (`screen.maxY - topGap - height`) | `ceil(max(0, menuBarHeight))` | `.statusBar` (or `CGShieldingWindowLevel()` for flush `NotchShape` hardware-notch overlay) |
 
 ## Guidelines
 

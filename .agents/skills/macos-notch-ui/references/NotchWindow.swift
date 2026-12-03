@@ -53,6 +53,10 @@ class NotchWindow: NSPanel {
         hosting.translatesAutoresizingMaskIntoConstraints = false
         contentView = hosting
 
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            animator().alphaValue = 1
+        }
         alphaValue = 1
         orderFront(nil)
     }
@@ -60,7 +64,7 @@ class NotchWindow: NSPanel {
     /// Show as a top-edge pill whose bottom edge meets the menu bar's bottom edge (`pill_frame_with`).
     func showPill<Content: View>(content: Content) {
         transitionGeneration &+= 1
-        level = .floating
+        level = .statusBar
         collectionBehavior = [.stationary, .canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
         let size = CGSize(width: contentWidth, height: contentHeight)
@@ -79,11 +83,15 @@ class NotchWindow: NSPanel {
         hosting.translatesAutoresizingMaskIntoConstraints = false
         contentView = hosting
 
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            animator().alphaValue = 1
+        }
         alphaValue = 1
         orderFront(nil)
     }
 
-    /// Hide using a caller-supplied duration (0 for Reduce Motion), safe against mid-fade reopen.
+    /// Hide using a caller-supplied duration (0 for Reduce Motion). Cancelled hides skip `orderOut` and `completion`.
     func hideNotch(duration: TimeInterval, completion: (() -> Void)? = nil) {
         transitionGeneration &+= 1
         let generation = transitionGeneration
