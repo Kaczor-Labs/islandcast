@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define IC_ABI_VERSION 9
+#define IC_ABI_VERSION 10
 #define IC_NATIVE_SCHEMA_VERSION 3
 #define IC_MAX_FRAME_BYTES 65536
 #define IC_MAX_PENDING_EFFECTS 32
@@ -116,6 +116,34 @@ typedef struct ic_rect {
     double x, y, width, height;
 } ic_rect;
 
+typedef struct ic_capture_editor ic_capture_editor;
+typedef struct ic_capture_crop_rect {
+    uint32_t x, y, width, height;
+} ic_capture_crop_rect;
+typedef void (*ic_capture_image_visit)(void *context, const uint8_t *rgba,
+    uint32_t width, uint32_t height, double scale);
+/* A NULL rgba pointer requests measurement. Otherwise write straight sRGB RGBA. */
+typedef int32_t (*ic_capture_text_raster)(const uint8_t *text, uint32_t len, double size,
+    double red, double green, double blue, uint8_t *rgba, uint32_t width, uint32_t height,
+    double *measured_width, double *measured_height);
+
+/* A tap returns a zero crop. A drag is clipped to its starting display. */
+int32_t ic_capture_crop(ic_rect display, uint32_t width, uint32_t height,
+    double start_x, double start_y, double end_x, double end_y, ic_capture_crop_rect *out);
+/* Initialize *editor to NULL. Close releases it and sets it back to NULL.
+ * The callbacks are synchronous. Their buffers cannot escape the call.
+ */
+int32_t ic_capture_edit(ic_capture_editor **editor, const uint8_t *json, uint32_t len,
+    ic_capture_text_raster raster, ic_capture_image_visit visit, void *context, ic_buf *out);
+
+/* Read capture preferences, or set the recording switch before reading them.
+ * Pass -1 to read, 0 to disable or 1 to enable. Run off the UI thread.
+ */
+int32_t ic_capture_settings(const uint8_t *path, uint32_t len, int8_t recording, ic_buf *out);
+
+/* Read the export stem and orphan status for a pending recording. */
+int32_t ic_capture_recording_info(const uint8_t *json, uint32_t len, ic_buf *out);
+
 typedef struct ic_display {
     ic_rect frame;
     double menu_bar_height;
@@ -170,6 +198,10 @@ int32_t ic_worker_close(ic_worker *worker);
  * and close-on-exec throughout. A set tool-group flag asks the entry point to
  * terminate any remaining members of its own dedicated process group on exit. */
 int32_t ic_worker_run(int32_t fd, uint8_t *out_tool_group);
+
+/* Movie codec receives borrowed, NUL-terminated filesystem paths. Zero end means the whole movie. */
+typedef int32_t (*ic_movie_codec)(const char *source, const char *output, double start, double end);
+int32_t ic_worker_run_media(int32_t fd, uint8_t *out_tool_group, ic_movie_codec codec);
 
 /* Stage a bounded completed result beside the absolute destination and publish
  * it atomically at that path. IC_WORKER_DESTINATION_EXISTS leaves an existing

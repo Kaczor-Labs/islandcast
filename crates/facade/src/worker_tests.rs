@@ -292,3 +292,88 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
         Errno::CHILD
     );
 }
+
+#[test]
+fn abi_extended_worker_invokes_the_movie_codec_and_publishes_only_after_answer() {
+    use crate::worker::ic_worker_run_media;
+    use std::ffi::{CStr, c_char};
+    use std::os::unix::ffi::OsStrExt;
+
+    extern "C" fn codec(source: *const c_char, output: *const c_char, _: f64, _: f64) -> i32 {
+        // SAFETY: Both paths come from the synchronous codec entry point and stay live.
+        let (source, output) = unsafe { (CStr::from_ptr(source), CStr::from_ptr(output)) };
+        let path = |bytes| Path::new(std::ffi::OsStr::from_bytes(bytes));
+        i32::from(std::fs::copy(path(source.to_bytes()), path(output.to_bytes())).is_err())
+    }
+
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("Input.mov");
+    let destination = folder.path().join("Output.mp4");
+    std::fs::write(&source, b"recording").unwrap();
+    let request =
+        serde_json::json!({"op":"movie","source":source,"destination":destination,"recover":false});
+    let input = [b"media:1\n".as_slice(), request.to_string().as_bytes()].concat();
+    let (host, worker) = sockets();
+    let runner = run_worker(move || {
+        // SAFETY: The worker socket, out flag and codec stay live until the call returns.
+        unsafe { ic_worker_run_media(worker.as_raw_fd(), &mut 0, Some(codec)) }
+    });
+    let job = open(&host, Kind::Media, &input);
+    assert_eq!(next(job).1, Message::Hello as u8);
+    let (status, tag, sequence, data) = next(job);
+    assert_eq!(
+        (status, tag, data.as_slice()),
+        (OK, Message::Question as u8, b"publish".as_slice())
+    );
+    assert!(!destination.exists());
+    // SAFETY: The worker is live and the payload stays borrowed for this call.
+    assert_eq!(
+        unsafe { ic_worker_send(job, Message::Answer as u8, sequence, b"publish".as_ptr(), 7) },
+        OK
+    );
+    assert_eq!(next(job).1, Message::Done as u8);
+    // SAFETY: All other calls have completed and the worker is closed exactly once.
+    assert_eq!(unsafe { ic_worker_close(job) }, OK);
+    assert_eq!(runner.recv_timeout(Duration::from_secs(5)).unwrap(), OK);
+    assert_eq!(std::fs::read(destination).unwrap(), b"recording");
+}
+
+#[test]
+fn explicit_replace_updates_the_confirmed_filename_and_exclusive_rejects_a_collision() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("Still.rgba");
+    let destination = folder.path().join("Still.png");
+    std::fs::write(&source, [255; 4]).unwrap();
+    std::fs::write(&destination, b"existing").unwrap();
+
+    for (publication, terminal) in [("exclusive", Message::Error), ("replace", Message::Done)] {
+        let request = serde_json::json!({"op":"still","source":source,"destination":destination,
+            "width":1,"height":1,"scale":1.0,"publication":publication});
+        let input = [b"media:1\n".as_slice(), request.to_string().as_bytes()].concat();
+        let (host, worker) = sockets();
+        let runner = run_worker(move || {
+            // SAFETY: The worker socket and writable out flag stay live until the call returns.
+            unsafe { ic_worker_run(worker.as_raw_fd(), &mut 0) }
+        });
+        let job = open(&host, Kind::Media, &input);
+        assert_eq!(next(job).1, Message::Hello as u8);
+        let (status, tag, sequence, _) = next(job);
+        assert_eq!((status, tag), (OK, Message::Question as u8));
+        assert_eq!(std::fs::read(&destination).unwrap(), b"existing");
+        // SAFETY: The worker and borrowed payload are live during the call.
+        assert_eq!(
+            unsafe { ic_worker_send(job, Message::Answer as u8, sequence, b"publish".as_ptr(), 7) },
+            OK
+        );
+        assert_eq!(next(job).1, terminal as u8);
+        // SAFETY: All calls have returned and the worker is closed exactly once.
+        assert_eq!(unsafe { ic_worker_close(job) }, OK);
+        assert_eq!(runner.recv_timeout(Duration::from_secs(5)).unwrap(), OK);
+        assert!(!folder.path().join("Still (1).png").exists());
+    }
+    assert!(
+        std::fs::read(destination)
+            .unwrap()
+            .starts_with(b"\x89PNG\r\n\x1a\n")
+    );
+}

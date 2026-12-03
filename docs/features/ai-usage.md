@@ -6,7 +6,7 @@ Each configured account has a card. Pinned accounts come first, then the rest in
 
 Accounts are set in **Settings → AI Usage**. An account has a provider (Antigravity, Claude Code, Codex or Grok), a name, an optional binary and an optional profile folder. The binary is a name looked up in the search folders, or a path. A blank binary uses the provider's own name (`agy`, `claude`, `codex` or `grok`). Separate wrappers such as `claude.work` work as binaries. The profile folder is passed as `CLAUDE_CONFIG_DIR` for Claude Code and `CODEX_HOME` for Codex, so one binary can read several logged-in profiles. A leading `~/` is the home folder.
 
-Code: `crates/core/src/ai_usage` holds the CLI calls, parsers, pace, cache and files. The native host uses the [Tools job](workers.md#script-commands-and-ai-usage) to fetch one account. The legacy page and wiring are in `crates/ui/src/ai_usage` and `crates/app/src/ai_usage.rs`.
+Code: `crates/core/src/ai_usage` holds the CLI calls, parsers, pace, cache and files. The [Tools job](workers.md#script-commands-and-ai-usage) fetches one account when called. The legacy page and wiring are in `crates/ui/src/ai_usage` and `crates/app/src/ai_usage.rs`.
 
 The CLI calls and their parsers are ported from [rust-llm-quota](https://github.com/conao3/rust-llm-quota) (Apache-2.0). Each ported file names its source in its first lines.
 
@@ -17,11 +17,11 @@ The CLI calls and their parsers are ported from [rust-llm-quota](https://github.
 | Codex | `<bin> app-server`, sending `initialize`, `initialized` and `account/rateLimits/read` |
 | Grok | `<bin> agent stdio`, sending `initialize` and `_x.ai/billing` |
 
-The native AI Usage page reads the existing accounts and cache on open and displays the cache immediately. The core returns the accounts due for a check. The host submits them through an injected fetch interface only while the page is visible. A fake drives the refresh tests. The native app uses cached data until a tools worker implements the fetch interface.
+The native AI Usage page reads the existing accounts and cache on open and displays the cache immediately. The core returns the accounts due for a check. A fake drives refresh tests through the injected fetch interface. The native app uses cached data. When the host connects that interface to the Tools job, it must submit fetches only while the page is visible.
 
 ## Invariants
 
-- Idle CPU stays at 0.0% ([Island](island.md)). Opening the page draws the cached values at once and re-reads only the accounts not checked in the last 60 seconds. **Refresh** re-reads every account. A countdown is computed when the page draws and does not tick. The host starts fetch jobs only while the page is visible.
+- Idle CPU stays at 0.0% ([Island](island.md)). When the host connects the Tools job, opening the page must show the cache at once and fetch only accounts whose last check was at least 60 seconds ago or that have no check yet. **Refresh** must fetch every account. The host must start those jobs only while the page is visible. A countdown is computed when the page draws and does not tick.
 - Each read runs the CLI once in its own process group. The worker waits on process exit, pipe readiness and one 30-second deadline. It kills the group and reaps the CLI after an answer, cancellation or timeout. The deadline also covers a CLI that closes stdout and keeps running.
 - A read retains up to 1 MiB of stdout and 16 KiB of stderr. The line-based providers must return a matching response within the stdout limit. Antigravity drains its pipes while keeping the capped prefix.
 - A failed read keeps the account's last report on its card and shows why the read failed. A missing binary, a CLI that fails, an answer that is not a quota and a timeout are each reported this way.
