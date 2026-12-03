@@ -49,6 +49,11 @@ def evaluate(expression, context):
             value = json.loads(either())
             take(")")
             return value
+        if name in ("always", "cancelled", "failure", "success") and peek()[1] == "(":
+            take("(")
+            take(")")
+            status = context.get("status", {"success": True, "failure": False})
+            return {"always": True, "cancelled": False}.get(name, status.get(name))
         if name in ("true", "false", "null"):
             return json.loads(name)
         value = context
@@ -86,6 +91,26 @@ def evaluate(expression, context):
     if index != len(tokens):
         raise ValueError(f"trailing tokens in {expression!r}")
     return value
+
+
+STATUS_CHECK = re.compile(r"\b(?:always|cancelled|failure|success)\s*\(")
+
+
+def condition(expression, context):
+    wrapped = re.fullmatch(r"\s*\$\{\{(.*)\}\}\s*", expression)
+    expression = (wrapped[1] if wrapped else expression).strip()
+    # GitHub runs a job whose if has no status check only when every needed job succeeded.
+    if STATUS_CHECK.search(expression) is None:
+        expression = f"success() && ({expression})"
+    return bool(evaluate(expression.strip(), context))
+
+
+def jobs():
+    workflow = (WORKFLOWS / "ci.yml").read_text().partition("\njobs:\n")[2]
+    parts = re.split(r"^  ([\w-]+):$", workflow, flags=re.MULTILINE)[1:]
+    return {name: (re.search(r"^    if: (.+)$", body, re.MULTILINE),
+                   re.search(r"^    needs: (.+)$", body, re.MULTILINE), body)
+            for name, body in zip(parts[::2], parts[1::2])}
 
 
 def runner(runs_on, context):
@@ -179,6 +204,98 @@ class WorkflowRunnerTest(unittest.TestCase):
         self.assertIn(debug, steps["Run hostless Swift tests"])
         self.assertIn('-derivedDataPath "$ISLANDCAST_NATIVE_BUILD_ROOT/release"',
                       steps["Archive native app"])
+
+
+FULL = {"changes", "linux", "facade-address-sanitizer", "macos", "cargo-deny", "gitleaks"}
+LIGHT = FULL - {"facade-address-sanitizer", "macos"}
+
+
+class DocsOnlyScopeTest(unittest.TestCase):
+    def classify(self, paths):
+        body = jobs()["changes"][2]
+        script = re.search(r"- name: Classify changed paths\n        id: classify\n"
+                           r"        run: \|\n((?: {10}[^\n]*\n)+)", body)
+        with TemporaryDirectory() as runner_temp:
+            Path(runner_temp, "changed-paths").write_bytes(
+                b"".join(path.encode() + b"\0" for path in paths))
+            output = Path(runner_temp, "output")
+            output.touch()
+            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", dedent(script[1])], check=True,
+                           env={**os.environ, "RUNNER_TEMP": runner_temp, "GITHUB_OUTPUT": str(output)})
+            return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def scheduled(self, github, paths=(), changes_fails=False):
+        context = {"github": github, "needs": {}}
+        results = {}
+        ran = set()
+        for name, (test, needs, _) in jobs().items():
+            needed = [needs[1].strip()] if needs else []
+            self.assertIn(needed, ([], ["changes"]))
+            outcomes = [results[job] for job in needed]
+            context["status"] = {"success": all(outcome == "success" for outcome in outcomes),
+                                 "failure": "failure" in outcomes}
+            if condition(test[1] if test else "true", context):
+                ran.add(name)
+                results[name] = "success"
+                if name == "changes":
+                    outputs = {} if changes_fails else self.classify(paths)
+                    results[name] = "failure" if changes_fails else "success"
+                    context["needs"]["changes"] = {"result": results[name], "outputs": outputs}
+            else:
+                results[name] = "skipped"
+                context["needs"][name] = {"result": "skipped", "outputs": {}}
+        return ran
+
+    def test_every_push_runs_all_jobs(self):
+        for ref in ("refs/heads/main", "refs/heads/native-cutover"):
+            with self.subTest(ref=ref):
+                github = {**TRUSTED["push"], "ref": ref}
+                self.assertEqual(self.scheduled(github), FULL - {"changes"})
+
+    def test_pull_request_scope_follows_changed_paths(self):
+        cases = {
+            ("README.md",): LIGHT,
+            ("docs/features/island.md", "NOTICE.md", "LICENSE"): LIGHT,
+            ("docs/shots/launcher.png",): LIGHT,
+            (): FULL,
+            ("AGENTS.md",): FULL,
+            ("docs/not-planned.md",): FULL,
+            ("docs/features/island.md", "crates/core/src/lib.rs"): FULL,
+            ("native/Islandcast/Island/IslandPanel.swift",): FULL,
+            ("native/Islandcast.xcodeproj/project.pbxproj",): FULL,
+            ("native/README.md",): FULL,
+            ("crates/core/README.md",): FULL,
+            ("extra/README.md",): FULL,
+            ("scripts/paired-bench.py",): FULL,
+            (".github/workflows/ci.yml",): FULL,
+            (".cargo/config.toml",): FULL,
+            ("Cargo.toml",): FULL,
+            ("Cargo.lock",): FULL,
+            ("deny.toml",): FULL,
+            ("rust-toolchain.toml",): FULL,
+        }
+        for forked in (False, True):
+            github = pull_request({"full_name": "someone/islandcast" if forked else REPO, "fork": forked})
+            for paths, expected in cases.items():
+                with self.subTest(paths=paths, forked=forked):
+                    self.assertEqual(self.scheduled(github, paths), expected)
+
+    def test_failed_change_check_runs_all_jobs(self):
+        github = pull_request({"full_name": REPO, "fork": False})
+        self.assertEqual(self.scheduled(github, ("README.md",), changes_fails=True), FULL)
+
+    def test_embedded_files_are_never_docs_only(self):
+        root = WORKFLOWS.parent.parent
+        sources = subprocess.check_output(["git", "ls-files", "-z", "*.rs"], cwd=root, text=True)
+        embedded = set()
+        for source in filter(None, sources.split("\0")):
+            for name in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"',
+                                   (root / source).read_text(encoding="utf-8")):
+                embedded.add(os.path.relpath(os.path.normpath(root / source / ".." / name), root))
+        self.assertIn("AGENTS.md", embedded)
+        for path in sorted(embedded):
+            with self.subTest(path=path):
+                self.assertEqual(self.classify([path]), {})
 
 
 if __name__ == "__main__":
