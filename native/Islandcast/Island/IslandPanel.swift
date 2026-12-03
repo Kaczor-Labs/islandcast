@@ -132,6 +132,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var display: NSScreen?
     private var resting: CGRect?
     private var expanded = false
+    private var captureSharing = true
     private var transition: PanelTransition?
     private var frames: CADisplayLink?
     private var outsideClick: Any?
@@ -275,13 +276,23 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         resting = frame
         let panel = surface ?? makePanel()
-        panel.sharingType = preferences.showsInCaptures ? .readOnly : .none
+        applySharing(to: panel)
+        panel.ignoresMouseEvents = !expanded && activity == nil
         if expanded || canvas.showsLauncher {
             move(animated: transition != nil)
         } else {
             setFrame(frame)
         }
         if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    func setCaptureSharing(_ share: Bool) {
+        captureSharing = share
+        if let surface { applySharing(to: surface) }
+    }
+
+    private func applySharing(to window: NSWindow) {
+        window.sharingType = preferences.showsInCaptures && captureSharing ? .readOnly : .none
     }
 
     func toggle() {
@@ -309,6 +320,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         pages.select(page)
         pages.notices.sample()
         updateCountdownVisibility()
+        surface.ignoresMouseEvents = false
         surface.acceptsKeys = true
         surface.makeKeyAndOrderFront(nil)
         if let editor {
@@ -333,6 +345,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let previousWindow = savedKeyWindow
         savedFocus = nil
         savedKeyWindow = nil
+        surface?.ignoresMouseEvents = activity == nil
         surface?.acceptsKeys = false
         editor?.wantsFocus = false
         editor?.discardComposition()
@@ -401,12 +414,13 @@ final class PanelController: NSObject, NSWindowDelegate {
             (!canvas.showsLauncher && resting != nil && activeRole == .countdown))
     }
 
-    private func makePanel() -> IslandPanel {
+    func makePanel() -> IslandPanel {
         let window = IslandPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.level = .statusBar
         window.hidesOnDeactivate = false
+        window.ignoresMouseEvents = true
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         window.appearance = NSAppearance(named: .darkAqua)
         window.delegate = self

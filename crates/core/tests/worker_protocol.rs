@@ -123,3 +123,34 @@ fn stale_and_abandoned_attempts_cannot_replace_the_destination() {
     assert_eq!(fs::read(destination).unwrap(), b"current");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
+
+#[test]
+fn private_staging_publishes_to_a_numbered_sibling_without_overwriting() {
+    use std::fs;
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("output");
+    let staging = dir.path().join("staging");
+    fs::create_dir(&output).unwrap();
+    fs::create_dir(&staging).unwrap();
+    let destination = output.join("result.png");
+    fs::write(&destination, b"existing").unwrap();
+
+    let mut attempt = StagedFile::new_in(&destination, &staging).unwrap();
+    attempt.write_all(b"new").unwrap();
+    let pending = fs::read_dir(&staging)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(fs::read(&pending).unwrap(), b"new");
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+
+    let published = attempt.publish_unique().unwrap();
+    assert_eq!(published, output.join("result (1).png"));
+    assert_eq!(fs::read(published).unwrap(), b"new");
+    assert_eq!(fs::read(destination).unwrap(), b"existing");
+    assert!(!pending.exists());
+}

@@ -28,7 +28,7 @@ The first eleven positions target `native-cutover`. Position 12 adds the [rollba
 | 3 | [Archives](../features/archives.md) | [#207](https://github.com/Kaczor-Labs/islandcast/issues/207) | Host pickers and questions, `tools` worker | Archive with resource forks and existing output. See [staged job](#baseline-data). | Cancel while waiting for an answer or writing. Preserve existing output and resource forks. |
 | 4 | [Backup](../features/backup.md) | [#205](https://github.com/Kaczor-Labs/islandcast/issues/205) | Core format 2, host UI | Baseline format 2 archive with live WAL. See [format 2 backup](#baseline-data). | Killing before the swap leaves the previous data intact. Restart after the swap applies the backup only once. The prior release reopens the fixture. |
 | 5 | [Bluetooth](../features/bluetooth.md) | [#206](https://github.com/Kaczor-Labs/islandcast/issues/206) | Host | Accessory event replay. | Report connected accessory levels, preserve threshold hysteresis across reconnects and schedule no repeating poll. |
-| 6 | [Capture](../features/capture.md) | [#207](https://github.com/Kaczor-Labs/islandcast/issues/207) | Host grants, overlays, editor. `media` worker | Scaled multi-display captures and pending movie. | Map Retina and cross-display crops at native scale, respect capture exclusions, undo 60 steps and recover the pending movie. |
+| 6 | [Capture](../features/capture.md) | [#207](https://github.com/Kaczor-Labs/islandcast/issues/207) | Host grants, overlays, editor. `media` worker | Scaled multi-display captures and pending movie. See [capture fixtures](#capture-fixtures). | Map Retina and cross-display crops at native scale, respect capture exclusions, undo 60 steps and recover the pending movie. |
 | 7 | [Clipboard History polling](../features/clipboard-history.md) | [#204](https://github.com/Kaczor-Labs/islandcast/issues/204) | Host monitor | Active and inactive clipboard sessions. | Keep fallback polling in an active session when monitors are unavailable, without an Accessibility prompt. Stop all timers in an inactive session. |
 | 8 | [Clipboard and Files](../features/clipboard.md) | [#205](https://github.com/Kaczor-Labs/islandcast/issues/205) | Core store and purge, host paste | Legacy clipboard store with pending WAL and OCR queue. See [clipboard store and WAL](#baseline-data). | Suspend capture and prevent stale image work from saving when the secret prompt opens during OCR. Purge disk-only matches. Retry a busy WAL checkpoint after reopening. |
 | 9 | [Day](../features/day.md) | [#206](https://github.com/Kaczor-Labs/islandcast/issues/206) | Core feeds, host EventKit | Calendar denial and delayed city feed. | Show calendar denial without blocking the page. Drop a feed result for the old city. Closing the page cancels its minute wake. |
@@ -64,7 +64,7 @@ The system adapter slice covers the host for rows 5, 11, 15, 17, 19, 22 and 34. 
 
 ## Native clipboard, text items and backup fixtures
 
-Native ABI 9 and schema 4 cover rows 4, 8, 13, 18, 21, 24, 27 and 33. Headless fixtures cover staged and interrupted restore, a retired OCR completion, changed paste targets and versions, accepted calculator results, literal and encoded substitutions, duplicate imports, concurrent snippet edits and clipboard echo. The row 7 fallback runs only when History is enabled in an active session without a keyboard monitor. Installing the keyboard monitor or resigning the session cancels the fallback.
+Native ABI 10 and schema 4 cover rows 4, 8, 13, 18, 21, 24, 27 and 33. Headless fixtures cover staged and interrupted restore, a retired OCR completion, changed paste targets and versions, accepted calculator results, literal and encoded substitutions, duplicate imports, concurrent snippet edits and clipboard echo. The row 7 fallback runs only when History is enabled in an active session without a keyboard monitor. Installing the keyboard monitor or resigning the session cancels the fallback.
 
 ## Native island page fixtures
 
@@ -76,7 +76,11 @@ The #206 pages slice covers rows 1, 2, 9, 20, 28, 29 and 31, plus the Waiting pa
 - Row 12 exercises staging, worker loss, retry, no-overwrite publication, and torrent handoff with the launcher closed. Signed offscreen WebKit and the app's queue, torrent session and speech wiring still need their integration checks.
 - Row 14 exercises staged replacement, helper loss before commit, legacy-format rollback, the authorized app crawler and unmount filtering. Signed Full Disk Access attribution and the native search UI still need their integration checks.
 - Row 30 exercises target validation, the host selection question and send cancellation. Finder consent and UI remain in the host slice.
-- Row 6, the Media worker and capture overlays remain follow-up. G8 and the signed G4 checks remain release gates.
+- G8 and the signed G4 checks remain release gates.
+
+## Capture fixtures
+
+The hostless Xcode suite uses a display with a negative origin and 2× backing scale, a drag that ends on the adjacent display, and window IDs from both the app and other processes. The C facade and native editor tests exercise 60 undo steps on a fake Retina still. The worker tests start the real `--worker` executable with generated RGBA and movie frames. They check density, cancellation at the publication prompt, a filename collision, and recovery of a pending movie from an exited owner. Rust tests check cancellation during writing, both sides of the commit point, live-owner rejection, and staging-directory validation. Signed capture, live surfaces and output under real display configurations still need verification.
 
 ## Baseline data
 
