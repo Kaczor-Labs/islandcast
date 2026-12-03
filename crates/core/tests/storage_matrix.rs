@@ -1,6 +1,6 @@
 #![cfg(feature = "storage")]
 
-use std::{env, fs, path::Path};
+use std::{fs, path::Path};
 
 use islandcast_core::backup;
 use islandcast_core::clipboard::{History, Storage, TypeFilter};
@@ -102,22 +102,29 @@ fn bundled_storage_and_backup_matrix() {
 
 #[test]
 fn baseline_storage_and_backup_matrix() {
-    let fixtures = env::var_os("IC_BASELINE_FIXTURES");
-    let root = fixtures.as_deref().map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-cutover"),
-        |root| Path::new(root).to_path_buf(),
-    );
-    if fixtures.is_none() && !root.exists() {
-        eprintln!(
-            "PENDING #199: baseline clipboard with WAL and FTS, downloads, settings and format 2 backup payload"
-        );
-        return;
-    }
-
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cutover");
     let source = tempdir().unwrap();
     let baseline_bundle = tempdir().unwrap();
-    copy_fixture(&root.join("data"), source.path());
-    copy_fixture(&root.join("backup-payload"), baseline_bundle.path());
+    fs::create_dir(source.path().join("Clipboard")).unwrap();
+    for (fixture, copy) in [
+        ("clipboard.sqlite3", CLIPS),
+        ("clipboard.sqlite3-wal", WAL),
+        (DOWNLOADS, DOWNLOADS),
+        ("settings.json", "settings.json"),
+    ] {
+        copy_fixture(&root.join(fixture), &source.path().join(copy));
+    }
+    for file in [
+        "manifest.json",
+        "clipboard.sqlite3",
+        DOWNLOADS,
+        "settings.json",
+    ] {
+        copy_fixture(
+            &root.join("backup-format-2").join(file),
+            &baseline_bundle.path().join(file),
+        );
+    }
     let data = source.path();
     assert!(data.join(WAL).metadata().unwrap().len() > 32);
     assert!(unpinned(data) > 1000);
@@ -183,19 +190,6 @@ fn download_rows(data: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 fn copy_fixture(source: &Path, destination: &Path) {
-    for entry in fs::read_dir(source).unwrap() {
-        let entry = entry.unwrap();
-        let kind = entry.file_type().unwrap();
-        let output = destination.join(entry.file_name());
-        if kind.is_dir() {
-            fs::create_dir(&output).unwrap();
-            copy_fixture(&entry.path(), &output);
-        } else {
-            assert!(
-                kind.is_file(),
-                "fixture must be a regular file or directory"
-            );
-            fs::copy(entry.path(), output).unwrap();
-        }
-    }
+    fs::copy(source, destination)
+        .unwrap_or_else(|error| panic!("baseline fixture {}: {error}", source.display()));
 }

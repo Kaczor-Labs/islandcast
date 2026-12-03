@@ -3,15 +3,15 @@ mod launcher;
 mod pages;
 mod push;
 
-use std::{path::Path, str};
+use std::path::Path;
 
 use core_rules::{Rect, chord::Chord, island, launcher::stored::Stored, settings::search};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    INTERNAL, INVALID_ARGUMENT, INVALID_ENVELOPE, INVALID_UTF8, IcBuf, IcCore, Status,
-    UNSUPPORTED_VERSION, frame_with_limit, shell::IcDisplay, with_core,
+    INTERNAL, INVALID_ARGUMENT, INVALID_ENVELOPE, IcBuf, IcCore, Status, UNSUPPORTED_VERSION,
+    frame_with_limit, protocol, shell::IcDisplay, with_core,
 };
 
 pub(super) const SCHEMA_VERSION: u32 = 2;
@@ -91,8 +91,10 @@ impl Native {
             }
             Request::Clipboard(input) => self.clipboard.update(input),
             Request::ClipboardPreference => json!(
-                data.and_then(core_rules::clipboard::History::saved_settings)
-                    .is_some_and(|settings| settings.history_enabled)
+                data.and_then(|data| core_rules::clipboard::History::saved_settings(
+                    &core_rules::clipboard::folder(data)
+                ))
+                .is_some_and(|settings| settings.history_enabled)
             ),
             Request::Push(input) => self.push.update(input),
             Request::Timer(input) => input.apply(&mut self.timer),
@@ -141,8 +143,8 @@ unsafe extern "C" fn ic_native_update(
     // SAFETY: The caller guarantees exclusive handle access and a readable input.
     unsafe {
         with_core(core, |core| {
-            let input = str::from_utf8(frame_with_limit(data, len, MAX_NATIVE_FRAME_BYTES)?)
-                .map_err(|_| INVALID_UTF8)?;
+            let input =
+                protocol::object_text(frame_with_limit(data, len, MAX_NATIVE_FRAME_BYTES)?)?;
             let schema: Schema = serde_json::from_str(input).map_err(|_| INVALID_ENVELOPE)?;
             if schema.version != SCHEMA_VERSION {
                 return Err(UNSUPPORTED_VERSION);
