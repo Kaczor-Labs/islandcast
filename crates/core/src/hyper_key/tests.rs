@@ -605,3 +605,34 @@ fn caps_lock_with_quick_press_off_only_rewrites_the_chord() {
         );
     }
 }
+
+#[test]
+fn reconfiguring_a_held_f18_requires_one_release() {
+    let mut prefs = Preferences {
+        key: PhysicalKey::CapsLock,
+        ..Preferences::default()
+    };
+    let route = prefs.route().unwrap();
+    let mut engine = Engine::default();
+    assert!(!engine.configure(prefs, Some(route)));
+    assert_ne!(
+        engine
+            .handle(event(EventKind::Down, route.key_code, 0, 0.0))
+            .0,
+        Decision::Pass
+    );
+    assert!(
+        !engine.configure(prefs, Some(route)),
+        "unchanged settings keep the hold"
+    );
+    prefs.includes_shift = !prefs.includes_shift;
+    assert!(
+        engine.configure(prefs, Some(route)),
+        "the old F18 hold needs a release"
+    );
+    assert!(!engine.reset(), "the release is needed only once");
+    assert_eq!(
+        engine.handle(event(EventKind::Down, 5, 0, 0.1)),
+        (Decision::Pass, None)
+    );
+}

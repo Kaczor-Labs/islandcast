@@ -61,6 +61,9 @@ pub fn build_snapshot(
     cancelled: impl Fn() -> bool + Sync,
     progress: impl Fn(usize) + Sync,
 ) -> io::Result<()> {
+    if cancelled() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
     if !has_full_disk_access(&policy.home) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,

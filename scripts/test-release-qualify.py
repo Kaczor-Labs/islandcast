@@ -268,12 +268,16 @@ class ReleaseChecks(unittest.TestCase):
         ledger = release.ROOT / "docs/cutover/parity.md"
         release.check_ledger(ledger)
         broken = self.folder / "parity.md"
-        for text in (
-            ledger.read_text().replace("| 34 |", "| 33 |"),
-            ledger.read_text().replace("Cached usage and fake clock.", ""),
-            ledger.read_text().replace("/issues/", "/pull/"),
+        text = ledger.read_text()
+        row = next(line for line in text.splitlines() if line.startswith("| 1 |"))
+        fields = row.split("|")
+        fields[5] = " "
+        for mutation in (
+            text.replace("| 34 |", "| 33 |"),
+            text.replace(row, "|".join(fields)),
+            text.replace("/issues/", "/pull/"),
         ):
-            broken.write_text(text)
+            broken.write_text(mutation)
             with self.assertRaisesRegex(release.CheckError, "ledger"):
                 release.check_ledger(broken)
 

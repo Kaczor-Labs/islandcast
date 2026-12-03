@@ -123,6 +123,7 @@ fn credential() -> io::Result<String> {
 }
 
 fn tunnel(mut socket: TcpStream, username: &str, password: &str, state: &State) -> io::Result<()> {
+    socket.set_nonblocking(false)?;
     let client = socket.try_clone()?;
     let _client_wake = state.cancellation.on_cancel(move || {
         let _ = client.shutdown(Shutdown::Both);
@@ -280,4 +281,33 @@ fn copy(from: &mut TcpStream, to: &mut TcpStream, state: &State) {
         }
     }
     let _ = to.shutdown(Shutdown::Write);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tunnel_restores_blocking_mode_before_waiting_for_the_client() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut fds = [process::readable(listener.as_raw_fd())];
+        assert!(process::wait_ready(&mut fds, Some(deadline)).unwrap());
+        let (socket, _) = listener.accept().unwrap();
+        let accepted = socket.try_clone().unwrap();
+        let state = State {
+            cancellation: Cancellation::default(),
+            deadline: Instant::now() + Duration::from_millis(50),
+            connections: AtomicUsize::new(1),
+            bytes: AtomicUsize::new(MAX_BYTES),
+            refusal: Mutex::new(None),
+        };
+        assert!(tunnel(socket, "user", "password", &state).is_err());
+        // SAFETY: the clone keeps the descriptor open while fcntl reads its flags.
+        let flags = unsafe { libc::fcntl(accepted.as_raw_fd(), libc::F_GETFL) };
+        assert!(flags >= 0);
+        assert_eq!(flags & libc::O_NONBLOCK, 0, "the SOCKS tunnel must block");
+    }
 }

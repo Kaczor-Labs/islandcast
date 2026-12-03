@@ -28,3 +28,7 @@ The rules live in `crates/core/src/mac_tools` behind two traits, `PreferenceBack
 ## Platform coverage
 
 `cargo test -p islandcast-core` covers the journal, polarity, read-back rollback, Undo All, the property list reader and the `sudo_local` rules. The real `defaults`, `chflags` and `osascript` calls need a check on a Mac.
+
+## Native host
+
+The native host exposes explicit snapshot, switch, Undo All and Touch ID requests. Finder requests share the existing journal and managed preference check. A damaged journal refuses a Finder write before the backend reads or changes preferences. The host opens no preference observer and starts no work at app launch.

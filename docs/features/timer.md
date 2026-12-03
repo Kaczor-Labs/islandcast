@@ -4,6 +4,8 @@ A countdown that lives on the island. Start it from the launcher, watch it on th
 
 Code: `crates/core/src/timer` (what a typed timer means and how the countdown moves), `crates/ui/src/timer` (the Timer page and the pill's countdown), `crates/mac/src/timer.rs` (the clock and the finish sound), `crates/app/src/timer.rs` (the wiring). The switch and the launcher commands sit with the other Small Tools commands in `crates/core/src/downloads_extras/commands.rs`.
 
+The native host uses a sleep-inclusive monotonic clock and one cancelable wake. The returned delay follows the displayed second while the countdown or Timer page is visible and the finish deadline otherwise. The host also checks the countdown on an AppKit wake event.
+
 ## Use
 
 - Type `Timer 5m`, `Timer 25m focus`, `Timer 1h30m` or `Timer 90s` in the launcher and press Return.

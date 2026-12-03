@@ -691,36 +691,69 @@ mod tests {
     }
 
     #[test]
-    fn unmount_drops_hits_from_the_open_snapshot_until_remount() {
+    fn unmounted_rows_and_overlay_cannot_use_ranking_slots() {
         let fixture = tempfile::tempdir().unwrap();
         let scope = fixture.path();
         let volume = scope.join("volume");
-        fs::create_dir(&volume).unwrap();
+        let mounted = scope.join("mounted");
+        let volume_project = volume.join("project");
+        let mounted_project = mounted.join("project");
         let policy = Policy::new(&Preferences::default(), scope.to_owned());
         let path = scope.join("index.bin");
-        snapshot::write(
-            &path,
-            &policy,
-            std::slice::from_ref(&volume),
-            HashMap::from([(
-                volume.clone(),
-                vec![Child {
-                    name: "known-file.txt".into(),
-                    directory: false,
-                    modified: 1,
-                    prior: 2,
-                }],
-            )]),
-            0,
-        )
-        .unwrap();
-        let index = Index::load(&path, policy).unwrap();
-        let search = || index.search("known-file", Filter::All, &AtomicBool::new(false));
-        assert_eq!(search().len(), 1);
-        index.unmount(volume.clone());
-        assert!(search().is_empty());
-        index.mount(&volume);
-        assert_eq!(search().len(), 1);
+        let files = (0..220)
+            .map(|index| Child {
+                name: format!("known-file {index:03}.txt"),
+                directory: false,
+                modified: 2,
+                prior: 2,
+            })
+            .collect::<Vec<_>>();
+        let remaining = Child {
+            name: "a considerably longer known-file name on the mounted volume.txt".into(),
+            directory: false,
+            modified: 1,
+            prior: 2,
+        };
+        let project_folder = Child {
+            name: "project".into(),
+            directory: true,
+            modified: 0,
+            prior: 0,
+        };
+        for overlay in [false, true] {
+            let mut rows = HashMap::from([
+                (mounted.clone(), vec![project_folder.clone()]),
+                (volume.clone(), vec![project_folder.clone()]),
+                (mounted_project.clone(), vec![remaining.clone()]),
+            ]);
+            if !overlay {
+                rows.insert(volume_project.clone(), files.clone());
+            }
+            snapshot::write(&path, &policy, &[mounted.clone(), volume.clone()], rows, 0).unwrap();
+            let index = Index::load(&path, policy.clone()).unwrap();
+            if overlay {
+                index.0.live.write().unwrap().folders.insert(
+                    volume_project.clone(),
+                    files.iter().cloned().map(Arc::new).collect(),
+                );
+            }
+            for query in ["", "known-file", "project known-file"] {
+                let search = || index.search(query, Filter::All, &AtomicBool::new(false));
+                let present = mounted_project.join(&remaining.name);
+                let before = search();
+                assert!(!before.is_empty());
+                assert!(
+                    !before.iter().any(|hit| hit.path == present),
+                    "{overlay} {query}"
+                );
+                index.unmount(volume.clone());
+                let after = search();
+                assert_eq!(after.len(), 1, "{overlay} {query}");
+                assert_eq!(after[0].path, present);
+                index.mount(&volume);
+                assert_eq!(search().len(), before.len());
+            }
+        }
     }
 
     #[test]

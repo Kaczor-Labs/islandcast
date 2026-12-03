@@ -15,4 +15,4 @@ In Settings, open Clipboard & Files and turn on Archives. The five commands appe
 
 Core owns routing, validation, staging and publication. Mac owns Finder, Launch Services and native file operations. The app owns the queue and settings, and the UI draws the settings section, questions and island activity.
 
-The [Tools worker](workers.md) runs one native archive job. The host keeps the journal and handles password and in-place questions over the job connection. Cancel closes an unanswered question or interrupts the active child. Keep-mode extraction and compression stage their output beside the input and preserve existing results and resource forks.
+The [Tools worker](workers.md) runs one native archive job. The host keeps the journal and handles password and in-place questions over the job connection. Cancel closes an unanswered question or interrupts the active child. Extraction has thirty seconds to finish saving its checkpoint and recover in-place results before the supervisor kills the process group. Keep-mode extraction and compression stage their output beside the input and preserve existing results and resource forks.

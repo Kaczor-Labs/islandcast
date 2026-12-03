@@ -11,9 +11,22 @@ for arch in $archs; do
     symbols=$(xcrun nm -arch "$arch" --no-llvm-bc -P "$binary")
     map="${map_prefix}-${arch}.txt"
     map_entries=$(sed -E '/^# Path:/d; s@^(\[[[:space:]]*[0-9]+\][[:space:]]+).*/@\1@' "$map")
-    if grep -Eiq 'gpui|objc2' <<< "$dependencies" ||
+    if grep -Eiq 'gpui|objc2|/PrivateFrameworks/' <<< "$dependencies" ||
         grep -Eiq 'gpui|islandcast_ui' <<< "$symbols"$'\n'"$map_entries"; then
-        echo "$arch: found a legacy UI or dynamic objc2 dependency" >&2
+        echo "$arch: found GPUI or an unexpected dynamic dependency" >&2
+        exit 1
+    fi
+    if awk '
+        /^# Object files:/ { objects=1; next }
+        /^# / { objects=0 }
+        objects && tolower($0) ~ /objc2/ && $0 !~ /libislandcast_core[.]a/ { found=1 }
+        END { exit !found }
+    ' <<< "$map_entries"; then
+        echo "$arch: found objc2 outside the Rust archive" >&2
+        exit 1
+    fi
+    if grep -Eq '^_(CoreDockSendNotification|MTDevice(CreateList|Start|Stop)|MT(Unregister|Register)ContactFrameCallback|DisplayServices[[:alnum:]_]*) U ' <<< "$symbols"; then
+        echo "$arch: found a direct import of a runtime-only symbol" >&2
         exit 1
     fi
     if ! grep -Eq 'libislandcast_core[.]a\(islandcast_core[.-][^)]*[.]o\)' "$map"; then
@@ -32,5 +45,5 @@ for arch in $archs; do
             exit 1
         fi
     done
-    echo "$arch: Rust facade is linked without the legacy UI or dynamic objc2"
+    echo "$arch: Rust facade is linked without GPUI or private runtime imports"
 done

@@ -13,6 +13,12 @@ enum PanelLayout {
 @MainActor
 final class IslandPanel: NSPanel {
     var acceptsKeys = false
+    var backFromPage: () -> Bool = { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53, backFromPage() { return }
+        super.sendEvent(event)
+    }
     override var canBecomeKey: Bool { acceptsKeys }
     override var canBecomeMain: Bool { false }
 }
@@ -21,8 +27,10 @@ final class IslandPanel: NSPanel {
 @Observable
 final class IslandCanvas {
     var showsLauncher = false
-    var waiting = false
+    var page: IslandPage?
     var badge: String?
+    var symbol: String?
+    var badgeDimmed = false
     var alpha = 0.60
     var width = PanelLayout.width
     var height = PanelLayout.height
@@ -35,6 +43,7 @@ final class IslandCanvas {
         let launcher: Launcher
         let editor: SearchEditor
         let pushes: PushBoard
+        let pages: IslandPages
 
         var body: some View {
             GeometryReader { available in
@@ -43,16 +52,27 @@ final class IslandCanvas {
                                  roundness: state.roundness, tint: state.alpha, interactive: !state.showsLauncher)
                     .overlay(alignment: .top) {
                         if state.showsLauncher {
-                            LauncherView(launcher: launcher, editor: editor, pushes: pushes, waiting: state.waiting,
-                                         showSearch: state.showSearch)
-                                .frame(width: state.width, height: state.height)
-                                .offset(x: (available.size.width - state.width) / 2)
-                                .frame(width: available.size.width, alignment: .leading)
+                            Group {
+                                if let page = state.page, page != .waiting {
+                                    IslandPageView(page: page, pages: pages, back: state.showSearch)
+                                } else {
+                                    LauncherView(launcher: launcher, editor: editor, pushes: pushes,
+                                                 waiting: state.page == .waiting, showSearch: state.showSearch)
+                                }
+                            }
+                            .frame(width: state.width, height: state.height)
+                            .offset(x: (available.size.width - state.width) / 2)
+                            .frame(width: available.size.width, alignment: .leading)
                         } else {
                             Button(action: state.open) {
                                 Group {
                                     if let badge = state.badge {
-                                        Text(badge).font(.caption).lineLimit(1)
+                                        HStack(spacing: 5) {
+                                            if let symbol = state.symbol { Image(systemName: symbol) }
+                                            Text(badge).lineLimit(1)
+                                        }
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(state.badgeDimmed ? .secondary : .primary)
                                     } else {
                                         Image(systemName: "magnifyingglass").font(.caption)
                                     }
@@ -80,6 +100,8 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private struct Activity {
         let label: String
+        let symbol: String?
+        let dimmed: Bool
         let action: () -> Void
     }
 
@@ -101,6 +123,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private let launcher: Launcher
     private let pushes: PushBoard
     private let clipboard: ClipboardMonitor
+    private let pages: IslandPages
     private let canvas = IslandCanvas()
     private var surface: IslandPanel?
     private var editor: SearchEditor?
@@ -114,13 +137,15 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var outsideClick: Any?
     private var activities: [Role: Activity] = [:]
     private var activity: Activity?
+    private var activeRole: Role?
 
-    init(core: NativeCore, preferences: Preferences, launcher: Launcher, pushes: PushBoard, clipboard: ClipboardMonitor) {
+    init(core: NativeCore, preferences: Preferences, launcher: Launcher, pushes: PushBoard, clipboard: ClipboardMonitor, pages: IslandPages) {
         self.core = core
         self.preferences = preferences
         self.launcher = launcher
         self.pushes = pushes
         self.clipboard = clipboard
+        self.pages = pages
         super.init()
         canvas.open = { [weak self] in
             guard let self else { return }
@@ -133,7 +158,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             self.move(animated: true)
         }
         pushes.onBadge = { [weak self] badge in
-            self?.setActivity(.push, label: badge) { [weak self] in self?.open(waiting: true) }
+            self?.setActivity(.push, label: badge, symbol: "bell") { [weak self] in self?.open(page: .waiting) }
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activated(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -141,12 +166,58 @@ final class PanelController: NSObject, NSWindowDelegate {
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
 
-    func setActivity(_ role: Role, label: String?, action: @escaping () -> Void) {
-        activities[role] = label.map { Activity(label: $0, action: action) }
+    func connectPages() {
+        pages.present = { [weak self] page in self?.open(page: page) }
+        launcher.runPageCommand = { [weak pages] id, query in pages?.run(id, query: query) }
+        pages.alarms.onBadge = { [weak self] label in
+            self?.setActivity(.alarm, label: label, symbol: "alarm") { [weak self] in self?.open(page: .alarms) }
+        }
+        pages.alarms.onListChange = { [weak self] in
+            self?.pages.updateCommands()
+            self?.checkPage()
+        }
+        pages.timer.onBadge = { [weak self] label, paused in
+            self?.setActivity(.countdown, label: label, symbol: "timer", dimmed: paused) { [weak self] in
+                self?.pages.timer.update("acknowledge")
+                self?.open(page: .timer)
+            }
+            self?.pages.updateCommands()
+        }
+        pages.music.onBadge = { [weak self] label in
+            self?.setActivity(.music, label: label, symbol: "music.note") { [weak self] in self?.open(page: .music) }
+        }
+        pages.monitor.onBadge = { [weak self] label, symbol in
+            self?.setActivity(.systemMonitor, label: label, symbol: symbol) { [weak self] in self?.open(page: .monitor) }
+        }
+        pages.notices.onBadge = { [weak self] label, symbol in
+            self?.setActivity(.systemNotice, label: label, symbol: symbol) { [weak self] in self?.pages.notices.dismiss() }
+        }
+        pages.day.onConfiguration = { [weak self] in
+            self?.pages.updateCommands()
+            self?.checkPage()
+        }
+    }
+
+    private func checkPage() {
+        if expanded, let page = canvas.page, !pages.canOpen(page) { showSearch() }
+    }
+
+    func preferencesChanged() {
+        checkPage()
+        if !pages.monitorEnabled { activities[.systemMonitor] = nil }
+        place()
+    }
+
+    func setActivity(_ role: Role, label: String?, symbol: String? = nil, dimmed: Bool = false, action: @escaping () -> Void) {
+        let previous = activities[role]
+        guard label != nil || previous != nil else { return }
+        guard previous?.label != label || previous?.symbol != symbol || previous?.dimmed != label.map({ _ in dimmed }) else { return }
+        activities[role] = label.map { Activity(label: $0, symbol: symbol, dimmed: dimmed, action: action) }
         place()
     }
 
     func place() {
+        defer { updateCountdownVisibility() }
         let screens = NSScreen.screens
         let displays: [[String: Any]] = screens.compactMap { screen in
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
@@ -175,10 +246,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         display = screen
         activity = placement.role.flatMap(Role.init(rawValue:)).flatMap { activities[$0] }
         canvas.badge = activity?.label
+        canvas.symbol = activity?.symbol
+        canvas.badgeDimmed = activity?.dimmed ?? false
+        activeRole = placement.role.flatMap(Role.init(rawValue:))
         canvas.alpha = placement.alpha
         if let badge = canvas.badge {
             let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-            let width = (badge as NSString).size(withAttributes: [.font: font]).width + 30
+            let width = (badge as NSString).size(withAttributes: [.font: font]).width + (canvas.symbol == nil ? 30 : 48)
             frame = frame.insetBy(dx: -(min(screen.visibleFrame.width, max(width, frame.width)) - frame.width) / 2, dy: 0)
         }
         resting = frame
@@ -196,21 +270,29 @@ final class PanelController: NSObject, NSWindowDelegate {
         if expanded { close() } else { open() }
     }
 
-    func open(waiting: Bool = false) {
-        guard !expanded, resting != nil, let surface else { return }
+    func open(page: IslandPage? = nil) {
+        if let page, !pages.canOpen(page) { return }
+        if expanded {
+            if let page { showPage(page) }
+            return
+        }
+        guard resting != nil, let surface else { return }
         savedFocus = NSWorkspace.shared.frontmostApplication
         if let keyWindow = NSApp.keyWindow, keyWindow !== surface { savedKeyWindow = keyWindow }
         expanded = true
-        canvas.waiting = waiting
+        canvas.page = page
         canvas.showsLauncher = true
         launcher.opened()
         launcher.refreshApplications()
         clipboard.launcherOpened()
+        pages.select(page)
+        pages.notices.sample()
+        updateCountdownVisibility()
         surface.acceptsKeys = true
         surface.makeKeyAndOrderFront(nil)
         if let editor {
-            editor.wantsFocus = !waiting
-            if !waiting { surface.makeFirstResponder(editor) }
+            editor.wantsFocus = page == nil
+            if page == nil { surface.makeFirstResponder(editor) }
         }
         move(animated: true)
         outsideClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
@@ -221,6 +303,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     func close(restoreFocus: Bool = true) {
         guard expanded else { return }
         expanded = false
+        pages.select(nil)
+        updateCountdownVisibility()
         if let outsideClick { NSEvent.removeMonitor(outsideClick) }
         outsideClick = nil
         launcher.closed()
@@ -271,12 +355,29 @@ final class PanelController: NSObject, NSWindowDelegate {
     @objc private func accessibilityChanged() { move(animated: false) }
 
     private func showSearch() {
-        canvas.waiting = false
+        pages.select(nil)
+        canvas.page = nil
+        updateCountdownVisibility()
         if let editor {
             editor.wantsFocus = true
             surface?.makeFirstResponder(editor)
         }
         move(animated: true)
+    }
+
+    private func showPage(_ page: IslandPage) {
+        canvas.page = page
+        pages.select(page)
+        editor?.wantsFocus = false
+        editor?.discardComposition()
+        surface?.makeFirstResponder(nil)
+        updateCountdownVisibility()
+        move(animated: true)
+    }
+
+    private func updateCountdownVisibility() {
+        pages.timer.setShown((expanded && canvas.page == .timer) ||
+            (!canvas.showsLauncher && resting != nil && activeRole == .countdown))
     }
 
     private func makePanel() -> IslandPanel {
@@ -288,6 +389,11 @@ final class PanelController: NSObject, NSWindowDelegate {
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         window.appearance = NSAppearance(named: .darkAqua)
         window.delegate = self
+        window.backFromPage = { [weak self] in
+            guard let self, self.expanded, self.canvas.page != nil else { return false }
+            self.showSearch()
+            return true
+        }
         let editor = SearchEditor()
         editor.drawsBackground = false
         editor.font = .systemFont(ofSize: NSFont.systemFontSize)
@@ -319,7 +425,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             return handled
         }
         self.editor = editor
-        window.contentView = NSHostingView(rootView: IslandCanvas.Content(state: canvas, launcher: launcher, editor: editor, pushes: pushes))
+        window.contentView = NSHostingView(rootView: IslandCanvas.Content(state: canvas, launcher: launcher, editor: editor, pushes: pushes, pages: pages))
         surface = window
         return window
     }
@@ -328,7 +434,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard let resting, let display, let surface else { return }
         let size = CGSize(width: min(PanelLayout.width, display.visibleFrame.width),
                           height: min(PanelLayout.height, resting.maxY - display.visibleFrame.minY))
-        let full = canvas.waiting || !launcher.screen.compact || launcher.prompt != nil || launcher.error != nil
+        let full = canvas.page != nil || !launcher.screen.compact || launcher.prompt != nil || launcher.error != nil
         let height = full ? size.height : PanelLayout.searchHeight
         if expanded {
             canvas.width = size.width
@@ -368,8 +474,9 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private func finishClosing() {
         canvas.showsLauncher = false
-        canvas.waiting = false
+        canvas.page = nil
         if let resting { setFrame(resting) }
+        updateCountdownVisibility()
     }
 
     private func setFrame(_ frame: CGRect) {

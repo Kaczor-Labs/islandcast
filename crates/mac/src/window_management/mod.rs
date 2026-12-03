@@ -13,6 +13,7 @@ pub mod shortcuts;
 
 mod recorder;
 mod space;
+pub use crate::deadline::MainWake;
 pub use recorder::{Recorder, RecorderEvent};
 
 use std::ptr;
@@ -56,8 +57,9 @@ impl RunningApp {
     }
 
     fn is_running(self) -> bool {
-        NSRunningApplication::runningApplicationWithProcessIdentifier(self.pid)
-            .is_some_and(|app| !app.isTerminated() && Self::capture(&app) == self)
+        self.launched_at.is_some()
+            && NSRunningApplication::runningApplicationWithProcessIdentifier(self.pid)
+                .is_some_and(|app| !app.isTerminated() && Self::capture(&app) == self)
     }
 }
 
@@ -174,7 +176,7 @@ impl WindowBackend for MacWindowBackend {
             return Some(SelectedWindow(Surface::Own(window)));
         }
         let app = focus.external?;
-        if !request_accessibility() || !app.is_running() {
+        if !app.is_running() || !request_accessibility() || !app.is_running() {
             return None;
         }
         ExternalWindow::focused(app.pid).map(|window| SelectedWindow(Surface::External(window)))
