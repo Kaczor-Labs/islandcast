@@ -53,10 +53,10 @@ IDLE_WAKEUPS_LIMIT_PER_MIN = 1.0
 
 TINYCAST = "/Applications/Tinycast.app"
 
-try:
+if sys.platform == "darwin":
     _libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
-except OSError:
-    # Not macOS: the pure helpers stay importable for the Linux unit tests.
+else:
+    # Non-Darwin hosts cannot measure macOS processes; pure helpers remain importable for unit tests.
     _libc = None
 
 
@@ -71,6 +71,8 @@ if _libc is not None:
 
 def rusage(pid):
     """CPU ns, idle wake-ups, interrupt wake-ups and footprint bytes of `pid` (RUSAGE_INFO_V4)."""
+    if _libc is None:
+        raise RuntimeError("macOS libSystem is required for idle measurement")
     buffer = (ctypes.c_uint64 * 64)()
     if _libc.proc_pid_rusage(pid, 4, ctypes.byref(buffer)) != 0:
         return None
@@ -211,6 +213,8 @@ def measure_run(pid, duration):
 
 
 def measure(args, config, machine):
+    if _libc is None:
+        raise RuntimeError("macOS libSystem is required for idle measurement")
     name = "Tinycast" if args.app == "tinycast" else os.path.basename(args.binary)
     problems, idle_seen = [], []
     others = running(name)
@@ -289,8 +293,15 @@ def evaluate_budgets(report, footprint_limit_mb=FOOTPRINT_LIMIT_MB, idle_cpu_lim
 
 
 def xctrace_command(pid, output, seconds=10):
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        raise ValueError("pid must be a positive integer")
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds <= 0:
+        raise ValueError("seconds must be a positive integer")
+    out = str(output).strip()
+    if not out:
+        raise ValueError("output path must not be empty")
     return ["xcrun", "xctrace", "record", "--template", "Animation Hitches", "--attach", str(pid),
-            "--time-limit", f"{seconds}s", "--output", str(output)]
+            "--time-limit", f"{seconds}s", "--output", out]
 
 
 def main(argv=None):
@@ -310,13 +321,17 @@ def main(argv=None):
     parser.add_argument("--trace-pid", type=int, help="process to attach the trace to")
     parser.add_argument("--trace-seconds", type=int, default=10, help="trace length in seconds (default 10)")
     args = parser.parse_args(argv)
-    if args.trace_hitches:
+    if args.trace_hitches is not None:
+        if not args.trace_hitches.strip():
+            parser.error("--trace-hitches requires a non-empty output path")
         if args.trace_pid is None or args.trace_pid <= 0:
             parser.error("--trace-hitches needs --trace-pid")
         if args.trace_seconds <= 0:
             parser.error("--trace-seconds must be positive")
-        subprocess.run(xctrace_command(args.trace_pid, args.trace_hitches, args.trace_seconds), check=True)
+        subprocess.run(xctrace_command(args.trace_pid, args.trace_hitches.strip(), args.trace_seconds), check=True)
         return 0
+    if args.trace_pid is not None:
+        parser.error("--trace-pid requires --trace-hitches")
     if args.app == "tinycast":
         args.binary = args.binary or TINYCAST
     elif not args.binary:

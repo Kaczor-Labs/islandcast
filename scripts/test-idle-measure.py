@@ -23,7 +23,9 @@ class BudgetTest(unittest.TestCase):
             "cpu": ({"cpu_mean_pct": 0.11}, "cpu_mean_pct 0.11 not <= 0.1"),
             "wakeups": ({"idle_wakeups_per_min": 1.5}, "idle_wakeups_per_min 1.5 not <= 1.0"),
             "invalid": ({"valid": False, "problems": ["the app exited"]}, "invalid: the app exited"),
-            "missing": ({"memory_mb": None}, "memory_mb missing"),
+            "missing_memory": ({"memory_mb": None}, "memory_mb missing"),
+            "missing_cpu": ({"cpu_mean_pct": None}, "cpu_mean_pct missing"),
+            "missing_wakeups": ({"idle_wakeups_per_min": None}, "idle_wakeups_per_min missing"),
         }
         for name, (change, failure) in cases.items():
             with self.subTest(name):
@@ -59,11 +61,30 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(result, code)
                 self.assertEqual([l["budgets"]["passed"] for l in lines], [True, passed])
 
+    def test_custom_budget_flags_via_cli(self):
+        report = {**GOOD, "memory_mb": 75.0, "cpu_mean_pct": 0.05, "idle_wakeups_per_min": 0.5}
+        with self.measure_returning({**report}, {**report}):
+            result, _ = run_main(["--binary", "x", "--enforce-budgets", "--footprint-limit-mb", "80",
+                                  "--idle-cpu-limit-pct", "0.05", "--idle-wakeups-limit-per-min", "0.5"])
+        self.assertEqual(result, 0)
+        with self.measure_returning({**report}, {**report}):
+            result, lines = run_main(["--binary", "x", "--enforce-budgets", "--footprint-limit-mb", "70"])
+        self.assertEqual(result, 1)
+        self.assertIn("memory_mb 75.0 not < 70.0", lines[0]["budgets"]["failures"])
+
     def test_without_enforce_budgets_output_is_unchanged(self):
         with self.measure_returning({**GOOD, "memory_mb": 500.0}, {**GOOD}):
             result, lines = run_main(["--binary", "x"])
         self.assertEqual(result, 0)
         self.assertNotIn("budgets", lines[0])
+
+    def test_darwin_guard_rejects_calls_when_libc_unavailable(self):
+        with mock.patch.object(idle, "_libc", None):
+            with self.assertRaises(RuntimeError):
+                idle.rusage(1)
+            with mock.patch.object(idle, "launch") as launch, self.assertRaises(RuntimeError):
+                idle.measure(mock.MagicMock(app="islandcast", binary="x"), "history-off", {})
+            launch.assert_not_called()
 
     def test_xctrace_command(self):
         self.assertEqual(
@@ -71,6 +92,9 @@ class MainTest(unittest.TestCase):
             ["xcrun", "xctrace", "record", "--template", "Animation Hitches", "--attach", "4242",
              "--time-limit", "7s", "--output", "out.trace"],
         )
+        for bad in ((0, "a.trace", 10), (-5, "a.trace", 10), (12, "", 10), (12, "   ", 10), (12, "a.trace", 0)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                idle.xctrace_command(*bad)
 
     def test_trace_hitches_runs_xctrace_without_binary(self):
         with mock.patch.object(idle, "measure") as measure:
@@ -79,7 +103,16 @@ class MainTest(unittest.TestCase):
         self.run_mock.assert_called_once_with(idle.xctrace_command(42, "h.trace", 10), check=True)
 
     def test_trace_hitches_rejects_bad_arguments(self):
-        for argv in (["--trace-hitches", "h.trace"], ["--trace-hitches", "h.trace", "--trace-pid", "42", "--trace-seconds", "0"]):
+        bad_argvs = (
+            ["--trace-hitches", "h.trace"],
+            ["--trace-hitches", "h.trace", "--trace-pid", "0"],
+            ["--trace-hitches", "h.trace", "--trace-pid", "-1"],
+            ["--trace-hitches", "", "--trace-pid", "42"],
+            ["--trace-hitches", "   ", "--trace-pid", "42"],
+            ["--trace-hitches", "h.trace", "--trace-pid", "42", "--trace-seconds", "0"],
+            ["--trace-pid", "42", "--binary", "x"],
+        )
+        for argv in bad_argvs:
             with self.subTest(argv=argv), self.assertRaises(SystemExit) as raised, redirect_stderr(StringIO()):
                 idle.main(argv)
             self.assertEqual(raised.exception.code, 2)
