@@ -9,6 +9,14 @@ use serde::Deserialize;
 use super::serve::Control;
 
 pub(super) fn run(kind: Kind, bytes: &[u8], control: &Control) -> io::Result<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    if let Some(request) = bytes.strip_prefix(b"ICJ1\n") {
+        return feature(kind, request, control);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if bytes.starts_with(b"ICJ1\n") {
+        return Err(io::Error::from(ErrorKind::Unsupported));
+    }
     match kind {
         Kind::Index => Ok(file_search::name_mask(text(bytes)?).to_be_bytes().to_vec()),
         Kind::Speech => speech(bytes, control),
@@ -28,6 +36,41 @@ pub(super) fn run(kind: Kind, bytes: &[u8], control: &Control) -> io::Result<Vec
                 .map_err(io::Error::other)
         }
         Kind::Tools => tools(bytes, control),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn feature(kind: Kind, bytes: &[u8], control: &Control) -> io::Result<Vec<u8>> {
+    match kind {
+        Kind::Index => super::file_search::run(bytes, control),
+        Kind::Web => super::downloads::web(bytes, control),
+        Kind::Tools => {
+            #[derive(Deserialize)]
+            struct Operation<'a> {
+                op: &'a str,
+            }
+            match json::<Operation<'_>>(bytes)?.op {
+                "extract" | "compress" => super::archives::run(bytes, control),
+                "taildrop" => super::taildrop::run(bytes, control),
+                "download" => super::downloads::download(bytes, control),
+                _ => Err(input("unknown tools job")),
+            }
+        }
+        _ => Err(input("unsupported feature worker kind")),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn json<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> io::Result<T> {
+    serde_json::from_slice(bytes).map_err(|error| io::Error::new(ErrorKind::InvalidInput, error))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn absolute(path: &Path) -> io::Result<()> {
+    if path.is_absolute() {
+        Ok(())
+    } else {
+        Err(input("expected an absolute path"))
     }
 }
 

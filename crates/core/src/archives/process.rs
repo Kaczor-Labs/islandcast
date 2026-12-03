@@ -7,7 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 use super::{Engine, Error, listing};
 
@@ -17,18 +17,38 @@ pub struct Cancellation(Arc<Mutex<CancelState>>);
 #[derive(Debug, Default)]
 struct CancelState {
     cancelled: bool,
-    group: Option<Pid>,
+    child: Option<Pid>,
+    inherited_group: bool,
 }
 
 impl Cancellation {
+    /// Leaves children in the supervising worker's process group.
+    pub fn in_worker() -> Self {
+        Self(Arc::new(Mutex::new(CancelState {
+            inherited_group: true,
+            ..CancelState::default()
+        })))
+    }
+
+    pub(super) fn fresh(&self) -> Self {
+        if self
+            .0
+            .lock()
+            .expect("archive cancellation lock poisoned")
+            .inherited_group
+        {
+            Self::in_worker()
+        } else {
+            Self::default()
+        }
+    }
+
     pub fn cancel(&self) {
         let mut state = self.0.lock().expect("archive cancellation lock poisoned");
         if std::mem::replace(&mut state.cancelled, true) {
             return;
         }
-        if let Some(group) = state.group {
-            let _ = kill_process_group(group, Signal::INT);
-        }
+        state.signal(Signal::INT);
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -61,10 +81,24 @@ impl Cancellation {
         if state.cancelled {
             return Err(Error::Cancelled);
         }
-        let child = command.process_group(0).spawn()?;
-        let group = Pid::from_raw(child.id() as i32);
-        state.group = group;
+        if !state.inherited_group {
+            command.process_group(0);
+        }
+        let child = command.spawn()?;
+        state.child = Some(Pid::from_child(&child));
         Ok((child, ProcessGroup { cancel: self }))
+    }
+}
+
+impl CancelState {
+    fn signal(&self, signal: Signal) {
+        if let Some(pid) = self.child {
+            let _ = if self.inherited_group {
+                kill_process(pid, signal)
+            } else {
+                kill_process_group(pid, signal)
+            };
+        }
     }
 }
 
@@ -78,7 +112,7 @@ impl Drop for ProcessGroup<'_> {
             .0
             .lock()
             .expect("archive cancellation lock poisoned")
-            .group = None;
+            .child = None;
     }
 }
 
@@ -166,14 +200,29 @@ fn run_with_listing(
         });
         let drained = io::copy(&mut input, &mut io::sink());
         let too_long = input.limit() == 0;
-        if (too_long || drained.is_err())
-            && let Some(group) = Pid::from_raw(child.id() as i32)
-        {
-            let _ = kill_process_group(group, Signal::KILL);
+        if too_long || drained.is_err() {
+            cancel
+                .0
+                .lock()
+                .expect("archive cancellation lock poisoned")
+                .signal(Signal::KILL);
         }
-        // On SIGINT, HatchZip may still be saving an in-place extraction checkpoint.
-        let status = child.wait();
+        // Leave the PID reserved until it is no longer a cancellation target.
+        let exited = loop {
+            match rustix::process::waitid(
+                rustix::process::WaitId::Pid(Pid::from_child(&child)),
+                rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOWAIT,
+            ) {
+                Err(rustix::io::Errno::INTR) => continue,
+                result => break result,
+            }
+        };
         drop(registered);
+        if exited.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait();
+        exited.map_err(io::Error::from)?;
         cancel.check()?;
         if too_long {
             return Err(Error::Listing);

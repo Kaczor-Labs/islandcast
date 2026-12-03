@@ -1,8 +1,17 @@
 //! Versioned C entry points for an inherited worker socket.
 
+#[cfg(target_os = "macos")]
+mod archives;
+#[cfg(target_os = "macos")]
+mod downloads;
+#[cfg(target_os = "macos")]
+mod file_search;
+mod files;
 mod jobs;
 mod serve;
 mod socket;
+#[cfg(target_os = "macos")]
+mod taildrop;
 
 use std::io::{ErrorKind, Write};
 use std::net::Shutdown;
@@ -25,6 +34,11 @@ pub(super) use socket::write_with_timeout;
 
 pub(super) const CLOSED: Status = -10;
 pub(super) const DESTINATION_EXISTS: Status = -11;
+pub(super) const ARCHIVE_CANCEL_SECONDS: u32 = 30;
+#[cfg(any(target_os = "macos", test))]
+pub(super) const ACCESS_DENIED: Status = -12;
+#[cfg(any(target_os = "macos", test))]
+pub(super) const CANCELLED: Status = -13;
 
 pub(super) struct IcWorker {
     socket: UnixStream,
@@ -243,7 +257,7 @@ pub(super) unsafe extern "C" fn ic_worker_run(fd: i32, tool_group: *mut u8) -> S
             .map_err(|_| INVALID_ARGUMENT)?;
         serve::serve(&socket, |kind, bytes, control| {
             // SAFETY: The flag is still exclusively borrowed and written only by this thread.
-            unsafe { tool_group.write(u8::from(kind == Kind::Tools)) };
+            unsafe { tool_group.write(u8::from(matches!(kind, Kind::Tools | Kind::Web))) };
             jobs::run(kind, bytes, control)
         })
         .map_err(|_| INTERNAL)

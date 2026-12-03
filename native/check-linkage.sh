@@ -12,7 +12,7 @@ for arch in $archs; do
     map="${map_prefix}-${arch}.txt"
     map_entries=$(sed -E '/^# Path:/d; s@^(\[[[:space:]]*[0-9]+\][[:space:]]+).*/@\1@' "$map")
     if grep -Eiq 'gpui|objc2|/PrivateFrameworks/' <<< "$dependencies" ||
-        grep -Eiq 'gpui' <<< "$symbols"$'\n'"$map_entries"; then
+        grep -Eiq 'gpui|islandcast_ui' <<< "$symbols"$'\n'"$map_entries"; then
         echo "$arch: found GPUI or an unexpected dynamic dependency" >&2
         exit 1
     fi

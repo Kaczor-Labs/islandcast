@@ -50,7 +50,7 @@ fn abi_round_trip_with_filesystem_bytes_and_uninitialized_outputs() {
     unsafe {
         let mut version = MaybeUninit::uninit();
         assert_eq!(ic_abi_version(version.as_mut_ptr()), OK);
-        assert_eq!(version.assume_init(), 6);
+        assert_eq!(version.assume_init(), 7);
         let mut core = MaybeUninit::uninit();
         let bytes = path.as_os_str().as_bytes();
         assert_eq!(
@@ -206,6 +206,12 @@ fn header_constants_match_rust_values() {
         ("QUEUE_FULL", i64::from(QUEUE_FULL)),
         ("INTERNAL", i64::from(INTERNAL)),
         ("WORKER_CLOSED", i64::from(worker::CLOSED)),
+        ("WORKER_ACCESS_DENIED", i64::from(worker::ACCESS_DENIED)),
+        ("WORKER_CANCELLED", i64::from(worker::CANCELLED)),
+        (
+            "WORKER_ARCHIVE_CANCEL_SECONDS",
+            i64::from(worker::ARCHIVE_CANCEL_SECONDS),
+        ),
         (
             "WORKER_DESTINATION_EXISTS",
             i64::from(worker::DESTINATION_EXISTS),

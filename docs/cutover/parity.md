@@ -62,6 +62,14 @@ For row 17, the owner requires runtime lookup of the Dock and MultitouchSupport 
 
 The system adapter slice covers the host for rows 5, 11, 15, 17, 19, 22 and 34. Row 25 has a host catalogue and validated job input. Child execution, cancellation and output collection belong to the `tools` worker. The island pages, live consent and hardware checks, and signed idle measurements have their own acceptance runs.
 
+## File worker coverage
+
+- Row 3 exercises question and write cancellation through a headless Tools worker. The existing output and its resource fork survive.
+- Row 12 exercises staging, worker loss, retry, no-overwrite publication, and torrent handoff with the launcher closed. Signed offscreen WebKit and the app's queue, torrent session and speech wiring still need their integration checks.
+- Row 14 exercises staged replacement, helper loss before commit, legacy-format rollback, the authorized app crawler and unmount filtering. Signed Full Disk Access attribution and the native search UI still need their integration checks.
+- Row 30 exercises target validation, the host selection question and send cancellation. Finder consent and UI remain in the host slice.
+- Row 6, the Media worker and capture overlays remain follow-up. G8 and the signed G4 checks remain release gates.
+
 ## Baseline data
 
 [Fixtures](../../crates/core/tests/fixtures/cutover) hold synthetic data written in the baseline checkout:

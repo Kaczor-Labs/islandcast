@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use core_foundation::url::CFURL;
-use islandcast_core::taildrop::{CLI_PATHS, Failure, Output, System};
+use islandcast_core::taildrop::{self, CLI_PATHS, Device, Failure, Output, System};
 use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStaticCode};
 
 mod process;
@@ -22,7 +22,7 @@ const REQUIREMENT: &str = r#"anchor apple generic and (identifier "io.tailscale.
 pub struct Live<'a>(pub &'a Cancellation);
 
 impl System for Live<'_> {
-    fn cli(&self) -> Option<&'static str> {
+    fn cli(&self) -> Option<&str> {
         CLI_PATHS.into_iter().find(|path| {
             let Ok(path) = std::ffi::CString::new(Path::new(path).as_os_str().as_bytes()) else {
                 return false;
@@ -75,5 +75,60 @@ impl System for Live<'_> {
 
     fn check_cancelled(&self) -> Result<(), Failure> {
         self.0.check()
+    }
+}
+
+/// Sends a job using the Finder selection supplied by the app after target validation.
+pub fn send_in_worker(
+    cancel: &Cancellation,
+    target: &Device,
+    cli: Option<&str>,
+    selection: impl Fn() -> Result<Vec<String>, Failure>,
+    progress: impl FnMut(usize, usize),
+) -> Result<usize, Failure> {
+    taildrop::send(
+        target,
+        &Worker {
+            live: Live(cancel),
+            cli,
+            selection,
+        },
+        progress,
+    )
+}
+
+struct Worker<'a, Selection> {
+    live: Live<'a>,
+    cli: Option<&'a str>,
+    selection: Selection,
+}
+
+impl<Selection: Fn() -> Result<Vec<String>, Failure>> System for Worker<'_, Selection> {
+    fn cli(&self) -> Option<&str> {
+        self.cli.or_else(|| self.live.cli())
+    }
+
+    fn trusted(&self, cli: &str) -> bool {
+        self.live.trusted(cli)
+    }
+
+    fn run(&self, tool: &str, args: &[OsString]) -> Result<Output, Failure> {
+        self.live.run(tool, args)
+    }
+
+    fn finder_selection(&self) -> Result<Vec<String>, Failure> {
+        (self.selection)()
+    }
+
+    fn is_folder(&self, path: &Path) -> Option<bool> {
+        self.live.is_folder(path)
+    }
+
+    fn scratch(&self) -> Result<tempfile::TempDir, Failure> {
+        self.live.scratch()
+    }
+
+    fn check_cancelled(&self) -> Result<(), Failure> {
+        self.live.check_cancelled()
     }
 }

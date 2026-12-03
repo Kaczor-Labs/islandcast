@@ -157,7 +157,7 @@ fn torrent_path(path: &Path) -> bool {
 }
 
 /// Verified BitTorrent identity and display name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Metadata {
     pub hash: String,
     pub name: String,
@@ -398,6 +398,26 @@ pub struct Sample {
     pub state: SampleState,
 }
 
+/// Validates a handoff without starting a torrent session.
+pub fn prepare(
+    input: &Input,
+    read: impl FnOnce(&Input) -> Result<Vec<u8>, Error>,
+) -> Result<(Metadata, Transfer), Error> {
+    match input {
+        Input::Magnet(raw) => Ok((
+            magnet(raw).ok_or(Error::NoInput)?,
+            Transfer::Magnet(raw.clone()),
+        )),
+        _ => {
+            let bytes = read(input)?;
+            Ok((
+                metainfo(&bytes).ok_or(Error::NoInput)?,
+                Transfer::Metadata(bytes),
+            ))
+        }
+    }
+}
+
 /// Status kinds, including aria2's magnet metadata handoff.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum SampleState {
@@ -524,22 +544,8 @@ impl Torrents {
         let mut accepted = 0;
         let mut notices = Vec::new();
         for input in inputs {
-            let (metadata, transfer) = match input {
-                Input::Magnet(raw) => {
-                    let Some(metadata) = magnet(raw) else {
-                        continue;
-                    };
-                    (metadata, Transfer::Magnet(raw.clone()))
-                }
-                _ => {
-                    let Ok(bytes) = system.read(input) else {
-                        continue;
-                    };
-                    let Some(metadata) = metainfo(&bytes) else {
-                        continue;
-                    };
-                    (metadata, Transfer::Metadata(bytes))
-                }
+            let Ok((metadata, transfer)) = prepare(input, |input| system.read(input)) else {
+                continue;
             };
             accepted += 1;
             let gid = if self
