@@ -2,9 +2,8 @@
 //  NotchWindow.swift
 //  Islandcast
 //
-//  A borderless, transparent, click-through NSPanel that positions itself
-//  at the top center of the screen -- flush with the hardware notch or just
-//  below the menu bar on external displays.
+//  Reference borderless, transparent, non-activating NSPanel positioned at the top center
+//  of a display with interruptible generation-guarded show/hide transitions.
 //
 
 import AppKit
@@ -15,6 +14,7 @@ class NotchWindow: NSPanel {
     var shadowPadding: CGFloat = 20
     var contentWidth: CGFloat = 360
     var contentHeight: CGFloat = 140
+    private var transitionGeneration: UInt64 = 0
 
     init() {
         super.init(
@@ -31,8 +31,9 @@ class NotchWindow: NSPanel {
         ignoresMouseEvents = true
     }
 
-    /// Show centered at the top edge of the hardware-notch display.
+    /// Show flush at the top center of a hardware-notch display for `NotchShape` overlay mode.
     func showNotch<Content: View>(content: Content) {
+        transitionGeneration &+= 1
         level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
         collectionBehavior = [.stationary, .canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
@@ -40,8 +41,8 @@ class NotchWindow: NSPanel {
         let totalHeight = contentHeight + shadowPadding
 
         if let screen = NSScreen.main {
-            let x = screen.frame.origin.x + (screen.frame.width - totalWidth) / 2
-            let y = screen.frame.origin.y + screen.frame.height - totalHeight
+            let x = floor(screen.frame.origin.x + (screen.frame.width - totalWidth) / 2)
+            let y = screen.frame.maxY - totalHeight
             setFrame(CGRect(x: x, y: y, width: totalWidth, height: totalHeight), display: false)
         }
 
@@ -56,15 +57,18 @@ class NotchWindow: NSPanel {
         orderFront(nil)
     }
 
-    /// Show as a top-edge floating pill aligned below the menu bar on notchless displays.
+    /// Show as a top-edge pill whose bottom edge meets the menu bar's bottom edge (`pill_frame_with`).
     func showPill<Content: View>(content: Content) {
+        transitionGeneration &+= 1
         level = .floating
         collectionBehavior = [.stationary, .canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
         let size = CGSize(width: contentWidth, height: contentHeight)
         if let screen = NSScreen.main {
-            let x = screen.visibleFrame.midX - size.width / 2
-            let y = screen.visibleFrame.maxY - size.height
+            let menuBarHeight = max(0, screen.frame.maxY - screen.visibleFrame.maxY)
+            let topGap = floor(max(0, menuBarHeight - size.height))
+            let x = floor(screen.frame.origin.x + (screen.frame.width - size.width) / 2)
+            let y = screen.frame.maxY - topGap - size.height
             setFrame(CGRect(origin: CGPoint(x: x, y: y), size: size), display: false)
         }
 
@@ -79,8 +83,10 @@ class NotchWindow: NSPanel {
         orderFront(nil)
     }
 
-    /// Hide using a caller-supplied duration (from pinned shrink token, or 0 for Reduce Motion).
+    /// Hide using a caller-supplied duration (0 for Reduce Motion), safe against mid-fade reopen.
     func hideNotch(duration: TimeInterval, completion: (() -> Void)? = nil) {
+        transitionGeneration &+= 1
+        let generation = transitionGeneration
         if duration <= 0 {
             orderOut(nil)
             completion?()
@@ -90,7 +96,8 @@ class NotchWindow: NSPanel {
             ctx.duration = duration
             animator().alphaValue = 0
         }, completionHandler: { [weak self] in
-            self?.orderOut(nil)
+            guard let self, self.transitionGeneration == generation else { return }
+            self.orderOut(nil)
             completion?()
         })
     }

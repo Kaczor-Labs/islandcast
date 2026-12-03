@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -95,14 +96,32 @@ class SkillsDocsContractTest(unittest.TestCase):
         return (ROOT / rel).read_text(encoding="utf-8")
 
     def test_macos_notch_ui_removes_delays_literals_and_bottom_placement(self):
+        forbidden_patterns = (
+            r"\basyncAfter\b",
+            r"deadline\s*:\s*\.now\(\)\s*\+",
+            r"\.spring\s*\(",
+            r"bottom of the screen",
+            r"visibleFrame\.minY",
+        )
         for rel in (
             ".agents/skills/macos-notch-ui/SKILL.md",
             ".agents/skills/macos-notch-ui/references/NotchWindow.swift",
         ):
             text = self.read(rel)
             with self.subTest(file=rel):
-                for forbidden in ("asyncAfter", ".spring(", "0.25", "0.65", "bottom of the screen", "visibleFrame.minY"):
-                    self.assertNotIn(forbidden, text)
+                for pattern in forbidden_patterns:
+                    self.assertNotRegex(text, pattern)
+
+        skill = self.read(".agents/skills/macos-notch-ui/SKILL.md")
+        self.assertIn("pill_frame_with", skill)
+        self.assertIn("docs/features/island.md", skill)
+        self.assertIn("showsAnimations", skill)
+        self.assertIn("InterfaceDesign.grow", skill)
+        self.assertIn("InterfaceDesign.shrink", skill)
+
+        window = self.read(".agents/skills/macos-notch-ui/references/NotchWindow.swift")
+        self.assertRegex(window, r"transitionGeneration\s*==\s*generation\s+else\s*\{\s*return\s*\}")
+        self.assertIn("menuBarHeight", window)
 
     def test_agents_and_ui_verification_motion_and_critic_ledger(self):
         agents = self.read("AGENTS.md")
@@ -116,6 +135,9 @@ class SkillsDocsContractTest(unittest.TestCase):
 
         verif = self.read(".agents/skills/ui-verification/SKILL.md")
         self.assertIn("motion.md", verif)
+        self.assertNotIn("ai-design-check", verif)
+        self.assertIn("ui-review", verif)
+        self.assertIn("GroupBox", verif)
         for token in (
             "Approve",
             "Block",
@@ -128,12 +150,20 @@ class SkillsDocsContractTest(unittest.TestCase):
             "divergence",
         ):
             self.assertIn(token, verif)
-        self.assertIn("numeric", verif.lower())
+        self.assertRegex(verif.lower(), r"numeric scores[^.\n]*forbidden")
 
     def test_promotion_retires_gpui_kit_skills(self):
         promo = self.read("docs/cutover/promotion.md")
-        self.assertIn(".agents/skills/gpui-kit", promo)
-        self.assertIn(".agents/skills/gpui-kit-design-guides", promo)
+        for expected in (
+            ".agents/skills/gpui-kit",
+            ".agents/skills/gpui-kit-design-guides",
+            ".agents/skills/README.md",
+            "AGENTS.md",
+            ".claude/rules/ui.md",
+            ".agents/hooks/require-skills.py",
+            "scripts/test-require-skills.py",
+        ):
+            self.assertIn(expected, promo)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ The folders in the table are copies of other projects' work and keep those proje
 | `rust-review`            | [BeautifulRust](https://github.com/morganlinton/BeautifulRust), `skills/rust-review`                | commit `b971843`  | MIT        | Evals left out.                                                                                            |
 | `gpui-kit`               | [GPUI Kit](https://github.com/longbridge/gpui-kit), `skills/gpui-kit`                               | tag `v0.12.0`     | Apache-2.0 | Legacy-only (retire in cutover PR). The two licence files come from its root.                              |
 | `gpui-kit-design-guides` | [GPUI Kit](https://github.com/longbridge/gpui-kit), `skills/gpui-kit-design-guides`                 | tag `v0.12.0`     | Apache-2.0 | Legacy-only (retire in cutover PR). The two licence files come from its root.                              |
-| `macos-notch-ui`         | [macOS App Skills](https://github.com/fayazara/macos-app-skills), `notch-ui`                        | commit `a60365a`  | MIT        | Removed `asyncAfter` hide delays, literal spring params, and bottom-of-screen placement for pill-first UI. |
+| `macos-notch-ui`         | [macOS App Skills](https://github.com/fayazara/macos-app-skills), `notch-ui`                        | commit `a60365a`  | MIT        | Adapted for Islandcast: aligned placement with `docs/features/island.md` and `pill_frame_with`, replaced timed delays and literal springs with interruptible tokenized transitions, and updated the description. The source states MIT in its README only. |
 
 The two GPUI Kit folders follow the `gpui-kit` version in `Cargo.lock`: after an update of the crate, copy them again from the tag of that version.
 

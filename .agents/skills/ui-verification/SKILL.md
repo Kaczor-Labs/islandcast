@@ -54,10 +54,10 @@ Done when every state the change touches has a capture and you have opened each 
 
 Run two rounds, and a third only when the second still finds an `introduced` blocker. Follow the **Reproducible Critic Ledger** protocol:
 
-1. Start a fresh critic: a subagent or session that has seen neither the diff nor your reasoning.
+1. Start a fresh critic: a subagent or session that has seen neither the diff nor your reasoning. Use the `ui-review` skill where it is installed.
 2. Give it the 2x captures and the same states of the reference (`AGENTS.md`: Tinycast for launcher/Settings, `docs/features/island.md` for the pill), plus [motion.md](motion.md).
-3. Restrict findings to gaps missed by static lints (`check-tokens.py` and `ai-design-check`): visual alignment, hierarchy, boilerplate scaffolding, focus flow, contrast on the macOS 14 solid surface, and motion continuity.
-4. Require the critic to check parallel branch divergence against `origin/native-cutover` and open every cited `file:line` and capture image before ruling.
+3. Restrict findings to gaps missed by static lint (`check-tokens.py`): visual alignment, hierarchy, focus flow, contrast on the macOS 14 solid surface, motion continuity, and generic SwiftUI boilerplate not present in the reference (such as stacked `GroupBox` walls in `native/Islandcast/Settings/SettingsView.swift`).
+4. Require the critic to check parallel branch divergence against the target base branch and open every cited `file:line` and capture image before ruling.
 5. Format every critic report using this exact ledger:
    - **Verdict**: `Approve` or `Block` only (numeric scores or ratings are forbidden).
    - **Findings**: numbered items, each tagged `introduced` or `pre-existing`, severity (`blocker` or `note`), exact `file:line` or capture state, and an exact reproducible `verify` command for every blocker.

@@ -10,29 +10,33 @@ description: >
 
 # macOS Notch UI
 
-This skill implements a borderless overlay panel aligned to the top edge of the screen. On displays with a hardware notch, the resting island tucks cleanly behind the physical notch cutout and expands downward with concave Bezier ear curves. On external and notchless displays, the panel stays pill-first as a compact floating pill aligned to the menu bar's bottom edge.
+This skill describes the borderless `NSPanel` and `NotchShape` pattern used for the Islandcast pill and panel. In Islandcast, `crates/core/src/island/mod.rs` (`pill_frame_with`) computes the resting pill frame per `docs/features/island.md`, and `IslandPanel` places the panel using that frame.
 
 ## Architecture
 
-1. **`NotchWindow` (`NSPanel` subclass)** -- borderless, transparent, `.nonactivatingPanel` window placed relative to the top edge (`CGShieldingWindowLevel` on hardware notches, `.floating` below the menu bar on external displays).
-2. **`NotchShape` (`SwiftUI Shape`)** -- draws the expanded notch silhouette with animatable `topCornerRadius` concave ear curves and convex bottom corners.
-3. **Overlay content** -- dark tokenized fill using `RoleTokens.islandSurface` and system foreground semantics (`native/Islandcast/Design/`).
+1. **`NotchWindow` (`NSPanel` subclass)** -- borderless, transparent, `.nonactivatingPanel` window placed at the top center of the screen without taking focus for the resting pill.
+2. **`NotchShape` (`SwiftUI Shape`)** -- draws a silhouette with animatable `topCornerRadius` concave ear curves and convex bottom corners.
+3. **Overlay content** -- dark tokenized fill using `RoleTokens.islandSurface` and semantic system foreground styles (`native/Islandcast/Design/`).
 
 ## Reference Files
 
-- `references/NotchWindow.swift` -- NSPanel positioning and window lifecycle helper
+- `references/NotchWindow.swift` -- reference NSPanel positioning and interruptible fade/orderOut lifecycle helper
 - `references/NotchShape.swift` -- Dynamic Island shape with `AnimatablePair` corner radii
 
 ## Content View Pattern
 
-Use pinned design role tokens in `native/Islandcast/Design/` and respect `@Environment(\.accessibilityReduceMotion)` instead of hardcoded colors, font sizes, or spring numbers:
+Use pinned design role tokens in `native/Islandcast/Design/` (`InterfaceDesign.grow`, `InterfaceDesign.shrink`, `RoleTokens.islandSurface`) and respect both `@Environment(\.accessibilityReduceMotion)` and the `showsAnimations` preference instead of hardcoded colors, font sizes, or spring literals:
 
 ```swift
 struct NotchContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var isVisible: Bool
+    var compactWidth: CGFloat = 200
+    var compactHeight: CGFloat = 32
+    var showsAnimations = true
 
     var body: some View {
+        let duration = isVisible ? InterfaceDesign.grow : InterfaceDesign.shrink
         HStack {
             Image(systemName: "mic.fill")
                 .accessibilityLabel("Recording")
@@ -44,7 +48,7 @@ struct NotchContentView: View {
         .frame(height: compactHeight)
         .background(NotchShape().fill(RoleTokens.islandSurface))
         .clipShape(NotchShape())
-        .animation(reduceMotion ? nil : .easeOut(duration: InterfaceDesign.shrink), value: isVisible)
+        .animation((reduceMotion || !showsAnimations) ? nil : .easeOut(duration: duration), value: isVisible)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
@@ -52,21 +56,21 @@ struct NotchContentView: View {
 
 ## Interruptible Transition Choreography
 
-Drive open and close choreography through retargetable frame transitions (`PanelTransition`) rather than timed timer queues, so toggling mid-flight reverses cleanly without extra idle wake-ups.
+Drive open and close choreography through retargetable frame transitions (`PanelTransition`) rather than timed timer queues, so toggling mid-flight reverses cleanly without waking an idle app.
 
 **Open:**
-1. Make the non-activating panel visible without stealing focus for the resting pill.
-2. Expand width and height using a retargetable frame transition (`PanelTransition`) driven by the pinned grow timing token in `native/Islandcast/Design/` on display-link frames only while moving, or snap immediately when Reduce Motion is enabled.
+1. Make the non-activating panel visible without stealing keyboard focus for the resting pill.
+2. Expand width and height using a retargetable frame transition (`PanelTransition`) driven by the pinned grow timing token in `native/Islandcast/Design/` on display-link frames only while moving, or snap immediately when Reduce Motion or `showsAnimations == false` is active.
 
 **Close (exit-before-enter):**
 1. Collapse expanded body content synchronously when closing begins so inner content unmounts cleanly before the outline shrinks.
-2. Shrink the outline back toward the resting pill using the pinned shrink timing token in `native/Islandcast/Design/` (or snap immediately with Reduce Motion).
-3. If the user reopens mid-shrink, reverse the transition cleanly from its current interpolated frame instead of restarting or ordering out early.
+2. Shrink the outline back toward the resting pill using the pinned shrink timing token in `native/Islandcast/Design/` (or snap immediately when Reduce Motion is enabled).
+3. If the user reopens mid-shrink or mid-fade, invalidate any in-flight completion token (`transitionGeneration`) and reverse cleanly from the current frame instead of restarting or ordering out on a stale completion.
 4. Keep mouse clicks pass-through (`ignoresMouseEvents = true`) outside active interactive bounds and return keyboard focus on launcher dismiss.
 
 ## Top-Edge Placement Across Displays
 
-Islandcast is **pill-first on notchless displays**: anchor the resting pill at the top center just below the menu bar on external and notchless screens.
+Islandcast computes pill placement in `crates/core/src/island/mod.rs` (`pill_frame_with`) following `docs/features/island.md`:
 
 ```swift
 var hasNotch: Bool {
@@ -75,10 +79,10 @@ var hasNotch: Bool {
 }
 ```
 
-| Display | Horizontal Origin | Vertical Origin | Resting State | Window Level |
-| ------- | ----------------- | --------------- | ------------- | ------------ |
-| Hardware notch (`safeAreaInsets.top > 0`) | Centered in `screen.frame` | Flush to `screen.frame.maxY` | Tucked behind hardware notch, expands downward | `CGShieldingWindowLevel()` |
-| Notchless / external display | Centered in `screen.visibleFrame` | Resting below menu bar (`screen.visibleFrame.maxY - size.height`) | Top-edge Dynamic Island pill, expands outward/downward | `.floating` |
+| Display | Horizontal Origin | Vertical Rule (`pill_frame_with`) | Top Gap Formula | Window Level |
+| ------- | ----------------- | --------------------------------- | --------------- | ------------ |
+| External / notchless display | `floor(screen.x + (screen.width - width) / 2)` | Pill bottom edge sits on menu bar's bottom edge (`screen.maxY - topGap - height`) | `floor(max(0, menuBarHeight - height))` | `.floating` |
+| Built-in display (`built_in` / notch) | `floor(screen.x + (screen.width - width) / 2)` | Hangs just below menu bar, clear of camera housing (`screen.maxY - topGap - height`) | `ceil(max(0, menuBarHeight))` | `.floating` (or `CGShieldingWindowLevel()` for flush `NotchShape` hardware-notch overlay) |
 
 ## Guidelines
 
