@@ -6,6 +6,7 @@ pub mod card;
 pub mod catalog;
 pub mod header;
 pub mod output;
+mod run;
 
 #[cfg(test)]
 mod tests;
@@ -13,9 +14,13 @@ mod tests;
 use std::time::Duration;
 
 pub use card::{Action, Card, Tone};
-pub use catalog::{Catalog, ENTRY_PREFIX, Plan, PlanError, ScriptCommand, Skip, SkipReason, scan};
+pub use catalog::{
+    Catalog, ENTRY_PREFIX, Plan, PlanError, ScriptCommand, Skip, SkipReason,
+    read_executable_header, scan,
+};
 pub use header::{ArgumentKind, ArgumentSpec, Header, HeaderError, Mode};
 pub use output::{Exit, Finished, OutputCapture, Presentation, presentation};
+pub use run::run;
 
 /// The folder, relative to the home folder, read when nothing else is chosen.
 pub const DEFAULT_DIRECTORY: &str = ".config/islandcast/commands";

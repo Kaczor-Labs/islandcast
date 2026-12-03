@@ -220,7 +220,6 @@ impl Control {
         Ok(())
     }
 
-    #[cfg(target_os = "macos")]
     pub(super) fn on_stop(&self, callback: impl FnOnce() + Send + 'static) {
         let mut state = self.lock();
         if state.stop.is_none() {
@@ -228,6 +227,19 @@ impl Control {
         } else {
             drop(state);
             callback();
+        }
+    }
+
+    pub(super) fn cancellation_socket(&self) -> io::Result<UnixStream> {
+        let (read, write) = UnixStream::pair()?;
+        self.on_stop(move || drop(write));
+        if self.cancelled() {
+            Err(io::Error::new(
+                ErrorKind::Interrupted,
+                "worker job cancelled",
+            ))
+        } else {
+            Ok(read)
         }
     }
 

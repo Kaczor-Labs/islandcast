@@ -165,6 +165,59 @@ final class EntryPointTests: XCTestCase {
         XCTAssertEqual(writer.status, .completed)
     }
 
+    func testToolsWorkerStagesScriptOutput() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let stage = home.appendingPathComponent("attempt", isDirectory: true)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
+        let tool = try script("""
+            # @raycast.title Fixture
+            # @raycast.mode fullOutput
+            # @raycast.argument1 {"type":"text","placeholder":"Value"}
+            printf '%s' "$1"
+            /usr/bin/head -c 300000 /dev/zero
+            /usr/bin/head -c 300000 /dev/zero >&2
+            exit 4
+            """, under: home)
+        let argument = "one argument; with punctuation"
+        let job = try start(IC_WORKER_TOOLS, [
+            "op": "script_command", "program": tool.path, "directory": home.path,
+            "arguments": [argument], "stage": stage.path
+        ])
+        let result = try object(reply(job, until: IC_WORKER_DONE))
+        XCTAssertNil(try job.next())
+        XCTAssertEqual((result["exit"] as? [String: Int])?["code"], 4)
+        XCTAssertEqual(result["truncated"] as? Bool, true)
+        let stdout = try Data(contentsOf: stage.appendingPathComponent("stdout"))
+        let stderr = try Data(contentsOf: stage.appendingPathComponent("stderr"))
+        XCTAssertEqual(stdout.prefix(argument.utf8.count), Data(argument.utf8))
+        XCTAssertEqual(stdout.count, 256 * 1024)
+        XCTAssertEqual(stderr.count, 256 * 1024)
+    }
+
+    func testToolsWorkerReadsQuotaThroughTheCli() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let tool = try script("""
+            test "$1" = app-server || exit 2
+            IFS= read -r initialize
+            IFS= read -r initialized
+            IFS= read -r usage
+            case "$usage" in *account/rateLimits/read*) ;; *) exit 3 ;; esac
+            printf '%s\\n' '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":8,"windowDurationMins":300}}}}'
+            exec /bin/sleep 90
+            """, under: home)
+        let job = try start(IC_WORKER_TOOLS, [
+            "op": "ai_usage", "now": 123,
+            "account": ["id": "00000000-0000-0000-0000-000000000001", "provider": "codex",
+                        "label": "Fixture", "binary": tool.path]
+        ])
+        let result = try object(reply(job, until: IC_WORKER_DONE))
+        XCTAssertNil(try job.next())
+        XCTAssertEqual(result["observed_at"] as? Int, 123)
+        XCTAssertEqual((result["windows"] as? [[String: Any]])?.first?["remaining_percent"] as? Double, 92)
+    }
+
     func testArchiveCanCancelWhileWaitingForPassword() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
