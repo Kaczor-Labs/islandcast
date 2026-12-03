@@ -1,9 +1,11 @@
 ---
 name: ui-verification
-description: Verify a change to the native app in `native/` with a build, the end-to-end tests, 2x offscreen captures and a bounded critic pass against the reference app. Use before editing Swift under `native/` and before reporting a visible change as ready for the owner.
+description: Verify a native app change under `native/` with an Xcode build, end-to-end tests, 2x offscreen captures, and a Reproducible Critic Ledger pass. Use when editing SwiftUI or AppKit code in `native/` or reviewing visible native UI changes before reporting them ready. Does not cover Rust core-only changes.
 ---
 
 # UI verification
+
+Read [motion.md](motion.md) whenever a change touches animation, panel transitions, glass surfaces, or Reduce Motion.
 
 Four steps, in order. Each ends on a criterion; the change is verified when all four hold. Builds and captures go to a scratch folder outside the checkout:
 
@@ -50,14 +52,21 @@ Done when every state the change touches has a capture and you have opened each 
 
 ## 4. Critic pass
 
-Run two rounds, and a third only when the second still finds a blocker. A round:
+Run two rounds, and a third only when the second still finds an `introduced` blocker. Follow the **Reproducible Critic Ledger** protocol:
 
 1. Start a fresh critic: a subagent or session that has seen neither the diff nor your reasoning. Use the `ui-review` skill where it is installed.
-2. Give it the 2x captures and the same states of the reference. `AGENTS.md` names the reference: Tinycast for the launcher and Settings. The pill has none, so the critic judges it against `docs/features/island.md`.
-3. Ask for a numbered list of differences from the reference in spacing, hierarchy, alignment, type and colour, and of generic SwiftUI boilerplate: stock scaffolding the reference does not have, such as the stacked `GroupBox` walls in `native/Islandcast/Settings/SettingsView.swift`.
-4. Fix each finding, removing the boilerplate, or write down why it stays. Capture again.
+2. Give it the 2x captures and the same states of the reference (`AGENTS.md`: Tinycast for launcher/Settings, `docs/features/island.md` for the pill), plus [motion.md](motion.md).
+3. Restrict findings to gaps missed by static lint (`check-tokens.py`): visual alignment, hierarchy, focus flow, contrast on the macOS 14 solid surface, motion continuity, and generic SwiftUI boilerplate not present in the reference (such as stacked `GroupBox` walls in `native/Islandcast/Settings/SettingsView.swift`).
+4. Require the critic to check parallel branch divergence against the target base branch and open every cited `file:line` and capture image before ruling.
+5. Format every critic report using this exact ledger:
+   - **Verdict**: `Approve` or `Block` only (numeric scores or ratings are forbidden).
+   - **Findings**: numbered items, each tagged `introduced` or `pre-existing`, severity (`blocker` or `note`), exact `file:line` or capture state, and an exact reproducible `verify` command for every blocker.
+   - **Coverage**: files, states, and 2x PNG captures opened and inspected.
+   - **Considered but Rejected**: candidate concerns verified and dismissed with evidence.
+   - **Unknowns**: checks or live visual states not run, labelled `Not verified`.
+6. Fix every `introduced` blocker (or record why a finding stays) and re-capture.
 
-Done when a round ends without a blocker, or after the third round. The pull request lists each round's findings and what became of them, with the ones still open.
+Done when a round ends with Verdict `Approve` and zero open `introduced` blockers, or after round 3 with every remaining ledger item recorded in the PR body.
 
 ## Gotchas
 

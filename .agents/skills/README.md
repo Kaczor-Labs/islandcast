@@ -2,17 +2,17 @@
 
 Guidance that coding agents load while working on this repository. `.claude/skills` links here, so every agent reads the same files.
 
-`ui-verification` is written for this repository and carries its licence, AGPL-3.0-or-later. It verifies a change to the native app with a build, the end-to-end tests, 2x offscreen captures and a bounded critic pass.
+`ui-verification` (including `motion.md`) is written for this repository and carries its licence, AGPL-3.0-or-later. It verifies a change to the native app with a build, the end-to-end tests, 2x offscreen captures and a Reproducible Critic Ledger pass.
 
 The folders in the table are copies of other projects' work and keep those projects' licences. To refresh one, copy the same paths from a newer commit and update its row.
 
-| Folder                   | Source                                                                                              | Version           | Licence    | Changes                                                |
-| ------------------------ | --------------------------------------------------------------------------------------------------- | ----------------- | ---------- | ------------------------------------------------------ |
-| `rust-best-practices`    | [BeautifulRust](https://github.com/morganlinton/BeautifulRust), `skills/rust-best-practices`        | commit `b971843`  | MIT        | Evals left out.                                        |
-| `rust-review`            | [BeautifulRust](https://github.com/morganlinton/BeautifulRust), `skills/rust-review`                | commit `b971843`  | MIT        | Evals left out.                                        |
-| `gpui-kit`               | [GPUI Kit](https://github.com/longbridge/gpui-kit), `skills/gpui-kit`                               | tag `v0.12.0`     | Apache-2.0 | Unchanged. The two licence files come from its root.   |
-| `gpui-kit-design-guides` | [GPUI Kit](https://github.com/longbridge/gpui-kit), `skills/gpui-kit-design-guides`                 | tag `v0.12.0`     | Apache-2.0 | Unchanged. The two licence files come from its root.   |
-| `macos-notch-ui`         | [macOS App Skills](https://github.com/fayazara/macos-app-skills), `notch-ui`                        | commit `a60365a`  | MIT        | Unchanged. The source states MIT in its README only.   |
+| Folder                   | Source                                                                                              | Version           | Licence    | Changes                                                                                                    |
+| ------------------------ | --------------------------------------------------------------------------------------------------- | ----------------- | ---------- | ---------------------------------------------------------------------------------------------------------- |
+| `rust-best-practices`    | [BeautifulRust](https://github.com/morganlinton/BeautifulRust), `skills/rust-best-practices`        | commit `b971843`  | MIT        | Evals left out.                                                                                            |
+| `rust-review`            | [BeautifulRust](https://github.com/morganlinton/BeautifulRust), `skills/rust-review`                | commit `b971843`  | MIT        | Evals left out.                                                                                            |
+| `gpui-kit`               | [GPUI Kit](https://github.com/longbridge/gpui-kit), `skills/gpui-kit`                               | tag `v0.12.0`     | Apache-2.0 | Legacy-only (retire in cutover PR). The two licence files come from its root.                              |
+| `gpui-kit-design-guides` | [GPUI Kit](https://github.com/longbridge/gpui-kit), `skills/gpui-kit-design-guides`                 | tag `v0.12.0`     | Apache-2.0 | Legacy-only (retire in cutover PR). The two licence files come from its root.                              |
+| `macos-notch-ui`         | [macOS App Skills](https://github.com/fayazara/macos-app-skills), `notch-ui`                        | commit `a60365a`  | MIT        | Adapted for Islandcast: aligned placement with `docs/features/island.md` and `pill_frame_with`, replaced timed delays and literal springs with interruptible tokenized transitions, and updated the description. The source states MIT in its README only. |
 
 The two GPUI Kit folders follow the `gpui-kit` version in `Cargo.lock`: after an update of the crate, copy them again from the tag of that version.
 

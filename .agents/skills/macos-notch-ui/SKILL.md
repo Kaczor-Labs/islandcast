@@ -1,169 +1,91 @@
 ---
 name: macos-notch-ui
 description: >
-  Add a Dynamic Island-style notch UI to a macOS app. Use this skill whenever the user wants to
-  create a notch overlay, notch extender, Dynamic Island for Mac, notch indicator, or any UI that
-  extends from the MacBook notch area. Also trigger when the user mentions "notch shape", "notch
-  window", "notch cutout", "notch panel", "recording indicator near the notch", "Dynamic Island
-  style", or wants to show status/content that appears to emerge from the hardware notch. This
-  covers the NSPanel setup, the NotchShape with concave Bezier ear curves, screen positioning
-  math, spring animations, and show/hide choreography.
+  Add a Dynamic Island-style notch UI to a macOS app using AppKit NSPanel and SwiftUI NotchShape.
+  Use when building or updating the notch overlay, notch extender, recording pill, or panel
+  geometry and top-edge placement across notched and external displays. Covers NSPanel setup,
+  concave Bezier ear curves, top-edge menu-bar alignment, and interruptible grow/shrink transitions.
+  Does not cover Rust core logic, Launcher/Settings list layout, or static design-token rules.
 ---
 
-# macOS Notch UI (Dynamic Island Style)
+# macOS Notch UI
 
-This skill creates a Dynamic Island-style overlay that extends from the MacBook's hardware notch. The overlay is a transparent floating panel positioned flush against the top of the screen, using a custom shape with concave "ear" curves that blend seamlessly with the physical notch cutout.
+This skill describes the borderless `NSPanel` and `NotchShape` pattern used for the Islandcast pill and panel. In Islandcast, `crates/core/src/island/mod.rs` (`pill_frame_with`) computes the resting pill frame per `docs/features/island.md`, and `IslandPanel` places the panel using that frame.
 
 ## Architecture
 
-The implementation has 3 parts:
-
-1. **`NotchWindow` (NSPanel subclass)** -- a borderless, transparent, click-through panel at `CGShieldingWindowLevel` that sits above everything, including the menu bar
-2. **`NotchShape` (SwiftUI Shape)** -- draws the Dynamic Island silhouette with concave quadratic Bezier curves at the top corners and convex rounded corners at the bottom
-3. **Your content view** -- whatever you want to show inside the notch (status indicators, waveforms, text, icons)
-
-## How It Works
-
-The MacBook notch is a black rectangle at the top-center of the screen. By placing a black-filled `NotchShape` at that exact position at the highest window level, it visually extends the notch area. Content inside the shape appears to "emerge" from the hardware notch.
-
-The key positioning math:
-
-```swift
-// Use full screen frame (not visibleFrame) to include the menu bar / notch area
-let screen = NSScreen.main!
-let x = screen.frame.origin.x + (screen.frame.width - totalWidth) / 2
-let y = screen.frame.origin.y + screen.frame.height - totalHeight
-```
-
-Using `screen.frame` (not `screen.visibleFrame`) is critical -- `visibleFrame` excludes the menu bar area where the notch lives.
+1. **`NotchWindow` (`NSPanel` subclass)** -- borderless, transparent, `.nonactivatingPanel` window placed at the top center of the screen without taking focus for the resting pill.
+2. **`NotchShape` (`SwiftUI Shape`)** -- draws a silhouette with animatable `topCornerRadius` concave ear curves and convex bottom corners.
+3. **Overlay content** -- dark tokenized fill using `RoleTokens.islandSurface` and semantic system foreground styles (`native/Islandcast/Design/`).
 
 ## Reference Files
 
-- `references/NotchWindow.swift` -- Drop-in NSPanel subclass with show/hide and positioning
-- `references/NotchShape.swift` -- The Dynamic Island shape with animatable corner radii
+- `references/NotchWindow.swift` -- reference NSPanel positioning and interruptible fade/orderOut lifecycle helper
+- `references/NotchShape.swift` -- Dynamic Island shape with `AnimatablePair` corner radii
 
-## Step-by-Step Integration
+## Content View Pattern
 
-### 1. Add the NotchShape
-
-Copy `references/NotchShape.swift`. This is a SwiftUI `Shape` with two configurable corner radii:
-
-- `topCornerRadius` (default 10) -- the concave "ear" curves at the top that mimic the hardware notch's inverse corners
-- `bottomCornerRadius` (default 16) -- the standard convex rounded corners at the bottom
-
-Both are animatable via `animatableData`, so SwiftUI can smoothly interpolate shape changes.
-
-### 2. Create Your Content View
-
-Build whatever you want to show inside the notch. The content should be clipped to `NotchShape` and filled with black background:
+Use pinned design role tokens in `native/Islandcast/Design/` (`InterfaceDesign.grow`, `InterfaceDesign.shrink`, `RoleTokens.islandSurface`) and respect both `@Environment(\.accessibilityReduceMotion)` and the `showsAnimations` preference instead of hardcoded colors, font sizes, or spring literals:
 
 ```swift
 struct NotchContentView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var isVisible: Bool
+    var compactWidth: CGFloat = 200
+    var compactHeight: CGFloat = 32
+    var showsAnimations = true
 
     var body: some View {
+        let duration = isVisible ? InterfaceDesign.grow : InterfaceDesign.shrink
         HStack {
             Image(systemName: "mic.fill")
-                .foregroundStyle(.red)
+                .accessibilityLabel("Recording")
+                .foregroundStyle(.tint)
             Text("Recording")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white)
+                .font(.callout.weight(.medium))
         }
-        .frame(width: isVisible ? 200 : 0)
-        .frame(height: 32)
-        .background(NotchShape().fill(.black))
+        .frame(width: isVisible ? compactWidth : 0)
+        .frame(height: compactHeight)
+        .background(NotchShape().fill(RoleTokens.islandSurface))
         .clipShape(NotchShape())
-        .animation(.spring(response: 0.35, dampingFraction: 0.75), value: isVisible)
+        .animation((reduceMotion || !showsAnimations) ? nil : .easeOut(duration: duration), value: isVisible)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 ```
 
-### 3. Add the NotchWindow
+## Interruptible Transition Choreography
 
-Copy `references/NotchWindow.swift`. This is a generic NSPanel that:
+Drive open and close choreography through retargetable frame transitions (`PanelTransition`) rather than timed timer queues, so toggling mid-flight reverses cleanly without waking an idle app.
 
-- Creates a borderless, transparent, non-activating panel
-- Positions at `CGShieldingWindowLevel` (above everything)
-- Centers at the top of the screen, flush with the top edge
-- Ignores mouse events (fully click-through)
-- Joins all spaces and survives fullscreen
+**Open:**
+1. Make the non-activating panel visible without stealing keyboard focus for the resting pill.
+2. Expand width and height using a retargetable frame transition (`PanelTransition`) driven by the pinned grow timing token in `native/Islandcast/Design/` on display-link frames only while moving, or snap immediately when Reduce Motion or `showsAnimations == false` is active.
 
-### 4. Show and Hide
+**Close (exit-before-enter):**
+1. Collapse expanded body content synchronously when closing begins so inner content unmounts cleanly before the outline shrinks.
+2. Shrink the outline back toward the resting pill using the pinned shrink timing token in `native/Islandcast/Design/` (or snap immediately when Reduce Motion or `showsAnimations == false` is active).
+3. If the user reopens mid-shrink or mid-fade, invalidate any in-flight completion token (`transitionGeneration`) and reverse cleanly from the current frame instead of restarting or ordering out on a stale completion.
+4. Keep mouse clicks pass-through (`ignoresMouseEvents = true`) outside active interactive bounds and return keyboard focus on launcher dismiss.
 
-```swift
-// Create once and reuse
-let notchWindow = NotchWindow()
+## Top-Edge Placement Across Displays
 
-// Show with your content
-let content = NotchContentView(isVisible: true)
-notchWindow.showNotch(content: content)
-
-// Hide with spring collapse animation
-notchWindow.hideNotch()
-```
-
-## Spring Animation Choreography
-
-The Dynamic Island effect comes from a specific animation sequence:
-
-**Show:**
-1. Window appears instantly (`orderFront`)
-2. On the next runloop tick, `isVisible` toggles to `true`
-3. The width animates from 0 to the target width with `.spring(response: 0.35, dampingFraction: 0.75)`
-
-This two-step approach (instant window, then animated content) is necessary because SwiftUI needs the view to be in the hierarchy before it can animate.
-
-**Hide (3-step choreography):**
-1. Clear any expanded content (text, details) -- collapses to compact shape
-2. After 0.25s, set `isVisible = false` -- triggers the spring width collapse to 0
-3. After 0.65s, remove the window (`orderOut`)
-
-The delays are tuned so each animation completes before the next starts. This creates the smooth "shrink into the notch" effect.
-
-```swift
-// Step 1: collapse content
-state.isExpanded = false
-
-// Step 2: shrink width
-DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-    state.isVisible = false
-}
-
-// Step 3: remove window
-DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
-    window.orderOut(nil)
-}
-```
-
-## Screen Geometry Details
-
-| Property | Value | Why |
-|----------|-------|-----|
-| Window level | `CGShieldingWindowLevel()` | Above everything including menu bar |
-| Position origin | `NSScreen.main.frame` (not `visibleFrame`) | Must include the notch/menu bar area |
-| Horizontal | Centered: `(screen.width - totalWidth) / 2` | Aligned with the hardware notch |
-| Vertical | Flush top: `screen.height - totalHeight` | Top edge touches the screen edge |
-| Collection behavior | `.stationary, .canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle` | Doesn't move with Spaces, survives fullscreen, hidden from Cmd+Tab |
-
-## Fallback for Non-Notch Macs
-
-Not all Macs have a notch (e.g., external displays, older MacBooks). You can detect this:
+Islandcast computes pill placement in `crates/core/src/island/mod.rs` (`pill_frame_with`) following `docs/features/island.md`, using `CGDisplayIsBuiltin` (`built_in`) to distinguish built-in displays from external displays. Independently, `NSScreen.main.safeAreaInsets.top > 0` detects whether a built-in display has a hardware camera cutout for flush `NotchShape` overlay mode:
 
 ```swift
 var hasNotch: Bool {
     guard let screen = NSScreen.main else { return false }
-    // Notch Macs have a safe area inset at the top
     return screen.safeAreaInsets.top > 0
 }
 ```
 
-For non-notch displays, fall back to a floating pill at the bottom of the screen using `screen.visibleFrame` and standard `.floating` window level.
+| Display | Horizontal Origin | Vertical Rule (`pill_frame_with`) | Top Gap Formula | Window Level |
+| ------- | ----------------- | --------------------------------- | --------------- | ------------ |
+| External / notchless display | `floor(screen.x + (screen.width - width) / 2)` | Pill bottom edge sits on menu bar's bottom edge (`screen.maxY - topGap - height`) | `floor(max(0, menuBarHeight - height))` | `.statusBar` |
+| Built-in display (`built_in`) | `floor(screen.x + (screen.width - width) / 2)` | Hangs just below menu bar, clear of any camera housing (`screen.maxY - topGap - height`) | `ceil(max(0, menuBarHeight))` | `.statusBar` (or `CGShieldingWindowLevel()` for flush `NotchShape` hardware-notch overlay) |
 
-## Design Guidelines
+## Guidelines
 
-- **Fill the shape with solid black** -- this is what makes it blend with the hardware notch
-- **Use white or colored text/icons** on the black background for contrast
-- **Keep content compact** -- the notch area is small. A single row with an icon + short text works best
-- **Use red for recording indicators** -- matches iOS convention
-- **Animate width, not opacity** -- the Dynamic Island effect is about the shape growing/shrinking, not fading
+- Fill with `RoleTokens.islandSurface` on solid fallback surfaces (macOS 14–25 and Reduce Transparency) and ensure primary contrast holds on that opaque surface first.
+- Keep resting pill text compact (`lineLimit(1)`), and animate frame bounds rather than blurring or scaling content.
+- Stop display-link callbacks immediately when motion settles to preserve zero idle wake-ups.

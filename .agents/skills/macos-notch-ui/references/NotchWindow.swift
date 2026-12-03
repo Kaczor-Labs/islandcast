@@ -1,15 +1,9 @@
 //
 //  NotchWindow.swift
-//  {{AppName}}
+//  Islandcast
 //
-//  A borderless, transparent, click-through NSPanel that positions itself
-//  flush against the top of the screen at the highest window level, directly
-//  over the MacBook's hardware notch area.
-//
-//  Usage:
-//    let window = NotchWindow()
-//    window.showNotch(content: MyNotchContentView())
-//    window.hideNotch()
+//  Reference borderless, transparent, non-activating NSPanel positioned at the top center
+//  of a display with interruptible generation-guarded show/hide transitions.
 //
 
 import AppKit
@@ -17,15 +11,10 @@ import SwiftUI
 
 class NotchWindow: NSPanel {
 
-    /// Shadow padding around the content to allow for drop shadows or glow effects.
-    /// Increase if your content has large shadows.
     var shadowPadding: CGFloat = 20
-
-    /// The width of the content area (excluding shadow padding).
     var contentWidth: CGFloat = 360
-
-    /// The height of the content area (excluding shadow padding).
     var contentHeight: CGFloat = 140
+    private var transitionGeneration: UInt64 = 0
 
     init() {
         super.init(
@@ -42,12 +31,9 @@ class NotchWindow: NSPanel {
         ignoresMouseEvents = true
     }
 
-    /// Show the notch overlay with the given SwiftUI content.
-    ///
-    /// The window is positioned at `CGShieldingWindowLevel` (above everything)
-    /// centered at the top of the main screen, flush with the top edge.
+    /// Show flush at the top center of a hardware-notch display for `NotchShape` overlay mode.
     func showNotch<Content: View>(content: Content) {
-        // Place above everything, including the menu bar
+        transitionGeneration &+= 1
         level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
         collectionBehavior = [.stationary, .canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
@@ -55,8 +41,8 @@ class NotchWindow: NSPanel {
         let totalHeight = contentHeight + shadowPadding
 
         if let screen = NSScreen.main {
-            let x = screen.frame.origin.x + (screen.frame.width - totalWidth) / 2
-            let y = screen.frame.origin.y + screen.frame.height - totalHeight
+            let x = floor(screen.frame.origin.x + (screen.frame.width - totalWidth) / 2)
+            let y = screen.frame.maxY - totalHeight
             setFrame(CGRect(x: x, y: y, width: totalWidth, height: totalHeight), display: false)
         }
 
@@ -67,40 +53,59 @@ class NotchWindow: NSPanel {
         hosting.translatesAutoresizingMaskIntoConstraints = false
         contentView = hosting
 
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            animator().alphaValue = 1
+        }
         alphaValue = 1
         orderFront(nil)
     }
 
-    /// Show as a floating pill at the bottom of the screen (fallback for non-notch Macs).
+    /// Show as a top-edge pill whose bottom edge meets the menu bar's bottom edge (`pill_frame_with`).
     func showPill<Content: View>(content: Content) {
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        transitionGeneration &+= 1
+        level = .statusBar
+        collectionBehavior = [.stationary, .canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
         let size = CGSize(width: contentWidth, height: contentHeight)
         if let screen = NSScreen.main {
-            let x = screen.visibleFrame.midX - size.width / 2
-            let y = screen.visibleFrame.minY + 30
+            let menuBarHeight = max(0, screen.frame.maxY - screen.visibleFrame.maxY)
+            let topGap = floor(max(0, menuBarHeight - size.height))
+            let x = floor(screen.frame.origin.x + (screen.frame.width - size.width) / 2)
+            let y = screen.frame.maxY - topGap - size.height
             setFrame(CGRect(origin: CGPoint(x: x, y: y), size: size), display: false)
         }
 
         let hosting = NSHostingView(rootView:
             content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         )
         hosting.translatesAutoresizingMaskIntoConstraints = false
         contentView = hosting
 
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            animator().alphaValue = 1
+        }
         alphaValue = 1
         orderFront(nil)
     }
 
-    /// Hide with a fade-out animation.
-    func hideNotch(completion: (() -> Void)? = nil) {
+    /// Hide using a caller-supplied duration (0 for Reduce Motion). Cancelled hides skip `orderOut` and `completion`.
+    func hideNotch(duration: TimeInterval, completion: (() -> Void)? = nil) {
+        transitionGeneration &+= 1
+        let generation = transitionGeneration
+        if duration <= 0 {
+            orderOut(nil)
+            completion?()
+            return
+        }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.3
+            ctx.duration = duration
             animator().alphaValue = 0
         }, completionHandler: { [weak self] in
-            self?.orderOut(nil)
+            guard let self, self.transitionGeneration == generation else { return }
+            self.orderOut(nil)
             completion?()
         })
     }

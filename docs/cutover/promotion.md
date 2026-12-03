@@ -21,6 +21,7 @@
 1. Confirm all cutover work is integrated into `native-cutover`. Confirm the promotion head still matches the qualified source and that required checks and reviews pass. Repeat qualification on any replacement candidate.
 2. Show the actual signed candidate to the owner. Obtain approval of the visible change and explicit approval to promote that exact source SHA and archive hash. Keep the signed GPUI reference and its matching source revision available for recovery.
 3. After approval, use a single pull request from `native-cutover` to `main` with the gate results and the rehearsal evidence reference. Use a merge commit so the promotion has a single source revert. Release the qualified archive through the normal release process after the merge. Record the promotion merge SHA, the previous release and the promoted release.
+4. When retiring `crates/ui` and `crates/app` in the cutover cleanup pull request, remove `.agents/skills/gpui-kit`, `.agents/skills/gpui-kit-design-guides`, their rows and crate-version note in `.agents/skills/README.md`, the legacy `gpui-kit` row in `AGENTS.md`, `.claude/rules/ui.md`, and the legacy `gpui-kit` branch in `.agents/hooks/require-skills.py` and `scripts/test-require-skills.py`.
 
 ## Undo a promotion
 
