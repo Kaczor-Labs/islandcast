@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
+      native_changed: ${{ steps.classify.outputs.native_changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -41,18 +42,22 @@ jobs:
         id: classify
         run: |
           [[ -s "$RUNNER_TEMP/changed-paths" ]] || exit 0
+          docs_only=true
+          native_changed=false
           while IFS= read -r -d '' path; do
             case "$path" in
+              native/*) docs_only=false native_changed=true ;;
               # Rust tests embed these documents with include_str!.
-              AGENTS.md|docs/not-planned.md) exit 0 ;;
-              .*) exit 0 ;;
+              AGENTS.md|docs/not-planned.md) docs_only=false ;;
+              .*) docs_only=false ;;
               docs/*) ;;
-              */*) exit 0 ;;
+              */*) docs_only=false ;;
               *.md|LICENSE) ;;
-              *) exit 0 ;;
+              *) docs_only=false ;;
             esac
           done < "$RUNNER_TEMP/changed-paths"
-          echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          if [[ "$docs_only" == true ]]; then echo "docs_only=true" >> "$GITHUB_OUTPUT"; fi
+          if [[ "$native_changed" == true ]]; then echo "native_changed=true" >> "$GITHUB_OUTPUT"; fi
 
   linux:
     runs-on: ubuntu-24.04
@@ -60,6 +65,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # Only pushes to the default branches save the Cargo cache. Pull requests restore it and
+      # never write it, so a pull request cannot change what later runs build from.
+      - name: Restore and save Cargo cache
+        if: github.event_name == 'push'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-linux-
+      - name: Restore Cargo cache
+        if: github.event_name != 'push'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-linux-
       - run: cargo fmt --all --check
       - name: Check native design tokens and UI quality gates
         run: |
@@ -116,6 +145,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # Only pushes to the default branches save the Cargo cache. Pull requests restore it and
+      # never write it, so a pull request cannot change what later runs build from.
+      - name: Restore and save Cargo cache
+        if: github.event_name == 'push'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/asan
+          key: ${{ runner.os }}-facade-address-sanitizer-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-facade-address-sanitizer-
+      - name: Restore Cargo cache
+        if: github.event_name != 'push'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/asan
+          key: ${{ runner.os }}-facade-address-sanitizer-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-facade-address-sanitizer-
       - run: rustup toolchain install nightly-2026-12-02 --profile minimal
       - run: cargo +nightly-2026-12-02 test -p islandcast-facade --target x86_64-unknown-linux-gnu --locked
       - run: cargo +nightly-2026-12-02 build -p islandcast-facade --target x86_64-unknown-linux-gnu --locked
@@ -129,6 +182,9 @@ jobs:
     # repository gets them. Everything else, including an unknown head repository, gets a GitHub Mac.
     runs-on: ${{ fromJSON((github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && '["self-hosted", "macOS", "pool"]' || '["macos-26"]') }}
     timeout-minutes: 25
+    env:
+      # A pull request that changes native/ keeps the ViewSnapshot captures for the artifact.
+      KEEP_SNAPSHOTS: ${{ github.event_name == 'pull_request' && needs.changes.outputs.native_changed == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -147,7 +203,7 @@ jobs:
       - run: cargo $GC test -p islandcast-mac -p islandcast-mac-backup --locked --lib --test romanization --no-run
       - run: cargo test -p islandcast-mac -p islandcast-mac-backup --locked --lib --test romanization
       - run: cargo $GC build --release --locked
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: rustup target add aarch64-apple-darwin
       - name: Allocate native build directory
         # A reused Swift module can import an older C ABI while Cargo links a new archive.
         run: |
@@ -161,9 +217,44 @@ jobs:
           python3 native/check-bundle.py "$ISLANDCAST_NATIVE_BUILD_ROOT/debug/Build/Products/Debug/Islandcast.app"
       - name: Run hostless Swift tests
         run: |
+          if [[ "$KEEP_SNAPSHOTS" == true ]]; then
+            export TEST_RUNNER_ISLANDCAST_SNAPSHOTS="$ISLANDCAST_NATIVE_BUILD_ROOT/snapshots"
+            mkdir -p "$TEST_RUNNER_ISLANDCAST_SNAPSHOTS"
+          fi
           xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
             -destination "platform=macOS,arch=$(uname -m)" \
             -derivedDataPath "$ISLANDCAST_NATIVE_BUILD_ROOT/debug" ONLY_ACTIVE_ARCH=YES test
+      - name: Upload UI snapshots
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.native_changed == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-snapshots
+          path: ${{ env.ISLANDCAST_NATIVE_BUILD_ROOT }}/snapshots/*.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove native build directory
+        if: always() && env.ISLANDCAST_NATIVE_BUILD_ROOT != ''
+        run: find "$ISLANDCAST_NATIVE_BUILD_ROOT" -depth -delete
+
+  # The universal archive runs beside the macOS job on the same runners, so the two halves finish
+  # sooner than one job doing both.
+  macos-archive:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ${{ fromJSON((github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && '["self-hosted", "macOS", "pool"]' || '["macos-26"]') }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          clean: false
+      - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Allocate native build directory
+        # A reused Swift module can import an older C ABI while Cargo links a new archive.
+        run: |
+          native_root=$(mktemp -d "$RUNNER_TEMP/islandcast-native.XXXXXX")
+          printf 'ISLANDCAST_NATIVE_BUILD_ROOT=%s\n' "$native_root" >> "$GITHUB_ENV"
       - name: Archive native app
         run: |
           xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \

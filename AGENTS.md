@@ -52,7 +52,7 @@ A Dynamic Island for macOS: a Rust core under a native SwiftUI and AppKit app bu
 - While the GPUI crates remain, a GPUI Kit update repeats the idle measurement in `docs/features/island.md`.
 - The minimum is macOS 14: `.cargo/config.toml` and the native app's deployment target name the same version.
 - The macOS job runs on our own Macs. A pull request from a fork gets a GitHub-hosted Mac, so outside code never runs on our machines; keep that condition.
-- CI uses plain workflow steps. The macOS job checks what only a Mac builds: the GPUI crates while they remain, and the native app.
+- CI uses plain workflow steps. The macOS jobs check what only a Mac builds: the GPUI crates while they remain, and the native app. Two exceptions, each pinned to a commit SHA: the hosted Linux jobs cache Cargo, saved only on a push and restored read-only in a pull request so a pull request never writes the cache, and a pull request that changes `native/` uploads its UI snapshots as an artifact for review.
 - Run what the README's Develop section lists before pushing.
 - Where `cargo-gc` is installed, build through it so `target` stops growing: `cargo gc build`, `cargo gc clippy`, `cargo gc test --no-run`. Run the tests with plain `cargo test`: `cargo gc test` reads the test program's output as Cargo's log and can remove units still in use.
 
