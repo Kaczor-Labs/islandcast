@@ -305,8 +305,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         if let badge = canvas.badge {
             let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
             let width = (badge as NSString).size(withAttributes: [.font: font]).width + (canvas.symbol == nil ? 30 : 48)
-            let limit = activeRole == .script ? min(460, screen.visibleFrame.width) : screen.visibleFrame.width
-            frame = frame.insetBy(dx: -(min(limit, max(width, frame.width)) - frame.width) / 2, dy: 0)
+            frame = frame.insetBy(dx: -(min(screen.visibleFrame.width, max(width, frame.width)) - frame.width) / 2, dy: 0)
         }
         resting = frame
         let panel = surface ?? makePanel()

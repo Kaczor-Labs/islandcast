@@ -152,7 +152,6 @@ final class WorkerJob: @unchecked Sendable {
     private let kind: UInt8
     private let worker: OpaquePointer
     private let cancellationGrace: DispatchTimeInterval
-    private let closesOnCancel: Bool
     private let lock = NSLock()
     private var cancelled = false
     private var finished = false
@@ -163,22 +162,14 @@ final class WorkerJob: @unchecked Sendable {
         guard let executable else { throw Failure(status: IC_INTERNAL) }
         let child = try WorkerChild.spawn(executable: executable.path, arguments: ["--worker"])
         let operation = Self.operation(for: kind, input: input)
-        let closesOnCancel = operation == "script_command" || operation == "ai_usage"
         var handle: OpaquePointer?
         let status = input.withUnsafeBytes {
             ic_worker_open(child.connection.fileDescriptor, id, kind,
                            $0.bindMemory(to: UInt8.self).baseAddress, UInt32($0.count), &handle)
         }
-        guard status == IC_OK, let handle else {
-            if closesOnCancel {
-                _ = shutdown(child.connection.fileDescriptor, SHUT_WR)
-                child.reap()
-            }
-            throw Failure(status: status)
-        }
-        if !closesOnCancel { try? child.connection.close() }
+        guard status == IC_OK, let handle else { throw Failure(status: status) }
+        try? child.connection.close()
         self.child = child
-        self.closesOnCancel = closesOnCancel
         self.kind = kind
         worker = handle
         // HatchZip may save a checkpoint on SIGINT, then restore or salvage files.
@@ -202,8 +193,7 @@ final class WorkerJob: @unchecked Sendable {
         defer { _ = ic_buf_free(buffer) }
         if status == IC_WORKER_CLOSED { return nil }
         guard status == IC_OK else {
-            if closesOnCancel { _ = shutdown(child.connection.fileDescriptor, SHUT_WR) }
-            child.reap(graceful: closesOnCancel)
+            child.reap(graceful: false)
             if lock.withLock({ cancelled }) { throw CancellationError() }
             throw Failure(status: status)
         }
@@ -242,12 +232,6 @@ final class WorkerJob: @unchecked Sendable {
             return true
         }
         guard first else { return }
-        if closesOnCancel {
-            // The worker needs EOF to stop the script or CLI in its separate process group.
-            _ = shutdown(child.connection.fileDescriptor, SHUT_WR)
-            child.terminate(after: cancellationGrace)
-            return
-        }
         child.terminate(after: cancellationGrace)
         DispatchQueue.global().async { [self] in
             _ = ic_worker_send(worker, UInt8(IC_WORKER_CANCEL), 0, nil, 0)

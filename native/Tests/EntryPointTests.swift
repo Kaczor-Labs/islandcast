@@ -223,10 +223,7 @@ final class EntryPointTests: XCTestCase {
             /usr/bin/head -c 300000 /dev/zero >&2
             exit 4
             """, under: home)
-        let core = NativeCore()
-        XCTAssertTrue(core.open(dataRoot: Array(home.path.utf8)))
-        defer { core.close() }
-        let commands = ScriptCommands(core: core, executable: workerExecutable, attempts: home,
+        let commands = ScriptCommands(executable: workerExecutable, attempts: home,
                                       root: Array(home.path.utf8))
         try await commands.scan(directory: home)
         let id = try XCTUnwrap(commands.commands.first?.id)
@@ -237,11 +234,36 @@ final class EntryPointTests: XCTestCase {
         XCTAssertEqual(output.stdout.count, 256 * 1024)
         XCTAssertEqual(output.stderr.count, 256 * 1024)
         XCTAssertTrue(output.truncated)
-        let presentation = try commands.present(plan, output: output)
+        let presentation = try await commands.present(plan, output: output)
         XCTAssertTrue(presentation.text?.contains("Output cut at 256 KB.") == true)
         XCTAssertTrue(presentation.text?.contains("Fixture failed (exit 4)") == true)
         await commands.stop()
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path), ["fake-tool"])
+    }
+
+    @MainActor
+    func testCancelledScriptScanKeepsTheLastCatalogue() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        _ = try script("""
+            # @raycast.title Fixture
+            # @raycast.mode compact
+            """, under: home)
+        let commands = ScriptCommands(root: Array(home.path.utf8))
+        try await commands.scan(directory: home)
+        let ids = commands.commands.map(\.id)
+        XCTAssertEqual(ids.count, 1)
+
+        let scan = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                try await commands.scan(directory: home)
+                XCTFail("Cancelled scan returned a catalogue")
+            } catch is CancellationError {}
+        }
+        try await scan.value
+        XCTAssertEqual(commands.commands.map(\.id), ids)
+        await commands.stop()
     }
 
     @MainActor
@@ -255,10 +277,7 @@ final class EntryPointTests: XCTestCase {
             printf '%s %s\\n' "$PPID" "$$" > ready
             exec /bin/sleep 90
             """, under: home)
-        let core = NativeCore()
-        XCTAssertTrue(core.open(dataRoot: Array(home.path.utf8)))
-        defer { core.close() }
-        let commands = ScriptCommands(core: core, executable: workerExecutable, attempts: home,
+        let commands = ScriptCommands(executable: workerExecutable, attempts: home,
                                       root: Array(home.path.utf8))
         try await commands.scan(directory: home)
         let id = try XCTUnwrap(commands.commands.first?.id)

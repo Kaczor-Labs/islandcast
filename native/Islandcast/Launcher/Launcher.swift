@@ -120,7 +120,7 @@ final class Launcher {
     init(core: NativeCore, preferences: Preferences) {
         self.core = core
         self.preferences = preferences
-        scripts = ScriptCommands(core: core)
+        scripts = ScriptCommands()
     }
 
     func load() {
@@ -276,8 +276,7 @@ final class Launcher {
     private func refreshScriptCatalogue() {
         scriptScan?.cancel()
         scriptScan = Task { [weak self, scripts] in
-            let commands = (try? await scripts.scan()) ?? []
-            guard !Task.isCancelled else { return }
+            guard let commands = try? await scripts.scan(), !Task.isCancelled else { return }
             self?.update("script_catalogue", ["commands": commands])
         }
     }
@@ -325,8 +324,8 @@ final class Launcher {
         scriptTask = Task { [weak self, scripts] in
             do {
                 let output = try await scripts.run(plan)
+                let result = try await scripts.present(plan, output: output)
                 try Task.checkCancellation()
-                let result = try scripts.present(plan, output: output)
                 switch result.kind {
                 case "page":
                     self?.showScriptOutput(title: result.title ?? plan.title, text: result.text ?? "")

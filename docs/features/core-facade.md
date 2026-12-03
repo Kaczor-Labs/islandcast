@@ -4,7 +4,7 @@ Cargo builds `libislandcast_core.a` from `crates/facade`. The [C header](../../c
 
 ## Invariants
 
-- The ABI is at version 12. The palette JSON envelope, the push socket frame and the [worker protocol](workers.md) each use version 1. An ABI change raises the version in the Rust facade and C header and updates the checked header and module map hashes.
+- The ABI is at version 13. The palette JSON envelope, the push socket frame and the [worker protocol](workers.md) each use version 1. An ABI change raises the version in the Rust facade and C header and updates the checked header and module map hashes.
 - Each palette has one serial owner. Submit a storage request on the host's serial storage executor. Schedule a drain when the wake flag is 1, then apply effects on the main actor. A full queue rejects the next call without advancing the revision. The boundary has no callbacks, timers or polling.
 - Discard effects for a palette generation that has closed or been replaced. Revisions increase for the lifetime of a handle. Request and generation IDs come from the caller.
 - Inputs are borrowed byte ranges. JSON is UTF-8. Directory paths use Unix filesystem bytes. The buffer returned by a drain belongs to the caller until it uses `ic_buf_free`. Close a poisoned handle and open a fresh one.

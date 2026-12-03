@@ -22,8 +22,8 @@ final class ScriptCommands {
         let metadata: Data
     }
 
-    struct Presentation: Decodable {
-        struct Action: Decodable { let url: URL }
+    struct Presentation: Decodable, Sendable {
+        struct Action: Decodable, Sendable { let url: URL }
         let kind: String
         let title: String?
         let text: String?
@@ -50,15 +50,13 @@ final class ScriptCommands {
         let stage: String
     }
 
-    private let core: NativeCore
     private let storage: TextStorage
     private let executable: URL?
     private let attempts: URL
     private(set) var commands: [Command] = []
 
-    init(core: NativeCore, executable: URL? = Bundle.main.executableURL,
+    init(executable: URL? = Bundle.main.executableURL,
          attempts: URL = FileManager.default.temporaryDirectory, root: [UInt8]? = nil) {
-        self.core = core
         storage = TextStorage(root: root)
         self.executable = executable
         self.attempts = attempts
@@ -66,25 +64,25 @@ final class ScriptCommands {
 
     @discardableResult
     func scan(directory: URL? = nil) async throws -> [[String: Any]] {
+        try Task.checkCancellation()
         var fields: [String: Any] = [:]
         fields["directory"] = directory?.path
-        commands = []
-        let request = input("scan", fields)
+        let request = Self.input("scan", fields)
         guard let input = NativeCore.encode(request) else { throw POSIXError(.EINVAL) }
         let data = await storage.request(input)
         try Task.checkCancellation()
-        let reply: Reply = try decode(data)
+        let reply: Reply = try Self.decode(data)
         let raw = try data.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         commands = reply.commands
         return raw?["commands"] as? [[String: Any]] ?? []
     }
 
     func prepare(_ id: String, arguments: [String: String]) async throws -> Plan {
-        let request = input("prepare", ["id": id, "arguments": arguments])
+        let request = Self.input("prepare", ["id": id, "arguments": arguments])
         guard let input = NativeCore.encode(request) else { throw POSIXError(.EINVAL) }
         let data = await storage.request(input)
         try Task.checkCancellation()
-        return try decode(data)
+        return try Self.decode(data)
     }
 
     func stop() async { await storage.stop() }
@@ -105,16 +103,22 @@ final class ScriptCommands {
         return Output(stdout: stdout, stderr: stderr, truncated: truncated, metadata: response)
     }
 
-    func present(_ plan: Plan, output: Output) throws -> Presentation {
-        guard let metadata = try JSONSerialization.jsonObject(with: output.metadata) as? [String: Any],
-              let exit = metadata["exit"] else { throw POSIXError(.EPROTO) }
-        let request = input("present", ["title": plan.title, "mode": plan.mode, "exit": exit,
-                                        "stdout": Array(output.stdout), "stderr": Array(output.stderr),
-                                        "truncated": output.truncated])
-        return try decode(core.response(request))
+    func present(_ plan: Plan, output: Output) async throws -> Presentation {
+        try Task.checkCancellation()
+        let presentation = try await Task.detached(priority: .userInitiated) { [storage] () -> Presentation in
+            guard let metadata = try JSONSerialization.jsonObject(with: output.metadata) as? [String: Any],
+                  let exit = metadata["exit"] else { throw POSIXError(.EPROTO) }
+            let request = Self.input("present", ["title": plan.title, "mode": plan.mode, "exit": exit,
+                                                 "stdout": Array(output.stdout), "stderr": Array(output.stderr),
+                                                 "truncated": output.truncated])
+            guard let input = NativeCore.encode(request) else { throw POSIXError(.EINVAL) }
+            return try Self.decode(await storage.request(input))
+        }.value
+        try Task.checkCancellation()
+        return presentation
     }
 
-    private func input(_ event: String, _ fields: [String: Any]) -> [String: Any] {
+    nonisolated private static func input(_ event: String, _ fields: [String: Any]) -> [String: Any] {
         var request = fields
         request["kind"] = "system"
         request["feature"] = "script_commands"
@@ -122,7 +126,7 @@ final class ScriptCommands {
         return request
     }
 
-    private func decode<T: Decodable>(_ data: Data?) throws -> T {
+    nonisolated private static func decode<T: Decodable>(_ data: Data?) throws -> T {
         if let data {
             if let reply = try? JSONDecoder().decode(T.self, from: data) { return reply }
             if let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any],
