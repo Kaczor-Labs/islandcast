@@ -60,14 +60,15 @@ A Dynamic Island for macOS: a Rust core under a native SwiftUI and AppKit app bu
 
 Load the skill in `.agents/skills` that matches the work.
 
-| Work                                         | Skill                                                                |
-| -------------------------------------------- | -------------------------------------------------------------------- |
-| The island pill or panel in the native app   | `macos-notch-ui`                                                     |
-| A view in the GPUI crates `ui` and `app`     | `gpui-kit`, plus `gpui-kit-design-guides` when the change is visible |
-| Writing or changing Rust, the C ABI included | `rust-best-practices`                                                |
-| Before opening a pull request                | `rust-review` on your own diff; fix what it finds                    |
+| Work                                                   | Skill                                                                                   |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| Editing Swift under `native/` or verifying native UI   | `ui-verification`                                                                       |
+| The island pill or panel geometry in the native app    | `macos-notch-ui`                                                                        |
+| A view in the legacy GPUI crates `ui` and `app`        | `gpui-kit`, plus `gpui-kit-design-guides` when visible (retire both in the cutover PR)  |
+| Writing or changing Rust, the C ABI included           | `rust-best-practices`                                                                   |
+| Before opening a pull request                          | `rust-review` on your own diff; fix what it finds                                       |
 
-A hook refuses a Rust edit or `gh pr create` until the session has loaded the skill. Codex runs it only once it is trusted in that checkout (`/hooks`).
+A hook refuses a Rust edit, a Swift edit under `native/` or `gh pr create` until the session has loaded the skill. Codex runs it only once it is trusted in that checkout (`/hooks`).
 
 ## Changing these rules
 

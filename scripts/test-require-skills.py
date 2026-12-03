@@ -87,5 +87,54 @@ class RequireSkillsTest(unittest.TestCase):
         self.assert_refused(self.hook("Edit", file_path=RELATIVE), "ui-verification")
 
 
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class SkillsDocsContractTest(unittest.TestCase):
+    def read(self, rel):
+        return (ROOT / rel).read_text(encoding="utf-8")
+
+    def test_macos_notch_ui_removes_delays_literals_and_bottom_placement(self):
+        for rel in (
+            ".agents/skills/macos-notch-ui/SKILL.md",
+            ".agents/skills/macos-notch-ui/references/NotchWindow.swift",
+        ):
+            text = self.read(rel)
+            with self.subTest(file=rel):
+                for forbidden in ("asyncAfter", ".spring(", "0.25", "0.65", "bottom of the screen", "visibleFrame.minY"):
+                    self.assertNotIn(forbidden, text)
+
+    def test_agents_and_ui_verification_motion_and_critic_ledger(self):
+        agents = self.read("AGENTS.md")
+        self.assertIn("ui-verification", agents)
+
+        motion = self.read(".agents/skills/ui-verification/motion.md")
+        non_empty = [line for line in motion.splitlines() if line.strip()]
+        self.assertLessEqual(len(non_empty), 50)
+        for phrase in ("frequency", "stagger", "exit-before-enter", "macOS 14", "Reduce Motion"):
+            self.assertIn(phrase.lower(), motion.lower())
+
+        verif = self.read(".agents/skills/ui-verification/SKILL.md")
+        self.assertIn("motion.md", verif)
+        for token in (
+            "Approve",
+            "Block",
+            "introduced",
+            "pre-existing",
+            "Coverage",
+            "Considered but Rejected",
+            "Unknowns",
+            "verify",
+            "divergence",
+        ):
+            self.assertIn(token, verif)
+        self.assertIn("numeric", verif.lower())
+
+    def test_promotion_retires_gpui_kit_skills(self):
+        promo = self.read("docs/cutover/promotion.md")
+        self.assertIn(".agents/skills/gpui-kit", promo)
+        self.assertIn(".agents/skills/gpui-kit-design-guides", promo)
+
+
 if __name__ == "__main__":
     unittest.main()
