@@ -148,6 +148,7 @@ final class WorkerJob: @unchecked Sendable {
     }
 
     private let child: WorkerChild
+    private let kind: UInt8
     private let worker: OpaquePointer
     private let cancellationGrace: DispatchTimeInterval
     private let lock = NSLock()
@@ -167,6 +168,7 @@ final class WorkerJob: @unchecked Sendable {
         guard status == IC_OK, let handle else { throw Failure(status: status) }
         try? child.connection.close()
         self.child = child
+        self.kind = kind
         worker = handle
         cancellationGrace = Self.grace(for: kind, input: input)
     }
@@ -201,13 +203,17 @@ final class WorkerJob: @unchecked Sendable {
                 finished = true
                 return cancelled
             }
-            if message == IC_WORKER_DONE {
-                if wasCancelled { throw CancellationError() }
-                guard exitStatus == 0 else { throw Failure(status: IC_INTERNAL) }
-            }
+            try Self.checkTerminalReply(kind: kind, message: message, wasCancelled: wasCancelled)
+            if message == IC_WORKER_DONE, exitStatus != 0 { throw Failure(status: IC_INTERNAL) }
         }
         let data = buffer.data.map { Data(bytes: $0, count: Int(buffer.len)) } ?? Data()
         return Reply(message: message, sequence: sequence, data: data)
+    }
+
+    static func checkTerminalReply(kind: UInt8, message: UInt8, wasCancelled: Bool) throws {
+        if wasCancelled && message == IC_WORKER_DONE && kind != IC_WORKER_MEDIA {
+            throw CancellationError()
+        }
     }
 
     func answer(question: UInt64, data: Data) throws {
@@ -435,7 +441,7 @@ enum WorkerEntry {
             sigaddset(&signals, SIGTERM)
             pthread_sigmask(SIG_UNBLOCK, &signals, nil)
             var toolGroup: UInt8 = 0
-            let status = ic_worker_run(workerDescriptor, &toolGroup)
+            let status = ic_worker_run_media(workerDescriptor, &toolGroup, MediaWorker.codec)
             close(workerDescriptor)
             // A disconnected host cannot clean up the remaining tool group.
             if status != IC_OK && toolGroup == 1 { _ = kill(0, SIGKILL) }

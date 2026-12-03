@@ -70,6 +70,18 @@ pub fn recording_export_stem(source: &Path, fallback: impl FnOnce() -> String) -
         .map_or_else(fallback, str::to_owned)
 }
 
+/// Owner PID embedded in a pending movie name, including legacy names without a timestamp.
+pub fn pending_recording_owner(path: &Path) -> Option<i32> {
+    if !matches!(path.extension()?.to_str()?, "mov" | "mp4") {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?.strip_prefix("pending-")?;
+    let (pid, id) = stem.split_once('-')?;
+    let pid: i32 = pid.parse().ok()?;
+    let id = id.split_once('@').map_or(id, |(id, _)| id);
+    (pid > 0 && uuid::Uuid::parse_str(id).is_ok()).then_some(pid)
+}
+
 /// A Quartz capture target, with an area in global points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RecordingTarget {

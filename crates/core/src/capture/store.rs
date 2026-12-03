@@ -170,6 +170,19 @@ impl Store {
         Ok(())
     }
 
+    /// Update the recording switch while preserving other preferences.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot be written.
+    pub fn set_recording_enabled(&self, enabled: bool) -> Result<(), StoreError> {
+        self.0.execute(
+            "INSERT INTO recording_preferences VALUES (0, ?1, 1, 0, 0, 0, NULL)
+             ON CONFLICT(slot) DO UPDATE SET enabled = excluded.enabled",
+            params![enabled],
+        )?;
+        Ok(())
+    }
+
     /// Read launcher and shortcut settings for a built-in command.
     ///
     /// # Errors
