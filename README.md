@@ -63,6 +63,9 @@ To run the legacy build, use `cargo run --release -p islandcast`.
 python3 -B scripts/test-release-qualify.py
 cargo fmt --all --check
 python3 -m unittest scripts/test-rollback-rehearsal.py
+python3 -B scripts/test-ci-runner.py
+python3 -B -m unittest scripts/test-repo-guards.py
+python3 -B scripts/repo-guards.py
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 python3 native/Islandcast/Design/check-tokens.py
@@ -76,6 +79,17 @@ xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
   -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES \
   -derivedDataPath target/xcode-tests test
 ```
+
+Run the opt-in [release latency check](docs/features/launcher.md#core-latency) alone on a quiet machine.
+
+```sh
+cargo test --release -p islandcast-core --test adversarial_invariants --locked \
+  -- --ignored --exact search_and_calculator_stay_within_latency_budget --nocapture
+```
+
+The Linux source guard scans tracked files for local paths and looks for known wake APIs
+in production code. Review changes to `scripts/repo-guards.allow` for when the call can wake
+an idle app. Each entry covers one matching call site. Remove its entry when you remove the call.
 
 For signed archives and the G1–G9 report, see [release qualification](docs/cutover/qualification.md).
 
