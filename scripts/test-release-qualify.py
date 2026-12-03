@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -174,6 +175,14 @@ class ReleaseChecks(unittest.TestCase):
                     policy = (f'certificate leaf = H"{"a" * 40}"' if fault == "pinned" else
                               'anchor apple generic and certificate leaf[subject.OU] = "ABC1234567"')
                     self.assertTrue(all(f'=identifier "{release.IDENTIFIER}" and {policy}' in args for args in policies))
+
+    def test_worker_exports_are_forced_by_the_app_linker(self):
+        header = (release.ROOT / "crates/facade/include/islandcast_core.h").read_text()
+        config = (release.ROOT / "native/App.xcconfig").read_text()
+        expected = {name for name in release.nominated_exports(header) if name.startswith("ic_worker_")}
+        forced = set(re.findall(r",-u,_(ic_worker_\w+)\b", config))
+        self.assertTrue(expected)
+        self.assertEqual(forced, expected)
 
     def test_linkage_rejects_slice_exports_graph_and_macho_mutations(self):
         exports = (release.ROOT / "crates/facade/include/islandcast_core.h").read_text()

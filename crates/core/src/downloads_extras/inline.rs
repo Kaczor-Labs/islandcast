@@ -810,7 +810,20 @@ mod tests {
 
     #[test]
     fn explicit_epoch_units_hold_across_the_inferred_milliseconds_threshold() {
-        let env = environment();
+        use chrono::{DateTime, SecondsFormat, Utc};
+
+        fn old_epoch_heuristic(number: i64, milliseconds: bool) -> Option<DateTime<Utc>> {
+            if milliseconds || number.unsigned_abs() >= 100_000_000_000 {
+                DateTime::from_timestamp_millis(number)
+            } else {
+                DateTime::from_timestamp(number, 0)
+            }
+        }
+
+        let env = Environment {
+            time_zone: "UTC".into(),
+            ..environment()
+        };
         let copy = |query: &str| match calculate(query, &env, None)
             .unwrap_or_else(|| panic!("no answer for {query}"))
             .value
@@ -818,41 +831,70 @@ mod tests {
             Value::Answer { copy, .. } => copy,
             other => panic!("{query}: {other:?}"),
         };
-        for number in [
-            10_000_000_000_u64,
-            99_999_999_999,
-            100_000_000_000,
-            100_000_000_001,
-            200_000_000_000,
+        let mut old_mismatches = Vec::new();
+        for (number, bare_is_millis) in [
+            (1_500, false),
+            (10_000_000_000, false),
+            (99_999_999_999, false),
+            (100_000_000_000, true),
+            (100_000_000_001, true),
+            (200_000_000_000, true),
         ] {
+            let expected_seconds = DateTime::from_timestamp(number, 0).unwrap();
+            let expected_millis = DateTime::from_timestamp_millis(number).unwrap();
             let text = number.to_string();
-            for seconds in [
-                format!("unix {number} to unix"),
-                format!("{number} unix to unix"),
-                format!("timestamp {number} to unix s"),
-                format!("unix {number} seconds to unix"),
-                format!("{number} timestamp s to unix seconds"),
+            for (source, target) in [
+                (format!("unix {number}"), "unix"),
+                (format!("{number} unix"), "unix"),
+                (format!("timestamp {number}"), "unix s"),
+                (format!("unix {number} seconds"), "unix"),
+                (format!("{number} timestamp s"), "unix seconds"),
             ] {
-                assert_eq!(copy(&seconds), text, "{seconds}");
+                assert_eq!(
+                    copy(&format!("{source} to iso")),
+                    expected_seconds.to_rfc3339_opts(SecondsFormat::Secs, false),
+                    "{source}"
+                );
+                assert_eq!(copy(&format!("{source} to {target}")), text, "{source}");
             }
-            for milliseconds in [
-                format!("unix ms {number} to unix ms"),
-                format!("unix {number} ms to unix ms"),
-                format!("{number} timestamp milliseconds to timestamp ms"),
+            for (source, target) in [
+                (format!("unix ms {number}"), "unix ms"),
+                (format!("unix {number} ms"), "unix ms"),
+                (format!("{number} timestamp milliseconds"), "timestamp ms"),
             ] {
-                assert_eq!(copy(&milliseconds), text, "{milliseconds}");
+                assert_eq!(
+                    copy(&format!("{source} to iso")),
+                    expected_millis.to_rfc3339_opts(SecondsFormat::Secs, false),
+                    "{source}"
+                );
+                assert_eq!(copy(&format!("{source} to {target}")), text, "{source}");
             }
-            let inferred = if number >= 100_000_000_000 {
-                format!("unix {number} ms")
+            let expected_bare = if bare_is_millis {
+                expected_millis
             } else {
-                format!("unix {number}")
-            };
+                expected_seconds
+            }
+            .to_rfc3339_opts(SecondsFormat::Secs, true);
             assert_eq!(
                 copy(&format!("{number} to date")),
-                copy(&inferred),
+                copy(&format!("{expected_bare} to date")),
                 "{number}"
             );
+            for (milliseconds, expected) in [(false, expected_seconds), (true, expected_millis)] {
+                if old_epoch_heuristic(number, milliseconds) != Some(expected) {
+                    old_mismatches.push((number, milliseconds));
+                }
+            }
         }
+        assert_eq!(
+            old_mismatches,
+            [
+                (100_000_000_000, false),
+                (100_000_000_001, false),
+                (200_000_000_000, false),
+            ],
+            "the old heuristic must misread explicit seconds as milliseconds"
+        );
     }
 
     #[test]
