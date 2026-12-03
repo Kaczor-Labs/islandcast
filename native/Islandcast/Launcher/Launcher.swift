@@ -97,6 +97,7 @@ final class Launcher {
     private var quitTargets: [NSRunningApplication] = []
     private let actions = SystemActions()
     var close: () -> Void = {}
+    var runPageCommand: (String, String) -> Void = { _, _ in }
     var willOpen: () -> Void = {}
     var runWindowAction: (String) -> Void = { _ in }
     var runNoiseControl: (String) -> String? = { _ in nil }
@@ -280,6 +281,8 @@ final class Launcher {
             runWindowAction(id)
         case ("command", let id?) where id.hasPrefix("command:noise-control-"):
             if let message = runNoiseControl(id) { error = message } else { close() }
+        case ("command", let id?):
+            runPageCommand(id, screen.query)
         case ("system", let id?):
             let targets = quitTargets
             let run = { [weak self] in

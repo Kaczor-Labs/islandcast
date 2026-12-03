@@ -6,6 +6,7 @@ enum SettingsPage: String, CaseIterable {
     case island = "Island"
     case applications = "Applications"
     case actions = "System Actions"
+    case smallTools = "Small Tools"
     case about = "About"
 
     var icon: String {
@@ -14,6 +15,7 @@ enum SettingsPage: String, CaseIterable {
         case .island: "capsule"
         case .applications: "square.grid.2x2"
         case .actions: "bolt"
+        case .smallTools: "wrench.and.screwdriver"
         case .about: "info.circle"
         }
     }
@@ -25,9 +27,11 @@ enum SettingsPage: String, CaseIterable {
         case .general: ["Show Launcher", "Launch at login", "Pop to Root Search", "Escape Key Behavior",
                         "Show animations", "Number format", "Show suggestions", "Search sensitivity"]
         case .island: ["Show in screenshots and videos", "Display placement", "Resting pill size",
-                       "Resting pill opacity", "Reset to Defaults"]
+                       "Resting pill opacity", "Reset to Defaults", "System Monitor", "Music Player in Island",
+                       "Day in the Island", "City", "Symbols", "Calendar Access", "Island Alarms", "Low battery", "Low disk space"]
         case .applications: ["Enable Applications", "Search Scopes"]
         case .actions: ["Enable System Actions"]
+        case .smallTools: ["Island Timer"]
         case .about: ["Links"]
         }
     }

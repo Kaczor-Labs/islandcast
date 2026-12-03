@@ -142,11 +142,11 @@ class WorkflowRunnerTest(unittest.TestCase):
     def test_native_build_directory_is_fresh_for_each_job(self):
         workflow = (WORKFLOWS / "ci.yml").read_text()
         steps = dict(re.findall(
-            r"^      - name: (.+)\n        run: \|\n((?: {10}[^\n]*\n)+)",
+            r"^      - name: (.+)\n(?:        #[^\n]*\n)*        run: \|\n((?: {10}[^\n]*\n)+)",
             workflow, re.MULTILINE,
         ))
-        self.assertIn("Prepare native build directory", steps)
-        prepare = dedent(steps["Prepare native build directory"])
+        self.assertIn("Allocate native build directory", steps)
+        prepare = dedent(steps["Allocate native build directory"])
         with TemporaryDirectory() as runner_temp:
             build_dirs = []
             for attempt in range(2):
@@ -157,16 +157,16 @@ class WorkflowRunnerTest(unittest.TestCase):
                     check=True,
                 )
                 variables = dict(line.split("=", 1) for line in github_env.read_text().splitlines())
-                build_dir = Path(variables["ISLANDCAST_NATIVE_BUILD_DIR"])
+                build_dir = Path(variables["ISLANDCAST_NATIVE_BUILD_ROOT"])
                 self.assertEqual(build_dir.parent, Path(runner_temp))
                 self.assertTrue(build_dir.is_dir())
                 build_dirs.append(build_dir)
             self.assertNotEqual(*build_dirs)
 
-        debug = '-derivedDataPath "$ISLANDCAST_NATIVE_BUILD_DIR/islandcast-debug"'
+        debug = '-derivedDataPath "$ISLANDCAST_NATIVE_BUILD_ROOT/debug"'
         self.assertIn(debug, steps["Build native app"])
         self.assertIn(debug, steps["Run hostless Swift tests"])
-        self.assertIn('-derivedDataPath "$ISLANDCAST_NATIVE_BUILD_DIR/islandcast-release"',
+        self.assertIn('-derivedDataPath "$ISLANDCAST_NATIVE_BUILD_ROOT/release"',
                       steps["Archive native app"])
 
 

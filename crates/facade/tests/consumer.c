@@ -4,6 +4,9 @@
 #include <stddef.h>
 #include <string.h>
 
+#define STRINGIFY_INNER(value) #value
+#define STRINGIFY(value) STRINGIFY_INNER(value)
+
 static int32_t call(ic_core *core, const char *json, uint8_t *wake) {
     return ic_call(core, (const uint8_t *)json, (uint32_t)strlen(json), wake);
 }
@@ -79,7 +82,8 @@ int main(void) {
     assert(ic_pill_frame(&display, 1, &rect, &visible) == IC_INVALID_ARGUMENT);
 
     ic_buf native;
-    const char *preference = "{\"version\":2,\"kind\":\"clipboard_preference\"}";
+    const char *preference = "{\"version\":" STRINGIFY(IC_NATIVE_SCHEMA_VERSION)
+                             ",\"kind\":\"clipboard_preference\"}";
     assert(ic_native_update(core, (const uint8_t *)preference, (uint32_t)strlen(preference),
                             &native) == IC_OK);
     assert(native.len == 5 && find_text(native, "false") != NULL);

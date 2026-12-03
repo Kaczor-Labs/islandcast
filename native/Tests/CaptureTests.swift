@@ -123,8 +123,9 @@ extension CaptureTests {
         let settings = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let preferences = Preferences(file: settings.appendingPathComponent("settings.json"))
         let launcher = Launcher(core: core, preferences: preferences)
+        let pages = IslandPages(core: core, preferences: preferences, launcher: launcher)
         let controller = PanelController(core: core, preferences: preferences, launcher: launcher,
-                                         pushes: PushBoard(core: core), clipboard: ClipboardMonitor(core: core))
+                                         pushes: PushBoard(core: core), clipboard: ClipboardMonitor(core: core), pages: pages)
         let panel = controller.makePanel()
         XCTAssertTrue(panel.ignoresMouseEvents)
         XCTAssertFalse(panel.isVisible)
