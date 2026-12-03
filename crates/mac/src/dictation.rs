@@ -1,5 +1,6 @@
 // Ported from Tinycast c2690533874e22df6bef89e8288b2e4e246bc258 (AGPL-3.0-or-later):
 // Tinycast/Features/Dictation/Service/DictationCapture.swift.
+mod delivery;
 mod volume;
 
 use std::mem::size_of;
@@ -30,7 +31,8 @@ use objc2_core_media::{
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSString};
 
-pub use volume::recover_volume;
+pub use delivery::{copy_transcript, paste_transcript};
+pub use volume::{Ducking, duck, recover_volume};
 
 #[link(name = "AVFAudio", kind = "framework")]
 unsafe extern "C" {

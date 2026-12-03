@@ -43,3 +43,5 @@ bash crates/facade/tests/run-c.sh
 swift test --package-path crates/facade --scratch-path "$PWD/target/swift-facade" -Xlinker "-L$PWD/target/debug"
 cargo test -p islandcast-core --test storage_matrix --locked -- --nocapture
 ```
+
+On macOS, the native host opens one speech handle. It owns the listener, Dictation sessions and worker arbitration. Swift can send bounded Dictation PCM and request delivery from the main thread. The Rust macOS crate is statically linked into the facade for Core ML inference and host services. Download transcripts can return up to 1 MiB. Successful empty transcripts return null data and length zero.

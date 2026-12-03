@@ -232,6 +232,48 @@ int32_t ic_worker_index_crawl(const uint8_t *request, uint32_t len,
 int32_t ic_worker_index_commit(const uint8_t *request, uint32_t len,
                               const uint8_t *destination, uint32_t destination_len);
 
+#ifdef __APPLE__
+#define IC_SPEECH_BUSY (-14)
+#define IC_DICTATION_PASTE 1
+#define IC_DICTATION_COPY 2
+#define IC_DICTATION_PASTE_AND_COPY 3
+
+typedef struct ic_speech ic_speech;
+typedef struct ic_dictation_target ic_dictation_target;
+
+/* The app owns one speech handle. Open recovers Dictation volume and applies
+ * the saved sharing preference. The paths are absolute filesystem bytes.
+ * Close only after concurrent calls return. */
+int32_t ic_speech_open(const uint8_t *data, uint32_t data_len,
+                      const uint8_t *model, uint32_t model_len, ic_speech **out_speech);
+int32_t ic_speech_close(ic_speech *speech);
+/* Zero disables sharing. Enabling or changing the port binds IPv4 loopback.
+ * The caller owns persistence of a new preference. */
+int32_t ic_speech_listen(const ic_speech *speech, uint16_t port);
+int32_t ic_speech_rotate_token(const ic_speech *speech);
+/* Call off the main thread. The response is plain UTF-8, up to 1 MiB.
+ * An empty successful result has null data and length zero. Release with ic_buf_free. */
+int32_t ic_speech_download(const ic_speech *speech, const uint8_t *path, uint32_t len,
+                           ic_buf *out_text);
+
+/* Begin and deliver on the main thread. Begin reserves speech and captures the
+ * paste target. The microphone caller must already have its app privacy grant.
+ * PCM is mono 16 kHz Float32. A call may supply up to (IC_MAX_FRAME_BYTES - 8)/4
+ * samples. out_capped becomes 1 on the block that reaches the capture limit.
+ * Finish waits for the speech worker, so call off the main thread.
+ * Cancel may overlap Finish. Deliver rechecks the session and target, and
+ * consumes the target on success, including after Cancel. out_delivered has
+ * bit 0 for paste and bit 1 for copy. Zero means no delivery. */
+int32_t ic_dictation_begin(const ic_speech *speech, uint8_t destination, uint64_t *out_token,
+                            ic_dictation_target **out_target);
+int32_t ic_dictation_pcm(const ic_speech *speech, uint64_t token, const float *samples,
+                          uint32_t count, uint8_t *out_capped);
+int32_t ic_dictation_finish(const ic_speech *speech, uint64_t token);
+int32_t ic_dictation_cancel(const ic_speech *speech, uint64_t token);
+int32_t ic_dictation_deliver(const ic_speech *speech, ic_dictation_target *target,
+                             uint8_t *out_delivered);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

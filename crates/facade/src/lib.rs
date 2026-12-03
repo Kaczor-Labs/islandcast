@@ -8,6 +8,7 @@ mod decision;
 mod native;
 mod protocol;
 mod shell;
+mod speech;
 mod worker;
 
 #[cfg(test)]
@@ -56,10 +57,17 @@ struct IcBuf {
 
 impl IcBuf {
     fn from_bytes(bytes: Vec<u8>) -> Result<Self, Status> {
-        let len = u32::try_from(bytes.len()).map_err(|_| INTERNAL)?;
-        if len > MAX_FRAME_BYTES {
+        Self::from_bytes_bounded(bytes, MAX_FRAME_BYTES as usize)
+    }
+
+    fn from_bytes_bounded(bytes: Vec<u8>, limit: usize) -> Result<Self, Status> {
+        if bytes.is_empty() {
+            return Ok(Self::default());
+        }
+        if bytes.len() > limit {
             return Err(INTERNAL);
         }
+        let len = u32::try_from(bytes.len()).map_err(|_| INTERNAL)?;
         Ok(Self {
             data: Box::into_raw(bytes.into_boxed_slice()).cast(),
             len,

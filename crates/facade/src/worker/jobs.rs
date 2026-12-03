@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use core_rules::worker::Kind;
-use core_rules::{capture, dictation, file_search, url_cleaner};
+use core_rules::{capture, file_search, url_cleaner};
 use serde::Deserialize;
 
 use super::serve::Control;
@@ -14,7 +14,7 @@ pub(super) fn run(kind: Kind, bytes: &[u8], control: &Control) -> io::Result<Vec
     }
     match kind {
         Kind::Index => Ok(file_search::name_mask(text(bytes)?).to_be_bytes().to_vec()),
-        Kind::Speech => speech(bytes, control),
+        Kind::Speech => crate::speech::infer::run(bytes, control),
         Kind::Web => match url_cleaner::clean(text(bytes)?) {
             url_cleaner::Outcome::Cleaned(url) => Ok(url.into_bytes()),
             url_cleaner::Outcome::AlreadyClean => Ok(text(bytes)?.trim().as_bytes().to_vec()),
@@ -73,41 +73,6 @@ pub(super) fn absolute(path: &Path) -> io::Result<()> {
     } else {
         Err(input("expected an absolute path"))
     }
-}
-
-fn speech(bytes: &[u8], control: &Control) -> io::Result<Vec<u8>> {
-    let mut pcm = dictation::Audio::default();
-    let mut block = bytes.to_vec();
-    let mut samples_received = 0_u32;
-    loop {
-        let (samples, tail) = block.as_chunks::<4>();
-        if !tail.is_empty() || block.len() > core_rules::worker::MAX_PAYLOAD {
-            return Err(input("expected a Float32 PCM block"));
-        }
-        if block.is_empty() {
-            break;
-        }
-        let samples: Vec<_> = samples.iter().copied().map(f32::from_le_bytes).collect();
-        if samples.iter().any(|sample| !sample.is_finite()) {
-            return Err(input("invalid PCM sample"));
-        }
-        if pcm.push(&samples) {
-            break;
-        }
-        samples_received += u32::try_from(samples.len()).map_err(io::Error::other)?;
-        control.progress(samples_received.to_be_bytes().to_vec());
-        block = control.ask(b"pcm".to_vec())?;
-    }
-    let samples = pcm.into_samples();
-    let mut ends = Vec::new();
-    for range in dictation::chunk_ranges(&samples, 30 * 16_000) {
-        ends.extend_from_slice(
-            &u32::try_from(range.end)
-                .map_err(io::Error::other)?
-                .to_be_bytes(),
-        );
-    }
-    Ok(ends)
 }
 
 #[derive(Deserialize)]

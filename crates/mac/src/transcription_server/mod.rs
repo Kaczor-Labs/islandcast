@@ -10,7 +10,7 @@ use std::io::{self, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock, mpsc};
 use std::thread;
@@ -19,13 +19,13 @@ use std::time::{Duration, Instant};
 use islandcast_core::downloads_extras::{Cancellation, speech_use::SpeechUse};
 use islandcast_core::transcription_server::{
     CONTINUE, Clients, Format, HEAD_DEADLINE, Queue, QueueError, READ_DEADLINE, Request, Response,
-    Upload, read_request,
+    Upload, read_request_with_token,
 };
 use socket2::{Domain, Protocol, Socket, Type};
 
 use crate::downloads_extras::parakeet::ManagedParakeet;
 
-pub use audio::sweep as sweep_uploads;
+pub use audio::{Pcm, sweep as sweep_uploads, sweep_coordinated as sweep_coordinated_uploads};
 
 const REPLY_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -66,12 +66,43 @@ struct Job {
     reply: mpsc::SyncSender<Option<Response>>,
 }
 
+/// Dispatches speech through the app's shared coordinator.
+pub trait SpeechDispatch: Send + Sync {
+    /// Streams the private upload to the granted worker and returns its transcript.
+    fn transcribe(&self, file: &Path, cancellation: &Cancellation) -> Result<String, Response>;
+
+    /// Withdraws a pending request or signals cancellation of its active grant.
+    fn cancel(&self, cancellation: &Cancellation);
+}
+
+#[derive(Clone)]
+enum Dispatch {
+    Legacy(Arc<Queue<Job>>),
+    Coordinated(Arc<dyn SpeechDispatch>),
+}
+
+impl Dispatch {
+    fn close(&self) {
+        if let Self::Legacy(jobs) = self {
+            jobs.close();
+        }
+    }
+
+    fn cancel(&self, cancellation: &Cancellation) {
+        cancellation.cancel();
+        match self {
+            Self::Legacy(jobs) => jobs.remove(|job| job.cancellation.same(cancellation)),
+            Self::Coordinated(speech) => speech.cancel(cancellation),
+        }
+    }
+}
+
 pub struct Server {
     address: SocketAddr,
     stopped: Arc<AtomicBool>,
     accept: Option<thread::JoinHandle<()>>,
     clients: Clients<Arc<Connection>>,
-    jobs: Arc<Queue<Job>>,
+    dispatch: Dispatch,
     token: Token,
 }
 
@@ -92,12 +123,7 @@ impl Server {
         access: SpeechUse,
         failed: impl FnOnce() + Send + 'static,
     ) -> Result<Self, StartError> {
-        let token = Arc::new(RwLock::new(token::load()?));
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let listener = bind(address).map_err(|source| StartError::Listen { port, source })?;
-        let address = listener
-            .local_addr()
-            .map_err(|source| StartError::Listen { port, source })?;
+        let token = token::load()?;
         let jobs = Arc::new(Queue::<Job>::default());
         let worker_jobs = jobs.clone();
         thread::Builder::new()
@@ -119,6 +145,33 @@ impl Server {
             })
             .map_err(StartError::Thread)?;
 
+        Self::start_bound(port, token, Dispatch::Legacy(jobs), failed)
+    }
+
+    /// Starts a loopback listener that uses the app's speech coordinator.
+    pub fn start_coordinated(
+        port: u16,
+        speech: Arc<dyn SpeechDispatch>,
+        failed: impl FnOnce() + Send + 'static,
+    ) -> Result<Self, StartError> {
+        Self::start_bound(port, token::load()?, Dispatch::Coordinated(speech), failed)
+    }
+
+    fn start_bound(
+        port: u16,
+        token: String,
+        dispatch: Dispatch,
+        failed: impl FnOnce() + Send + 'static,
+    ) -> Result<Self, StartError> {
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let (listener, address) = bind(address)
+            .and_then(|listener| Ok((listener.local_addr()?, listener)))
+            .map(|(address, listener)| (listener, address))
+            .map_err(|source| {
+                dispatch.close();
+                StartError::Listen { port, source }
+            })?;
+        let token = Arc::new(RwLock::new(token));
         let stopped = Arc::new(AtomicBool::new(false));
         let clients = Clients::default();
         let accept = thread::Builder::new()
@@ -127,7 +180,7 @@ impl Server {
                 let running = stopped.clone();
                 let clients = clients.clone();
                 let token = token.clone();
-                let jobs = jobs.clone();
+                let dispatch = dispatch.clone();
                 move || {
                     let mut died = false;
                     for result in listener.incoming() {
@@ -164,11 +217,8 @@ impl Server {
                         let Some(client) = clients.admit(connection.clone()) else {
                             continue;
                         };
-                        let token = token
-                            .read()
-                            .expect("transcription token lock poisoned")
-                            .clone();
-                        let submit = jobs.clone();
+                        let token = token.clone();
+                        let submit = dispatch.clone();
                         let _ = thread::Builder::new()
                             .name("islandcast-transcription-client".into())
                             .spawn(move || {
@@ -184,15 +234,18 @@ impl Server {
                                 );
                             });
                     }
-                    clients.close(|connection| connection.close());
-                    jobs.close();
+                    clients.close(|connection| {
+                        connection.close();
+                        dispatch.cancel(&connection.cancellation);
+                    });
+                    dispatch.close();
                     if died && !running.load(Ordering::Acquire) {
                         failed();
                     }
                 }
             })
             .map_err(|error| {
-                jobs.close();
+                dispatch.close();
                 StartError::Thread(error)
             })?;
         Ok(Self {
@@ -200,7 +253,7 @@ impl Server {
             stopped,
             accept: Some(accept),
             clients,
-            jobs,
+            dispatch,
             token,
         })
     }
@@ -215,7 +268,14 @@ impl Server {
     }
 
     pub fn regenerate_token(&self) -> Result<(), StartError> {
-        let fresh = token::generate()?;
+        self.replace_token(token::generate)
+    }
+
+    fn replace_token(
+        &self,
+        save: impl FnOnce() -> Result<String, StartError>,
+    ) -> Result<(), StartError> {
+        let fresh = save()?;
         *self
             .token
             .write()
@@ -227,8 +287,11 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
-        self.clients.close(|connection| connection.close());
-        self.jobs.close();
+        self.clients.close(|connection| {
+            connection.close();
+            self.dispatch.cancel(&connection.cancellation);
+        });
+        self.dispatch.close();
         // Wake the blocked accept as the IPC listener does.
         let _ = TcpStream::connect(self.address);
         if let Some(accept) = self.accept.take() {
@@ -275,11 +338,11 @@ impl Read for DeadlineReader<'_> {
 
 fn serve(
     mut stream: TcpStream,
-    token: &str,
+    token: &Token,
     port: u16,
     accepted: Instant,
     connection: &Connection,
-    jobs: &Queue<Job>,
+    dispatch: &Dispatch,
     watcher: UnixStream,
 ) -> io::Result<()> {
     stream.set_write_timeout(Some(REPLY_DEADLINE))?;
@@ -290,7 +353,13 @@ fn serve(
         accepted,
         deadline: &deadline,
     });
-    match read_request(reader, token, port, |expect_continue| {
+    let current_token = || {
+        token
+            .read()
+            .expect("transcription token lock poisoned")
+            .clone()
+    };
+    match read_request_with_token(reader, current_token, port, |expect_continue| {
         deadline.set(READ_DEADLINE);
         if expect_continue {
             writer.write_all(CONTINUE)?;
@@ -299,7 +368,7 @@ fn serve(
     })? {
         Request::Reply(reply) => stream.write_all(&reply.encode()),
         Request::Transcribe(upload) => {
-            reply_to_upload(&mut stream, upload, connection, jobs, watcher)
+            reply_to_upload(&mut stream, upload, connection, dispatch, watcher)
         }
     }
 }
@@ -308,7 +377,7 @@ fn reply_to_upload(
     stream: &mut TcpStream,
     upload: Upload,
     connection: &Connection,
-    jobs: &Queue<Job>,
+    dispatch: &Dispatch,
     watcher: UnixStream,
 ) -> io::Result<()> {
     let cancellation = &connection.cancellation;
@@ -320,32 +389,40 @@ fn reply_to_upload(
             .name("islandcast-transcription-peer".into())
             .spawn_scoped(scope, move || {
                 if disconnected(socket, &watcher) || cancellation.is_cancelled() {
-                    cancellation.cancel();
-                    jobs.remove(|job| job.cancellation.same(cancellation));
+                    dispatch.cancel(cancellation);
                     let _ = on_disconnect.try_send(None);
                 }
             })?;
-        let response = match audio::prepare(&upload) {
+        let response = match audio::prepare(&upload, matches!(dispatch, Dispatch::Coordinated(_))) {
             Err(response) => Some(response),
             Ok(file) if !cancellation.is_cancelled() => {
                 let format = upload.format();
                 drop(upload);
-                let job = Job {
-                    file,
-                    format,
-                    cancellation: cancellation.clone(),
-                    reply,
-                };
-                match jobs.submit(job) {
-                    Ok(()) => {
-                        // A disconnect can race with submission after the watcher withdrew its job.
-                        if cancellation.is_cancelled() {
-                            jobs.remove(|job| job.cancellation.same(cancellation));
+                match dispatch {
+                    Dispatch::Coordinated(speech) => Some(
+                        speech
+                            .transcribe(file.path(), cancellation)
+                            .map_or_else(|error| error, |text| Response::transcript(&text, format)),
+                    ),
+                    Dispatch::Legacy(jobs) => {
+                        let job = Job {
+                            file,
+                            format,
+                            cancellation: cancellation.clone(),
+                            reply,
+                        };
+                        match jobs.submit(job) {
+                            Ok(()) => {
+                                // A disconnect can race with submission after the watcher withdrew its job.
+                                if cancellation.is_cancelled() {
+                                    jobs.remove(|job| job.cancellation.same(cancellation));
+                                }
+                                receive.recv().unwrap_or_else(|_| Some(stopped_sharing()))
+                            }
+                            Err(QueueError::Full) => Some(Response::busy()),
+                            Err(QueueError::Closed) => Some(stopped_sharing()),
                         }
-                        receive.recv().unwrap_or_else(|_| Some(stopped_sharing()))
                     }
-                    Err(QueueError::Full) => Some(Response::busy()),
-                    Err(QueueError::Closed) => Some(stopped_sharing()),
                 }
             }
             Ok(_) => None,

@@ -101,6 +101,8 @@ fn abi_question_answer_and_cancel_use_the_same_running_job() {
             assert_eq!(control.ask(b"next".to_vec())?, b"block");
             assert!(control.ask(b"finish".to_vec()).is_err());
             assert!(control.cancelled());
+            #[cfg(target_os = "macos")]
+            assert!(control.speech_cancellation().is_cancelled());
             control.progress(b"late progress".to_vec());
             Err(io::Error::other("cancelled"))
         })
@@ -376,4 +378,20 @@ fn explicit_replace_updates_the_confirmed_filename_and_exclusive_rejects_a_colli
             .unwrap()
             .starts_with(b"\x89PNG\r\n\x1a\n")
     );
+}
+
+#[test]
+fn speech_worker_refuses_to_start_without_a_grant() {
+    let (host, worker) = sockets();
+    let runner = thread::spawn(move || {
+        let mut group = 0;
+        // SAFETY: The socket and the writable flag live through this call.
+        unsafe { ic_worker_run(worker.as_raw_fd(), &mut group) }
+    });
+    let job = open(&host, Kind::Speech, b"");
+    assert_eq!(next(job).1, Message::Hello as u8);
+    assert_eq!(next(job).1, Message::Error as u8);
+    // SAFETY: This test exclusively owns the live handle.
+    assert_eq!(unsafe { ic_worker_close(job) }, OK);
+    assert_eq!(runner.join().unwrap(), OK);
 }

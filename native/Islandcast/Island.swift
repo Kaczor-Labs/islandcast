@@ -1,8 +1,10 @@
 import AppKit
+import CIslandcast
 import Combine
 
 @MainActor
 final class Island: NSObject, NSApplicationDelegate {
+    private var speech: OpaquePointer?
     private let core = NativeCore()
     private lazy var text = TextHost()
     private lazy var backup = BackupPageState(host: text)
@@ -55,6 +57,16 @@ final class Island: NSObject, NSApplicationDelegate {
         text.setClipboardMonitor = { [weak self] in self?.clipboard.setEnabled($0, fallback: $1) }
         clipboard.baseline = { [weak self] in self?.text.clipboard.baseline($0) }
         clipboardChanges = clipboard.changes.sink { [weak self] in _ = self?.text.clipboard.capture($0) }
+        let dataRoot = homePath("Library/Application Support/Islandcast") ?? []
+        if let modelRoot = homePath("Library/Caches/Islandcast/Speech") {
+            let status = dataRoot.withUnsafeBufferPointer { data in
+                modelRoot.withUnsafeBufferPointer { model in
+                    ic_speech_open(data.baseAddress, UInt32(data.count),
+                                   model.baseAddress, UInt32(model.count), &speech)
+                }
+            }
+            if status != IC_OK { writeError("Islandcast could not open speech services") }
+        }
         system.start()
         system.summonLauncher = { [weak self] in self?.panel.toggle() }
         system.reportProblem = { [weak self] message in self?.launcher.error = message }
@@ -102,6 +114,10 @@ final class Island: NSObject, NSApplicationDelegate {
         clipboard.stop()
         hotKey.stop()
         system.stop()
+        if let speech {
+            _ = ic_speech_close(speech)
+            self.speech = nil
+        }
         core.close()
     }
 
