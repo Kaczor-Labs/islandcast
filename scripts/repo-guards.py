@@ -1,6 +1,6 @@
 """Check tracked files for local paths and unapproved wake primitives."""
 
-from collections import Counter
+from collections import defaultdict, deque
 import os
 from pathlib import Path
 import re
@@ -62,7 +62,7 @@ WAKE = {
         r"\brepeats\s*:\s*(?!\s*(?:false\s*[,)]))(?=\S)"
         r"|\b(?:Task|Thread)\s*\.\s*sleep\s*\("
         r"|\b(?:Timer\s*\.\s*publish|CADisplayLink|displayLink|CFRunLoopTimerCreate\w*|makeTimerSource"
-        r"|dispatch_after|sleep|usleep|nanosleep)\s*\("
+        r"|dispatch_after|asyncAfter|sleep|usleep|nanosleep)\s*\("
         r"|\bTimelineView\s*\(\s*\.periodic\b"
     ),
     ".py": re.compile(r"\b(?:(?:asyncio|time)\s*\.\s*sleep|threading\s*\.\s*Timer)\s*\("),
@@ -140,17 +140,17 @@ def tracked_texts():
 
 def main():
     allowlist = Path(__file__).with_name("repo-guards.allow")
-    allowed = Counter(
-        tuple(line.split("\t", 1))
-        for line in allowlist.read_text(encoding="utf-8").splitlines()
-        if line and not line.startswith("#")
-    )
+    allowed = defaultdict(deque)
+    for number, entry in enumerate(allowlist.read_text(encoding="utf-8").splitlines(), 1):
+        if entry and not entry.startswith("#"):
+            file, site = entry.split("\t", 1)
+            allowed[file, site].append(number)
     failed = False
     for file, text in tracked_texts():
         for line, site in wake_sites(file, text):
             key = (file, site)
-            if allowed[key]:
-                allowed[key] -= 1
+            if allowed.get(key):
+                allowed[key].popleft()
             else:
                 print(f"{file}:{line}: unapproved wake primitive", file=sys.stderr)
                 failed = True
@@ -161,6 +161,10 @@ def main():
                 if not allowed_path(file, path[0]):
                     print(f"{file}:{line}: local environment path", file=sys.stderr)
                     failed = True
+    for (file, _), numbers in allowed.items():
+        for number in numbers:
+            print(f"{allowlist.name}:{number}: unused wake allowlist entry for {file}", file=sys.stderr)
+            failed = True
     return int(failed)
 
 

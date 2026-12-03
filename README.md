@@ -67,8 +67,6 @@ python3 -B -m unittest scripts/test-repo-guards.py
 python3 -B scripts/repo-guards.py
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo test --release -p islandcast-core --test adversarial_invariants --locked \
-  search_and_calculator_stay_within_latency_budget -- --exact --nocapture
 xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
   -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES \
   -derivedDataPath target/xcode build
@@ -80,16 +78,16 @@ xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
   -derivedDataPath target/xcode-tests test
 ```
 
-The release latency check warms up each query and measures 1,000 individual calls per workload.
-It uses fixed inputs for launcher queries and calculator expressions, with a fixed clock and
-exchange rates for the calculator. The 990th sorted sample is the p99. The calculator and
-search over 500 pre-indexed entries each have a 1 ms budget. The 2,000-entry stress workload
-has a 4 ms budget to leave room for dense matches and CI variance. Setup and warm-up are
-outside the timed interval.
+Run the opt-in [release latency check](docs/features/launcher.md#core-latency) alone on a quiet machine.
+
+```sh
+cargo test --release -p islandcast-core --test adversarial_invariants --locked \
+  -- --ignored --exact search_and_calculator_stay_within_latency_budget --nocapture
+```
 
 The Linux source guard scans tracked files for local paths and looks for known wake APIs
 in production code. Review changes to `scripts/repo-guards.allow` for when the call can wake
-an idle app. Each entry covers one matching call site.
+an idle app. Each entry covers one matching call site. Remove its entry when you remove the call.
 
 For signed archives and the G1–G9 report, see [release qualification](docs/cutover/qualification.md).
 

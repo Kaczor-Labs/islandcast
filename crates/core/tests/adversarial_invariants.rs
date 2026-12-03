@@ -581,6 +581,7 @@ fn measure_p99<T, Output>(inputs: &[T], mut work: impl FnMut(&T) -> Output) -> D
 
 #[cfg(not(debug_assertions))]
 #[test]
+#[ignore = "opt-in release latency check; run alone"]
 fn search_and_calculator_stay_within_latency_budget() {
     const BUDGET: Duration = Duration::from_millis(1);
     const SEARCH_ENTRIES: usize = 500;

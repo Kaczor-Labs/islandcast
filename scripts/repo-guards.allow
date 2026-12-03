@@ -93,6 +93,10 @@ crates/ui/src/system_monitor/mod.rs	cx.background_executor().timer(wait).await;
 native/Islandcast/Island/ClipboardMonitor.swift	selector: #selector(tick), userInfo: nil, repeats: true)
 native/Islandcast/Island/IslandPanel.swift	let link = display.displayLink(target: self, selector: #selector(drawFrame))
 native/Islandcast/Settings/SettingsState.swift	do { try await Task.sleep(for: .seconds(InterfaceDesign.highlightHold)) } catch { return }
+# One wake at the next push entry's expiry. No timer remains when there are no expiring entries.
+native/Islandcast/Island/PushBoard.swift	DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(clamping: deadline > now ? deadline - now : 0)),
+# A worker gets one grace period on its first cancellation before forced reap.
+native/Islandcast/WorkerProcess.swift	DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(1)) { [weak child] in
 # Measurement command sampling and settling between samples.
 scripts/idle-measure.py	time.sleep(0.2)
 scripts/idle-measure.py	time.sleep(2)
