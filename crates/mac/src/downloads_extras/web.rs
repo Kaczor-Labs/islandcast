@@ -446,6 +446,17 @@ mod tests {
                     Err(error) => panic!("could not read curl request: {error}"),
                 }
             };
+            stream.set_nonblocking(false).unwrap();
+            use std::os::fd::AsRawFd;
+
+            // SAFETY: the stream stays open while fcntl reads its flags.
+            let flags = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) };
+            assert!(flags >= 0);
+            assert_eq!(
+                flags & libc::O_NONBLOCK,
+                0,
+                "curl's server stream must block"
+            );
             stream
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
