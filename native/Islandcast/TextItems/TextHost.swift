@@ -588,7 +588,7 @@ final class TextHost {
         return Task {
             let history = await items("placeholder_history")
             guard revision == actionRevision else {
-                if keywordPromptRevision == revision { finishKeyword() }
+                finishKeyword(for: revision)
                 return
             }
             context["history_ticket"] = history["ticket"]
@@ -614,7 +614,7 @@ final class TextHost {
             reply = await items(event, context)
         }
         guard revision == actionRevision else {
-            if keywordPromptRevision == revision { finishKeyword() }
+            finishKeyword(for: revision)
             return
         }
         if let fields = reply["fields"], let data = try? JSONSerialization.data(withJSONObject: fields),
@@ -625,7 +625,7 @@ final class TextHost {
                 opensForKeyword = false
             }
             present(.arguments, fields: fields, initial: context["arguments"] as? [String: String] ?? [:], cancel: { [weak self] in
-                self?.finishKeyword()
+                self?.finishKeyword(for: revision)
                 if trigger != nil { self?.closeLauncher() }
             }) { [weak self] values in
                 guard let self else { return }
@@ -638,7 +638,7 @@ final class TextHost {
             }
             return
         }
-        if let error = reply["error"] as? String { report(error); finishKeyword(); return }
+        if let error = reply["error"] as? String { report(error); finishKeyword(for: revision); return }
         if quicklink {
             if let route = reply["route"] as? String,
                let url = URL(string: route), let command = url.host, self.command("command:" + command) {
@@ -679,7 +679,7 @@ final class TextHost {
                 await replaceSnippet(text, cursor: reply["cursor"], trigger: trigger, target: target, revision: revision)
             }
         }
-        finishKeyword()
+        finishKeyword(for: revision)
     }
 
     private func replaceSnippet(_ text: String, cursor: Any?, trigger: String?, target: PasteTarget?, revision: Int) async {
@@ -789,6 +789,11 @@ final class TextHost {
         if !keywordPrompt {
             _ = await items("snippet_input", ["action": "reset", "now_ms": NativeCore.monotonicMilliseconds])
         }
+    }
+
+    private func finishKeyword(for revision: Int) {
+        guard keywordPromptRevision == revision else { return }
+        finishKeyword()
     }
 
     private func finishKeyword(force: Bool = false) {

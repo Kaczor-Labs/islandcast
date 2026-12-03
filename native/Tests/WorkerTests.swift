@@ -44,7 +44,7 @@ final class TextWorkerTests: XCTestCase {
         for cancel in [true, false] {
             try await withReadyPipe { path, pipe in
                 let run = Task { [perl, stalledWorker] in
-                    await TextWorker.run(Data(), limit: cancel ? 60 : 1, executable: perl, arguments: [
+                    await TextWorker.run(Data(), limit: cancel ? 60 : 0.2, executable: perl, arguments: [
                         "-e", stalledWorker + "select undef, undef, undef, undef;", path,
                     ])
                 }

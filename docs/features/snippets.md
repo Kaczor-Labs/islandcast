@@ -28,4 +28,4 @@ Snippet Settings manages Markdown files. Keyword expansion uses the same [placeh
 
 The native host listens for keyword input only when expansion is enabled and Accessibility is already granted. It rejects secure input and secure fields. It reads the captured editor and applies a replacement only after revalidating its value and selection. The snippet editor retains the revision Rust read when editing started.
 
-The snippet folder watcher opens its descriptor with close-on-exec. If a pending keyword action becomes stale while loading placeholder history or expanding a snippet, the host closes that action's prompt in both Swift and Rust so matching can resume.
+The snippet folder watcher opens its descriptor with close-on-exec. If a pending keyword action becomes stale while loading placeholder history or expanding a snippet, the host closes that action's prompt in both Swift and Rust so matching can resume. An action can only close the keyword prompt it opened.
