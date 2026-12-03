@@ -13,7 +13,7 @@ final class CaptureEditor: ObservableObject, Identifiable {
     private let saveFolder: URL?
     private var viewport: CGSize?
     private var lastPointer: TimeInterval?
-    let dragDirectory: URL
+    private let dragDirectory: URL
     private var exportTask: Task<Void, Never>?
     private var window: NSPanel?
 
@@ -28,13 +28,13 @@ final class CaptureEditor: ObservableObject, Identifiable {
 
     var onClose: (() -> Void)?
 
-    init(source: URL, dimensions: CaptureDimensions, saveFolder: URL?) async throws {
+    init(source: URL, dimensions: CaptureDimensions, saveFolder: URL?, dragDirectory: URL? = nil) async throws {
         self.saveFolder = saveFolder
         state = try await core.call("open", [
             "source": source.path, "width": dimensions.width, "height": dimensions.height,
             "scale": dimensions.scale, "seed": UInt64.random(in: UInt64.min...UInt64.max)
         ]).state
-        dragDirectory = try CaptureFiles.temporaryDirectory()
+        self.dragDirectory = try dragDirectory ?? CaptureFiles.temporaryDirectory()
     }
 
     func show() {

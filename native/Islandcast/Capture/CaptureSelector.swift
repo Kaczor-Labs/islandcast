@@ -18,20 +18,32 @@ final class CaptureSelector {
     private let mode: Mode
     private let displays: [CaptureDisplay]
     private let windows: [CaptureWindow]
-    var finish: ((CaptureSelection?) -> Void)?
-    var panels: [NSPanel] = []
+    private var finish: ((CaptureSelection?) -> Void)?
+    private(set) var panels: [NSPanel]
     private var completed = false
     private var drag: (display: CaptureDisplay, start: CGPoint)?
     private var error: String?
 
     init(mode: Mode, displays: [CaptureDisplay], windows: [CaptureWindow],
+         panels: [NSPanel] = [],
          finish: ((CaptureSelection?) -> Void)? = nil) {
         self.mode = mode
         self.displays = displays
         self.windows = windows
+        self.panels = panels
         self.finish = finish
     }
 
+    func waitForChoice(show: (CaptureSelector) -> Void) async -> CaptureSelection? {
+        await withCheckedContinuation { continuation in
+            finish = { continuation.resume(returning: $0) }
+            if Task.isCancelled {
+                choose(nil)
+            } else {
+                show(self)
+            }
+        }
+    }
 
     func show() {
         for display in displays {

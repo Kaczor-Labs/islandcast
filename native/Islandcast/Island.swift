@@ -66,6 +66,10 @@ final class Island: NSObject, NSApplicationDelegate {
         startCapture()
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        capture?.terminationDecision(reply: { sender.reply(toApplicationShouldTerminate: true) }) ?? .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         guard core.handle != nil else { return }
         pages.stop()

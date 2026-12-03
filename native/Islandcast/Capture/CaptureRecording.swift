@@ -4,11 +4,14 @@
 
 import AVFoundation
 import Foundation
+import ObjectiveC
 import ScreenCaptureKit
 
 @available(macOS 15, *)
 @MainActor
 final class CaptureRecording: NSObject, SCRecordingOutputDelegate, SCStreamDelegate {
+    private static var discardedDelegateKey: UInt8 = 0
+
     private let file: URL
     private let complete: (Result<URL, Error>) -> Void
     private var stopCapture: (() async throws -> Void)?
@@ -20,6 +23,7 @@ final class CaptureRecording: NSObject, SCRecordingOutputDelegate, SCStreamDeleg
     private var starting = true
     private var startResult: Result<URL, Error>?
     private var completed = false
+    private var discarded = false
 
     enum Failure: LocalizedError {
         case noSpace
@@ -119,8 +123,13 @@ final class CaptureRecording: NSObject, SCRecordingOutputDelegate, SCStreamDeleg
     }
 
     func discard() async {
+        discarded = true
         completed = true
         startResult = nil
+        if let output {
+            // Keep the weak delegate alive while ScreenCaptureKit still owns the output.
+            objc_setAssociatedObject(output, &Self.discardedDelegateKey, self, .OBJC_ASSOCIATION_RETAIN)
+        }
         if let stopTask = stopStream() { _ = await stopTask.result }
         release()
         try? FileManager.default.removeItem(at: file)
@@ -175,7 +184,11 @@ final class CaptureRecording: NSObject, SCRecordingOutputDelegate, SCStreamDeleg
         Task { await stop() }
     }
 
-    private func finish(_ result: Result<URL, Error>) {
+    func finish(_ result: Result<URL, Error>) {
+        if discarded {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
         guard !completed else { return }
         if starting {
             if startResult == nil { startResult = result }

@@ -12,11 +12,11 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     private let directory: URL
     private let leases = PrivacyLeases()
     private var selector: CaptureSelector?
-    var editor: CaptureEditor?
+    private var editor: CaptureEditor?
     private var openingEditor = false
     private var trimmer: CaptureTrimmer?
     private var recording: AnyObject?
-    var stop: (() -> Void)?
+    private var stop: (() -> Void)?
     private var task: Task<Void, Never>?
     private var recovery: Task<Void, Never>?
     private var clipboardFolder: URL?
@@ -27,11 +27,15 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     private(set) var recordingActive = false
     private var reviewingRecording = false
     private var shuttingDown = false
+    private var terminationReply: (() -> Void)?
+    private var terminationDeadline: Timer?
 
     var onSharing: ((Bool) -> Void)?
 
-    init(directory: URL) {
+    init(directory: URL, editor: CaptureEditor? = nil, stop: (() -> Void)? = nil) {
         self.directory = directory
+        self.editor = editor
+        self.stop = stop
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -79,6 +83,37 @@ final class CaptureHost: NSObject, NSMenuDelegate {
             if let preferences { onSharing?(preferences.captureSharesHost) }
             await recoverPending()
         }
+    }
+
+    func terminationDecision(
+        reply: @escaping () -> Void,
+        scheduleDeadline: ((TimeInterval, @escaping @MainActor () -> Void) -> Void)? = nil
+    ) -> NSApplication.TerminateReply {
+        if terminationReply != nil { return .terminateLater }
+        guard recordingActive else { return .terminateNow }
+        terminationReply = reply
+        let expire: @MainActor () -> Void = { [weak self] in self?.finishTermination() }
+        let delay: TimeInterval = 3
+        if let scheduleDeadline {
+            scheduleDeadline(delay, expire)
+        } else {
+            let timer = Timer(timeInterval: delay, repeats: false) { _ in
+                MainActor.assumeIsolated { expire() }
+            }
+            terminationDeadline = timer
+            // AppKit runs in modal panel mode while waiting for the reply.
+            RunLoop.main.add(timer, forMode: .modalPanel)
+        }
+        shutdown()
+        return .terminateLater
+    }
+
+    private func finishTermination() {
+        guard let reply = terminationReply else { return }
+        terminationReply = nil
+        terminationDeadline?.invalidate()
+        terminationDeadline = nil
+        reply()
     }
 
     func shutdown() {
@@ -219,20 +254,14 @@ final class CaptureHost: NSObject, NSMenuDelegate {
 
     func select(
         _ mode: CaptureSelector.Mode, displays: [CaptureDisplay], windows: [CaptureWindow],
+        panels: [NSPanel] = [],
         show: (CaptureSelector) -> Void = { $0.show() }
     ) async -> CaptureSelection? {
-        let selector = CaptureSelector(mode: mode, displays: displays, windows: windows)
+        let selector = CaptureSelector(mode: mode, displays: displays, windows: windows, panels: panels)
         self.selector = selector
         defer { self.selector = nil }
         let selection = await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                selector.finish = { continuation.resume(returning: $0) }
-                if Task.isCancelled {
-                    selector.choose(nil)
-                } else {
-                    show(selector)
-                }
-            }
+            await selector.waitForChoice(show: show)
         } onCancel: {
             Task { @MainActor in selector.choose(nil) }
         }
@@ -296,17 +325,22 @@ final class CaptureHost: NSObject, NSMenuDelegate {
         if Task.isCancelled {
             await record.discard()
             recording = nil
-        } else if recording != nil {
+        } else {
             recordingActive = true
             stop = { Task { await record.stop() } }
             record.didStart()
         }
     }
 
-    private func recorded(_ result: Result<URL, Error>, preferences: CapturePreferences) {
+    func recordingFinished() {
         recording = nil
         stop = nil
         recordingActive = false
+        finishTermination()
+    }
+
+    private func recorded(_ result: Result<URL, Error>, preferences: CapturePreferences) {
+        recordingFinished()
         guard !shuttingDown else { return }
         switch result {
         case .success(let url):
