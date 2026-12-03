@@ -19,6 +19,7 @@ use objc2_foundation::NSURL;
 use crate::downloads_extras::{downloads::Speech, parakeet::ManagedParakeet};
 
 const PREFIX: &str = "islandcast-transcription-upload-";
+const COORDINATED_PREFIX: &str = "islandcast-speech-upload-";
 const SAMPLE_RATE: usize = 16_000;
 const MAX_SAMPLES: usize = SAMPLE_RATE * 60 * 60;
 const GROUP: usize = SAMPLE_RATE * 60 * 5;
@@ -46,6 +47,7 @@ unsafe extern "C" {
     fn ExtAudioFileRead(file: *mut c_void, frames: *mut u32, buffers: *mut AudioBufferList) -> i32;
 }
 
+#[derive(Debug)]
 struct Decoder(NonNull<c_void>);
 
 impl Decoder {
@@ -141,6 +143,36 @@ impl Decoder {
     }
 }
 
+/// A system decoder for streaming a validated upload as mono 16 kHz Float32.
+#[derive(Debug)]
+pub struct Pcm {
+    decoder: Decoder,
+    total: usize,
+}
+
+impl Pcm {
+    /// Checks the duration and configures the system conversion.
+    pub fn open(path: &Path) -> Result<Self, Response> {
+        Decoder::open(path).map(|decoder| Self { decoder, total: 0 })
+    }
+
+    /// Fills one bounded frame and returns the sample count, or zero at EOF.
+    pub fn read(&mut self, samples: &mut [f32]) -> Result<usize, Response> {
+        if samples.is_empty() || size_of_val(samples) > islandcast_core::worker::MAX_PAYLOAD {
+            return Err(unreadable());
+        }
+        let count = self.decoder.read(samples)?;
+        self.total += count;
+        if self.total > MAX_SAMPLES {
+            return Err(Response::error(413, "The audio is longer than 60 minutes."));
+        }
+        if self.total == 0 {
+            return Err(unreadable());
+        }
+        Ok(count)
+    }
+}
+
 impl Drop for Decoder {
     fn drop(&mut self) {
         // SAFETY: this decoder uniquely owns the open Extended Audio File.
@@ -148,13 +180,23 @@ impl Drop for Decoder {
     }
 }
 
-pub(super) fn prepare(upload: &Upload) -> Result<tempfile::NamedTempFile, Response> {
+pub(super) fn prepare(
+    upload: &Upload,
+    coordinated: bool,
+) -> Result<tempfile::NamedTempFile, Response> {
+    let owned_prefix;
+    let prefix = if coordinated {
+        owned_prefix = format!("{COORDINATED_PREFIX}{}-", std::process::id());
+        &owned_prefix
+    } else {
+        PREFIX
+    };
     let suffix = upload
         .extension()
         .map_or_else(String::new, |extension| format!(".{extension}"));
     let staging_error = |_| Response::error(500, "Could not stage the audio.");
     let mut file = tempfile::Builder::new()
-        .prefix(PREFIX)
+        .prefix(prefix)
         .suffix(&suffix)
         .tempfile()
         .map_err(staging_error)?;
@@ -165,18 +207,38 @@ pub(super) fn prepare(upload: &Upload) -> Result<tempfile::NamedTempFile, Respon
 
 /// Sweeps only this app's staged requests. Call while holding the app's data lock.
 pub fn sweep() {
-    sweep_in(&std::env::temp_dir());
+    sweep_in(&std::env::temp_dir(), |name| name.starts_with(PREFIX));
 }
 
-fn sweep_in(folder: &Path) {
+/// Removes staged native uploads after their owning process exits.
+pub fn sweep_coordinated() {
+    sweep_in(&std::env::temp_dir(), abandoned);
+}
+
+fn abandoned(name: &str) -> bool {
+    let Some((pid, _)) = name
+        .strip_prefix(COORDINATED_PREFIX)
+        .and_then(|name| name.split_once('-'))
+    else {
+        return false;
+    };
+    let Ok(pid) = pid.parse::<i32>() else {
+        return false;
+    };
+    if pid <= 1 {
+        return false;
+    }
+    // SAFETY: Signal zero only checks whether this positive process ID exists.
+    let result = unsafe { libc::kill(pid, 0) };
+    result < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+fn sweep_in(folder: &Path, stale: impl Fn(&str) -> bool) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
     for entry in entries.flatten() {
-        if entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| name.starts_with(PREFIX))
+        if entry.file_name().to_str().is_some_and(&stale)
             && entry.file_type().is_ok_and(|kind| kind.is_file())
         {
             let _ = std::fs::remove_file(entry.path());
@@ -257,11 +319,10 @@ fn model_error(error: Error) -> Response {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    #[test]
-    fn converts_stereo_wav_to_mono_model_samples() {
+    pub(crate) fn stereo_wav() -> Vec<u8> {
         const INPUT_RATE: u32 = 48_000;
         const FRAMES: u32 = INPUT_RATE / 10;
         const AUDIO_BYTES: u32 = FRAMES * 4;
@@ -281,8 +342,13 @@ mod tests {
         for _ in 0..FRAMES * 2 {
             wave.extend_from_slice(&8_192i16.to_le_bytes());
         }
+        wave
+    }
+
+    #[test]
+    fn converts_stereo_wav_to_mono_model_samples() {
         let mut file = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
-        file.write_all(&wave).unwrap();
+        file.write_all(&stereo_wav()).unwrap();
 
         let mut decoder = Decoder::open(file.path()).unwrap();
         let mut samples = [0.0; SAMPLE_RATE / 10 + 64];
@@ -291,6 +357,15 @@ mod tests {
         assert!(samples[count / 2].is_finite());
         assert!(samples[count / 2] > 0.1);
         assert_eq!(decoder.read(&mut samples).unwrap(), 0);
+    }
+
+    #[test]
+    fn native_upload_sweep_preserves_live_and_unrelated_owners() {
+        let own = format!("{COORDINATED_PREFIX}{}-test", std::process::id());
+        assert!(!abandoned(&own));
+        assert!(!abandoned("unrelated-2147483647-test"));
+        assert!(!abandoned(&format!("{COORDINATED_PREFIX}0-test")));
+        assert!(abandoned(&format!("{COORDINATED_PREFIX}{}-test", i32::MAX)));
     }
 
     #[test]
@@ -306,7 +381,7 @@ mod tests {
         std::os::unix::fs::symlink(&other, &linked).unwrap();
         std::fs::create_dir(&nested).unwrap();
 
-        sweep_in(folder.path());
+        sweep_in(folder.path(), |name| name.starts_with(PREFIX));
 
         assert!(!staged.exists());
         assert!(other.exists());

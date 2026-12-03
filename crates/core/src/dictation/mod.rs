@@ -76,6 +76,14 @@ pub enum Press {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Token(u64);
 
+impl Token {
+    /// Returns the opaque session number used by the native host.
+    #[must_use]
+    pub fn wire(self) -> u64 {
+        self.0
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Session {
     generation: u64,

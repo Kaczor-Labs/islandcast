@@ -43,8 +43,18 @@ enum Route<'a> {
 /// Reads one request, rejecting headers before requesting any upload bytes.
 /// Calls `before_body` once for an accepted upload, with its 100-continue flag.
 pub fn read_request(
-    mut input: impl BufRead,
+    input: impl BufRead,
     token: &str,
+    port: u16,
+    before_body: impl FnOnce(bool) -> io::Result<()>,
+) -> io::Result<Request> {
+    read_request_with_token(input, || token, port, before_body)
+}
+
+/// Reads the current token after receiving the request head.
+pub fn read_request_with_token<T: AsRef<str>>(
+    mut input: impl BufRead,
+    token: impl FnOnce() -> T,
     port: u16,
     before_body: impl FnOnce(bool) -> io::Result<()>,
 ) -> io::Result<Request> {
@@ -148,11 +158,11 @@ fn token_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^`_|~".contains(&byte))
 }
 
-fn route<'a>(
+fn route<'a, T: AsRef<str>>(
     method: &str,
     path: &str,
     fields: &HashMap<String, &'a str>,
-    token: &str,
+    token: impl FnOnce() -> T,
     port: u16,
 ) -> Result<Route<'a>, Response> {
     let field = |name| fields.get(name).copied();
@@ -169,6 +179,8 @@ fn route<'a>(
             "Only 127.0.0.1 and localhost are served.",
         ));
     }
+    let token = token();
+    let token = token.as_ref();
     let authorized = field("authorization")
         .and_then(|value| value.split_once(' '))
         .is_some_and(|(scheme, given)| {

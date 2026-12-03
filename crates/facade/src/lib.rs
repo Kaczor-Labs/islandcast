@@ -8,6 +8,7 @@ mod decision;
 mod native;
 mod protocol;
 mod shell;
+mod speech;
 mod worker;
 
 #[cfg(test)]
@@ -34,7 +35,7 @@ const INVALID_ENVELOPE: Status = -6;
 const UNSUPPORTED_VERSION: Status = -7;
 const QUEUE_FULL: Status = -8;
 const INTERNAL: Status = -9;
-const ABI_VERSION: u32 = 10;
+const ABI_VERSION: u32 = 11;
 const MAX_FRAME_BYTES: u32 = 64 * 1024;
 
 #[derive(Default)]
@@ -56,10 +57,17 @@ struct IcBuf {
 
 impl IcBuf {
     fn from_bytes(bytes: Vec<u8>) -> Result<Self, Status> {
-        let len = u32::try_from(bytes.len()).map_err(|_| INTERNAL)?;
-        if len > MAX_FRAME_BYTES {
+        Self::from_bytes_bounded(bytes, MAX_FRAME_BYTES as usize)
+    }
+
+    fn from_bytes_bounded(bytes: Vec<u8>, limit: usize) -> Result<Self, Status> {
+        if bytes.is_empty() {
+            return Ok(Self::default());
+        }
+        if bytes.len() > limit {
             return Err(INTERNAL);
         }
+        let len = u32::try_from(bytes.len()).map_err(|_| INTERNAL)?;
         Ok(Self {
             data: Box::into_raw(bytes.into_boxed_slice()).cast(),
             len,

@@ -16,7 +16,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::speech::Busy;
 
-pub use http::{CONTINUE, MAX_BODY, MAX_FILE, MAX_HEAD, Request, Response, read_request};
+pub use http::{
+    CONTINUE, MAX_BODY, MAX_FILE, MAX_HEAD, Request, Response, read_request,
+    read_request_with_token,
+};
 pub use upload::{Format, Upload, check_duration};
 
 pub const DEFAULT_PORT: u16 = 8178;
@@ -102,6 +105,10 @@ impl<T> Pending<T> {
         }
         self.0.push_back(job);
         Ok(())
+    }
+
+    pub(crate) fn front(&self) -> Option<&T> {
+        self.0.front()
     }
 
     pub(crate) fn pop(&mut self) -> Option<T> {

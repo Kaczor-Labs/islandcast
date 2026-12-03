@@ -4034,6 +4034,7 @@ dependencies = [
  "chrono",
  "islandcast-core",
  "islandcast-mac",
+ "libc",
  "rustix",
  "serde",
  "serde_json",

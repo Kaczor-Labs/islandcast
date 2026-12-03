@@ -57,7 +57,9 @@ fn recover(audio: &mut impl Device, path: &Path) -> io::Result<()> {
     std::fs::remove_file(path)
 }
 
-pub(super) struct Ducking(PathBuf);
+/// Restores the captured output volume when the recording ends.
+#[derive(Debug)]
+pub struct Ducking(PathBuf);
 
 impl Drop for Ducking {
     fn drop(&mut self) {
@@ -65,7 +67,8 @@ impl Drop for Ducking {
     }
 }
 
-pub(super) fn duck(folder: &Path) -> Option<Ducking> {
+/// Persists a recovery snapshot and lowers the supported output volume.
+pub fn duck(folder: &Path) -> Option<Ducking> {
     duck_on(&mut CoreAudio, folder)
 }
 
