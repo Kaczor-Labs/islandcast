@@ -22,5 +22,9 @@ rustix = { version = "1", features = ["event", "fs", "net", "process"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 islandcast-mac = { path = "../mac" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+islandcast-mac.workspace = true
+tempfile = "3"
+
 [dev-dependencies]
 tempfile = "3"

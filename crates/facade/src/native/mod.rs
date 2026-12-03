@@ -1,6 +1,8 @@
 mod clipboard;
 mod launcher;
 mod push;
+#[cfg(target_os = "macos")]
+mod system;
 
 use std::path::Path;
 
@@ -13,7 +15,7 @@ use crate::{
     frame, protocol, shell::IcDisplay, with_core,
 };
 
-pub(super) const SCHEMA_VERSION: u32 = 1;
+pub(super) const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Deserialize)]
 struct Schema {
@@ -31,6 +33,8 @@ enum Request {
     Clipboard(clipboard::Input),
     ClipboardPreference,
     Push(push::Input),
+    #[cfg(target_os = "macos")]
+    System(system::Input),
     Launcher(launcher::Input),
     SettingsSearch {
         query: String,
@@ -46,9 +50,20 @@ pub(super) struct Native {
     clipboard: clipboard::Monitor,
     launcher: launcher::Launcher,
     push: push::Push,
+    #[cfg(target_os = "macos")]
+    system: system::Host,
 }
 
 impl Native {
+    pub(super) fn needs_main_thread(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.system.started() && !islandcast_mac::is_main_thread()
+        }
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
     fn update(&mut self, request: Request, data: Option<&Path>) -> Result<Value, Status> {
         Ok(match request {
             Request::Placement {
@@ -81,6 +96,16 @@ impl Native {
                 .is_some_and(|settings| settings.history_enabled)
             ),
             Request::Push(input) => self.push.update(input),
+            #[cfg(target_os = "macos")]
+            Request::System(input) => {
+                let updates_window_commands = input.updates_window_commands();
+                let result = self.system.update(input, data)?;
+                if updates_window_commands {
+                    self.launcher
+                        .set_window_commands(self.system.window_entries());
+                }
+                result
+            }
             Request::Launcher(input) => self.launcher.update(input),
             Request::SettingsSearch { query } => {
                 let rows: Vec<_> = search::results(&query, usize::MAX).into_iter().map(|row| {
@@ -94,6 +119,10 @@ impl Native {
                 let chord = stored.shortcut();
                 json!({ "chord": chord, "keycaps": chord.map(|chord| chord.keycaps()),
                     "collision": proposed.is_some_and(|chord| {
+                        #[cfg(target_os = "macos")]
+                        if self.system.window_owns_chord(chord) {
+                            return true;
+                        }
                         stored.application_hotkeys.values().any(|other| *other == chord)
                             || stored.file_search_shortcut == Some(chord)
                     }) })
@@ -120,6 +149,9 @@ unsafe extern "C" fn ic_native_update(
     // SAFETY: The caller guarantees exclusive handle access and a readable input.
     unsafe {
         with_core(core, |core| {
+            if core.native.needs_main_thread() {
+                return Err(INVALID_ARGUMENT);
+            }
             let input = protocol::object_text(frame(data, len)?)?;
             let schema: Schema = serde_json::from_str(input).map_err(|_| INVALID_ENVELOPE)?;
             if schema.version != SCHEMA_VERSION {

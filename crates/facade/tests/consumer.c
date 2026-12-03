@@ -79,12 +79,12 @@ int main(void) {
     assert(ic_pill_frame(&display, 1, &rect, &visible) == IC_INVALID_ARGUMENT);
 
     ic_buf native;
-    const char *preference = "{\"version\":1,\"kind\":\"clipboard_preference\"}";
+    const char *preference = "{\"version\":2,\"kind\":\"clipboard_preference\"}";
     assert(ic_native_update(core, (const uint8_t *)preference, (uint32_t)strlen(preference),
                             &native) == IC_OK);
     assert(native.len == 5 && find_text(native, "false") != NULL);
     assert(ic_buf_free(native) == IC_OK);
-    assert(ic_native_update(core, (const uint8_t *)"[2]", 3, &native) == IC_INVALID_ENVELOPE);
+    assert(ic_native_update(core, (const uint8_t *)"[1]", 3, &native) == IC_INVALID_ENVELOPE);
     assert(ic_buf_free(native) == IC_OK);
 
     assert(ic_core_close(core) == IC_OK);
