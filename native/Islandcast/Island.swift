@@ -104,6 +104,10 @@ final class Island: NSObject, NSApplicationDelegate {
         text.requestSecret(title: "Archive Password", completion: completion)
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        capture?.terminationDecision(reply: { sender.reply(toApplicationShouldTerminate: true) }) ?? .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         guard core.handle != nil else { return }
         text.stop()
