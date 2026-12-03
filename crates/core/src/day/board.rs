@@ -60,11 +60,11 @@ pub struct DayBoard {
     place: Option<DayPlace>,
     weather: Option<Weather>,
     weather_clock: FeedClock,
-    weather_loading: bool,
+    weather_attempt: Option<i64>,
     symbols: Vec<String>,
     quotes: Vec<Quote>,
     quotes_clock: FeedClock,
-    quotes_loading: bool,
+    quotes_attempt: Option<i64>,
     events: Vec<DayEvent>,
     calendar: CalendarAccess,
 }
@@ -78,6 +78,12 @@ impl DayBoard {
         self.is_visible = visible;
     }
 
+    /// Discards unfinished refreshes without changing the last completed feed checks.
+    pub fn cancel_refreshes(&mut self) {
+        self.weather_attempt = None;
+        self.quotes_attempt = None;
+    }
+
     pub fn place(&self) -> Option<&DayPlace> {
         self.place.as_ref()
     }
@@ -88,7 +94,7 @@ impl DayBoard {
             self.place = place;
             self.weather = None;
             self.weather_clock = FeedClock::default();
-            self.weather_loading = false;
+            self.weather_attempt = None;
         }
     }
 
@@ -102,7 +108,7 @@ impl DayBoard {
             self.quotes.retain(|quote| symbols.contains(&quote.symbol));
             self.symbols = symbols;
             self.quotes_clock = FeedClock::default();
-            self.quotes_loading = false;
+            self.quotes_attempt = None;
         }
     }
 
@@ -139,11 +145,11 @@ impl DayBoard {
     }
 
     fn can_ask_weather(&self) -> bool {
-        self.is_visible && self.place.is_some() && !self.weather_loading
+        self.is_visible && self.place.is_some() && self.weather_attempt.is_none()
     }
 
     fn can_ask_quotes(&self) -> bool {
-        self.is_visible && !self.symbols.is_empty() && !self.quotes_loading
+        self.is_visible && !self.symbols.is_empty() && self.quotes_attempt.is_none()
     }
 
     pub fn weather_is_stale(&self, now: i64) -> bool {
@@ -156,11 +162,11 @@ impl DayBoard {
 
     /// The last weather refresh failed and nothing is held.
     pub fn weather_failed(&self) -> bool {
-        self.weather.is_none() && !self.weather_loading && self.weather_clock.last_failed()
+        self.weather.is_none() && self.weather_attempt.is_none() && self.weather_clock.last_failed()
     }
 
     pub fn is_loading(&self) -> bool {
-        self.weather_loading || self.quotes_loading
+        self.weather_attempt.is_some() || self.quotes_attempt.is_some()
     }
 
     /// The place to fetch when a refresh is due, or asked for with `force`.
@@ -168,8 +174,7 @@ impl DayBoard {
         if !(self.weather_is_due(now) || force && self.can_ask_weather()) {
             return None;
         }
-        self.weather_loading = true;
-        self.weather_clock.attempted(now);
+        self.weather_attempt = Some(now);
         self.place.clone()
     }
 
@@ -178,7 +183,10 @@ impl DayBoard {
         if self.place.as_ref() != Some(asked) {
             return;
         }
-        self.weather_loading = false;
+        let Some(attempt) = self.weather_attempt.take() else {
+            return;
+        };
+        self.weather_clock.attempted(attempt);
         if let Ok(weather) = result {
             self.weather = Some(weather);
             self.weather_clock.succeeded(now);
@@ -190,8 +198,7 @@ impl DayBoard {
         if !(self.quotes_are_due(now) || force && self.can_ask_quotes()) {
             return Vec::new();
         }
-        self.quotes_loading = true;
-        self.quotes_clock.attempted(now);
+        self.quotes_attempt = Some(now);
         self.symbols.clone()
     }
 
@@ -205,7 +212,10 @@ impl DayBoard {
         if self.symbols != asked {
             return;
         }
-        self.quotes_loading = false;
+        let Some(attempt) = self.quotes_attempt.take() else {
+            return;
+        };
+        self.quotes_clock.attempted(attempt);
         for quote in results.into_iter().filter_map(|(_, result)| result.ok()) {
             if !self.symbols.contains(&quote.symbol) {
                 continue;

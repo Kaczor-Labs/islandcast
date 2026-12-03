@@ -6,6 +6,8 @@ Code: `crates/core/src/ipc` (the frame, the command line and the board), `crates
 
 The native executable dispatches `push` before AppKit, encodes the frame through the C facade and sends it to the same socket. It can talk to the legacy listener. The native panel binds the same socket, dispatches valid frames to the core board, and shows its badge and Waiting page. It schedules a single wake for the next expiry.
 
+The native Waiting page shares the island pages’ Back and Escape navigation. The push badge opens Waiting when it wins the core activity priority. The launcher also lists Waiting so it remains reachable when a higher-priority badge is showing.
+
 ## Sending
 
 ```sh

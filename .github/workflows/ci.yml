@@ -81,28 +81,36 @@ jobs:
       - run: 'cargo test -p islandcast-mac --lib --locked backup::'
       - run: cargo $GC build --release --locked
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Allocate native build directory
+        # A reused Swift module can import an older C ABI while Cargo links a new archive.
+        run: |
+          native_root=$(mktemp -d "$RUNNER_TEMP/islandcast-native.XXXXXX")
+          printf 'ISLANDCAST_NATIVE_BUILD_ROOT=%s\n' "$native_root" >> "$GITHUB_ENV"
       - name: Build native app
         run: |
           xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
             -destination "platform=macOS,arch=$(uname -m)" \
-            -derivedDataPath "$RUNNER_TEMP/islandcast-debug" ONLY_ACTIVE_ARCH=YES build
-          python3 native/check-bundle.py "$RUNNER_TEMP/islandcast-debug/Build/Products/Debug/Islandcast.app"
+            -derivedDataPath "$ISLANDCAST_NATIVE_BUILD_ROOT/debug" ONLY_ACTIVE_ARCH=YES build
+          python3 native/check-bundle.py "$ISLANDCAST_NATIVE_BUILD_ROOT/debug/Build/Products/Debug/Islandcast.app"
       - name: Run hostless Swift tests
         run: |
           xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
             -destination "platform=macOS,arch=$(uname -m)" \
-            -derivedDataPath "$RUNNER_TEMP/islandcast-debug" ONLY_ACTIVE_ARCH=YES test
+            -derivedDataPath "$ISLANDCAST_NATIVE_BUILD_ROOT/debug" ONLY_ACTIVE_ARCH=YES test
       - name: Archive native app
         run: |
           xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
             -destination 'generic/platform=macOS' ARCHS='arm64 x86_64' \
-            -derivedDataPath "$RUNNER_TEMP/islandcast-release" \
-            -archivePath "$RUNNER_TEMP/Islandcast.xcarchive" \
-            "LD_MAP_FILE_PATH=$RUNNER_TEMP/islandcast-link-\$(CURRENT_ARCH).txt" archive
+            -derivedDataPath "$ISLANDCAST_NATIVE_BUILD_ROOT/release" \
+            -archivePath "$ISLANDCAST_NATIVE_BUILD_ROOT/Islandcast.xcarchive" \
+            "LD_MAP_FILE_PATH=$ISLANDCAST_NATIVE_BUILD_ROOT/link-\$(CURRENT_ARCH).txt" archive
       - name: Verify signed bundle and linkage
         run: |
-          app="$RUNNER_TEMP/Islandcast.xcarchive/Products/Applications/Islandcast.app"
+          app="$ISLANDCAST_NATIVE_BUILD_ROOT/Islandcast.xcarchive/Products/Applications/Islandcast.app"
           archs=" $(xcrun lipo -archs "$app/Contents/MacOS/islandcast") "
           [[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]]
           python3 native/check-bundle.py "$app"
-          bash native/check-linkage.sh "$app" "$RUNNER_TEMP/islandcast-link"
+          bash native/check-linkage.sh "$app" "$ISLANDCAST_NATIVE_BUILD_ROOT/link"
+      - name: Remove native build directory
+        if: always() && env.ISLANDCAST_NATIVE_BUILD_ROOT != ''
+        run: find "$ISLANDCAST_NATIVE_BUILD_ROOT" -depth -delete

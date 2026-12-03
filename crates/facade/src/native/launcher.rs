@@ -17,6 +17,8 @@ use core_rules::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::pages::commands::Commands;
+
 #[derive(Deserialize)]
 pub(super) struct Input {
     now: f64,
@@ -34,6 +36,9 @@ pub(super) struct Input {
 #[serde(tag = "event", rename_all = "snake_case")]
 enum Change {
     Refresh,
+    PageCommands {
+        pages: Commands,
+    },
     Catalogue {
         bundles: Vec<Bundle>,
         reset: bool,
@@ -103,6 +108,7 @@ struct Bundle {
 pub(super) struct Launcher {
     bundles: Vec<ScannedBundle>,
     palette: Option<Palette>,
+    pages: Commands,
 }
 
 fn action_for(id: &str) -> Option<SystemAction> {
@@ -194,6 +200,12 @@ impl Launcher {
         let mut effects = Vec::new();
         match input.change {
             Change::Refresh => {}
+            Change::PageCommands { pages } => {
+                self.pages = pages;
+                self.pages.install(&mut palette.index);
+                let query = palette.query().to_owned();
+                self.pages.update_query(&mut palette.index, &query);
+            }
             Change::Catalogue {
                 bundles,
                 reset,
@@ -258,6 +270,7 @@ impl Launcher {
                 if palette.is_menu_open() {
                     palette.set_menu_query(&query, env);
                 } else {
+                    self.pages.update_query(&mut palette.index, &query);
                     palette.set_query(&query);
                 }
             }

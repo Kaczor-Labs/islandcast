@@ -4,6 +4,8 @@ The resting pill warns when the startup disk runs low on free space or the batte
 
 Code: `crates/core/src/system_notices` (thresholds, hysteresis, dismissal), `crates/mac/src/system_notices` (battery and disk readings, power and wake events), `crates/ui/src/system_notices` (the pill's row and the Notices section), `crates/app/src/system_notices.rs` (wiring).
 
+The native host also samples on volume mount, unmount and rename notifications. It passes power and disk readings to core and checks dismissed notices again on the next event. It owns no deadline.
+
 ## Invariants
 
 - Idle CPU stays 0.0%. Readings arrive only on events: an IOKit power source notification (`IOPSNotificationCreateRunLoopSource`), the system waking (`NSWorkspaceDidWakeNotification`), app start and the launcher opening. Add no timer and no polling loop.

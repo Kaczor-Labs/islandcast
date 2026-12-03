@@ -93,6 +93,10 @@ crates/ui/src/system_monitor/mod.rs	cx.background_executor().timer(wait).await;
 native/Islandcast/Island/ClipboardMonitor.swift	selector: #selector(tick), userInfo: nil, repeats: true)
 native/Islandcast/Island/IslandPanel.swift	let link = display.displayLink(target: self, selector: #selector(drawFrame))
 native/Islandcast/Settings/SettingsState.swift	do { try await Task.sleep(for: .seconds(InterfaceDesign.highlightHold)) } catch { return }
+# One-shot deadlines for visible updates or an active countdown or alarm. Idle pages have no timer.
+native/Islandcast/Island/OneShot.swift	let source = DispatchSource.makeTimerSource(queue: .main)
+# One watchdog per running page subprocess. The timer is cancelled as the job exits.
+native/Islandcast/Island/PageProcess.swift	let watchdog = DispatchSource.makeTimerSource()
 # One wake at the next push entry's expiry. No timer remains when there are no expiring entries.
 native/Islandcast/Island/PushBoard.swift	DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(clamping: deadline > now ? deadline - now : 0)),
 # One-shot deadline for an active worker's cancellation grace period. Reaping cancels the timer.
