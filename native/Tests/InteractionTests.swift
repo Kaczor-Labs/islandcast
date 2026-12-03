@@ -69,18 +69,18 @@ final class InteractionTests: XCTestCase {
     }
 
     @MainActor
-    func testCalculatorShowsTheResultInTheChosenNumberFormat() {
+    func testCalculatorShowsAGroupedDecimalResult() {
         let island = LiveIsland(["calculatorNumberStyle": "english"])
         defer { island.stop() }
         let panel = island.place()
         island.controller.toggle()
         settle { panel.isKeyWindow }
 
-        type("1.5*2", in: panel)
-        XCTAssertEqual(island.editor?.string, "1.5*2")
+        type("1000+0.5", in: panel)
+        XCTAssertEqual(island.editor?.string, "1000+0.5")
         let result = island.launcher.screen.rows.first { $0.row != nil }
-        XCTAssertEqual(result?.title, "3")
-        XCTAssertEqual(result?.subtitle, "1.5×2")
+        XCTAssertEqual(result?.title, "1,000.5")
+        XCTAssertEqual(result?.subtitle, "1000+0.5")
         settle("The result row is not shown") { panel.frame.height == island.fullHeight }
     }
 
@@ -178,13 +178,13 @@ final class InteractionTests: XCTestCase {
             island.controller.toggle()
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
         }
-        settle("Five toggles did not end open") { panel.frame == island.searchFrame }
+        settle("Five toggles did not end open") { !island.controller.isMoving && panel.frame == island.searchFrame }
         XCTAssertTrue(panel.isKeyWindow)
         type("a", in: panel)
         XCTAssertEqual(island.editor?.string, "a")
 
         island.controller.toggle()
-        settle("The sixth toggle did not close") { panel.frame == island.resting }
+        settle("The sixth toggle did not close") { !island.controller.isMoving && panel.frame == island.resting }
         XCTAssertFalse(panel.isKeyWindow)
     }
 

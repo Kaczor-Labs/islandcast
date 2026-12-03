@@ -14,6 +14,7 @@ final class LiveIsland {
     let pushes: PushBoard
     let hotKey: LauncherHotKey
     let settings: SettingsController
+    let scripts = ScriptCommands(root: [])
     var mountsSettings = false
     private(set) var actions: [String] = []
     private(set) var panel: IslandPanel?
@@ -27,11 +28,13 @@ final class LiveIsland {
         savedFrame = UserDefaults.standard.object(forKey: frameKey)
         XCTAssertTrue(core.open(dataRoot: []))
         preferences = Preferences(file: folder.appendingPathComponent("settings.json"))
+        // Low disk and battery notices read the runner's Mac; their badge would widen the pill and take clicks.
         let defaults: [String: Any] = ["islandAppearance": ["displays": "primaryDisplay"], "launcherSearchScopes": [],
-                                       "animationsEnabled": false]
+                                       "animationsEnabled": false,
+                                       "systemNotices": ["batteryEnabled": false, "diskEnabled": false]]
         preferences.save(defaults.merging(values) { $1 }, notify: false)
         // An empty data root gives the script scan no folder, so it never reads the user's script commands.
-        launcher = Launcher(core: core, preferences: preferences, scripts: ScriptCommands(root: []))
+        launcher = Launcher(core: core, preferences: preferences, scripts: scripts)
         pages = IslandPages(core: core, preferences: preferences, launcher: launcher)
         pushes = PushBoard(core: core)
         controller = PanelController(core: core, preferences: preferences, launcher: launcher, pushes: pushes,
@@ -51,6 +54,7 @@ final class LiveIsland {
         launcher.runVolume = { [unowned self] id, _ in actions.append(id); return true }
         launcher.runSystemAction = { [unowned self] id, _, _ in actions.append(id) }
         launcher.load()
+        pages.notices.configure(preferences.values["systemNotices"] as? [String: Any] ?? [:])
         controller.connectPages()
         launcher.runPageCommand = { [unowned self] id, _ in actions.append(id) }
     }
@@ -69,6 +73,9 @@ final class LiveIsland {
         controller.close(animated: false)
         panel?.orderOut(nil)
         core.close()
+        var closed = false
+        Task { await scripts.stop(); closed = true }
+        settle("The script storage did not close") { closed }
         try? FileManager.default.removeItem(at: folder)
         UserDefaults.standard.set(savedFrame, forKey: frameKey)
     }
