@@ -120,7 +120,7 @@ final class CaptureTrimmer: ObservableObject {
         }
     }
 
-    private func close() {
+    func close() {
         task?.cancel()
         filmstrip?.cancel()
         player.pause()

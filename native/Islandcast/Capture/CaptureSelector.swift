@@ -18,19 +18,32 @@ final class CaptureSelector {
     private let mode: Mode
     private let displays: [CaptureDisplay]
     private let windows: [CaptureWindow]
-    private let finish: (CaptureSelection?) -> Void
-    private var panels: [SelectionPanel] = []
+    private var finish: ((CaptureSelection?) -> Void)?
+    private(set) var panels: [NSPanel]
+    private var completed = false
     private var drag: (display: CaptureDisplay, start: CGPoint)?
     private var error: String?
 
     init(mode: Mode, displays: [CaptureDisplay], windows: [CaptureWindow],
-         finish: @escaping (CaptureSelection?) -> Void) {
+         panels: [NSPanel] = [],
+         finish: ((CaptureSelection?) -> Void)? = nil) {
         self.mode = mode
         self.displays = displays
         self.windows = windows
+        self.panels = panels
         self.finish = finish
     }
 
+    func waitForChoice(show: (CaptureSelector) -> Void) async -> CaptureSelection? {
+        await withCheckedContinuation { continuation in
+            finish = { continuation.resume(returning: $0) }
+            if Task.isCancelled {
+                choose(nil)
+            } else {
+                show(self)
+            }
+        }
+    }
 
     func show() {
         for display in displays {
@@ -54,14 +67,14 @@ final class CaptureSelector {
             panels.append(panel)
         }
         guard let key = panels.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? panels.first else {
-            finish(nil)
+            choose(nil)
             return
         }
         key.makeKey()
         move(CGEvent(source: nil)?.location ?? .zero)
     }
 
-    func close() {
+    private func close() {
         for panel in panels { panel.orderOut(nil) }
         panels.removeAll()
     }
@@ -121,8 +134,11 @@ final class CaptureSelector {
     }
 
     func choose(_ selection: CaptureSelection?) {
+        guard !completed else { return }
+        completed = true
         close()
-        finish(selection)
+        finish?(selection)
+        finish = nil
     }
 
     private func window(at pointer: CGPoint) -> CaptureWindow? {

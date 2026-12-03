@@ -28,13 +28,13 @@ final class CaptureEditor: ObservableObject, Identifiable {
 
     var onClose: (() -> Void)?
 
-    init(source: URL, dimensions: CaptureDimensions, saveFolder: URL?) async throws {
+    init(source: URL, dimensions: CaptureDimensions, saveFolder: URL?, dragDirectory: URL? = nil) async throws {
         self.saveFolder = saveFolder
         state = try await core.call("open", [
             "source": source.path, "width": dimensions.width, "height": dimensions.height,
             "scale": dimensions.scale, "seed": UInt64.random(in: UInt64.min...UInt64.max)
         ]).state
-        dragDirectory = try CaptureFiles.temporaryDirectory()
+        self.dragDirectory = try dragDirectory ?? CaptureFiles.temporaryDirectory()
     }
 
     func show() {
@@ -211,10 +211,13 @@ final class CaptureEditor: ObservableObject, Identifiable {
         }
     }
 
-    func drag() -> NSItemProvider {
+    func drag(
+        write: @escaping @MainActor @Sendable (CaptureFrame, URL) async throws -> URL = {
+            try await CaptureFiles.write($0, to: $1)
+        }
+    ) -> NSItemProvider {
         let provider = NSItemProvider()
         let frames = render()
-        let folder = dragDirectory
         let name = CaptureFiles.screenshotName()
         provider.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier,
                                             fileOptions: [], visibility: .all) { completion in
@@ -223,7 +226,9 @@ final class CaptureEditor: ObservableObject, Identifiable {
                 do {
                     let frame = try await frames.value
                     try Task.checkCancellation()
-                    let result = try await CaptureFiles.write(frame, to: folder.appendingPathComponent(name))
+                    let folder = try CaptureFiles.temporaryDirectory()
+                    defer { try? FileManager.default.removeItem(at: folder) }
+                    let result = try await write(frame, folder.appendingPathComponent(name))
                     completion(result, false, nil)
                     progress.completedUnitCount = 1
                 } catch {
@@ -261,7 +266,7 @@ final class CaptureEditor: ObservableObject, Identifiable {
         }
     }
 
-    private func close() {
+    func close() {
         exportTask?.cancel()
         window?.close()
         window = nil

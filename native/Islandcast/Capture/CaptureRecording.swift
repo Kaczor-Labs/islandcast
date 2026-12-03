@@ -4,20 +4,26 @@
 
 import AVFoundation
 import Foundation
+import ObjectiveC
 import ScreenCaptureKit
 
 @available(macOS 15, *)
 @MainActor
 final class CaptureRecording: NSObject, SCRecordingOutputDelegate, SCStreamDelegate {
+    private static var discardedDelegateKey: UInt8 = 0
+
     private let file: URL
     private let complete: (Result<URL, Error>) -> Void
-    private var stream: SCStream?
+    private var stopCapture: (() async throws -> Void)?
     private var output: SCRecordingOutput?
     private var activity: NSObjectProtocol?
     private var disk: DispatchSourceFileSystemObject?
     private var lastDiskCheck: TimeInterval = 0
-    private var stopping = false
+    private var stopTask: Task<Void, Error>?
+    private var starting = true
+    private var startResult: Result<URL, Error>?
     private var completed = false
+    private var discarded = false
 
     enum Failure: LocalizedError {
         case noSpace
@@ -25,8 +31,9 @@ final class CaptureRecording: NSObject, SCRecordingOutputDelegate, SCStreamDeleg
         var errorDescription: String? { "There is not enough space to record." }
     }
 
-    init(file: URL, complete: @escaping (Result<URL, Error>) -> Void) {
+    init(file: URL, stopCapture: (() async throws -> Void)? = nil, complete: @escaping (Result<URL, Error>) -> Void) {
         self.file = file
+        self.stopCapture = stopCapture
         self.complete = complete
     }
 
@@ -82,7 +89,7 @@ final class CaptureRecording: NSObject, SCRecordingOutputDelegate, SCStreamDeleg
         outputConfig.videoCodecType = preferences.hevc ? .hevc : .h264
         let output = SCRecordingOutput(configuration: outputConfig, delegate: self)
         try stream.addRecordingOutput(output)
-        self.stream = stream
+        stopCapture = { try await stream.stopCapture() }
         self.output = output
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.idleSystemSleepDisabled, .userInitiated], reason: "Recording the screen"
@@ -90,20 +97,50 @@ final class CaptureRecording: NSObject, SCRecordingOutputDelegate, SCStreamDeleg
         do {
             try await stream.startCapture()
         } catch {
-            completed = true
-            release()
+            if !Task.isCancelled {
+                completed = true
+                release()
+            }
             throw error
         }
     }
 
+    func didStart() {
+        starting = false
+        if let result = startResult {
+            startResult = nil
+            finish(result)
+        }
+    }
+
     func stop() async {
-        guard let stream, !stopping, !completed else { return }
-        stopping = true
+        guard !completed, stopTask == nil, let stopTask = stopStream() else { return }
         do {
-            try await stream.stopCapture()
+            try await stopTask.value
         } catch {
             finish(.failure(error))
         }
+    }
+
+    func discard() async {
+        discarded = true
+        completed = true
+        startResult = nil
+        if let output {
+            // Keep the weak delegate alive while ScreenCaptureKit still owns the output.
+            objc_setAssociatedObject(output, &Self.discardedDelegateKey, self, .OBJC_ASSOCIATION_RETAIN)
+        }
+        if let stopTask = stopStream() { _ = await stopTask.result }
+        release()
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    private func stopStream() -> Task<Void, Error>? {
+        if let stopTask { return stopTask }
+        guard let stopCapture else { return nil }
+        let task = Task { try await stopCapture() }
+        stopTask = task
+        return task
     }
 
     nonisolated func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
@@ -147,12 +184,18 @@ final class CaptureRecording: NSObject, SCRecordingOutputDelegate, SCStreamDeleg
         Task { await stop() }
     }
 
-    private func finish(_ result: Result<URL, Error>) {
-        guard !completed else { return }
-        completed = true
-        if let stream, !stopping {
-            Task { try? await stream.stopCapture() }
+    func finish(_ result: Result<URL, Error>) {
+        if discarded {
+            try? FileManager.default.removeItem(at: file)
+            return
         }
+        guard !completed else { return }
+        if starting {
+            if startResult == nil { startResult = result }
+            return
+        }
+        completed = true
+        _ = stopStream()
         release()
         complete(result)
     }
@@ -160,7 +203,7 @@ final class CaptureRecording: NSObject, SCRecordingOutputDelegate, SCStreamDeleg
     private func release() {
         disk?.cancel()
         disk = nil
-        stream = nil
+        stopCapture = nil
         output = nil
         if let activity {
             ProcessInfo.processInfo.endActivity(activity)

@@ -14,6 +14,8 @@ use rustix::process::{
 
 use super::socket;
 
+const DEFAULT_DISCONNECT_GRACE: Duration = Duration::from_secs(1);
+
 pub(crate) fn serve(
     stream: &UnixStream,
     handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
@@ -44,7 +46,7 @@ pub(crate) fn serve_with_writer(
 fn serve_with_disconnect_deadline(
     stream: &UnixStream,
     write: impl Fn(&UnixStream, &Frame) -> io::Result<()> + Sync,
-    grace: Duration,
+    extraction_grace: Duration,
     expire: impl FnOnce() + Send,
     handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
 ) -> io::Result<()> {
@@ -84,11 +86,14 @@ fn serve_with_disconnect_deadline(
             }
             let _ = stream.shutdown(Shutdown::Both);
             if result.is_err() {
-                if extraction {
-                    control.finish_or_expire(grace, expire);
+                let grace = if extraction {
+                    extraction_grace
                 } else if kind == Kind::Speech {
-                    control.finish_or_expire(Duration::ZERO, expire);
-                }
+                    Duration::ZERO
+                } else {
+                    DEFAULT_DISCONNECT_GRACE
+                };
+                control.finish_or_expire(grace, expire);
             }
             result
         }) {
@@ -270,12 +275,12 @@ impl Control {
         {
             let mut state = self.lock();
             state.tool = Some(pid);
-            if let Some(reason) = state.stop {
+            if state.stop.is_some() {
                 debug_assert!(
                     state.on_stop.is_none(),
                     "raw tools have no cancellation callback"
                 );
-                let _ = state.stop(reason);
+                let _ = kill_process(pid, Signal::KILL);
             }
         }
         let exited = loop {
@@ -430,6 +435,8 @@ impl Drop for FinishOnUnwind<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Command, Stdio};
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -456,25 +463,61 @@ mod tests {
     }
 
     #[test]
+    fn host_loss_before_tool_registration_kills_the_tool() {
+        let control = Control::for_test();
+        control.stop(Stop::Disconnected);
+        let mut child = {
+            let _spawn = crate::worker_tests::lock_spawn();
+            Command::new("/bin/cat")
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let stdin = child.stdin.take().unwrap();
+        let (finished, observed_finish) = mpsc::channel::<()>();
+        let watchdog = thread::spawn(move || {
+            let _ = observed_finish.recv_timeout(Duration::from_secs(2));
+            let _spawn = crate::worker_tests::lock_spawn();
+            drop(stdin);
+        });
+        let status = control.wait_for_tool(child);
+        drop(finished);
+        watchdog.join().unwrap();
+        assert_eq!(
+            status.unwrap().signal(),
+            Some(Signal::KILL.as_raw()),
+            "the tool should be killed before the watchdog closes stdin"
+        );
+    }
+
+    #[test]
     fn host_loss_after_cancel_bounds_the_remaining_extraction() {
+        assert_host_loss_deadline(b"ICJ1\n{\"op\":\"extract\"}", Duration::from_millis(20));
+    }
+
+    #[test]
+    fn host_loss_after_cancel_bounds_the_remaining_compression() {
+        assert_host_loss_deadline(b"ICJ1\n{\"op\":\"compress\"}", Duration::from_secs(1));
+    }
+
+    fn assert_host_loss_deadline(request: &[u8], grace: Duration) {
         let (host, worker) = crate::worker_tests::sockets();
         let (cancelled, observed_cancel) = mpsc::channel();
         let (expired, observed_expiry) = mpsc::channel();
-        let grace = Duration::from_millis(20);
         let runner = thread::spawn(move || {
             serve_with_disconnect_deadline(
                 &worker,
                 socket::write,
-                grace,
+                Duration::from_millis(20),
                 || expired.send(Instant::now()).unwrap(),
                 |_, _, control| {
                     control.wait_until_cancelled();
-                    let start_of_recovery = Instant::now();
+                    let cancellation_time = Instant::now();
                     cancelled.send(()).unwrap();
                     let when = observed_expiry
-                        .recv_timeout(Duration::from_secs(2))
+                        .recv_timeout(Duration::from_secs(3))
                         .expect("the disconnected worker did not enforce its deadline");
-                    assert!(when >= start_of_recovery + grace);
+                    assert!(when >= cancellation_time + grace);
                     Ok(vec![])
                 },
             )
@@ -486,7 +529,7 @@ mod tests {
                 job: 1,
                 sequence: 1,
                 message: Message::Start,
-                payload: [&[Kind::Tools as u8][..], b"ICJ1\n{\"op\":\"extract\"}"].concat(),
+                payload: [&[Kind::Tools as u8][..], request].concat(),
             },
         )
         .unwrap();
