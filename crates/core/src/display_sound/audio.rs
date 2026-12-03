@@ -44,9 +44,7 @@ pub trait AudioOutput {
     fn default_output(&self) -> Option<OutputId>;
 
     /// Returns the device UID when the host can distinguish reuse of an output ID.
-    fn output_uid(&self, _output: OutputId) -> Option<String> {
-        None
-    }
+    fn output_uid(&self, output: OutputId) -> Option<String>;
 
     /// Returns the preferred stereo channel elements for a device.
     fn stereo_channels(&self, output: OutputId) -> Vec<u32>;

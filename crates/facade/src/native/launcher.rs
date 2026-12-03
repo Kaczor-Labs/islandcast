@@ -123,7 +123,15 @@ fn initial_palette() -> Palette {
         .filter(|entry| {
             matches!(
                 Command::for_entry_id(&entry.id),
-                Some(Command::Settings | Command::About | Command::Quit)
+                Some(
+                    Command::Settings
+                        | Command::About
+                        | Command::Quit
+                        | Command::NoiseControlAnc
+                        | Command::NoiseControlTransparency
+                        | Command::NoiseControlAdaptive
+                        | Command::NoiseControlOff
+                )
             )
         })
         .collect();
@@ -153,6 +161,8 @@ fn initial_palette() -> Palette {
                         | Volume50
                         | Volume75
                         | Volume100
+                        | VolumeUp
+                        | VolumeDown
                         | ToggleAppearance
                 )
             )
@@ -171,6 +181,14 @@ fn category_kind(category: &str) -> Kind {
 }
 
 impl Launcher {
+    #[cfg(target_os = "macos")]
+    pub(super) fn set_window_commands(&mut self, commands: Vec<Entry>) {
+        self.palette
+            .get_or_insert_with(initial_palette)
+            .index
+            .replace_kind(Kind::WindowCommand, commands);
+    }
+
     pub(super) fn update(&mut self, input: Input) -> Value {
         let palette = self.palette.get_or_insert_with(initial_palette);
         let env = Environment {

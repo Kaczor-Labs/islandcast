@@ -88,7 +88,7 @@ int main(void) {
                             &native) == IC_OK);
     assert(native.len == 5 && find_text(native, "false") != NULL);
     assert(ic_buf_free(native) == IC_OK);
-    assert(ic_native_update(core, (const uint8_t *)"[2]", 3, &native) == IC_INVALID_ENVELOPE);
+    assert(ic_native_update(core, (const uint8_t *)"[1]", 3, &native) == IC_INVALID_ENVELOPE);
     assert(ic_buf_free(native) == IC_OK);
 
     assert(ic_core_close(core) == IC_OK);

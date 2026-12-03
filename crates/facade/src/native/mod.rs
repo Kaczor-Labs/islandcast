@@ -2,6 +2,8 @@ mod clipboard;
 mod launcher;
 mod pages;
 mod push;
+#[cfg(target_os = "macos")]
+mod system;
 
 use std::path::Path;
 
@@ -14,7 +16,7 @@ use crate::{
     frame_with_limit, protocol, shell::IcDisplay, with_core,
 };
 
-pub(super) const SCHEMA_VERSION: u32 = 2;
+pub(super) const SCHEMA_VERSION: u32 = 3;
 const MAX_NATIVE_FRAME_BYTES: u32 = 9 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -40,6 +42,8 @@ enum Request {
     Music(pages::music::Input),
     SystemMonitor(pages::monitor::Input),
     SystemNotice(pages::notice::Input),
+    #[cfg(target_os = "macos")]
+    System(system::Input),
     Launcher(launcher::Input),
     SettingsSearch {
         query: String,
@@ -62,9 +66,20 @@ pub(super) struct Native {
     music: core_rules::music::Player,
     system_monitor: pages::monitor::Page,
     system_notices: core_rules::system_notices::Monitor,
+    #[cfg(target_os = "macos")]
+    system: system::Host,
 }
 
 impl Native {
+    pub(super) fn needs_main_thread(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.system.started() && !islandcast_mac::is_main_thread()
+        }
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
     fn update(&mut self, request: Request, data: Option<&Path>) -> Result<Value, Status> {
         Ok(match request {
             Request::Placement {
@@ -104,6 +119,16 @@ impl Native {
             Request::Music(input) => input.apply(&mut self.music),
             Request::SystemMonitor(input) => self.system_monitor.update(input),
             Request::SystemNotice(input) => input.apply(&mut self.system_notices),
+            #[cfg(target_os = "macos")]
+            Request::System(input) => {
+                let updates_window_commands = input.updates_window_commands();
+                let result = self.system.update(input, data)?;
+                if updates_window_commands {
+                    self.launcher
+                        .set_window_commands(self.system.window_entries());
+                }
+                result
+            }
             Request::Launcher(input) => self.launcher.update(input),
             Request::SettingsSearch { query } => {
                 let rows: Vec<_> = search::results(&query, usize::MAX).into_iter().map(|row| {
@@ -117,6 +142,10 @@ impl Native {
                 let chord = stored.shortcut();
                 json!({ "chord": chord, "keycaps": chord.map(|chord| chord.keycaps()),
                     "collision": proposed.is_some_and(|chord| {
+                        #[cfg(target_os = "macos")]
+                        if self.system.window_owns_chord(chord) {
+                            return true;
+                        }
                         stored.application_hotkeys.values().any(|other| *other == chord)
                             || stored.file_search_shortcut == Some(chord)
                     }) })
@@ -143,6 +172,9 @@ unsafe extern "C" fn ic_native_update(
     // SAFETY: The caller guarantees exclusive handle access and a readable input.
     unsafe {
         with_core(core, |core| {
+            if core.native.needs_main_thread() {
+                return Err(INVALID_ARGUMENT);
+            }
             let input =
                 protocol::object_text(frame_with_limit(data, len, MAX_NATIVE_FRAME_BYTES)?)?;
             let schema: Schema = serde_json::from_str(input).map_err(|_| INVALID_ENVELOPE)?;

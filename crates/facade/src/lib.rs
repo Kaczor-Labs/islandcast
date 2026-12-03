@@ -33,7 +33,7 @@ const INVALID_ENVELOPE: Status = -6;
 const UNSUPPORTED_VERSION: Status = -7;
 const QUEUE_FULL: Status = -8;
 const INTERNAL: Status = -9;
-const ABI_VERSION: u32 = 7;
+const ABI_VERSION: u32 = 8;
 const MAX_FRAME_BYTES: u32 = 64 * 1024;
 
 #[derive(Default)]
@@ -191,6 +191,10 @@ unsafe extern "C" fn ic_core_open(data: *const u8, len: u32, out: *mut *mut IcCo
 unsafe extern "C" fn ic_core_close(core: *mut IcCore) -> Status {
     boundary(|| {
         if core.is_null() {
+            return Err(INVALID_ARGUMENT);
+        }
+        // SAFETY: The caller guarantees exclusive access to a live handle.
+        if unsafe { &*core }.native.needs_main_thread() {
             return Err(INVALID_ARGUMENT);
         }
         // SAFETY: ic_core_open allocated this box and the caller relinquishes it here.
