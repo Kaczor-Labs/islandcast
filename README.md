@@ -2,7 +2,7 @@
 
 A Dynamic Island for macOS that grows into a launcher. The native shell uses SwiftUI and AppKit with rules from the Rust core. It shows a pill at the top centre of an external display.
 
-Status: experimental. The native shell currently shows the resting pill. The legacy GPUI build remains available while its launcher, Settings and other features move to the native app.
+Status: experimental. The native shell shows the pill, the launcher that grows out of it with the Waiting page, and the Settings window. The legacy GPUI build remains available while its other features move to the native app.
 
 ## Run
 
