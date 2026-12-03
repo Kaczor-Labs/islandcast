@@ -68,6 +68,7 @@ python3 -B -m unittest scripts/test-repo-guards.py
 python3 -B scripts/repo-guards.py
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+python3 native/Islandcast/Design/check-tokens.py
 xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
   -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES \
   -derivedDataPath target/xcode build

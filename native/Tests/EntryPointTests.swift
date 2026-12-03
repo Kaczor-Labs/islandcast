@@ -1,3 +1,4 @@
+import AVFoundation
 import CIslandcast
 import Darwin
 import Dispatch
@@ -65,6 +66,157 @@ final class EntryPointTests: XCTestCase {
         XCTAssertNil(try job.next())
     }
 
+    func testMediaWorkerStagesRetinaPNGAndCancelsBeforePublishing() throws {
+        let folder = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("still.rgba")
+        let destination = folder.appendingPathComponent("Still.png")
+        try Data(repeating: 255, count: 8 * 8 * 4).write(to: source)
+        try Data("existing".utf8).write(to: destination)
+        let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+            .appendingPathComponent("Islandcast.app/Contents/MacOS/islandcast")
+        let payload = Data("media:1\n".utf8) + (try JSONSerialization.data(withJSONObject: [
+            "op": "still", "source": source.path, "destination": destination.path,
+            "width": 8, "height": 8, "scale": 2.0
+        ]))
+
+        for cancel in [true, false] {
+            let job = try WorkerJob(id: 1, kind: UInt8(IC_WORKER_MEDIA), input: payload, executable: executable)
+            XCTAssertEqual(try job.next()?.message, UInt8(IC_WORKER_HELLO))
+            let question = try XCTUnwrap(job.next())
+            XCTAssertEqual(question.message, UInt8(IC_WORKER_QUESTION), String(decoding: question.data, as: UTF8.self))
+            guard question.message == IC_WORKER_QUESTION else { return }
+            let published = folder.appendingPathComponent("Still (1).png")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: published.path))
+            if cancel {
+                job.cancel()
+                XCTAssertEqual(try job.next()?.message, UInt8(IC_WORKER_ERROR))
+                XCTAssertFalse(FileManager.default.fileExists(atPath: published.path))
+            } else {
+                try job.answer(question: question.sequence, data: Data("publish".utf8))
+                let result = try XCTUnwrap(job.next())
+                XCTAssertEqual(result.message, UInt8(IC_WORKER_DONE))
+                XCTAssertEqual(String(decoding: result.data, as: UTF8.self), published.path)
+                let png = try Data(contentsOf: published)
+                XCTAssertEqual(png.prefix(8), Data([137, 80, 78, 71, 13, 10, 26, 10]))
+                let density = try XCTUnwrap(png.range(of: Data("pHYs".utf8)))
+                XCTAssertEqual(Array(png[density.upperBound..<(density.upperBound + 4)]), [0, 0, 22, 37])
+            }
+            XCTAssertNil(try job.next())
+            XCTAssertEqual(try Data(contentsOf: destination), Data("existing".utf8))
+            XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains {
+                $0.hasPrefix(".islandcast-pending-")
+            })
+        }
+    }
+
+    func testMediaWorkerRecoversAndConvertsPendingMovie() throws {
+        let folder = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("pending-2147483647-\(UUID().uuidString).mov")
+        let destination = folder.appendingPathComponent("Recovered.mp4")
+        try writeFakeMovie(to: source)
+        let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+            .appendingPathComponent("Islandcast.app/Contents/MacOS/islandcast")
+        let payload = Data("media:1\n".utf8) + (try JSONSerialization.data(withJSONObject: [
+            "op": "movie", "source": source.path, "destination": destination.path, "recover": true
+        ]))
+        let job = try WorkerJob(id: 1, kind: UInt8(IC_WORKER_MEDIA), input: payload, executable: executable)
+        XCTAssertEqual(try job.next()?.message, UInt8(IC_WORKER_HELLO))
+        let question = try XCTUnwrap(job.next())
+        XCTAssertEqual(question.message, UInt8(IC_WORKER_QUESTION), String(decoding: question.data, as: UTF8.self))
+        guard question.message == IC_WORKER_QUESTION else { return }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        try job.answer(question: question.sequence, data: Data("publish".utf8))
+        XCTAssertEqual(try job.next()?.message, UInt8(IC_WORKER_DONE))
+        XCTAssertNil(try job.next())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        let bytes = try Data(contentsOf: destination)
+        XCTAssertEqual(String(decoding: bytes[4..<8], as: UTF8.self), "ftyp")
+    }
+
+    private func writeFakeMovie(to url: URL) throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 32, AVVideoHeightKey: 32
+        ])
+        let frames = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        writer.add(input)
+        guard writer.startWriting() else { throw try XCTUnwrap(writer.error) }
+        writer.startSession(atSourceTime: .zero)
+        let pool = try XCTUnwrap(frames.pixelBufferPool)
+        var pixelBuffer: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixelBuffer), kCVReturnSuccess)
+        let frame = try XCTUnwrap(pixelBuffer)
+        CVPixelBufferLockBaseAddress(frame, [])
+        if let address = CVPixelBufferGetBaseAddress(frame) {
+            memset(address, 255, CVPixelBufferGetDataSize(frame))
+        }
+        CVPixelBufferUnlockBaseAddress(frame, [])
+        XCTAssertTrue(frames.append(frame, withPresentationTime: .zero))
+        XCTAssertTrue(frames.append(frame, withPresentationTime: CMTime(value: 1, timescale: 2)))
+        writer.endSession(atSourceTime: CMTime(value: 1, timescale: 1))
+        input.markAsFinished()
+        let finished = expectation(description: "fake movie finished")
+        writer.finishWriting { finished.fulfill() }
+        wait(for: [finished], timeout: 5)
+        XCTAssertEqual(writer.status, .completed)
+    }
+
+    func testToolsWorkerStagesScriptOutput() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let stage = home.appendingPathComponent("attempt", isDirectory: true)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
+        let tool = try script("""
+            # @raycast.title Fixture
+            # @raycast.mode fullOutput
+            # @raycast.argument1 {"type":"text","placeholder":"Value"}
+            printf '%s' "$1"
+            /usr/bin/head -c 300000 /dev/zero
+            /usr/bin/head -c 300000 /dev/zero >&2
+            exit 4
+            """, under: home)
+        let argument = "one argument; with punctuation"
+        let job = try start(IC_WORKER_TOOLS, [
+            "op": "script_command", "program": tool.path, "directory": home.path,
+            "arguments": [argument], "stage": stage.path
+        ])
+        let result = try object(reply(job, until: IC_WORKER_DONE))
+        XCTAssertNil(try job.next())
+        XCTAssertEqual((result["exit"] as? [String: Int])?["code"], 4)
+        XCTAssertEqual(result["truncated"] as? Bool, true)
+        let stdout = try Data(contentsOf: stage.appendingPathComponent("stdout"))
+        let stderr = try Data(contentsOf: stage.appendingPathComponent("stderr"))
+        XCTAssertEqual(stdout.prefix(argument.utf8.count), Data(argument.utf8))
+        XCTAssertEqual(stdout.count, 256 * 1024)
+        XCTAssertEqual(stderr.count, 256 * 1024)
+    }
+
+    func testToolsWorkerReadsQuotaThroughTheCli() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let tool = try script("""
+            test "$1" = app-server || exit 2
+            IFS= read -r initialize
+            IFS= read -r initialized
+            IFS= read -r usage
+            case "$usage" in *account/rateLimits/read*) ;; *) exit 3 ;; esac
+            printf '%s\\n' '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":8,"windowDurationMins":300}}}}'
+            exec /bin/sleep 90
+            """, under: home)
+        let job = try start(IC_WORKER_TOOLS, [
+            "op": "ai_usage", "now": 123,
+            "account": ["id": "00000000-0000-0000-0000-000000000001", "provider": "codex",
+                        "label": "Fixture", "binary": tool.path]
+        ])
+        let result = try object(reply(job, until: IC_WORKER_DONE))
+        XCTAssertNil(try job.next())
+        XCTAssertEqual(result["observed_at"] as? Int, 123)
+        XCTAssertEqual((result["windows"] as? [[String: Any]])?.first?["remaining_percent"] as? Double, 92)
+    }
 
     func testArchiveCanCancelWhileWaitingForPassword() throws {
         let home = try temporaryHome()

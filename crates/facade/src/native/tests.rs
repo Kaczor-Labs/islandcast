@@ -286,7 +286,7 @@ fn process_snapshot_refuses_a_stale_generation_through_the_abi() {
         }
     }
 
-    let spawn = crate::worker_tests::SPAWN.lock().unwrap();
+    let spawn = crate::worker_tests::lock_spawn();
     let mut child = Fixture(
         Command::new("/bin/cat")
             .stdin(Stdio::piped())

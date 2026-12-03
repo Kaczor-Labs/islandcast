@@ -74,20 +74,7 @@ fn serve_with_disconnect_deadline(
     flow.worker(&hello)?;
     write(stream, &hello)?;
 
-    let control = Control {
-        state: Mutex::new(State {
-            flow,
-            replies: Replies::default(),
-            question: None,
-            answer: None,
-            stop: None,
-            finished: false,
-            tool: None,
-            on_stop: None,
-            cancelled_reply: None,
-        }),
-        changed: Condvar::new(),
-    };
+    let control = Control::new(flow);
     thread::scope(|scope| {
         let ingress = thread::Builder::new().spawn_scoped(scope, || control.receive(stream))?;
         let egress = match thread::Builder::new().spawn_scoped(scope, || {
@@ -134,6 +121,7 @@ struct State {
     stop: Option<Stop>,
     finished: bool,
     tool: Option<Pid>,
+    committed: bool,
     on_stop: Option<Box<dyn FnOnce() + Send>>,
     cancelled_reply: Option<Vec<u8>>,
 }
@@ -157,6 +145,34 @@ pub(crate) struct Control {
 }
 
 impl Control {
+    fn new(flow: Flow) -> Self {
+        Self {
+            state: Mutex::new(State {
+                flow,
+                replies: Replies::default(),
+                question: None,
+                answer: None,
+                stop: None,
+                finished: false,
+                tool: None,
+                committed: false,
+                on_stop: None,
+                cancelled_reply: None,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test() -> Self {
+        Self::new(Flow::new(1))
+    }
+
+    #[cfg(test)]
+    pub(super) fn cancel_for_test(&self) {
+        self.stop(Stop::Cancelled);
+    }
+
     pub(crate) fn progress(&self, bytes: Vec<u8>) {
         let mut state = self.lock();
         if state.stop.is_none() && state.replies.progress(bytes) {
@@ -195,7 +211,15 @@ impl Control {
         self.lock().stop.is_some()
     }
 
-    #[cfg(target_os = "macos")]
+    pub(super) fn begin_publish(&self) -> io::Result<()> {
+        let mut state = self.lock();
+        if state.stop.is_some() {
+            return Err(io::Error::new(ErrorKind::Interrupted, "worker cancelled"));
+        }
+        state.committed = true;
+        Ok(())
+    }
+
     pub(super) fn on_stop(&self, callback: impl FnOnce() + Send + 'static) {
         let mut state = self.lock();
         if state.stop.is_none() {
@@ -203,6 +227,19 @@ impl Control {
         } else {
             drop(state);
             callback();
+        }
+    }
+
+    pub(super) fn cancellation_socket(&self) -> io::Result<UnixStream> {
+        let (read, write) = UnixStream::pair()?;
+        self.on_stop(move || drop(write));
+        if self.cancelled() {
+            Err(io::Error::new(
+                ErrorKind::Interrupted,
+                "worker job cancelled",
+            ))
+        } else {
+            Ok(read)
         }
     }
 
@@ -258,7 +295,7 @@ impl Control {
 
     fn finish(&self, result: io::Result<Vec<u8>>) {
         let mut state = self.lock();
-        let reply = if state.stop == Some(Stop::Cancelled) {
+        let reply = if state.stop == Some(Stop::Cancelled) && !state.committed {
             Err(state
                 .cancelled_reply
                 .take()
@@ -377,6 +414,28 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn cancellation_before_publish_rejects_the_commit() {
+        let control = Control::for_test();
+        control.cancel_for_test();
+        assert_eq!(
+            control.begin_publish().unwrap_err().kind(),
+            ErrorKind::Interrupted
+        );
+    }
+
+    #[test]
+    fn cancellation_after_commit_preserves_done() {
+        let control = Control::for_test();
+        control.begin_publish().unwrap();
+        control.cancel_for_test();
+        control.finish(Ok(b"saved.png".to_vec()));
+        assert_eq!(
+            control.lock().replies.take(),
+            Some((Message::Done, b"saved.png".to_vec()))
+        );
+    }
+
+    #[test]
     fn host_loss_after_cancel_bounds_the_remaining_extraction() {
         let (host, worker) = crate::worker_tests::sockets();
         let (cancelled, observed_cancel) = mpsc::channel();
@@ -426,7 +485,7 @@ mod tests {
         observed_cancel
             .recv_timeout(Duration::from_secs(2))
             .unwrap();
-        drop(host);
+        crate::worker_tests::close_socket(host);
         assert_eq!(
             runner.join().unwrap().unwrap_err().kind(),
             ErrorKind::BrokenPipe

@@ -25,9 +25,10 @@ Executable files in one folder become launcher commands. Islandcast reads the sa
 - The launcher shows the declared arguments inline on the selected row. An empty required field blocks the run and takes the caret.
 - The script runs as itself with `Command::new`. Each value is its own argument and no shell reads it. An empty optional value is passed as an empty string, so later positions stay put. A `percentEncoded` value is encoded like `encodeURIComponent`. A dropdown value must be one of its listed values.
 - The working folder is the script's folder. The environment is Islandcast's, plus `ISLANDCAST=1`. Standard input is empty.
-- The script runs in its own process group. After 15 seconds the group gets SIGTERM, then SIGKILL 2 seconds later.
+- The host scans the folder and builds the argument vector with the core parser. It sends that plan to a `tools` worker. The worker checks the current executable header and argument count before starting the script.
+- The script runs in its own process group. Cancel or loss of the host kills the group. After 15 seconds the worker sends SIGTERM and allows up to 2 more seconds before SIGKILL. The worker reaps the script before returning.
 - The first 256 KB of stdout and of stderr are kept. Core can retain bounded chunks for each stream and report whether either stream was cut. The worker keeps reading both pipes to the end, so a chatty script never blocks on a full pipe.
-- Runs happen off the main thread and wait on the process and its pipes, never on a polling loop.
+- Runs happen off the main thread and wait on the process and its pipes, never on a polling loop. The worker saves the raw streams in the host's attempt directory and returns exit metadata through the [worker protocol](workers.md#script-commands-and-ai-usage).
 
 ## Output
 

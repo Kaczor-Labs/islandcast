@@ -2,7 +2,7 @@ use std::io::{self, ErrorKind, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::{
-    Mutex,
+    Mutex, MutexGuard, PoisonError,
     mpsc::{self, Receiver},
 };
 use std::time::{Duration, Instant};
@@ -15,6 +15,9 @@ use crate::worker::{
     ic_worker_read, ic_worker_run, ic_worker_send, serve, serve_with_writer, write_with_timeout,
 };
 use crate::{IcBuf, OK, ic_buf_free};
+
+#[path = "worker_process_tests.rs"]
+mod process;
 
 fn open(socket: &UnixStream, kind: Kind, payload: &[u8]) -> *mut IcWorker {
     let mut worker = ptr::null_mut();
@@ -50,14 +53,25 @@ fn next(worker: *mut IcWorker) -> (i32, u8, u64, Vec<u8>) {
     }
 }
 
-// Darwin sets close-on-exec after socketpair. Keep test spawns out of that window.
-pub(crate) static SPAWN: Mutex<()> = Mutex::new(());
+// Process creation can copy descriptors before close-on-exec takes effect (fork/exec on
+// Linux, posix_spawn on Darwin). Rust also sets close-on-exec after socketpair on Darwin.
+// Serialize test socket creation, closes that must produce EOF or a broken pipe, and spawns.
+static SPAWN: Mutex<()> = Mutex::new(());
+
+pub(crate) fn lock_spawn() -> MutexGuard<'static, ()> {
+    SPAWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 pub(crate) fn sockets() -> (UnixStream, UnixStream) {
-    let _spawn = SPAWN.lock().unwrap();
+    let _spawn = lock_spawn();
     let (host, worker) = UnixStream::pair().unwrap();
     host.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     (host, worker)
+}
+
+pub(crate) fn close_socket(socket: UnixStream) {
+    let _spawn = lock_spawn();
+    drop(socket);
 }
 
 fn run_worker<T: Send + 'static>(worker: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
@@ -156,7 +170,7 @@ fn host_death_unblocks_a_worker_waiting_for_an_answer() {
     assert_eq!(next(job).1, Message::Question as u8);
     // SAFETY: The job has no overlapping calls and is closed exactly once.
     assert_eq!(unsafe { ic_worker_close(job) }, OK);
-    drop(host);
+    close_socket(host);
     assert!(
         runner
             .recv_timeout(Duration::from_secs(5))
@@ -211,11 +225,7 @@ fn a_stalled_writer_cancels_the_job() {
 fn failed_cancel_write_does_not_turn_premature_eof_into_a_clean_end() {
     let (host, peer) = sockets();
     let job = open(&host, Kind::Web, b"");
-    {
-        // A fork can temporarily keep the peer open even when close-on-exec is set.
-        let _spawn = SPAWN.lock().unwrap();
-        drop(peer);
-    }
+    close_socket(peer);
     let started = Instant::now();
     // SAFETY: The job is live, and Cancel's payload is empty.
     let send = unsafe { ic_worker_send(job, Message::Cancel as u8, 0, ptr::null(), 0) };
@@ -277,7 +287,7 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
         assert_eq!(group, 1);
         assert_ne!(status, OK);
     });
-    let spawn = SPAWN.lock().unwrap();
+    let spawn = lock_spawn();
     let job = open(&host, Kind::Tools, payload.as_bytes());
     assert_eq!(next(job).1, Message::Hello as u8);
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -297,7 +307,7 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
     drop(spawn);
     // SAFETY: The job has no overlapping calls and is closed exactly once.
     assert_eq!(unsafe { ic_worker_close(job) }, OK);
-    drop(host);
+    close_socket(host);
     runner
         .recv_timeout(Duration::from_secs(5))
         .expect("worker did not finish");
@@ -305,5 +315,90 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
     assert_eq!(
         waitpid(Some(pid), WaitOptions::NOHANG).unwrap_err(),
         Errno::CHILD
+    );
+}
+
+#[test]
+fn abi_extended_worker_invokes_the_movie_codec_and_publishes_only_after_answer() {
+    use crate::worker::ic_worker_run_media;
+    use std::ffi::{CStr, c_char};
+    use std::os::unix::ffi::OsStrExt;
+
+    extern "C" fn codec(source: *const c_char, output: *const c_char, _: f64, _: f64) -> i32 {
+        // SAFETY: Both paths come from the synchronous codec entry point and stay live.
+        let (source, output) = unsafe { (CStr::from_ptr(source), CStr::from_ptr(output)) };
+        let path = |bytes| Path::new(std::ffi::OsStr::from_bytes(bytes));
+        i32::from(std::fs::copy(path(source.to_bytes()), path(output.to_bytes())).is_err())
+    }
+
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("Input.mov");
+    let destination = folder.path().join("Output.mp4");
+    std::fs::write(&source, b"recording").unwrap();
+    let request =
+        serde_json::json!({"op":"movie","source":source,"destination":destination,"recover":false});
+    let input = [b"media:1\n".as_slice(), request.to_string().as_bytes()].concat();
+    let (host, worker) = sockets();
+    let runner = run_worker(move || {
+        // SAFETY: The worker socket, out flag and codec stay live until the call returns.
+        unsafe { ic_worker_run_media(worker.as_raw_fd(), &mut 0, Some(codec)) }
+    });
+    let job = open(&host, Kind::Media, &input);
+    assert_eq!(next(job).1, Message::Hello as u8);
+    let (status, tag, sequence, data) = next(job);
+    assert_eq!(
+        (status, tag, data.as_slice()),
+        (OK, Message::Question as u8, b"publish".as_slice())
+    );
+    assert!(!destination.exists());
+    // SAFETY: The worker is live and the payload stays borrowed for this call.
+    assert_eq!(
+        unsafe { ic_worker_send(job, Message::Answer as u8, sequence, b"publish".as_ptr(), 7) },
+        OK
+    );
+    assert_eq!(next(job).1, Message::Done as u8);
+    // SAFETY: All other calls have completed and the worker is closed exactly once.
+    assert_eq!(unsafe { ic_worker_close(job) }, OK);
+    assert_eq!(runner.recv_timeout(Duration::from_secs(5)).unwrap(), OK);
+    assert_eq!(std::fs::read(destination).unwrap(), b"recording");
+}
+
+#[test]
+fn explicit_replace_updates_the_confirmed_filename_and_exclusive_rejects_a_collision() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("Still.rgba");
+    let destination = folder.path().join("Still.png");
+    std::fs::write(&source, [255; 4]).unwrap();
+    std::fs::write(&destination, b"existing").unwrap();
+
+    for (publication, terminal) in [("exclusive", Message::Error), ("replace", Message::Done)] {
+        let request = serde_json::json!({"op":"still","source":source,"destination":destination,
+            "width":1,"height":1,"scale":1.0,"publication":publication});
+        let input = [b"media:1\n".as_slice(), request.to_string().as_bytes()].concat();
+        let (host, worker) = sockets();
+        let runner = run_worker(move || {
+            // SAFETY: The worker socket and writable out flag stay live until the call returns.
+            unsafe { ic_worker_run(worker.as_raw_fd(), &mut 0) }
+        });
+        let job = open(&host, Kind::Media, &input);
+        assert_eq!(next(job).1, Message::Hello as u8);
+        let (status, tag, sequence, _) = next(job);
+        assert_eq!((status, tag), (OK, Message::Question as u8));
+        assert_eq!(std::fs::read(&destination).unwrap(), b"existing");
+        // SAFETY: The worker and borrowed payload are live during the call.
+        assert_eq!(
+            unsafe { ic_worker_send(job, Message::Answer as u8, sequence, b"publish".as_ptr(), 7) },
+            OK
+        );
+        assert_eq!(next(job).1, terminal as u8);
+        // SAFETY: All calls have returned and the worker is closed exactly once.
+        assert_eq!(unsafe { ic_worker_close(job) }, OK);
+        assert_eq!(runner.recv_timeout(Duration::from_secs(5)).unwrap(), OK);
+        assert!(!folder.path().join("Still (1).png").exists());
+    }
+    assert!(
+        std::fs::read(destination)
+            .unwrap()
+            .starts_with(b"\x89PNG\r\n\x1a\n")
     );
 }

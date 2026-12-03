@@ -224,8 +224,10 @@ def check_linkage(app: Path, folder: Path) -> None:
         raise CheckError("no nominated exports in the facade header")
     for arch in architectures(binary):
         graph = (folder / f"cargo-{arch}.txt").read_text()
+        static_mac_adapter = re.search(r"^islandcast-mac\s", graph, re.MULTILINE)
         if (not re.search(r"^islandcast-facade\s", graph, re.MULTILINE)
-                or re.search(r"^(?:gpui|objc2)[\w-]*\s", graph, re.MULTILINE | re.IGNORECASE)):
+                or re.search(r"^(?:gpui[\w-]*|islandcast-ui)\s", graph, re.MULTILINE | re.IGNORECASE)
+                or (not static_mac_adapter and re.search(r"^objc2[\w-]*\s", graph, re.MULTILINE | re.IGNORECASE))):
             raise CheckError(f"{arch}: invalid native dependency graph")
         dylibs = run("xcrun", "otool", "-arch", arch, "-L", binary).decode().splitlines()[1:]
         if re.search(r"gpui|objc2", "\n".join(dylibs), re.IGNORECASE):
