@@ -54,9 +54,11 @@ final class TextHost {
         var secureInput: () -> Bool = { IsSecureEventInputEnabled() }
         var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
         var write: ([String: Any], Int) -> Int? = { HostPasteboard.write($0, ifVersion: $1) }
+        var text: () -> String? = { HostPasteboard.text() }
     }
 
     private let pasteEnvironment: PasteEnvironment
+    private let itemsRequest: (@MainActor (String, [String: Any]) async -> [String: Any])?
     let storage = TextStorage()
     @ObservationIgnored private(set) lazy var clipboard = ClipboardHistory { [weak self] in await self?.request($0) ?? [:] }
     private var target: PasteTarget?
@@ -89,14 +91,17 @@ final class TextHost {
     private var snippetWatcher: (any DispatchSourceFileSystemObject)?
     private var snippetReload: Task<Void, Never>?
     private var keywordTarget: PasteTarget?
-    private var keywordPrompt = false
+    private var keywordPromptRevision: Int?
+    var keywordPrompt: Bool { keywordPromptRevision != nil }
     private var secretPending = false
     private var pendingPastePID: pid_t?
     private var opensForKeyword = false
     private var workspaceObserver: NSObjectProtocol?
 
-    init(pasteEnvironment: PasteEnvironment = .init()) {
+    init(pasteEnvironment: PasteEnvironment = .init(),
+         itemsRequest: (@MainActor (String, [String: Any]) async -> [String: Any])? = nil) {
         self.pasteEnvironment = pasteEnvironment
+        self.itemsRequest = itemsRequest
         clipboard.onChange = { [weak self] in self?.refreshClipboard() }
         clipboard.onError = { [weak self] error in self?.report(error) }
     }
@@ -365,6 +370,7 @@ final class TextHost {
     }
 
     func items(_ event: String, _ values: [String: Any] = [:]) async -> [String: Any] {
+        if let itemsRequest { return await itemsRequest(event, values) }
         var input = values
         input["kind"] = "text_items"
         input["event"] = event
@@ -568,19 +574,23 @@ final class TextHost {
         cancelForm = nil
     }
 
-    private func startTextAction(id: String, quicklink: Bool, copy: Bool, target: PasteTarget?,
-                                 rootID: String? = nil, trigger: String? = nil) {
+    @discardableResult
+    func startTextAction(id: String, quicklink: Bool, copy: Bool, target: PasteTarget?,
+                         rootID: String? = nil, trigger: String? = nil) -> Task<Void, Never> {
         actionRevision += 1
         let revision = actionRevision
         let clock = TextClock()
-        let version = NSPasteboard.general.changeCount
+        let version = pasteEnvironment.changeCount()
         var context: [String: Any] = ["id": id, "home": NSHomeDirectory()]
-        context["clipboard"] = HostPasteboard.text()
+        context["clipboard"] = pasteEnvironment.text()
         if !quicklink { context["selection"] = target?.selectedText }
-        if trigger != nil { keywordPrompt = true }
-        Task {
+        if trigger != nil { keywordPromptRevision = revision }
+        return Task {
             let history = await items("placeholder_history")
-            guard revision == actionRevision else { return }
+            guard revision == actionRevision else {
+                if keywordPromptRevision == revision { finishKeyword() }
+                return
+            }
             context["history_ticket"] = history["ticket"]
             await expand(quicklink: quicklink, copy: copy, to: target, rootID: rootID, trigger: trigger,
                          context: context, clock: clock, version: version, revision: revision)
@@ -603,7 +613,10 @@ final class TextHost {
             context["uuids"] = (0..<count).map { _ in UUID().uuidString }
             reply = await items(event, context)
         }
-        guard revision == actionRevision else { return }
+        guard revision == actionRevision else {
+            if keywordPromptRevision == revision { finishKeyword() }
+            return
+        }
         if let fields = reply["fields"], let data = try? JSONSerialization.data(withJSONObject: fields),
            let fields = try? JSONDecoder().decode([Field].self, from: data), !fields.isEmpty {
             if trigger != nil, page == nil {
@@ -697,6 +710,10 @@ final class TextHost {
         }
     }
 
+    static func openSnippetFolder(_ folder: String) -> Int32 {
+        open(folder, O_EVTONLY | O_CLOEXEC)
+    }
+
     func watchSnippets() async {
         let reply = await items("snippet_keywords")
         snippetWatcher?.cancel()
@@ -705,7 +722,7 @@ final class TextHost {
         keywordMonitor = nil
         guard reply["enabled"] as? Bool == true else { return }
         if let folder = reply["folder"] as? String {
-            let descriptor = open(folder, O_EVTONLY)
+            let descriptor = Self.openSnippetFolder(folder)
             if descriptor >= 0 {
                 let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor,
                     eventMask: [.write, .rename, .delete, .extend], queue: .main)
@@ -776,7 +793,7 @@ final class TextHost {
 
     private func finishKeyword(force: Bool = false) {
         guard force || keywordPrompt else { return }
-        keywordPrompt = false
+        keywordPromptRevision = nil
         Task { _ = await items("snippet_prompt_finished") }
     }
 

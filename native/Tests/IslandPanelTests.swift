@@ -462,6 +462,42 @@ extension IslandPanelTests {
 
 extension IslandPanelTests {
     @MainActor
+    func testSnippetWatcherDescriptorClosesOnExec() throws {
+        let descriptor = TextHost.openSnippetFolder(FileManager.default.temporaryDirectory.path)
+        guard descriptor >= 0 else { throw POSIXError(.EIO) }
+        defer { close(descriptor) }
+        XCTAssertEqual(fcntl(descriptor, F_GETFD), FD_CLOEXEC)
+    }
+
+    @MainActor
+    func testStaleKeywordActionFinishesPrompt() async throws {
+        for eventToSuspend in ["placeholder_history", "snippet_expand"] {
+            let (pending, started) = AsyncStream<CheckedContinuation<[String: Any], Never>>.makeStream()
+            let (finished, promptFinished) = AsyncStream<Void>.makeStream()
+            let host = TextHost(pasteEnvironment: .init(changeCount: { 0 }, text: { nil })) { event, _ in
+                if event == eventToSuspend {
+                    return await withCheckedContinuation { started.yield($0) }
+                }
+                if event == "snippet_prompt_finished" { promptFinished.yield(()) }
+                return [:]
+            }
+            let action = host.startTextAction(id: "test", quicklink: false, copy: false, target: nil, trigger: ";test")
+            var requests = pending.makeAsyncIterator()
+            let suspended = await requests.next()
+            let reply = try XCTUnwrap(suspended)
+            XCTAssertTrue(host.keywordPrompt)
+            host.closed()
+            reply.resume(returning: [:])
+            await action.value
+            XCTAssertFalse(host.keywordPrompt, "The prompt stayed open after \(eventToSuspend)")
+            if !host.keywordPrompt {
+                var completions = finished.makeAsyncIterator()
+                _ = await completions.next()
+            }
+        }
+    }
+
+    @MainActor
     func testDelayedPasteKeepsTheCapturedProcessAndClipboardVersion() async {
         var frontmost: pid_t? = 42
         var changeCount = 7
