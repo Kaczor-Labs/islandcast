@@ -292,7 +292,7 @@ final class Launcher {
         case ("command", let id?) where id.hasPrefix("command:noise-control-"):
             if let message = runNoiseControl(id) { error = message } else { close() }
         case ("command", let id?):
-            runPageCommand(id, screen.query)
+            if features?.command(id) != true { runPageCommand(id, screen.query) }
         case ("system", let id?):
             let targets = quitTargets
             let run = { [weak self] in
@@ -313,8 +313,6 @@ final class Launcher {
             if let changes = raw["settings"] as? [String: Any] {
                 preferences.save(changes, ranking: effect.ranking, notify: false)
             }
-        case ("command", let id?):
-            _ = features?.command(id)
         case ("text_item", let id?):
             features?.rootItem(id, action: raw["action"] as? String ?? "open")
         default:

@@ -29,6 +29,41 @@ final class IslandPanelTests: XCTestCase {
 }
 
 extension IslandPanelTests {
+    @MainActor
+    func testLauncherRoutesTextAndPageCommands() throws {
+        let core = NativeCore()
+        XCTAssertTrue(core.open(dataRoot: []))
+        defer { core.close() }
+        let preferences = Preferences(file: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathComponent("settings.json"))
+        let launcher = Launcher(core: core, preferences: preferences)
+        let features = TextHost()
+        launcher.features = features
+        defer { features.closed() }
+        var pageCommands: [String] = []
+        var pageQueries: [String] = []
+        launcher.runPageCommand = { id, query in
+            pageCommands.append(id)
+            pageQueries.append(query)
+        }
+        launcher.load()
+        launcher.update("page_commands", ["pages": ["day": true]])
+
+        launcher.query("Search Emoji")
+        let emoji = try XCTUnwrap(launcher.screen.rows.first { $0.item == "command:search-emoji" }?.row)
+        launcher.update("row", ["row": emoji])
+        XCTAssertEqual(features.page, .emoji)
+        XCTAssertTrue(pageCommands.isEmpty)
+
+        features.closed()
+        launcher.query("Day")
+        let day = try XCTUnwrap(launcher.screen.rows.first { $0.item == "day:open" }?.row)
+        launcher.update("row", ["row": day])
+        XCTAssertEqual(pageCommands, ["day:open"])
+        XCTAssertEqual(pageQueries, ["Day"])
+        XCTAssertNil(features.page)
+    }
+
     func testReversalStartsFromTheInFlightOutline() {
         let pill = CGRect(x: 350, y: 680, width: 100, height: 24)
         let launcher = CGRect(x: 25, y: 229, width: 750, height: 475)

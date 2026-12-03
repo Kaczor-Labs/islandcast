@@ -8,7 +8,7 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 
 The native launcher uses the core palette for rows, keys and effects. The IME owns marked text and its keys while a composition is active. Search and action-menu filtering keep the last committed query during composition. Committing inserts or replaces the marked range and publishes the resulting query once. A key that commits an IME candidate never activates a launcher result. Dismissing the panel discards pending composition.
 
-The native launcher routes island page commands and the countdown and alarm commands through the existing core palette. Back and Escape leave a page and return to the search that opened it.
+The native launcher routes text and island page commands through the core palette. Text features handle their own commands. Other commands in the same route go to the island pages with the current query, including countdown and alarm commands. Back and Escape leave a page and return to the search that opened it.
 
 ## Invariants
 
