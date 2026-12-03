@@ -34,7 +34,7 @@ final class NativeCore {
         return (try? JSONDecoder().decode(Bool.self, from: reply)) ?? false
     }
 
-    nonisolated private static func openHandle(_ dataRoot: [UInt8]? = nil) -> OpaquePointer? {
+    nonisolated static func openHandle(_ dataRoot: [UInt8]? = nil) -> OpaquePointer? {
         let root = dataRoot ?? homePath("Library/Application Support/Islandcast") ?? []
         var handle: OpaquePointer?
         let status = root.withUnsafeBufferPointer {
@@ -43,11 +43,18 @@ final class NativeCore {
         return status == IC_OK ? handle : nil
     }
 
-    nonisolated private static func response(_ handle: OpaquePointer, _ input: [String: Any]) -> Data? {
+    nonisolated static func encode(_ input: [String: Any]) -> Data? {
         var request = input
         request["version"] = IC_NATIVE_SCHEMA_VERSION
-        guard let data = try? JSONSerialization.data(withJSONObject: request),
-              let length = UInt32(exactly: data.count) else { return nil }
+        return try? JSONSerialization.data(withJSONObject: request)
+    }
+
+    nonisolated private static func response(_ handle: OpaquePointer, _ input: [String: Any]) -> Data? {
+        encode(input).flatMap { response(handle, request: $0) }
+    }
+
+    nonisolated static func response(_ handle: OpaquePointer, request data: Data) -> Data? {
+        guard let length = UInt32(exactly: data.count) else { return nil }
         var result = ic_buf()
         let status = data.withUnsafeBytes {
             ic_native_update(handle, $0.bindMemory(to: UInt8.self).baseAddress, length, &result)

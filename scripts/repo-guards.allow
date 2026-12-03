@@ -85,7 +85,6 @@ crates/ui/src/settings/mod.rs	cx.background_executor().timer(form::MARK_DWELL).a
 crates/ui/src/settings/mod.rs	cx.background_executor().timer(form::MARK_FADE).await;
 crates/ui/src/system_monitor/mod.rs	cx.background_executor().timer(wait).await;
 # Active animations, clipboard observation and Settings highlight.
-native/Islandcast/Island/ClipboardMonitor.swift	selector: #selector(tick), userInfo: nil, repeats: true)
 native/Islandcast/Island/IslandPanel.swift	let link = display.displayLink(target: self, selector: #selector(drawFrame))
 native/Islandcast/Settings/SettingsState.swift	do { try await Task.sleep(for: .seconds(InterfaceDesign.highlightHold)) } catch { return }
 # One-shot deadlines for visible updates or an active countdown or alarm. Idle pages have no timer.
@@ -102,3 +101,21 @@ scripts/idle-measure.py	time.sleep(2)
 scripts/idle-measure.py	time.sleep(0.2)
 scripts/idle-measure.py	time.sleep(max(0.0, start + second - time.monotonic()))
 scripts/idle-measure.py	time.sleep(args.settle)
+# One deadline for an eligible clipboard OCR job.
+native/Islandcast/Clipboard/ClipboardHistory.swift	try? await Task.sleep(for: .milliseconds(max(0, due - Self.now)))
+# Bounded retry while a secret purge checkpoint is busy.
+native/Islandcast/Clipboard/ClipboardHistory.swift	try? await Task.sleep(for: .milliseconds(interval))
+# One pasteboard check after input, session or application activity.
+native/Islandcast/Island/ClipboardMonitor.swift	try? await Task.sleep(for: .milliseconds(50))
+# Clipboard fallback only while History is enabled in the active session and the keyboard monitor is unavailable.
+native/Islandcast/Island/ClipboardMonitor.swift	userInfo: nil, repeats: true)
+# Platform sleep used by a pending paste only.
+native/Islandcast/TextItems/TextHost.swift	var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+# One delay before delivering a user-requested paste.
+native/Islandcast/TextItems/TextHost.swift	await sleep(.milliseconds(delay))
+# Bounded settling checks while a snippet trigger is being inserted.
+native/Islandcast/TextItems/TextHost.swift	try? await Task.sleep(for: .milliseconds(5))
+# One reload delay after a snippet directory change.
+native/Islandcast/TextItems/TextHost.swift	try? await Task.sleep(for: .milliseconds(150))
+# One watchdog while a text worker process is running.
+native/Islandcast/TextItems/TextWorker.swift	let timer = DispatchSource.makeTimerSource()

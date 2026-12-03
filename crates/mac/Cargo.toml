@@ -14,6 +14,7 @@ name = "panel_keyboard"
 harness = false
 
 [dependencies]
+islandcast-mac-backup = { path = "backup" }
 islandcast-core = { workspace = true }
 block2 = "0.6"
 core-foundation = "0.10"

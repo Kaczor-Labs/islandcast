@@ -3,7 +3,8 @@
 pub mod alarm;
 mod applications;
 pub mod archives;
-pub mod backup;
+#[cfg(target_os = "macos")]
+pub use islandcast_mac_backup as backup;
 #[cfg(target_os = "macos")]
 pub mod bluetooth;
 pub mod capture;

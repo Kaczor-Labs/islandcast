@@ -1,9 +1,14 @@
+#[cfg(target_os = "macos")]
+mod backup;
 mod clipboard;
+mod emoji;
+mod history;
 mod launcher;
 mod pages;
 mod push;
 #[cfg(target_os = "macos")]
 mod system;
+mod text_items;
 
 use std::path::Path;
 
@@ -16,7 +21,7 @@ use crate::{
     frame_with_limit, protocol, shell::IcDisplay, with_core,
 };
 
-pub(super) const SCHEMA_VERSION: u32 = 3;
+pub(super) const SCHEMA_VERSION: u32 = 4;
 const MAX_NATIVE_FRAME_BYTES: u32 = 9 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -34,6 +39,14 @@ enum Request {
     },
     Clipboard(clipboard::Input),
     ClipboardPreference,
+    #[cfg(target_os = "macos")]
+    Backup(backup::Input),
+    Emoji(emoji::Input),
+    History(history::Input),
+    TextItems(text_items::Input),
+    UrlCleaner {
+        text: String,
+    },
     Push(push::Input),
     Timer(pages::timer::Input),
     Alarm(pages::alarm::Input),
@@ -57,6 +70,11 @@ enum Request {
 #[derive(Default)]
 pub(super) struct Native {
     clipboard: clipboard::Monitor,
+    #[cfg(target_os = "macos")]
+    backup: backup::Restore,
+    emoji: emoji::Picker,
+    history: history::Session,
+    items: text_items::Items,
     launcher: launcher::Launcher,
     push: push::Push,
     timer: core_rules::timer::Timer,
@@ -129,7 +147,29 @@ impl Native {
                 }
                 result
             }
-            Request::Launcher(input) => self.launcher.update(input),
+            Request::Launcher(input) => self.launcher.update(input, data),
+            #[cfg(target_os = "macos")]
+            Request::Backup(input) => self.backup.update(input, data.ok_or(INVALID_ARGUMENT)?),
+            Request::Emoji(input) => self.emoji.update(input, data.ok_or(INVALID_ARGUMENT)?),
+            Request::History(input) => self.history.update(input, data.ok_or(INVALID_ARGUMENT)?),
+            Request::TextItems(input) => {
+                let history = if input.reads_history() {
+                    self.history.recent_text()
+                } else {
+                    Vec::new()
+                };
+                self.items
+                    .update(input, data.ok_or(INVALID_ARGUMENT)?, history)
+            }
+            Request::UrlCleaner { text } => match core_rules::url_cleaner::clean(&text) {
+                core_rules::url_cleaner::Outcome::Cleaned(text) => json!({"text": text}),
+                core_rules::url_cleaner::Outcome::AlreadyClean => {
+                    json!({"notice": "URL Already Clean"})
+                }
+                core_rules::url_cleaner::Outcome::NotUrl => {
+                    json!({"notice": "No link in the clipboard."})
+                }
+            },
             Request::SettingsSearch { query } => {
                 let rows: Vec<_> = search::results(&query, usize::MAX).into_iter().map(|row| {
                     json!({ "id": row.id(), "page": row.tab().title(), "title": row.title(),

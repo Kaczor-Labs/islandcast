@@ -11,6 +11,12 @@ struct LauncherView: View {
         VStack(spacing: 0) {
             if waiting {
                 waitingPage
+            } else if let features = launcher.features, features.active {
+                if features.form == nil {
+                    searchBar
+                    Divider()
+                }
+                TextItemsView(host: features)
             } else {
                 searchBar
                 if !launcher.screen.compact || launcher.prompt != nil || launcher.error != nil {
@@ -26,16 +32,24 @@ struct LauncherView: View {
     }
 
     private var searchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+        let page = launcher.features?.page
+        let query = page == nil ? launcher.screen.query : launcher.features?.query ?? ""
+        return HStack(spacing: 10) {
+            if page != nil {
+                Button { launcher.features?.back() } label: { Image(systemName: "chevron.left") }
+                    .buttonStyle(.borderless)
+                    .help("Back")
+            } else {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            }
             ZStack(alignment: .leading) {
-                if launcher.screen.query.isEmpty {
-                    Text(launcher.screen.menu == nil ? "Search" : "Search actions")
+                if query.isEmpty {
+                    Text(page.map { "Search \($0.rawValue)" } ?? (launcher.screen.menu == nil ? "Search" : "Search actions"))
                         .foregroundStyle(.secondary)
                         .padding(.leading, 5)
                         .allowsHitTesting(false)
                 }
-                EditorView(editor: editor, query: launcher.screen.query)
+                EditorView(editor: editor, query: query)
                     .frame(height: 25)
             }
         }

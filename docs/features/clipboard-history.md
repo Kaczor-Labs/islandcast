@@ -1,11 +1,9 @@
-# Clipboard History polling
+# Clipboard History observation
 
-With History on and the session active, the native timer checks the general pasteboard's change count every 500 ms with 100 ms tolerance. It stops after 30 seconds without input once recognition and privacy purge work have cleared. If neither input monitor can be installed, the timer keeps polling.
+The native monitor checks the pasteboard after key and mouse release, foreground application changes, launcher opening, and session or system wake. A key, click or activation schedules one check to allow the originating app to finish its copy. Enabling capture or returning to the active session establishes a fresh baseline. An inactive session removes the monitors and cancels pending capture checks. Screen and system wake leave a resigned session inactive.
 
-Pointer input, key input when already observable, another app becoming active, opening the launcher, and system, screen or session wake can bring capture back. The first wake reads the change count against the last observed version and restarts the timer. Polling continues until both the system input clock and the time since the wake show 30 seconds of quiet. An inactive session has no timer or input monitors. Explicitly enabling History establishes a fresh baseline when the session becomes active.
+macOS supplies no general pasteboard notification. With the keyboard monitor installed, a copy made while the system is quiet is observed at the next input, activation or launcher event. A later copy can replace that version first.
 
-Copies from Universal Clipboard or scripts during a quiet stretch are picked up at the next observed wake. If several arrive before that, History can capture only the latest content. Keyboard input in other apps is observable only if Accessibility is already granted. Without it, a keyboard-only copy after the timer stops waits for an observable wake such as moving the pointer, switching apps or opening the launcher. A second copy before that wake replaces the first. History adds no privacy permission prompts.
+When History is enabled and the keyboard monitor is unavailable, the monitor checks every 500 ms with 100 ms tolerance in the active session. It retries the keyboard monitor without a permission prompt and cancels the fallback as soon as the monitor installs. Resigning the session cancels the fallback and pending checks. The native [Clipboard and Files](clipboard.md) host owns the captured payloads, OCR jobs and privacy checkpoint deadlines.
 
-The native shell reads the existing history preference without opening a writable store. The monitor publishes pasteboard version changes to the host. Content capture, storage and recognition are wired with the native Clipboard and Files port (#205).
-
-An earlier clean History-on measurement recorded 20.0 total process wake-ups per minute and 0.0 idle wake-ups per minute (IDLEW). Mac measurements for the changes described here are unverified.
+The native shell reads the existing history preference through the C ABI without opening a writable store. If the saved preference cannot be read, capture stays off. An earlier History-on measurement recorded 20.0 total process wake-ups per minute and 0.0 idle wake-ups per minute. The current host has not been measured.

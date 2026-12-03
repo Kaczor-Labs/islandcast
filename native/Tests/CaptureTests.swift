@@ -125,7 +125,7 @@ extension CaptureTests {
         let launcher = Launcher(core: core, preferences: preferences)
         let pages = IslandPages(core: core, preferences: preferences, launcher: launcher)
         let controller = PanelController(core: core, preferences: preferences, launcher: launcher,
-                                         pushes: PushBoard(core: core), clipboard: ClipboardMonitor(core: core), pages: pages)
+                                         pushes: PushBoard(core: core), clipboard: ClipboardMonitor(), pages: pages)
         let panel = controller.makePanel()
         XCTAssertTrue(panel.ignoresMouseEvents)
         XCTAssertFalse(panel.isVisible)

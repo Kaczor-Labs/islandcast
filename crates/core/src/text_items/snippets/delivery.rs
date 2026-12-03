@@ -171,7 +171,8 @@ fn verify(editor: &impl Editor, replacement: &Replacement) -> Result<(), Deliver
     Ok(())
 }
 
-fn plan(
+/// Plans a guarded UTF-16 replacement without writing to the target.
+pub fn plan(
     before: Field,
     expansion: &Expansion,
     insertion: Insertion<'_>,

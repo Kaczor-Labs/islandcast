@@ -16,7 +16,8 @@ pub(super) fn valid_text(text: &str) -> bool {
 }
 
 /// Stable identity of a stored item across edits, pins and promotions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct EntryId(pub(super) i64);
 
 /// The stored payload of an item.

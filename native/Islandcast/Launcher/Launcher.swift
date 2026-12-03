@@ -82,6 +82,7 @@ final class Launcher {
 
     private struct Configuration: Decodable { let scopes: [String] }
 
+    var features: TextHost?
     private let core: NativeCore
     private let preferences: Preferences
     private(set) var screen = Screen()
@@ -139,6 +140,7 @@ final class Launcher {
     }
 
     func closed() {
+        features?.closed()
         cancel()
         lastClose = ProcessInfo.processInfo.systemUptime
     }
@@ -182,7 +184,8 @@ final class Launcher {
     }
 
     func query(_ text: String) {
-        _ = update("query", ["query": text])
+        if features?.showsFeature == true { features?.search(text) }
+        else { _ = update("query", ["query": text]) }
     }
 
     func key(_ key: String, _ flags: NSEvent.ModifierFlags = []) -> Bool {
@@ -194,6 +197,8 @@ final class Launcher {
             showSettings(false)
             return true
         }
+        if features?.key(key, flags: flags) == true { return true }
+        if features?.showsFeature == true { return false }
         if key == "escape" && error != nil {
             error = nil
             return true
@@ -267,6 +272,11 @@ final class Launcher {
             actions.quit(path, force: effect.force == true)
         case ("restart_app", let path?):
             actions.restart(path)
+        case ("calculator_accept", let text):
+            if let text {
+                _ = HostPasteboard.write(["text": text], ifVersion: NSPasteboard.general.changeCount)
+            }
+            if let record = raw["history"] as? [String: Any] { features?.recordCalculation(record) }
         case ("copy", let text?):
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
@@ -282,7 +292,7 @@ final class Launcher {
         case ("command", let id?) where id.hasPrefix("command:noise-control-"):
             if let message = runNoiseControl(id) { error = message } else { close() }
         case ("command", let id?):
-            runPageCommand(id, screen.query)
+            if features?.command(id) != true { runPageCommand(id, screen.query) }
         case ("system", let id?):
             let targets = quitTargets
             let run = { [weak self] in
@@ -303,6 +313,8 @@ final class Launcher {
             if let changes = raw["settings"] as? [String: Any] {
                 preferences.save(changes, ranking: effect.ranking, notify: false)
             }
+        case ("text_item", let id?):
+            features?.rootItem(id, action: raw["action"] as? String ?? "open")
         default:
             break
         }

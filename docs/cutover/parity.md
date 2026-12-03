@@ -62,6 +62,10 @@ For row 17, the owner requires runtime lookup of the Dock and MultitouchSupport 
 
 The system adapter slice covers the host for rows 5, 11, 15, 17, 19, 22 and 34. Row 25 has a host catalogue and validated job input. Child execution, cancellation and output collection belong to the `tools` worker. The island pages, live consent and hardware checks, and signed idle measurements have their own acceptance runs.
 
+## Native clipboard, text items and backup fixtures
+
+Native ABI 12 and schema 4 cover rows 4, 8, 13, 18, 21, 24, 27 and 33. Headless fixtures cover staged and interrupted restore, a retired OCR completion, changed paste targets and versions, accepted calculator results, literal and encoded substitutions, duplicate imports, concurrent snippet edits and clipboard echo. The row 7 fallback runs only when History is enabled in an active session without a keyboard monitor. Installing the keyboard monitor or resigning the session cancels the fallback.
+
 ## Native island page fixtures
 
 The #206 pages slice covers rows 1, 2, 9, 20, 28, 29 and 31, plus the Waiting page and push badge from row 23. The host tests exercise a cached account, a delayed monitor read, Calendar denial, independent music permission and timeout results, timer and alarm deadlines, and power and disk events. The C ABI test also rejects weather for a previously selected city. The AI Usage tool job, system adapter contracts, signed consent checks and signed idle measurements remain separate.

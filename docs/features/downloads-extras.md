@@ -51,3 +51,7 @@ cp target/debug/islandcast Islandcast.app/Contents/MacOS/islandcast
 ```
 
 Open the bundle on the Mac that should own the association. Turning off Torrents restores the previous handler when Launch Services still points to Islandcast.
+
+## Native host
+
+The native calculator records accepted results in the same Downloads and Extras store used by the legacy interface. The calculator history page reads that store through the serial storage handle.

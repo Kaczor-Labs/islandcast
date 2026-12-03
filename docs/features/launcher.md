@@ -8,7 +8,7 @@ Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the ma
 
 The native launcher uses the core palette for rows, keys and effects. The IME owns marked text and its keys while a composition is active. Search and action-menu filtering keep the last committed query during composition. Committing inserts or replaces the marked range and publishes the resulting query once. A key that commits an IME candidate never activates a launcher result. Dismissing the panel discards pending composition.
 
-The native launcher routes island page commands and the countdown and alarm commands through the existing core palette. Back and Escape leave a page and return to the search that opened it.
+The native launcher routes text and island page commands through the core palette. Text features handle their own commands. Other commands in the same route go to the island pages with the current query, including countdown and alarm commands. Back and Escape leave a page and return to the search that opened it.
 
 ## Invariants
 
@@ -58,3 +58,7 @@ Scheduler delays make wall-clock p99 unsuitable for the shared CI gate.
 - There is no Window mode and there are no Compact Shortcuts, which Tinycast 0.17.0 has: a fresh or reset launcher opens as the compact bar, and the bar holds only the search field. See [Not planned](../not-planned.md).
 - Calculator History shows recorded expressions and answers. It uses the existing history records, which have no timestamps.
 - Root search answers with the calculator, including units, currency, dates and worded phrases; its invariants are in [Downloads and extras](downloads-extras.md). The app uninstaller remains outside the launcher.
+
+## Native host
+
+The native launcher sends accepted calculator results to the core history store and shows them in Calculator History. Chaining updates the query without copying. Reset Ranking clears learned entries through core and persists the resulting ranking file. Native clipboard, emoji and text item views share the launcher editor and keep the original paste target while they are open.

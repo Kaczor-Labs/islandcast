@@ -1,19 +1,23 @@
 import AppKit
 import CIslandcast
+import Combine
 
 @MainActor
 final class Island: NSObject, NSApplicationDelegate {
     private var speech: OpaquePointer?
     private let core = NativeCore()
+    private lazy var text = TextHost()
+    private lazy var backup = BackupPageState(host: text)
+    private var clipboardChanges: AnyCancellable?
     private lazy var system = SystemAdapters(core: core)
     private lazy var preferences = Preferences()
     private lazy var launcher = Launcher(core: core, preferences: preferences)
-    private lazy var clipboard = ClipboardMonitor(core: core)
+    private lazy var clipboard = ClipboardMonitor()
     private lazy var pushes = PushBoard(core: core)
     private lazy var pages = IslandPages(core: core, preferences: preferences, launcher: launcher)
     private lazy var panel = PanelController(core: core, preferences: preferences, launcher: launcher, pushes: pushes, clipboard: clipboard, pages: pages)
     private lazy var hotKey = LauncherHotKey(core: core, preferences: preferences) { [weak self] in self?.panel.toggle() }
-    private lazy var settings = SettingsController(core: core, preferences: preferences, launcher: launcher, hotKey: hotKey, pages: pages)
+    private lazy var settings = SettingsController(core: core, preferences: preferences, launcher: launcher, hotKey: hotKey, pages: pages, text: text, backup: backup)
 
     private var capture: CaptureHost?
     private var captureItem: NSStatusItem?
@@ -33,11 +37,26 @@ final class Island: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        guard core.open() else {
+        Task { [weak self] in await self?.start() }
+    }
+
+    private func start() async {
+        let startup = await text.start()
+        guard startup["ready"] as? Bool == true, core.open() else {
             writeError("Islandcast could not open its core")
             NSApp.terminate(nil)
             return
         }
+        backup.startup(startup)
+        launcher.features = text
+        text.updateLauncher = { [weak self] in self?.launcher.update($0, $1) }
+        text.numberLocale = { [weak self] in
+            self?.preferences.values["calculatorNumberStyle"] as? String == "english"
+                ? Locale(identifier: "en_US_POSIX") : .current
+        }
+        text.setClipboardMonitor = { [weak self] in self?.clipboard.setEnabled($0, fallback: $1) }
+        clipboard.baseline = { [weak self] in self?.text.clipboard.baseline($0) }
+        clipboardChanges = clipboard.changes.sink { [weak self] in _ = self?.text.clipboard.capture($0) }
         let dataRoot = homePath("Library/Application Support/Islandcast") ?? []
         if let modelRoot = homePath("Library/Caches/Islandcast/Speech") {
             let status = dataRoot.withUnsafeBufferPointer { data in
@@ -76,10 +95,19 @@ final class Island: NSObject, NSApplicationDelegate {
         pushes.start()
         pages.start()
         startCapture()
+        let historyEnabled = await Task.detached { NativeCore.readClipboardPreference() }.value
+        clipboard.setEnabled(historyEnabled)
+        await text.loadFeatures()
+    }
+
+    func requestArchivePassword(completion: @escaping (String?) -> Void) {
+        text.requestSecret(title: "Archive Password", completion: completion)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         guard core.handle != nil else { return }
+        text.stop()
+        clipboardChanges = nil
         pages.stop()
         capture?.shutdown()
         pushes.stop()

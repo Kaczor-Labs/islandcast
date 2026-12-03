@@ -11,7 +11,7 @@ fi
 if [[ $(uname -s) == Linux ]]; then
     flags+=(-ldl -lpthread -lm)
 else
-    flags+=(-Wl,-dead_strip)
+    flags+=(-Wl,-dead_strip -lAppleArchive)
     for framework in AppKit Foundation ApplicationServices Carbon ColorSync CoreAudio CoreFoundation CoreGraphics IOKit QuartzCore; do
         flags+=(-framework "$framework")
     done
