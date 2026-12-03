@@ -164,7 +164,7 @@ struct SettingsView: View {
                 }.jump("Escape Key Behavior", state: state)
             }
             GroupBox("Appearance") {
-                toggle("Show animations", "animationsEnabled", fallback: true)
+                toggle("Show animations", "animationsEnabled", fallback: true).jump("Show animations", state: state)
             }
             GroupBox("Calculator") {
                 Picker("Number format", selection: setting("calculatorNumberStyle", fallback: "system")) {
@@ -173,7 +173,7 @@ struct SettingsView: View {
                 }.jump("Number format", state: state)
             }
             GroupBox("Search") {
-                toggle("Show suggestions", "launcherShowsSuggestions", fallback: true)
+                toggle("Show suggestions", "launcherShowsSuggestions", fallback: true).jump("Show suggestions", state: state)
                 Picker("Search sensitivity", selection: setting("rootSearchSensitivity", fallback: "medium")) {
                     Text("Low").tag("low")
                     Text("Medium").tag("medium")
@@ -195,7 +195,7 @@ struct SettingsView: View {
     private var island: some View {
         Group {
             GroupBox("Island") {
-                toggle("Show in screenshots and videos", "islandShowsInCaptures", fallback: true)
+                toggle("Show in screenshots and videos", "islandShowsInCaptures", fallback: true).jump("Show in screenshots and videos", state: state)
             }
             GroupBox("Appearance") {
                 Picker("Display placement", selection: appearance("displays", fallback: "externalOnly")) {
@@ -222,7 +222,7 @@ struct SettingsView: View {
 
     private var smallTools: some View {
         GroupBox("Timer") {
-            toggle("Island Timer", "islandTimerEnabled", fallback: true)
+            toggle("Island Timer", "islandTimerEnabled", fallback: true).jump("Island Timer", state: state)
         }
     }
 
@@ -267,7 +267,6 @@ struct SettingsView: View {
 
     private func toggle(_ title: String, _ key: String, fallback: Bool) -> some View {
         Toggle(title, isOn: setting(key, fallback: fallback)).accessibilityIdentifier(AccessibilityID.settingsToggle(key))
-            .jump(title, state: state)
     }
 
     private func appearance(_ key: String, fallback: String) -> Binding<String> {
@@ -294,8 +293,8 @@ struct IslandPagesSettings: View {
     var body: some View {
         Group {
             GroupBox("Pages") {
-                toggle("System Monitor", "systemMonitorEnabled", fallback: false)
-                toggle("Music Player in Island", "musicPlayerEnabled", fallback: false)
+                toggle("System Monitor", "systemMonitorEnabled", fallback: false).jump("System Monitor", state: state)
+                toggle("Music Player in Island", "musicPlayerEnabled", fallback: false).jump("Music Player in Island", state: state)
                 Toggle("Island Alarms", isOn: Binding(get: { pages.alarms.enabled }, set: {
                     pages.alarmSettings(enabled: $0, sound: pages.alarms.reply?.sound ?? true)
                 })).jump("Island Alarms", state: state)
@@ -341,7 +340,6 @@ struct IslandPagesSettings: View {
 
     private func toggle(_ title: String, _ key: String, fallback: Bool) -> some View {
         Toggle(title, isOn: setting(key, fallback: fallback)).accessibilityIdentifier(AccessibilityID.settingsToggle(key))
-            .jump(title, state: state)
     }
 
     private func notice<T>(_ key: String, fallback: T) -> Binding<T> {

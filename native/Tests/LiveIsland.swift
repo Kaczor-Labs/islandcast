@@ -308,8 +308,11 @@ func element(_ identifier: String, in window: NSWindow?) -> NSObject? {
 @discardableResult
 func click(_ identifier: String, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) -> NSObject? {
     settle("No accessibility element \(identifier)", file: file, line: line) { element(identifier, in: window) != nil }
-    guard let found = element(identifier, in: window), let frame = (found as? NSAccessibilityElementProtocol)?.accessibilityFrame()
-    else { return nil }
+    guard let found = element(identifier, in: window) else { return nil }
+    guard let frame = (found as? NSAccessibilityElementProtocol)?.accessibilityFrame() else {
+        XCTFail("No accessibility frame for \(identifier)", file: file, line: line)
+        return nil
+    }
     click(window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), in: window)
     return found
 }
