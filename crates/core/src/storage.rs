@@ -35,7 +35,7 @@ pub fn health(data: Option<&Path>) -> StoreHealth {
         };
     };
     let clipboard = inspect(
-        &data.join("Clipboard").join(crate::clipboard::DATABASE),
+        &crate::clipboard::folder(data).join(crate::clipboard::DATABASE),
         "SELECT id FROM items LIMIT 1",
     );
     let downloads = inspect(

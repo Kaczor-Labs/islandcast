@@ -257,6 +257,20 @@ mod tests {
                     built_in: 2,
                     ..display
                 },
+                IcDisplay {
+                    frame: IcRect {
+                        width: 0.0,
+                        ..display.frame
+                    },
+                    ..display
+                },
+                IcDisplay {
+                    frame: IcRect {
+                        height: -1.0,
+                        ..display.frame
+                    },
+                    ..display
+                },
             ] {
                 rect = display.frame;
                 visible = 1;

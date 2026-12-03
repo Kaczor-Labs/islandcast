@@ -4031,8 +4031,10 @@ dependencies = [
 name = "islandcast-facade"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "islandcast-core",
- "islandcast-mac-backup",
+ "islandcast-mac",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

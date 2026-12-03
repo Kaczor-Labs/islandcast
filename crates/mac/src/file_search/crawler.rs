@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::io;
 use std::ops::Range;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
@@ -300,7 +300,12 @@ struct Crawl {
     count: usize,
 }
 
-pub(super) fn crawl(policy: &Policy, roots: Vec<PathBuf>) -> HashMap<PathBuf, Vec<Child>> {
+pub(super) fn crawl(
+    policy: &Policy,
+    roots: Vec<PathBuf>,
+    cancelled: impl Fn() -> bool + Sync,
+    progress: impl Fn(usize) + Sync,
+) -> HashMap<PathBuf, Vec<Child>> {
     let crawl = Mutex::new(Crawl {
         pending: roots,
         ..Crawl::default()
@@ -312,9 +317,13 @@ pub(super) fn crawl(policy: &Policy, roots: Vec<PathBuf>) -> HashMap<PathBuf, Ve
     std::thread::scope(|scope| {
         for _ in 0..available {
             scope.spawn(|| {
+                let _io_policy = NoMaterialization::enter();
                 let mut lister = Lister::new(policy);
                 let mut report = Instant::now();
                 loop {
+                    if cancelled() {
+                        return;
+                    }
                     let path = {
                         let state = crawl.lock().expect("file crawl lock");
                         let mut state = signal
@@ -340,7 +349,7 @@ pub(super) fn crawl(policy: &Policy, roots: Vec<PathBuf>) -> HashMap<PathBuf, Ve
                     let count = state.count;
                     drop(state);
                     if report.elapsed() >= Duration::from_millis(100) {
-                        let _ = writeln!(io::stdout(), "{count}");
+                        progress(count);
                         report = Instant::now();
                     }
                 }
@@ -348,7 +357,7 @@ pub(super) fn crawl(policy: &Policy, roots: Vec<PathBuf>) -> HashMap<PathBuf, Ve
         }
     });
     let state = crawl.into_inner().expect("file crawl lock");
-    let _ = writeln!(io::stdout(), "{}", state.count);
+    progress(state.count);
     state.listings
 }
 

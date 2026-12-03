@@ -50,7 +50,7 @@ fn abi_round_trip_with_filesystem_bytes_and_uninitialized_outputs() {
     unsafe {
         let mut version = MaybeUninit::uninit();
         assert_eq!(ic_abi_version(version.as_mut_ptr()), OK);
-        assert_eq!(version.assume_init(), 5);
+        assert_eq!(version.assume_init(), 9);
         let mut core = MaybeUninit::uninit();
         let bytes = path.as_os_str().as_bytes();
         assert_eq!(
@@ -119,6 +119,18 @@ fn scalar_calls_validate_flags_and_run_core_decisions() {
             ic_gesture_decide(core, 1, f64::NAN, 0., 0, 0., &mut decision),
             INVALID_ARGUMENT
         );
+        assert_eq!(
+            ic_gesture_decide(core, 1, 0.05, 0.05, 2, 0.1, &mut decision),
+            INVALID_ARGUMENT
+        );
+        assert_eq!(
+            ic_gesture_decide(core, 1, 0.05, 0.05, 1, f64::NAN, &mut decision),
+            INVALID_ARGUMENT
+        );
+        assert_eq!(
+            ic_gesture_decide(core, 1, 0.05, 0.05, 0, f64::NAN, &mut decision),
+            OK
+        );
         assert_eq!(ic_core_close(core), OK);
     }
 }
@@ -140,17 +152,30 @@ fn invalid_pointer_pairs_are_rejected_without_dereferencing() {
             ic_core_open(ptr::null(), MAX_FRAME_BYTES + 1, &mut core),
             FRAME_TOO_LARGE
         );
-        let path = b"/data\0";
-        assert_eq!(
-            ic_core_open(path.as_ptr(), path.len() as u32, &mut core),
-            INVALID_ARGUMENT
-        );
+        for path in [b"/data\0".as_slice(), b"data"] {
+            assert_eq!(
+                ic_core_open(path.as_ptr(), path.len() as u32, &mut core),
+                INVALID_ARGUMENT,
+                "path {path:?}"
+            );
+            assert!(core.is_null());
+        }
+        let mut byte = 0;
+        for (data, len) in [(ptr::null_mut(), 1), (&raw mut byte, 0)] {
+            assert_eq!(
+                ic_buf_free(IcBuf { data, len }),
+                INVALID_ARGUMENT,
+                "buffer {data:?} {len}"
+            );
+        }
     }
 }
 
 #[test]
 fn header_constants_match_rust_values() {
     use std::collections::BTreeMap;
+
+    use core_rules::worker::{Kind, Message};
 
     let header = include_str!("../include/islandcast_core.h");
     let constants: BTreeMap<_, _> = header
@@ -180,6 +205,29 @@ fn header_constants_match_rust_values() {
         ("UNSUPPORTED_VERSION", i64::from(UNSUPPORTED_VERSION)),
         ("QUEUE_FULL", i64::from(QUEUE_FULL)),
         ("INTERNAL", i64::from(INTERNAL)),
+        ("WORKER_CLOSED", i64::from(worker::CLOSED)),
+        ("WORKER_ACCESS_DENIED", i64::from(worker::ACCESS_DENIED)),
+        ("WORKER_CANCELLED", i64::from(worker::CANCELLED)),
+        (
+            "WORKER_ARCHIVE_CANCEL_SECONDS",
+            i64::from(worker::ARCHIVE_CANCEL_SECONDS),
+        ),
+        (
+            "WORKER_DESTINATION_EXISTS",
+            i64::from(worker::DESTINATION_EXISTS),
+        ),
+        ("WORKER_INDEX", i64::from(Kind::Index as u8)),
+        ("WORKER_SPEECH", i64::from(Kind::Speech as u8)),
+        ("WORKER_WEB", i64::from(Kind::Web as u8)),
+        ("WORKER_MEDIA", i64::from(Kind::Media as u8)),
+        ("WORKER_TOOLS", i64::from(Kind::Tools as u8)),
+        ("WORKER_HELLO", i64::from(Message::Hello as u8)),
+        ("WORKER_PROGRESS", i64::from(Message::Progress as u8)),
+        ("WORKER_QUESTION", i64::from(Message::Question as u8)),
+        ("WORKER_ANSWER", i64::from(Message::Answer as u8)),
+        ("WORKER_CANCEL", i64::from(Message::Cancel as u8)),
+        ("WORKER_DONE", i64::from(Message::Done as u8)),
+        ("WORKER_ERROR", i64::from(Message::Error as u8)),
         ("MOD_COMMAND", i64::from(decision::COMMAND)),
         ("MOD_OPTION", i64::from(decision::OPTION)),
         ("MOD_CONTROL", i64::from(decision::CONTROL)),

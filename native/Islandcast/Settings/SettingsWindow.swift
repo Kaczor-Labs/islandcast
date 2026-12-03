@@ -30,16 +30,18 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private let preferences: Preferences
     private let launcher: Launcher
     private let hotKey: LauncherHotKey
+    private let pages: IslandPages
     private let text: TextHost
     private let backup: BackupPageState
     private var window: SettingsWindow?
     private var state: SettingsState?
 
-    init(core: NativeCore, preferences: Preferences, launcher: Launcher, hotKey: LauncherHotKey, text: TextHost, backup: BackupPageState) {
+    init(core: NativeCore, preferences: Preferences, launcher: Launcher, hotKey: LauncherHotKey, pages: IslandPages, text: TextHost, backup: BackupPageState) {
         self.core = core
         self.preferences = preferences
         self.launcher = launcher
         self.hotKey = hotKey
+        self.pages = pages
         self.text = text
         self.backup = backup
     }
@@ -61,7 +63,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         window.appearance = NSAppearance(named: .darkAqua)
         window.sharingType = preferences.showsInCaptures ? .readOnly : .none
         window.delegate = self
-        window.contentView = NSHostingView(rootView: SettingsView(state: state, preferences: preferences, text: text, backup: backup))
+        window.contentView = NSHostingView(rootView: SettingsView(state: state, preferences: preferences, pages: pages, text: text, backup: backup))
         window.center()
         window.setFrameAutosaveName("Islandcast Settings")
         window.search = { [weak state] in state?.focusSearch() }

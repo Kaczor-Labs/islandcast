@@ -2,9 +2,14 @@
 //! the headphones' noise control mode, and a call when one connects or disconnects. Nothing
 //! here polls; levels are read when an accessory connects and whenever the app asks.
 
+mod runtime;
+
+pub use runtime::Runtime;
+
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use islandcast_core::bluetooth::{
@@ -16,7 +21,7 @@ use objc2::{AnyThread, define_class, msg_send, sel};
 use objc2_foundation::{NSArray, NSString};
 
 thread_local! {
-    static CHANGED: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    static CHANGED: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
     static WATCH: RefCell<Option<(Retained<Observer>, Retained<AnyObject>)>> =
         const { RefCell::new(None) };
     /// The disconnect registration of each connected device, held until it fires.
@@ -269,18 +274,16 @@ define_class!(
 );
 
 fn changed() {
-    CHANGED.with_borrow(|callback| {
-        if let Some(callback) = callback {
-            callback();
-        }
-    });
+    if let Some(callback) = CHANGED.with_borrow(Clone::clone) {
+        callback();
+    }
 }
 
 /// Calls `callback` on the main thread whenever an accessory connects or disconnects, for as
 /// long as the app runs. IOBluetooth also reports the accessories already connected.
 pub fn on_accessories_changed(callback: impl Fn() + 'static) {
     crate::main_thread();
-    CHANGED.set(Some(Box::new(callback)));
+    CHANGED.set(Some(Rc::new(callback)));
     let Some(class) = device_class() else {
         return;
     };
@@ -300,6 +303,20 @@ pub fn on_accessories_changed(callback: impl Fn() + 'static) {
     };
     if let Some(registration) = registration {
         WATCH.set(Some((observer, registration)));
+    }
+}
+
+fn stop_accessories_changed() {
+    CHANGED.set(None);
+    if let Some((observer, registration)) = WATCH.with_borrow_mut(Option::take) {
+        // SAFETY: IOBluetooth returned this registration and the observer is still live.
+        let _: () = unsafe { msg_send![&*registration, unregister] };
+        let registrations = DISCONNECTS.with_borrow_mut(std::mem::take);
+        for registration in registrations {
+            // SAFETY: Each object is a live IOBluetooth disconnect registration.
+            let _: () = unsafe { msg_send![&*registration, unregister] };
+        }
+        drop(observer);
     }
 }
 

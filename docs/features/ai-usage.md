@@ -17,6 +17,8 @@ The CLI calls and their parsers are ported from [rust-llm-quota](https://github.
 | Codex | `<bin> app-server`, sending `initialize`, `initialized` and `account/rateLimits/read` |
 | Grok | `<bin> agent stdio`, sending `initialize` and `_x.ai/billing` |
 
+The native AI Usage page reads the existing accounts and cache on open and displays the cache immediately. The core returns the accounts due for a check. The host submits them through an injected fetch interface only while the page is visible. A fake drives the refresh tests. The native app uses cached data until a tools worker implements the fetch interface.
+
 ## Invariants
 
 - Idle CPU stays at 0.0% ([Island](island.md)). Nothing runs on a timer and nothing polls. Opening the page draws the cached values at once and re-reads only the accounts not checked in the last 60 seconds. **Refresh** re-reads every account. A countdown is computed when the page draws and does not tick.

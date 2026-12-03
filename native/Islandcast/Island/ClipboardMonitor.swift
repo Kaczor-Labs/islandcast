@@ -13,6 +13,7 @@ final class ClipboardMonitor: NSObject {
     private var global: Any?
     private var version: Int?
     private var enabled = false
+    private var allowsFallback = true
     private var active = false
     private var pendingCheck: Task<Void, Never>?
 
@@ -41,10 +42,16 @@ final class ClipboardMonitor: NSObject {
         if session?[kCGSessionOnConsoleKey as String] as? Bool == true { sessionWake() }
     }
 
-    func setEnabled(_ enabled: Bool) {
-        guard enabled != self.enabled else { return }
+    func setEnabled(_ enabled: Bool, fallback: Bool = true) {
+        guard enabled != self.enabled || fallback != allowsFallback else { return }
         self.enabled = enabled
-        if enabled && active { install() } else { suspend() }
+        allowsFallback = fallback
+        if enabled && active {
+            install()
+            updateFallback()
+        } else {
+            suspend()
+        }
     }
 
     func stop() {
@@ -57,7 +64,10 @@ final class ClipboardMonitor: NSObject {
     @objc func sessionWake() {
         let wasActive = active
         active = true
-        if enabled { install() }
+        if enabled {
+            install()
+            updateFallback()
+        }
         if wasActive { activity() }
     }
 
@@ -101,14 +111,13 @@ final class ClipboardMonitor: NSObject {
         global = NSEvent.addGlobalMonitorForEvents(matching: pointer) { [weak self] _ in
             DispatchQueue.main.async { self?.activity() }
         }
-        updateFallback()
     }
 
     private func updateFallback() {
         if removeKeyboard == nil {
             removeKeyboard = installKeyboard { [weak self] in self?.activity() }
         }
-        if removeKeyboard != nil {
+        if !allowsFallback || removeKeyboard != nil {
             fallbackTimer?.invalidate()
             fallbackTimer = nil
         } else if fallbackTimer == nil {

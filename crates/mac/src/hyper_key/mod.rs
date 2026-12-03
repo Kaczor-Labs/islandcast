@@ -239,25 +239,45 @@ fn system_event(event: SystemEvent) {
     match event {
         SystemEvent::Quit => runtime.shutdown(),
         SystemEvent::SecureHint | SystemEvent::SecureLauncher => {
-            let (go, problem, summon) = {
+            let (active, recording, problem, summon) = {
                 let inner = runtime.0.borrow();
                 (
-                    inner.status == Status::Active && platform::secure_input() && !inner.recording,
+                    inner.status == Status::Active,
+                    inner.recording,
                     inner.problem.clone(),
                     inner.summon.clone(),
                 )
             };
-            if go {
-                match event {
-                    SystemEvent::SecureHint => {
-                        problem("The Hyper Key can't work while Secure Input is on".into())
-                    }
-                    SystemEvent::SecureLauncher => summon(),
-                    _ => {}
-                }
-            }
+            deliver_secure_shortcut(
+                event,
+                active,
+                recording,
+                platform::secure_input,
+                &*problem,
+                &*summon,
+            );
         }
         _ => runtime.mutate(|inner| inner.receive(event)),
+    }
+}
+
+fn deliver_secure_shortcut(
+    event: SystemEvent,
+    active: bool,
+    recording: bool,
+    secure_input: impl FnOnce() -> bool,
+    problem: &dyn Fn(String),
+    summon: &dyn Fn(),
+) {
+    if !active || !secure_input() || recording {
+        return;
+    }
+    match event {
+        SystemEvent::SecureHint => {
+            problem("The Hyper Key can't work while Secure Input is on".into())
+        }
+        SystemEvent::SecureLauncher => summon(),
+        _ => {}
     }
 }
 
@@ -670,4 +690,49 @@ fn keyboard_name(identity: KeyboardIdentity, keyboards: &[(Keyboard, Vec<Mapping
             || format!("Keyboard {}-{}", identity.vendor, identity.product),
             |keyboard| keyboard.name.clone(),
         )
+}
+
+#[cfg(test)]
+mod secure_shortcut_tests {
+    use std::cell::{Cell, RefCell};
+
+    use super::*;
+
+    #[test]
+    fn secure_shortcut_requires_active_secure_input_and_no_recording() {
+        let summons = Cell::new(0);
+        let hints = RefCell::new(Vec::new());
+        let problem = |message| hints.borrow_mut().push(message);
+        let summon = || summons.set(summons.get() + 1);
+        for event in [SystemEvent::SecureLauncher, SystemEvent::SecureHint] {
+            for (active, secure, recording) in [
+                (false, true, false),
+                (true, false, false),
+                (true, true, true),
+            ] {
+                deliver_secure_shortcut(event, active, recording, || secure, &problem, &summon);
+            }
+        }
+        assert_eq!(summons.get(), 0);
+        assert!(hints.borrow().is_empty());
+
+        deliver_secure_shortcut(
+            SystemEvent::SecureLauncher,
+            true,
+            false,
+            || true,
+            &problem,
+            &summon,
+        );
+        deliver_secure_shortcut(
+            SystemEvent::SecureHint,
+            true,
+            false,
+            || true,
+            &problem,
+            &summon,
+        );
+        assert_eq!(summons.get(), 1);
+        assert!(hints.borrow()[0].contains("Secure Input"));
+    }
 }

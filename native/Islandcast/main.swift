@@ -7,9 +7,7 @@ case "push":
 case "--text-worker":
     exit(TextWorker.main())
 case "--worker":
-    // The inherited worker protocol is introduced in #203.
-    writeError("islandcast --worker: no worker protocol is available")
-    exit(2)
+    exit(WorkerEntry.run())
 default:
     break
 }

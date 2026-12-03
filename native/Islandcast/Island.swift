@@ -7,13 +7,15 @@ final class Island: NSObject, NSApplicationDelegate {
     private lazy var text = TextHost()
     private lazy var backup = BackupPageState(host: text)
     private var clipboardChanges: AnyCancellable?
+    private lazy var system = SystemAdapters(core: core)
     private lazy var preferences = Preferences()
     private lazy var launcher = Launcher(core: core, preferences: preferences)
     private lazy var clipboard = ClipboardMonitor()
     private lazy var pushes = PushBoard(core: core)
-    private lazy var panel = PanelController(core: core, preferences: preferences, launcher: launcher, pushes: pushes, clipboard: clipboard)
+    private lazy var pages = IslandPages(core: core, preferences: preferences, launcher: launcher)
+    private lazy var panel = PanelController(core: core, preferences: preferences, launcher: launcher, pushes: pushes, clipboard: clipboard, pages: pages)
     private lazy var hotKey = LauncherHotKey(core: core, preferences: preferences) { [weak self] in self?.panel.toggle() }
-    private lazy var settings = SettingsController(core: core, preferences: preferences, launcher: launcher, hotKey: hotKey, text: text, backup: backup)
+    private lazy var settings = SettingsController(core: core, preferences: preferences, launcher: launcher, hotKey: hotKey, pages: pages, text: text, backup: backup)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { [weak self] in await self?.start() }
@@ -33,10 +35,19 @@ final class Island: NSObject, NSApplicationDelegate {
             self?.preferences.values["calculatorNumberStyle"] as? String == "english"
                 ? Locale(identifier: "en_US_POSIX") : .current
         }
-        text.setClipboardMonitor = { [weak self] in self?.clipboard.setEnabled($0) }
+        text.setClipboardMonitor = { [weak self] in self?.clipboard.setEnabled($0, fallback: $1) }
         clipboard.baseline = { [weak self] in self?.text.clipboard.baseline($0) }
         clipboardChanges = clipboard.changes.sink { [weak self] in _ = self?.text.clipboard.capture($0) }
+        system.start()
+        system.summonLauncher = { [weak self] in self?.panel.toggle() }
+        system.reportProblem = { [weak self] message in self?.launcher.error = message }
+        launcher.willOpen = { [weak self] in self?.system.launcherOpening() }
+        launcher.runWindowAction = { [weak self] id in self?.system.runWindow(id) }
+        launcher.runNoiseControl = { [weak self] id in self?.system.runNoiseControl(id) }
+        launcher.runVolume = { [weak self] id, finish in self?.system.runVolume(id, finish: finish) ?? false }
+        hotKey.onChange = { [weak self] chord, recording in self?.system.launcherShortcut(chord, recording: recording) }
         launcher.load()
+        panel.connectPages()
         launcher.showSettings = { [weak self] about in
             guard let self else { return }
             self.panel.close()
@@ -45,13 +56,17 @@ final class Island: NSObject, NSApplicationDelegate {
         preferences.onChange = { [weak self] in
             guard let self else { return }
             self.launcher.load()
-            self.panel.place()
+            self.pages.configure()
+            self.panel.preferencesChanged()
             self.settings.update()
         }
         panel.place()
         hotKey.start()
         clipboard.start()
         pushes.start()
+        pages.start()
+        let historyEnabled = await Task.detached { NativeCore.readClipboardPreference() }.value
+        clipboard.setEnabled(historyEnabled)
         await text.loadFeatures()
     }
 
@@ -63,10 +78,16 @@ final class Island: NSObject, NSApplicationDelegate {
         guard core.handle != nil else { return }
         text.stop()
         clipboardChanges = nil
+        pages.stop()
         pushes.stop()
         clipboard.stop()
         hotKey.stop()
+        system.stop()
         core.close()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if core.handle != nil { system.refreshPermissions() }
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {

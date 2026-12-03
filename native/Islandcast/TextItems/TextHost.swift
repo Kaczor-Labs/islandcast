@@ -81,7 +81,7 @@ final class TextHost {
     var closeLauncher: () -> Void = {}
     var focusSearch: () -> Void = {}
     var showLauncher: () -> Void = {}
-    var setClipboardMonitor: (Bool) -> Void = { _ in }
+    var setClipboardMonitor: (Bool, Bool) -> Void = { _, _ in }
     var updateLauncher: (String, [String: Any]) -> Void = { _, _ in }
     var numberLocale: () -> Locale = { .current }
     private var snippetCopy = false
@@ -350,7 +350,8 @@ final class TextHost {
         let reply = await clipboard.send("settings", values)
         if reply["error"] != nil || reply.isEmpty { return reply }
         if !values.isEmpty { clipboard.baseline(NSPasteboard.general.changeCount) }
-        setClipboardMonitor(reply["enabled"] as? Bool == true || reply["clean_links"] as? Bool == true)
+        let historyEnabled = reply["enabled"] as? Bool == true
+        setClipboardMonitor(historyEnabled || reply["clean_links"] as? Bool == true, historyEnabled)
         clipboard.schedule(reply)
         return reply
     }

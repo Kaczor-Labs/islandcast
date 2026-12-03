@@ -1,0 +1,141 @@
+import AppKit
+import Observation
+import SwiftUI
+
+@MainActor
+@Observable
+final class MonitorPage {
+    struct Line: Decodable, Identifiable {
+        let id: String
+        let title: String
+        let detail: String?
+    }
+
+    struct Reading: Decodable {
+        let line: String
+        var badge: String? = nil
+        var symbol: String? = nil
+        var disk: String? = nil
+        var network: String? = nil
+        var volumes: [Line]? = nil
+        var processes: [Line]? = nil
+    }
+
+    private let read: () async -> Reading?
+    private let stop: () -> Void
+    private let core: NativeCore?
+    private let wake = OneShot()
+    private var task: Task<Void, Never>?
+    private var ejections: [String: Task<Void, Never>] = [:]
+    private var visible = false
+    private(set) var reading: Reading?
+    private(set) var results: [String: String] = [:]
+    var onBadge: (String?, String?) -> Void = { _, _ in }
+    var hasScheduledRead: Bool { wake.pending }
+
+    init(read: @escaping () async -> Reading?) {
+        self.read = read
+        self.stop = {}
+        self.core = nil
+    }
+
+    init(core: NativeCore) {
+        self.core = core
+        self.stop = { _ = core.response(["kind": "system_monitor", "event": "stop"]) }
+        self.read = {
+            let sample = await Task.detached(priority: .userInitiated) { SystemReadings.sample() }.value
+            guard !Task.isCancelled,
+                  let data = try? JSONEncoder().encode(sample),
+                  var fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+            fields["kind"] = "system_monitor"
+            fields["event"] = "sample"
+            return core.update(fields)
+        }
+    }
+
+    @discardableResult
+    func open() -> Task<Void, Never> {
+        visible = true
+        reading = nil
+        return sample(nextDelay: 0.5)
+    }
+
+    func close() {
+        visible = false
+        task?.cancel()
+        task = nil
+        wake.cancel()
+        for task in ejections.values { task.cancel() }
+        results.removeAll()
+        stop()
+    }
+
+    private func sample(nextDelay: TimeInterval) -> Task<Void, Never> {
+        let task = Task { [weak self, read] in
+            guard !Task.isCancelled else { return }
+            let value = await read()
+            guard !Task.isCancelled, let self, self.visible else { return }
+            self.reading = value ?? self.reading
+            if let value { self.onBadge(value.badge, value.symbol) }
+            self.wake.schedule(after: nextDelay) { [weak self] in _ = self?.sample(nextDelay: 2) }
+        }
+        self.task = task
+        return task
+    }
+
+    func eject(_ path: String) {
+        guard visible, ejections[path] == nil, let core,
+              core.update(["kind": "system_monitor", "event": "begin_eject", "path": path], as: Bool.self) == true else { return }
+        results[path] = "Ejecting…"
+        ejections[path] = Task { [weak self] in
+            defer { self?.ejections[path] = nil }
+            guard !Task.isCancelled else { return }
+            let result = await Task.detached(priority: .userInitiated) { SystemReadings.eject(path) }.value
+            guard !Task.isCancelled, let self, self.visible else { return }
+            let detail: String? = core.update(["kind": "system_monitor", "event": "finish_eject",
+                "path": path, "ejected": result.ejected, "holder": result.holder as Any? ?? NSNull()])
+            self.results[path] = detail
+        }
+    }
+}
+
+struct MonitorPageView: View {
+    let page: MonitorPage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let reading = page.reading {
+                Text(reading.line).font(.headline)
+                if let disk = reading.disk { Label(disk, systemImage: "internaldrive") }
+                if let network = reading.network { Label(network, systemImage: "network") }
+                if let processes = reading.processes, !processes.isEmpty {
+                    GroupBox("Top Processes") {
+                        ForEach(processes) { process in
+                            HStack {
+                                Text(process.title)
+                                Spacer()
+                                if let detail = process.detail { Text(detail).foregroundStyle(.secondary) }
+                            }
+                        }
+                    }
+                }
+                if let volumes = reading.volumes, !volumes.isEmpty {
+                    GroupBox("Disks") {
+                        ForEach(volumes) { volume in
+                            HStack {
+                                Text(volume.title)
+                                Spacer()
+                                if let detail = page.results[volume.id] ?? volume.detail {
+                                    Text(detail).foregroundStyle(.secondary)
+                                }
+                                Button("Eject") { page.eject(volume.id) }.disabled(page.results[volume.id] == "Ejecting…")
+                            }
+                        }
+                    }
+                }
+            } else {
+                ProgressView()
+            }
+        }
+    }
+}

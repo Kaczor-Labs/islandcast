@@ -15,6 +15,11 @@ File Search adds the **Search Files** command and shortcut. It is off until enab
 - Return opens a file or folder. Command-Return reveals it in Finder. Command-K opens the file's actions and Command-P opens the type filter. The native share picker keeps the palette in place. Dragging out offers copy only. PDFs, media and Quick Look use native preview surfaces. The player starts paused. Changing the selection hides the last file's native preview until the new file's inspection arrives, and trashing the last row clears it. Text sniffing reads only regular files. A file change keeps the cached Recent rows until File Search next opens and searches again, so a just-deleted file can show for a moment (the source refreshes them in place). Escape on a blank query goes back to the launcher, and with Escape set to close and pop to root it also hides the window; the Back control only goes back.
 - Preferences, the command shortcut and file favorites travel with Settings backups. The index and Full Disk Access do not.
 
+## Native worker
+
+- The [Index worker](workers.md) runs the existing scoped crawler and writes only the app-owned staging file. The app validates it before replacing the live snapshot. A cancelled or failed attempt leaves the previous snapshot in place, including a snapshot from an older format.
+- Full Disk Access gates both execution paths. A worker access denial allows an authorized app-side background crawl using the same scope policy. An unmount excludes cached and late hits while the volume is unavailable. FSEvents delivers mount changes and the native search filters both the read-only snapshot and its event overlay.
+
 ## References
 
 Tinycast v0.17.0, commit `c2690533874e22df6bef89e8288b2e4e246bc258`. See `Tinycast/Features/FileSearch/` in the source.

@@ -15,11 +15,14 @@ use objc2_core_services::{
     FSEventStreamSetDispatchQueue, FSEventStreamSetExclusionPaths, FSEventStreamStart,
     FSEventStreamStop, kFSEventStreamCreateFlagNoDefer, kFSEventStreamCreateFlagWatchRoot,
     kFSEventStreamEventFlagEventIdsWrapped, kFSEventStreamEventFlagHistoryDone,
-    kFSEventStreamEventFlagMustScanSubDirs, kFSEventStreamEventFlagRootChanged,
+    kFSEventStreamEventFlagMount, kFSEventStreamEventFlagMustScanSubDirs,
+    kFSEventStreamEventFlagRootChanged, kFSEventStreamEventFlagUnmount,
 };
 
 pub(super) enum Events {
     Folders(BTreeMap<PathBuf, bool>),
+    Unmount(PathBuf),
+    Mount(PathBuf),
     Rebuild,
 }
 
@@ -123,28 +126,39 @@ unsafe extern "C-unwind" fn receive(
         )
     };
     let mut folders = BTreeMap::new();
+    let mut rebuild = false;
     for (&path, &flags) in paths.iter().zip(flags) {
         if flags & kFSEventStreamEventFlagHistoryDone != 0 {
+            continue;
+        }
+        // SAFETY: Each path in the default callback array is a NUL-terminated C string.
+        let path = unsafe { CStr::from_ptr(path) };
+        let path: PathBuf = Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()))
+            .components()
+            .collect();
+        if flags & kFSEventStreamEventFlagUnmount != 0 {
+            handler(Events::Unmount(path));
+            continue;
+        }
+        if flags & kFSEventStreamEventFlagMount != 0 {
+            handler(Events::Mount(path));
             continue;
         }
         if flags & (kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagEventIdsWrapped)
             != 0
         {
-            handler(Events::Rebuild);
-            return;
+            rebuild = true;
+            continue;
         }
-        // SAFETY: Each path in the default callback array is a NUL-terminated C string.
-        let path = unsafe { CStr::from_ptr(path) };
-        let path = Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()))
-            .components()
-            .collect();
         let recursive = flags & kFSEventStreamEventFlagMustScanSubDirs != 0;
         folders
             .entry(path)
             .and_modify(|earlier| *earlier |= recursive)
             .or_insert(recursive);
     }
-    if !folders.is_empty() {
+    if rebuild {
+        handler(Events::Rebuild);
+    } else if !folders.is_empty() {
         handler(Events::Folders(folders));
     }
 }

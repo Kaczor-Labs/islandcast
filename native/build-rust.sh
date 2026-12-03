@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Cargo tracks Rust inputs on each Xcode build, including new or removed source files.
 export PATH="$HOME/.cargo/bin:$PATH"
-export CARGO_TARGET_DIR="$PROJECT_TEMP_DIR/cargo"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PROJECT_TEMP_DIR/cargo}"
 cd "$SRCROOT/.."
 
 case "$CONFIGURATION" in

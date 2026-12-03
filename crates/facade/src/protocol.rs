@@ -32,11 +32,17 @@ struct Version {
     version: u32,
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Result<Request, Status> {
+/// Returns UTF-8 text that starts as a JSON object, so serde never reads an array as a struct.
+pub(crate) fn object_text(bytes: &[u8]) -> Result<&str, Status> {
     let text = str::from_utf8(bytes).map_err(|_| INVALID_UTF8)?;
     if !text.trim_start().starts_with('{') {
         return Err(INVALID_ENVELOPE);
     }
+    Ok(text)
+}
+
+pub(super) fn decode(bytes: &[u8]) -> Result<Request, Status> {
+    let text = object_text(bytes)?;
     let version: Version = serde_json::from_str(text).map_err(|_| INVALID_ENVELOPE)?;
     if version.version != ENVELOPE_VERSION {
         return Err(UNSUPPORTED_VERSION);

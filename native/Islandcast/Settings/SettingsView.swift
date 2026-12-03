@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var state: SettingsState
     let preferences: Preferences
+    let pages: IslandPages
     let text: TextHost
     let backup: BackupPageState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -34,6 +35,7 @@ struct SettingsView: View {
                             case .general: general
                             case .island: island
                             case .applications, .actions: catalogue
+                            case .smallTools: smallTools
                             case .clipboard, .clipboardFiles, .quicklinks, .snippets: TextSettings(host: text, state: state)
                             case .backup: BackupPage(backup: backup, state: state)
                             case .about: about
@@ -91,6 +93,7 @@ struct SettingsView: View {
                         pageButton(.clipboard)
                         pageButton(.clipboardFiles)
                         pageButton(.snippets)
+                        pageButton(.smallTools)
                     }
                     Section("Advanced") {
                         pageButton(.backup)
@@ -214,6 +217,13 @@ struct SettingsView: View {
                 Button("Reset to Defaults") { preferences.save(["islandAppearance": [:]]) }
                     .jump("Reset to Defaults", state: state)
             }
+            IslandPagesSettings(pages: pages, preferences: preferences, state: state)
+        }
+    }
+
+    private var smallTools: some View {
+        GroupBox("Timer") {
+            Toggle("Island Timer", isOn: setting("islandTimerEnabled", fallback: true)).jump("Island Timer", state: state)
         }
     }
 
@@ -267,5 +277,69 @@ extension View {
             .background(state.highlight == title ? InterfaceDesign.highlight : .clear,
                         in: RoundedRectangle(cornerRadius: RoleTokens.settingsHighlightRadius))
             .id(title)
+    }
+}
+
+struct IslandPagesSettings: View {
+    let pages: IslandPages
+    let preferences: Preferences
+    let state: SettingsState
+    @State private var city = ""
+    @State private var symbols = ""
+
+    var body: some View {
+        Group {
+            GroupBox("Pages") {
+                Toggle("System Monitor", isOn: setting("systemMonitorEnabled", fallback: false)).jump("System Monitor", state: state)
+                Toggle("Music Player in Island", isOn: setting("musicPlayerEnabled", fallback: false)).jump("Music Player in Island", state: state)
+                Toggle("Island Alarms", isOn: Binding(get: { pages.alarms.enabled }, set: {
+                    pages.alarmSettings(enabled: $0, sound: pages.alarms.reply?.sound ?? true)
+                })).jump("Island Alarms", state: state)
+                Toggle("Play a sound", isOn: Binding(get: { pages.alarms.reply?.sound ?? true }, set: {
+                    pages.alarmSettings(enabled: pages.alarms.enabled, sound: $0)
+                }))
+                Toggle("Day in the Island", isOn: Binding(get: { pages.day.enabled }, set: pages.day.setEnabled))
+                    .jump("Day in the Island", state: state)
+            }
+            GroupBox("Day") {
+                HStack {
+                    TextField("City", text: $city).onSubmit { pages.day.searchCity(city) }
+                    Button("Find City") { pages.day.searchCity(city) }
+                }.jump("City", state: state)
+                if let error = pages.day.cityError { Text(error).foregroundStyle(.secondary) }
+                HStack {
+                    TextField("Market symbols", text: $symbols).onSubmit { pages.day.saveSymbols(symbols) }
+                    Button("Save Symbols") { pages.day.saveSymbols(symbols) }
+                }.jump("Symbols", state: state)
+                Button("Grant Access…") { pages.day.grantCalendarAccess() }.jump("Calendar Access", state: state)
+            }
+            .onAppear {
+                city = pages.day.reply?.city ?? ""
+                symbols = pages.day.reply?.symbols ?? ""
+            }
+            .onChange(of: pages.day.reply?.city) { _, value in city = value ?? "" }
+            GroupBox("System Notices") {
+                Toggle("Low battery", isOn: notice("batteryEnabled", fallback: true)).jump("Low battery", state: state)
+                Picker("Battery threshold", selection: notice("batteryPercent", fallback: 15)) {
+                    ForEach([5, 10, 15, 20, 25, 30], id: \.self) { Text("\($0)%").tag($0) }
+                }
+                Toggle("Low disk space", isOn: notice("diskEnabled", fallback: true)).jump("Low disk space", state: state)
+                Picker("Free disk space threshold", selection: notice("diskFloorGb", fallback: 20)) {
+                    ForEach([5, 10, 20, 30, 50, 100], id: \.self) { Text("\($0) GB").tag($0) }
+                }
+            }
+        }
+    }
+
+    private func setting(_ key: String, fallback: Bool) -> Binding<Bool> {
+        Binding(get: { preferences.values[key] as? Bool ?? fallback }, set: { preferences.save([key: $0]) })
+    }
+
+    private func notice<T>(_ key: String, fallback: T) -> Binding<T> {
+        Binding(get: { (preferences.values["systemNotices"] as? [String: Any])?[key] as? T ?? fallback }, set: {
+            var values = preferences.values["systemNotices"] as? [String: Any] ?? [:]
+            values[key] = $0
+            preferences.save(["systemNotices": values])
+        })
     }
 }

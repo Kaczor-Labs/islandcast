@@ -1,13 +1,13 @@
 //! Process-group lifetime, capped output, and cancellation for tool invocations.
 
 use std::io::{self, PipeReader, Read};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use islandcast_core::downloads_extras::Cancellation;
+use islandcast_core::downloads_extras::{CancelWake, Cancellation};
 
 const POLL: Duration = Duration::from_millis(25);
 const GRACE: Duration = Duration::from_secs(2);
@@ -41,18 +41,23 @@ pub(super) enum Capture {
 pub(super) struct Group {
     child: Child,
     reaped: bool,
+    inherited_group: bool,
 }
 
 impl Group {
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
-        command
-            .stdin(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .map(|child| Self {
-                child,
-                reaped: false,
-            })
+        Self::spawn_with_group(command, false)
+    }
+
+    fn spawn_with_group(command: &mut Command, inherited_group: bool) -> io::Result<Self> {
+        if !inherited_group {
+            command.process_group(0);
+        }
+        command.stdin(Stdio::null()).spawn().map(|child| Self {
+            child,
+            reaped: false,
+            inherited_group,
+        })
     }
 
     pub fn id(&self) -> u32 {
@@ -65,42 +70,13 @@ impl Group {
         Ok(status)
     }
 
-    fn finished(&mut self) -> io::Result<Option<ExitStatus>> {
-        let pid = libc::id_t::try_from(self.child.id()).map_err(io::Error::other)?;
-        // SAFETY: the child PID belongs to this Group, and the zeroed storage is valid for waitid.
-        // WNOWAIT keeps the PID reserved until the group has been signaled and the child reaped.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY: info points to writable siginfo_t storage and P_PID selects this child.
-        let result = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                pid,
-                &mut info,
-                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-            )
-        };
-        if result != 0 {
-            let error = io::Error::last_os_error();
-            return if error.kind() == io::ErrorKind::Interrupted {
-                Ok(None)
-            } else {
-                Err(error)
-            };
-        }
-        // SAFETY: waitid either populated siginfo or left the zeroed storage unchanged.
-        if unsafe { info.si_pid() } == 0 {
-            return Ok(None);
-        }
-        self.signal(libc::SIGKILL);
-        self.reap().map(Some)
-    }
-
     fn signal(&self, signal: libc::c_int) {
         if !self.reaped
             && let Ok(pid) = i32::try_from(self.child.id())
         {
-            // SAFETY: the child owns the new process group identified by its positive PID.
-            unsafe { libc::kill(-pid, signal) };
+            let target = if self.inherited_group { pid } else { -pid };
+            // SAFETY: the target is our unreaped child or its dedicated process group.
+            unsafe { libc::kill(target, signal) };
         }
     }
 
@@ -115,7 +91,15 @@ impl Group {
     }
 
     fn terminate(&mut self) {
-        if self.reaped {
+        if !self.reaped {
+            self.stop_signal();
+            let _ = self.reap();
+        }
+    }
+
+    fn stop_signal(&self) {
+        if self.inherited_group {
+            self.signal(libc::SIGKILL);
             return;
         }
         self.signal(libc::SIGTERM);
@@ -126,13 +110,11 @@ impl Group {
             };
             // SAFETY: a zero signal only checks whether this child process group still exists.
             if unsafe { libc::kill(-pid, 0) } != 0 {
-                let _ = self.reap();
                 return;
             }
             thread::sleep(POLL);
         }
         self.signal(libc::SIGKILL);
-        let _ = self.reap();
     }
 }
 
@@ -149,16 +131,64 @@ pub(super) fn wait(
     duration: Duration,
     cancellation: &Cancellation,
 ) -> std::result::Result<(), Error> {
-    let start = Instant::now();
+    let (wake, wait) = std::sync::mpsc::channel::<()>();
+    let _subscription = cancellation.on_cancel(move || drop(wake));
+    let _ = wait.recv_timeout(duration);
+    if cancellation.is_cancelled() {
+        Err(Error::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+pub(super) fn cancel_pipe(cancellation: &Cancellation) -> io::Result<(PipeReader, CancelWake)> {
+    let (reader, writer) = io::pipe()?;
+    Ok((reader, cancellation.on_cancel(move || drop(writer))))
+}
+
+pub(super) fn readable(fd: RawFd) -> libc::pollfd {
+    libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    }
+}
+
+pub(super) fn wait_ready(fds: &mut [libc::pollfd], deadline: Option<Instant>) -> io::Result<bool> {
     loop {
-        if cancellation.is_cancelled() {
-            return Err(Error::Cancelled);
+        let timeout = if let Some(deadline) = deadline {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return Ok(false);
+            };
+            i32::try_from(remaining.as_millis() + 1).unwrap_or(i32::MAX)
+        } else {
+            -1
+        };
+        // SAFETY: fds is writable for the supplied descriptor count.
+        let result = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+        if result >= 0 {
+            return Ok(result > 0);
         }
-        let remaining = duration.saturating_sub(start.elapsed());
-        if remaining.is_zero() {
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+fn observe_exit(pid: libc::id_t) -> io::Result<()> {
+    // SAFETY: zero is a valid initial signal information record.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    loop {
+        // SAFETY: the caller keeps the child PID reserved, and info points to writable memory.
+        if unsafe { libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0
+        {
             return Ok(());
         }
-        thread::sleep(remaining.min(POLL));
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
     }
 }
 
@@ -187,11 +217,11 @@ pub(super) fn run(
             errors = Some(reader);
         }
         command.stdout(writer);
-        let group = Group::spawn(command);
+        let group = Group::spawn_with_group(command, cancellation.inherits_group());
         // Release Command's copies so that EOF follows the last child writer.
         command.stdout(Stdio::null()).stderr(Stdio::null());
         let mut group = group?;
-        let start = Instant::now();
+        let deadline = Instant::now().checked_add(timeout);
         let mut pending = Vec::new();
         let mut output_line = |bytes: &[u8]| {
             for part in bytes.split_inclusive(|&byte| byte == b'\n' || byte == b'\r') {
@@ -209,40 +239,62 @@ pub(super) fn run(
             Capture::Prefix(_) => Capture::Tail(8192),
             capture => capture,
         };
-        let status = loop {
-            let result =
-                drain(&mut output, &mut stdout, capture, &mut output_line).and_then(|()| {
-                    errors.as_mut().map_or(Ok(()), |errors| {
-                        drain(errors, &mut stderr, stderr_capture, |_| {})
-                    })
-                });
-            if let Err(error) = result {
-                if !matches!((capture, &error), (Capture::Prefix(_), Error::Limit)) {
-                    group.terminate();
+        let (stopping, _subscription) = cancel_pipe(cancellation)?;
+        let (exited, notify) = io::pipe()?;
+        let pid = libc::id_t::try_from(group.id()).map_err(io::Error::other)?;
+        let status = thread::scope(|scope| {
+            let observer = thread::Builder::new().spawn_scoped(scope, move || {
+                let _notify = notify;
+                observe_exit(pid)
+            })?;
+            let mut fds = [
+                readable(stopping.as_raw_fd()),
+                readable(exited.as_raw_fd()),
+                readable(output.as_raw_fd()),
+                readable(errors.as_ref().map_or(-1, AsRawFd::as_raw_fd)),
+            ];
+            let result = (|| {
+                loop {
+                    if !wait_ready(&mut fds, deadline)? {
+                        return Err(Error::Timeout);
+                    }
+                    if cancellation.is_cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    let [_, exit, out, err] = &mut fds;
+                    let done = exit.revents != 0;
+                    if (done || out.revents != 0)
+                        && !drain(&mut output, &mut stdout, capture, &mut output_line)?
+                    {
+                        out.fd = -1;
+                    }
+                    if let Some(errors) = &mut errors
+                        && (done || err.revents != 0)
+                        && !drain(errors, &mut stderr, stderr_capture, |_| {})?
+                    {
+                        err.fd = -1;
+                    }
+                    if done {
+                        if !group.inherited_group {
+                            group.signal(libc::SIGKILL);
+                        }
+                        return Ok(());
+                    }
                 }
-                break Err(error);
-            }
-            if cancellation.is_cancelled() || start.elapsed() >= timeout {
-                group.terminate();
-                let _ = drain(&mut output, &mut stdout, capture, &mut output_line);
-                if let Some(errors) = &mut errors {
-                    let _ = drain(errors, &mut stderr, stderr_capture, |_| {});
-                }
-                break Err(if cancellation.is_cancelled() {
-                    Error::Cancelled
+            })();
+            if result.is_err() {
+                if matches!((capture, &result), (Capture::Prefix(_), Err(Error::Limit))) {
+                    group.signal(libc::SIGKILL);
                 } else {
-                    Error::Timeout
-                });
-            }
-            if let Some(status) = group.finished()? {
-                drain(&mut output, &mut stdout, capture, &mut output_line)?;
-                if let Some(errors) = &mut errors {
-                    drain(errors, &mut stderr, stderr_capture, |_| {})?;
+                    group.stop_signal();
                 }
-                break Ok(status);
             }
-            thread::sleep(POLL);
-        };
+            observer
+                .join()
+                .map_err(|_| io::Error::other("tool exit observer panicked"))??;
+            let exit = group.reap();
+            result.and_then(|()| exit.map_err(Into::into))
+        });
         if !pending.is_empty() {
             line(&String::from_utf8_lossy(&pending));
         }
@@ -270,7 +322,7 @@ fn drain(
     output: &mut Vec<u8>,
     capture: Capture,
     mut bytes_read: impl FnMut(&[u8]),
-) -> std::result::Result<(), Error> {
+) -> std::result::Result<bool, Error> {
     let mut chunk = [0; 8192];
     let limit = match capture {
         Capture::CombinedTail(limit)
@@ -280,7 +332,7 @@ fn drain(
     };
     for _ in 0..128 {
         match reader.read(&mut chunk) {
-            Ok(0) => break,
+            Ok(0) => return Ok(false),
             Ok(count) => {
                 let bytes = &chunk[..count];
                 if matches!(capture, Capture::Prefix(_)) {
@@ -305,5 +357,5 @@ fn drain(
             Err(error) => return Err(error.into()),
         }
     }
-    Ok(())
+    Ok(true)
 }

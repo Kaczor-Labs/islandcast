@@ -54,7 +54,7 @@ final class NativeCore {
     }
 
     nonisolated static func response(_ handle: OpaquePointer, request data: Data) -> Data? {
-        guard data.count <= IC_MAX_FRAME_BYTES, let length = UInt32(exactly: data.count) else { return nil }
+        guard let length = UInt32(exactly: data.count) else { return nil }
         var result = ic_buf()
         let status = data.withUnsafeBytes {
             ic_native_update(handle, $0.bindMemory(to: UInt8.self).baseAddress, length, &result)

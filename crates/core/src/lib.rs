@@ -41,6 +41,7 @@ mod tint;
 pub mod transcription_server;
 pub mod url_cleaner;
 pub mod window_management;
+pub mod worker;
 
 pub(crate) use dictation::{
     Destination as DictationDestination, MAX_SAMPLES as MAX_DICTATION_SAMPLES,

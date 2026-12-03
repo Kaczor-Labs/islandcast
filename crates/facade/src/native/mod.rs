@@ -4,21 +4,25 @@ mod clipboard;
 mod emoji;
 mod history;
 mod launcher;
+mod pages;
 mod push;
+#[cfg(target_os = "macos")]
+mod system;
 mod text_items;
 
-use std::{path::Path, str};
+use std::path::Path;
 
 use core_rules::{Rect, chord::Chord, island, launcher::stored::Stored, settings::search};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    INTERNAL, INVALID_ARGUMENT, INVALID_ENVELOPE, INVALID_UTF8, IcBuf, IcCore, Status,
-    UNSUPPORTED_VERSION, frame, shell::IcDisplay, with_core,
+    INTERNAL, INVALID_ARGUMENT, INVALID_ENVELOPE, IcBuf, IcCore, Status, UNSUPPORTED_VERSION,
+    frame_with_limit, protocol, shell::IcDisplay, with_core,
 };
 
-pub(super) const SCHEMA_VERSION: u32 = 2;
+pub(super) const SCHEMA_VERSION: u32 = 4;
+const MAX_NATIVE_FRAME_BYTES: u32 = 9 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Schema {
@@ -44,6 +48,15 @@ enum Request {
         text: String,
     },
     Push(push::Input),
+    Timer(pages::timer::Input),
+    Alarm(pages::alarm::Input),
+    Usage(pages::usage::Input),
+    Day(pages::day::Input),
+    Music(pages::music::Input),
+    SystemMonitor(pages::monitor::Input),
+    SystemNotice(pages::notice::Input),
+    #[cfg(target_os = "macos")]
+    System(system::Input),
     Launcher(launcher::Input),
     SettingsSearch {
         query: String,
@@ -57,16 +70,34 @@ enum Request {
 #[derive(Default)]
 pub(super) struct Native {
     clipboard: clipboard::Monitor,
-    launcher: launcher::Launcher,
-    push: push::Push,
     #[cfg(target_os = "macos")]
     backup: backup::Restore,
     emoji: emoji::Picker,
     history: history::Session,
     items: text_items::Items,
+    launcher: launcher::Launcher,
+    push: push::Push,
+    timer: core_rules::timer::Timer,
+    alarms: Option<pages::alarm::Board>,
+    usage: pages::usage::Usage,
+    day: pages::day::Page,
+    music: core_rules::music::Player,
+    system_monitor: pages::monitor::Page,
+    system_notices: core_rules::system_notices::Monitor,
+    #[cfg(target_os = "macos")]
+    system: system::Host,
 }
 
 impl Native {
+    pub(super) fn needs_main_thread(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.system.started() && !islandcast_mac::is_main_thread()
+        }
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
     fn update(&mut self, request: Request, data: Option<&Path>) -> Result<Value, Status> {
         Ok(match request {
             Request::Placement {
@@ -93,12 +124,29 @@ impl Native {
             }
             Request::Clipboard(input) => self.clipboard.update(input),
             Request::ClipboardPreference => json!(
-                data.and_then(|path| core_rules::clipboard::History::saved_settings(
-                    &path.join("Clipboard")
+                data.and_then(|data| core_rules::clipboard::History::saved_settings(
+                    &core_rules::clipboard::folder(data)
                 ))
                 .is_some_and(|settings| settings.history_enabled)
             ),
             Request::Push(input) => self.push.update(input),
+            Request::Timer(input) => input.apply(&mut self.timer),
+            Request::Alarm(input) => input.apply(&mut self.alarms, data),
+            Request::Usage(input) => self.usage.update(input, data),
+            Request::Day(input) => self.day.update(input, data),
+            Request::Music(input) => input.apply(&mut self.music),
+            Request::SystemMonitor(input) => self.system_monitor.update(input),
+            Request::SystemNotice(input) => input.apply(&mut self.system_notices),
+            #[cfg(target_os = "macos")]
+            Request::System(input) => {
+                let updates_window_commands = input.updates_window_commands();
+                let result = self.system.update(input, data)?;
+                if updates_window_commands {
+                    self.launcher
+                        .set_window_commands(self.system.window_entries());
+                }
+                result
+            }
             Request::Launcher(input) => self.launcher.update(input, data),
             #[cfg(target_os = "macos")]
             Request::Backup(input) => self.backup.update(input, data.ok_or(INVALID_ARGUMENT)?),
@@ -134,6 +182,10 @@ impl Native {
                 let chord = stored.shortcut();
                 json!({ "chord": chord, "keycaps": chord.map(|chord| chord.keycaps()),
                     "collision": proposed.is_some_and(|chord| {
+                        #[cfg(target_os = "macos")]
+                        if self.system.window_owns_chord(chord) {
+                            return true;
+                        }
                         stored.application_hotkeys.values().any(|other| *other == chord)
                             || stored.file_search_shortcut == Some(chord)
                     }) })
@@ -143,7 +195,7 @@ impl Native {
 }
 
 /// # Safety
-/// The handle and input obey `with_core` and `frame`. The output is writable and
+/// The handle and input obey `with_core` and `frame_with_limit`. The output is writable and
 /// disjoint from both and holds no live buffer.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn ic_native_update(
@@ -160,7 +212,11 @@ unsafe extern "C" fn ic_native_update(
     // SAFETY: The caller guarantees exclusive handle access and a readable input.
     unsafe {
         with_core(core, |core| {
-            let input = str::from_utf8(frame(data, len)?).map_err(|_| INVALID_UTF8)?;
+            if core.native.needs_main_thread() {
+                return Err(INVALID_ARGUMENT);
+            }
+            let input =
+                protocol::object_text(frame_with_limit(data, len, MAX_NATIVE_FRAME_BYTES)?)?;
             let schema: Schema = serde_json::from_str(input).map_err(|_| INVALID_ENVELOPE)?;
             if schema.version != SCHEMA_VERSION {
                 return Err(UNSUPPORTED_VERSION);

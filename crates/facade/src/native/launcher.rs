@@ -22,6 +22,8 @@ use core_rules::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::pages::commands::Commands;
+
 #[derive(Deserialize)]
 pub(super) struct Input {
     now: f64,
@@ -56,6 +58,9 @@ enum Change {
     },
     QuicklinkOpened {
         id: String,
+    },
+    PageCommands {
+        pages: Commands,
     },
     Catalogue {
         bundles: Vec<Bundle>,
@@ -145,6 +150,7 @@ pub(super) struct Launcher {
     palette: Option<Palette>,
     quicklinks: Vec<Entry>,
     snippets: Vec<Entry>,
+    pages: Commands,
 }
 
 fn action_for(id: &str) -> Option<SystemAction> {
@@ -171,6 +177,10 @@ fn initial_palette() -> Palette {
                         | Command::ExportQuicklinks
                         | Command::SearchSnippets
                         | Command::CreateSnippet
+                        | Command::NoiseControlAnc
+                        | Command::NoiseControlTransparency
+                        | Command::NoiseControlAdaptive
+                        | Command::NoiseControlOff
                 )
             )
         })
@@ -211,6 +221,8 @@ fn initial_palette() -> Palette {
                         | Volume50
                         | Volume75
                         | Volume100
+                        | VolumeUp
+                        | VolumeDown
                         | ToggleAppearance
                 )
             )
@@ -229,6 +241,14 @@ fn category_kind(category: &str) -> Kind {
 }
 
 impl Launcher {
+    #[cfg(target_os = "macos")]
+    pub(super) fn set_window_commands(&mut self, commands: Vec<Entry>) {
+        self.palette
+            .get_or_insert_with(initial_palette)
+            .index
+            .replace_kind(Kind::WindowCommand, commands);
+    }
+
     pub(super) fn update(&mut self, input: Input, data: Option<&Path>) -> Value {
         let palette = self.palette.get_or_insert_with(initial_palette);
         let env = Environment {
@@ -301,6 +321,12 @@ impl Launcher {
                     .collect::<Vec<_>>();
                 return json!({"rows": rows});
             }
+            Change::PageCommands { pages } => {
+                self.pages = pages;
+                self.pages.install(&mut palette.index);
+                let query = palette.query().to_owned();
+                self.pages.update_query(&mut palette.index, &query);
+            }
             Change::Catalogue {
                 bundles,
                 reset,
@@ -365,6 +391,7 @@ impl Launcher {
                 if palette.is_menu_open() {
                     palette.set_menu_query(&query, env);
                 } else {
+                    self.pages.update_query(&mut palette.index, &query);
                     palette.set_query(&query);
                 }
             }

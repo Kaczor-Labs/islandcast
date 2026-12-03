@@ -101,7 +101,7 @@ impl Session {
         let now = input.now;
         let history = match &mut self.store {
             Some(history) => history,
-            slot => slot.insert(History::open(&data.join("Clipboard"), now)?),
+            slot => slot.insert(History::open(&core_rules::clipboard::folder(data), now)?),
         };
         let environment = CaptureEnvironment {
             volatile_roots: vec![

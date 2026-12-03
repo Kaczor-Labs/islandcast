@@ -5,7 +5,7 @@ use std::{
 };
 
 use core_rules::backup;
-use islandcast_mac_backup as mac;
+use islandcast_mac::backup as mac;
 use serde::Deserialize;
 use serde_json::{Value, json};
 

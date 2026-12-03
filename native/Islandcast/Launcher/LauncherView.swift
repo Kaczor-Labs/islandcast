@@ -155,12 +155,7 @@ struct LauncherView: View {
 
     private var waitingPage: some View {
         VStack(alignment: .leading) {
-            HStack {
-                Button(action: showSearch) { Image(systemName: "chevron.left") }
-                    .help("Back")
-                Text("Waiting").font(.headline)
-            }
-            .frame(height: PanelLayout.searchHeight)
+            IslandPageHeader(title: "Waiting", back: showSearch)
             if pushes.entries.isEmpty {
                 ContentUnavailableView("Nothing waiting", systemImage: "bell")
             } else {
@@ -180,7 +175,7 @@ struct LauncherView: View {
                 .scrollContentBackground(.hidden)
             }
         }
-        .onExitCommand { launcher.close() }
+        .onExitCommand(perform: showSearch)
     }
 }
 

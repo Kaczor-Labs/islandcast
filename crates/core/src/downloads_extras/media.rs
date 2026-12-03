@@ -12,7 +12,7 @@ use thiserror::Error;
 use url::Url;
 
 use super::Cancellation;
-use super::queue::{JobKind, Outcome, Progress, Run};
+use super::queue::{JobKind, Options, Outcome, Progress, Run};
 use super::torrent::BondedPair;
 
 const BASE: &[&str] = &["--ignore-config", "--no-playlist"];
@@ -197,6 +197,40 @@ pub struct Directories {
     pub scratch: PathBuf,
 }
 
+/// The inputs a staged video, audio or webpage job needs from its queue owner.
+#[derive(Clone, Copy, Debug)]
+pub struct StagedRequest<'a> {
+    pub kind: JobKind,
+    pub source: &'a str,
+    pub options: &'a Options,
+}
+
+impl StagedRequest<'_> {
+    /// Writes a complete result into a private directory supplied by the host.
+    ///
+    /// # Errors
+    /// Returns an error on cancellation, tool failure, or an unsupported job kind.
+    pub fn stage(
+        self,
+        directory: &Path,
+        system: &mut impl System,
+        cancellation: &Cancellation,
+        mut progress: impl FnMut(Progress),
+    ) -> Result<PathBuf, Error> {
+        check(cancellation)?;
+        if super::queue::http_url(self.source).is_none() {
+            return Err(super::web::Error::Address.into());
+        }
+        match self.kind {
+            JobKind::Video | JobKind::Audio => {
+                media(self, cancellation, system, directory, &mut progress)
+            }
+            JobKind::Webpage => webpage(self.source, directory, None, system, cancellation),
+            _ => Err(Error::Output),
+        }
+    }
+}
+
 /// Executes one reserved job and translates its result to a queue outcome.
 pub fn execute(
     run: &Run,
@@ -227,8 +261,12 @@ fn download(
     let folder = run.job.options.markdown_folder.as_deref();
     fs::create_dir_all(&destination)?;
     match run.job.kind {
-        JobKind::Video | JobKind::Audio => media(run, system, &destination, progress),
-        JobKind::Webpage => webpage(source, &destination, None, system, &run.cancellation),
+        JobKind::Video | JobKind::Audio | JobKind::Webpage => StagedRequest {
+            kind: run.job.kind,
+            source,
+            options: &run.job.options,
+        }
+        .stage(&destination, system, &run.cancellation, progress),
         JobKind::Distill if !is_media(source) => {
             webpage(source, &destination, folder, system, &run.cancellation)
         }
@@ -316,23 +354,23 @@ fn common(executable: PathBuf, destination: &Path) -> Command {
 }
 
 fn media<S: System>(
-    run: &Run,
+    request: StagedRequest<'_>,
+    cancellation: &Cancellation,
     system: &mut S,
     destination: &Path,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<PathBuf, Error> {
     let executable = required(system, Tool::YtDlp)?;
     let ffmpeg = required(system, Tool::Ffmpeg)?;
-    let aria = run
-        .job
+    let aria = request
         .options
         .fast
         .then(|| system.find(Tool::Aria2))
         .flatten();
-    let pair = (aria.is_some() && run.job.options.bonding)
+    let pair = (aria.is_some() && request.options.bonding)
         .then(|| system.bonded_pair())
         .flatten();
-    let selection: &[&str] = if run.job.kind == JobKind::Video {
+    let selection: &[&str] = if request.kind == JobKind::Video {
         &[
             "--format-sort",
             "vcodec:h264,res,acodec:aac",
@@ -365,7 +403,7 @@ fn media<S: System>(
             }
             command.extend(&["--downloader-args", &options]);
         }
-        command.extend(&["--", &run.job.source]);
+        command.extend(&["--", request.source]);
         command
     };
 
@@ -378,7 +416,7 @@ fn media<S: System>(
     let mut attempt = stage()?;
     let mut output = system.run(
         &command(attempt.path(), aria.as_deref(), false),
-        &run.cancellation,
+        cancellation,
         &mut |line| {
             if let Some(mut value) = media_progress(line) {
                 value.bonded = pair.as_ref().is_some_and(S::pair_is_live);
@@ -386,16 +424,13 @@ fn media<S: System>(
             }
         },
     )?;
-    if aria.is_some()
-        && !output.success
-        && youtube(&run.job.source)
-        && output.stderr.contains("403")
+    if aria.is_some() && !output.success && youtube(request.source) && output.stderr.contains("403")
     {
         progress(Progress::default());
         attempt = stage()?;
         output = system.run(
             &command(attempt.path(), None, true),
-            &run.cancellation,
+            cancellation,
             &mut |line| {
                 if let Some(value) = media_progress(line) {
                     progress(value);
@@ -403,7 +438,7 @@ fn media<S: System>(
             },
         )?;
     }
-    check(&run.cancellation)?;
+    check(cancellation)?;
     let stdout = success(output)?.stdout;
     let file = stdout
         .lines()

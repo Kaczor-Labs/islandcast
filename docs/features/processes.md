@@ -15,3 +15,9 @@ Code: `crates/core/src/processes` (the rules), `crates/mac/src/processes` (snaps
 - Idle CPU stays at 0.0% ([Island](island.md)). Processes are read only when the page opens, after a signal and on Command–R. Nothing polls, observes or keeps a timer. CPU use is not shown, because a percentage needs two readings over time.
 - Escape clears the query first, then goes back to root search. Command–W closes the launcher as on every screen.
 - Rows show the app's own icon from `NSWorkspace` or a grey gear tile, the bundle id or executable path, resident memory and the pid.
+
+## Native host
+
+The native process adapter assigns a generation to each on-demand snapshot. It accepts a signal only for a row from the current generation with a readable identity, then compares it to the process still at that PID. Closing the page invalidates the remembered rows. The host returns a refused signal to its caller and schedules no sampling.
+
+The former legacy fallback that signalled a PID without a readable identity is left out. A row without an identity remains visible but cannot receive a signal.

@@ -70,6 +70,12 @@ extension IslandPanelTests {
         XCTAssertTrue(reopened.query.isEmpty)
         XCTAssertFalse(reopened.canGoBack)
 
+        settings.query = "system monitor"
+        let monitor = try XCTUnwrap(settings.results.first { $0.target == "System Monitor" })
+        settings.open(monitor)
+        XCTAssertEqual(settings.page, .island)
+        XCTAssertEqual(settings.jump?.target, "System Monitor")
+
         var executions = 0
         launcher.runSystemAction = { _, _, done in executions += 1; done(nil) }
         launcher.query("Shut Down")
@@ -188,6 +194,27 @@ extension IslandPanelTests {
     }
 
     @MainActor
+    func testInactiveClipboardSessionHasNoScheduledTimer() throws {
+        let clipboard = ClipboardMonitor(changeCount: { 17 }, installKeyboard: { _ in nil })
+        defer { clipboard.stop() }
+        clipboard.setEnabled(true)
+        XCTAssertNil(clipboard.fallbackTimer)
+        clipboard.sessionWake()
+        let timer = try XCTUnwrap(clipboard.fallbackTimer)
+        XCTAssertTrue(timer.isValid)
+        XCTAssertEqual(timer.timeInterval, 0.5)
+        XCTAssertEqual(timer.tolerance, 0.1)
+        clipboard.sessionResigned()
+        XCTAssertFalse(timer.isValid)
+        XCTAssertNil(clipboard.fallbackTimer)
+        clipboard.launcherOpened()
+        XCTAssertNil(clipboard.fallbackTimer)
+        clipboard.sessionWake()
+        XCTAssertTrue(clipboard.fallbackTimer?.isValid == true)
+        XCTAssertFalse(clipboard.fallbackTimer === timer)
+    }
+
+    @MainActor
     func testClipboardFallbackRunsOnlyInActiveSessionWithoutKeyboardMonitor() throws {
         var version = 17
         @MainActor final class Keyboard { var available = false }
@@ -232,6 +259,9 @@ extension IslandPanelTests {
         let next = try XCTUnwrap(clipboard.fallbackTimer)
         clipboard.sessionResigned()
         XCTAssertFalse(next.isValid)
+        XCTAssertNil(clipboard.fallbackTimer)
+        clipboard.setEnabled(true, fallback: false)
+        clipboard.sessionWake()
         XCTAssertNil(clipboard.fallbackTimer)
     }
 
@@ -299,6 +329,51 @@ extension IslandPanelTests {
         XCTAssertTrue(icons.image(for: "/Applications/Fixture.app") === first)
         XCTAssertTrue(icons.image(for: "/Applications/Other.app") === second)
         XCTAssertEqual(requests, ["/Applications/Fixture.app", "/Applications/Other.app"])
+    }
+}
+
+final class SystemAdapterTests: XCTestCase {
+    @MainActor
+    func testAudioQueueMatchesEachCompletionByID() {
+        var requests: [String] = []
+        var completionID = 0
+        var results: [String] = []
+        let adapters = SystemAdapters { request in
+            let event = request["event"] as? String
+            switch event {
+            case "start", "stop":
+                return Data("true".utf8)
+            case "step_volume", "toggle_mute":
+                requests.append(event ?? "")
+                return Data("{\"id\":\(requests.count)}".utf8)
+            case "snapshot":
+                return Data("{\"audio_command\":{\"id\":\(completionID)}}".utf8)
+            default:
+                return nil
+            }
+        }
+        let changed = Notification.Name("IslandcastDisplaySoundChanged")
+        adapters.start()
+        defer { adapters.stop() }
+        XCTAssertTrue(adapters.runVolume("volume-up") { results.append($0 ?? "step") })
+        XCTAssertTrue(adapters.runVolume("toggle-mute") { results.append($0 ?? "mute") })
+        XCTAssertEqual(requests, ["step_volume"])
+
+        completionID = 2
+        NotificationCenter.default.post(name: changed, object: nil)
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertEqual(requests, ["step_volume"])
+
+        completionID = 1
+        NotificationCenter.default.post(name: changed, object: nil)
+        XCTAssertEqual(results, ["step"])
+        XCTAssertEqual(requests, ["step_volume", "toggle_mute"])
+        NotificationCenter.default.post(name: changed, object: nil)
+        XCTAssertEqual(results, ["step"])
+
+        completionID = 2
+        NotificationCenter.default.post(name: changed, object: nil)
+        XCTAssertEqual(results, ["step", "mute"])
     }
 }
 

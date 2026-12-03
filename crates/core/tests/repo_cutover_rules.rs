@@ -89,3 +89,22 @@ fn rule_files_state_the_native_app_boundaries() {
     }
     assert!(missing.is_empty(), "missing rules:\n{}", missing.join("\n"));
 }
+
+#[test]
+fn macos_ci_isolates_native_derived_data_per_job() {
+    let macos = CI.split_once("\n  macos:\n").expect("macOS job exists").1;
+    assert!(
+        macos.contains(r#"mktemp -d "$RUNNER_TEMP/islandcast-native.XXXXXX""#),
+        "each job must start with an empty native build directory"
+    );
+    let derived_data: Vec<_> = macos
+        .lines()
+        .filter_map(|line| line.split_once("-derivedDataPath ").map(|(_, path)| path))
+        .collect();
+    assert_eq!(derived_data.len(), 3);
+    assert!(
+        derived_data
+            .iter()
+            .all(|path| path.starts_with("\"$ISLANDCAST_NATIVE_BUILD_ROOT/"))
+    );
+}

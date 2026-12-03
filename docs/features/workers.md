@@ -1,0 +1,42 @@
+# Worker jobs
+
+The app starts its own executable in headless mode for one job. Each worker exits after its job drains. No listener, worker process or process observer stays active between jobs.
+
+## Protocol v1
+
+- Each frame starts with a 32-bit big-endian body length. The body contains a one-byte version, a one-byte message type, a 64-bit job ID, a 64-bit sequence and up to 65,536 payload bytes. IDs and sequences are nonzero. The numeric fields use big-endian order.
+- The host starts with Start (2), sequence 1. Its first payload byte selects Index (1), Speech (2), Web (3), Media (4) or Tools (5). The worker replies with Hello (1), sequence 1, for the same job. Each direction advances independently by one per transmitted frame. Both peers reject a wrong job, duplicate, gap or invalid message order.
+- The worker sends Progress (3), Question (4), Done (7) or Error (8). It keeps only the latest unsent progress and drains that slot before its single Done or Error. There can be one outstanding question. The host's Answer (5) starts with the question's worker sequence, then its binary answer. Cancel (6) has no payload.
+- An empty read at a frame boundary means EOF. EOF before a terminal reply fails the host job and cancels worker work, including a job waiting for an answer. Truncation fails the conversation. The handshake, a partial frame and a blocked frame write each have a two-second deadline. An active job can be quiet between frames.
+- The C facade transports bounded byte slices. Speech accepts blocks of mono 16 kHz Float32 little-endian PCM. Its current handler returns chunk boundaries for inference. Media accepts big-endian dimensions followed by straight-alpha RGBA and returns a bounded PNG. Capture acquisition, full-size media and speech model integration remain feature work in #207 and #208. The plain name-mask, URL-cleaning and absolute-tool requests from the supervisor remain supported.
+
+## File jobs
+
+File jobs start with the ASCII bytes `ICJ1\n` followed by one UTF-8 JSON object. The `op` selects the operation. Request paths are absolute. The host owns the attempt paths and removes an abandoned attempt after reaping the worker. Large results stay in files, and progress, questions and terminal replies fit in protocol v1 frames.
+
+| Kind and operation | Start fields apart from `op` | Done |
+| --- | --- | --- |
+| Index `snapshot` | `stage` and `policy` with `home`, `roots`, `ignores` and `include_hidden` | Empty. Progress is an ASCII item count. The worker never sees the live path. |
+| Tools `extract` | `archive`, optional journal `job` and `resume`, optional `tools` | `output` and `in_place`. Error can include recovery fields `failure`, `salvaged`, `stopped_size` and `in_place` |
+| Tools `compress` | `format` (`zip`, `7z`, `tar.zst`), `selection`, optional `tools` | `output` |
+| Tools `taildrop` | `device` (one raw target-list row), optional `cli` | `sent`. Progress also includes `total`. |
+| Tools `download` | `kind` (`video` or `audio`), `url`, fresh `stage` directory, optional queue `options` and `tools` | Relative `output` filename |
+| Web `webpage` | `url`, fresh `stage` directory, optional `tools` | Relative `output` filename |
+| Web `torrent` | `input` and, for local or remote metadata, fresh `stage` directory | `hash`, `name` and either `magnet` or relative `output` filename |
+
+Tool overrides are app-supplied absolute paths keyed by executable name. A cancelled extraction with a checkpoint returns the recovery fields in Error. Archives Question JSON has `question` and `detail`. The question is `password` with a `wrong` flag, `in_place` with the plan text, or `in_place_changed` with the new Boolean. The host answers with a JSON string or null. For an in-place change, acknowledge with a string only after saving the journal. Taildrop asks `finder_selection` after refreshing and verifying the device. The host answers with an array of local selection URLs or null for Finder denial.
+
+A worker that cannot open the Full Disk Access probe returns Error with `permission_denied`. The app checks its grant again before invoking the same crawler on a background executor. The fallback reads the app's cancellation flag between directories. After Done and a successful worker exit, or a successful app crawl, the app validates and renames the staged snapshot and synchronizes its parent directory. App cancellation gates the rename.
+
+## Supervision and publication
+
+- The app gives the worker one end of an unnamed Unix stream socketpair on descriptor 3. Spawn closes all other inherited descriptors and redirects standard streams to `/dev/null`. The worker verifies its parent and process group before accepting the descriptor and marks it close-on-exec before taking work.
+- The host opens the connection and drains replies on a background executor. The worker starts no subsequent job. The host owns the worker's process group and reaps it on exit, including if replies stop being drained. Cancel sends a protocol request and escalates if the group stays alive. Archive extraction gets thirty seconds to save its checkpoint and restore or salvage files. Other jobs get one second. Reaping clears the deadline. The app drops a successful reply when cancellation won the race.
+- External tools inherit the worker group and must stay in it. The worker waits for the direct tool and reaps it on cancellation or EOF. The worker entry point kills the group on host loss during a Tools or Web job. A disconnected archive extraction gets at most the same thirty seconds to recover, including if the host sent Cancel before disconnecting. The app signals the group before releasing its leader PID.
+- The app publishes staged downloads after Done and a successful worker exit. It synchronizes the staged file and renames it without overwriting an existing file. An existing destination returns the collision status. The parent directory is synchronized after publication. If that sync fails, the completed file can already be visible. A retry uses a fresh directory on the destination volume. Archive tools use their feature's keep-mode staging and exclusive placement, including the archive journal for in-place recovery.
+
+## Privacy leases
+
+- App features request a lease after an explicit user action. The service is Screen Recording, Microphone, Accessibility or Apple Events to Finder. Consent checks and calls that use these grants execute in the app process. The Finder consent prompt, permission checks and reply wait run on a dedicated serial dispatch queue. If a waiting task is cancelled, its turn ends before it checks permission or sends an event. The worker receives only data from the granted operation, such as PCM or pixels.
+- A lease belongs to one app job and one service and can start one protected operation. Starting a newer request for that pair replaces its token. The app rechecks the grant without prompting and consumes the token before starting the protected call. The feature revokes the job's leases on cancellation or completion, including while consent is pending.
+- Headless tests use injected authorization handlers without requesting system consent. G4 is a follow-up in disposable guests with the signed build and the signed GPUI upgrade. It records OS build, designated requirement, launch method, prompt requester and owner, prompt text and count, System Settings entry and the real operation result. Keep that evidence private.
