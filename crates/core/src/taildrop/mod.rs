@@ -196,7 +196,7 @@ pub struct Output {
 
 /// The worker provides outside facts. The CLI and its argument order are decided here.
 pub trait System {
-    fn cli(&self) -> Option<&'static str>;
+    fn cli(&self) -> Option<&str>;
     fn trusted(&self, cli: &str) -> bool;
     fn run(&self, tool: &str, args: &[OsString]) -> Result<Output, Failure>;
     fn finder_selection(&self) -> Result<Vec<String>, Failure>;
@@ -205,7 +205,7 @@ pub trait System {
     fn check_cancelled(&self) -> Result<(), Failure>;
 }
 
-fn trusted_cli(system: &impl System) -> Result<&'static str, Failure> {
+fn trusted_cli(system: &impl System) -> Result<&str, Failure> {
     system.check_cancelled()?;
     let cli = system.cli().ok_or(Failure::NotInstalled)?;
     if !system.trusted(cli) {

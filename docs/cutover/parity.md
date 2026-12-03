@@ -66,6 +66,14 @@ The system adapter slice covers the host for rows 5, 11, 15, 17, 19, 22 and 34. 
 
 The #206 pages slice covers rows 1, 2, 9, 20, 28, 29 and 31, plus the Waiting page and push badge from row 23. The host tests exercise a cached account, a delayed monitor read, Calendar denial, independent music permission and timeout results, timer and alarm deadlines, and power and disk events. The C ABI test also rejects weather for a previously selected city. The AI Usage tool job, system adapter contracts, signed consent checks and signed idle measurements remain separate.
 
+## File worker coverage
+
+- Row 3 exercises question and write cancellation through a headless Tools worker. The existing output and its resource fork survive.
+- Row 12 exercises staging, worker loss, retry, no-overwrite publication, and torrent handoff with the launcher closed. Signed offscreen WebKit and the app's queue, torrent session and speech wiring still need their integration checks.
+- Row 14 exercises staged replacement, helper loss before commit, legacy-format rollback, the authorized app crawler and unmount filtering. Signed Full Disk Access attribution and the native search UI still need their integration checks.
+- Row 30 exercises target validation, the host selection question and send cancellation. Finder consent and UI remain in the host slice.
+- Row 6, the Media worker and capture overlays remain follow-up. G8 and the signed G4 checks remain release gates.
+
 ## Baseline data
 
 [Fixtures](../../crates/core/tests/fixtures/cutover) hold synthetic data written in the baseline checkout:

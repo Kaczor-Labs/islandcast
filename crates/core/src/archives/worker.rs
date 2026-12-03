@@ -4,6 +4,7 @@
 // Vorssaint Utils, Sources/Vorssaint/Services/Notch/NotchFileToolsSupport.swift,
 // faada18, GPL-3.0-or-later. Copyright (C) 2026 Vorssaint.
 
+use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -19,28 +20,43 @@ type Locate = fn(&str) -> Option<PathBuf>;
 type ListingCommand = Option<(PathBuf, &'static str)>;
 
 #[derive(Clone, Copy, Debug)]
-pub struct Tools {
+pub struct Tools<'a> {
     locate: Locate,
+    overrides: Option<&'a BTreeMap<String, PathBuf>>,
     copy: MoveItem,
     fallback_move: MoveItem,
     pub(super) run: fn(Command, &Cancellation) -> Result<ResultText, Error>,
 }
 
-impl Tools {
+impl<'a> Tools<'a> {
     pub fn new(locate: Locate, copy: MoveItem, fallback_move: MoveItem) -> Self {
         Self {
             locate,
+            overrides: None,
             copy,
             fallback_move,
             run: process::run,
         }
     }
 
+    /// Uses explicit tool paths supplied by the host in preference to normal discovery.
+    pub fn with_overrides(mut self, paths: &'a BTreeMap<String, PathBuf>) -> Self {
+        self.overrides = Some(paths);
+        self
+    }
+
+    fn locate(self, name: &str) -> Option<PathBuf> {
+        self.overrides
+            .and_then(|paths| paths.get(name).cloned())
+            .or_else(|| (self.locate)(name))
+    }
+
     pub fn compress(self, plan: &CompressionPlan, cancel: &Cancellation) -> Result<PathBuf, Error> {
         let tool = match plan.format {
             Format::Zip => self.find("ditto", "")?,
-            Format::SevenZip => (self.locate)("7zz")
-                .or_else(|| (self.locate)("7z"))
+            Format::SevenZip => self
+                .locate("7zz")
+                .or_else(|| self.locate("7z"))
                 .ok_or(Error::MissingTool("7zz", "brew install sevenzip"))?,
             Format::TarZstd => self.find("bsdtar", "brew install libarchive")?,
         };
@@ -161,7 +177,7 @@ impl Tools {
         if let Some(route) = Route::for_path(&job.archive)
             && extraction.engine == Some(Engine::HatchZip)
         {
-            let restored = (self.locate)("hatchzip").is_some_and(|tool| {
+            let restored = self.locate("hatchzip").is_some_and(|tool| {
                 self.hatchzip(
                     &tool,
                     "restore",
@@ -169,7 +185,7 @@ impl Tools {
                     &extraction.staging,
                     &[],
                     None,
-                    &Cancellation::default(),
+                    &cancel.fresh(),
                 )
                 .is_ok_and(|result| result.status == 0)
             });
@@ -210,7 +226,7 @@ impl Tools {
             return Err(Error::NotArchive(job.name()));
         }
         let zipped = job.name().to_ascii_lowercase().ends_with(".zip");
-        if zipped && (self.locate)("unar").is_some() && zip_names::has_legacy_names(archive) {
+        if zipped && self.locate("unar").is_some() && zip_names::has_legacy_names(archive) {
             route.engine = Engine::Unar;
         }
         work.engine = Some(route.engine);
@@ -396,7 +412,7 @@ impl Tools {
     }
 
     fn find(self, tool: &'static str, install: &'static str) -> Result<PathBuf, Error> {
-        (self.locate)(tool).ok_or(Error::MissingTool(tool, install))
+        self.locate(tool).ok_or(Error::MissingTool(tool, install))
     }
 
     fn engine_tools(self, engine: Engine) -> Result<(PathBuf, ListingCommand), Error> {
@@ -475,7 +491,8 @@ fn unsupported(error: &io::Error) -> bool {
     )
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "question", content = "detail", rename_all = "snake_case")]
 pub enum Question {
     Password { wrong: bool },
     InPlace(String),
