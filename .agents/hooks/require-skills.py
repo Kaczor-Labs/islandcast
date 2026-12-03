@@ -2,7 +2,8 @@
 """Refuse a step until this session has loaded the skill AGENTS.md names for it.
 
 Claude Code and Codex both run this before a tool call. It notes each skill the session loads, then
-refuses a Rust edit or `gh pr create` while the skill for that work has not been loaded.
+refuses a Rust edit, a Swift edit under `native/` or `gh pr create` while the skill for that work has
+not been loaded.
 """
 import json
 import os
@@ -49,6 +50,9 @@ if rust:
         needed.append("gpui-kit")
 elif tool == "Bash" and "gh pr create" in command:
     needed.append("rust-review")
+# `native/` is a whole path component, so `alternative/` needs nothing.
+if any(re.search(r"(?:^|/)native/.+\.swift$", file) for file in edited):
+    needed.append("ui-verification")
 
 missing = [skill for skill in needed if skill not in loaded]
 if missing:
