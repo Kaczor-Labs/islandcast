@@ -18,6 +18,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Pull requests that change only documents skip the macOS and sanitizer builds. Pushes and every
+  # other pull request run all jobs. A failed check leaves docs_only unset, so all jobs run.
+  changes:
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 3
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: List changed paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" -- > "$RUNNER_TEMP/changed-paths"
+      - name: Classify changed paths
+        id: classify
+        run: |
+          [[ -s "$RUNNER_TEMP/changed-paths" ]] || exit 0
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              # Rust tests embed these documents with include_str!.
+              AGENTS.md|docs/not-planned.md) exit 0 ;;
+              .*|crates/*|native/*|scripts/*) exit 0 ;;
+              docs/*|*.md|LICENSE) ;;
+              *) exit 0 ;;
+            esac
+          done < "$RUNNER_TEMP/changed-paths"
+          echo "docs_only=true" >> "$GITHUB_OUTPUT"
+
   linux:
     runs-on: ubuntu-24.04
     steps:
@@ -29,6 +63,7 @@ jobs:
       - run: python3 -B scripts/test-release-qualify.py
       - run: python3 -B -m unittest scripts/test-rollback-rehearsal.py
       - run: python3 -B -m unittest scripts/test-ci-runner.py
+      - run: python3 -B -m unittest scripts/test-paired-bench.py
       - name: Reject background polling and local paths
         run: |
           python3 -B -m unittest scripts/test-repo-guards.py
@@ -47,6 +82,8 @@ jobs:
       - run: cargo clippy -p islandcast-mac --all-targets --target aarch64-apple-darwin --locked -- -D warnings
 
   facade-address-sanitizer:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     env:
       CARGO_TARGET_DIR: target/asan
@@ -64,6 +101,8 @@ jobs:
       - run: bash crates/facade/tests/run-c.sh target/asan/x86_64-unknown-linux-gnu/debug/libislandcast_core.a target/asan/facade-c-test
 
   macos:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     # Our own Macs take this job, because GitHub's free Macs often queue for minutes. Outside code
     # must never run on our machines, so only a push or a pull request from a branch of this
     # repository gets them. Everything else, including an unknown head repository, gets a GitHub Mac.

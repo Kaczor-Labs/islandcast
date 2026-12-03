@@ -66,6 +66,7 @@ python3 -B scripts/test-release-qualify.py
 cargo fmt --all --check
 python3 -B -m unittest scripts/test-rollback-rehearsal.py
 python3 -B -m unittest scripts/test-ci-runner.py
+python3 -B -m unittest scripts/test-paired-bench.py
 python3 -B -m unittest scripts/test-repo-guards.py
 python3 -B scripts/repo-guards.py
 cargo clippy --workspace --all-targets -- -D warnings
@@ -87,6 +88,13 @@ Run the opt-in [release latency check](docs/features/launcher.md#core-latency) a
 ```sh
 cargo test --release -p islandcast-core --test adversarial_invariants --locked \
   -- --ignored --exact search_and_calculator_stay_within_latency_budget --nocapture
+```
+
+To compare a release build before and after a change, run the two commands in alternating pairs.
+`--help` explains the report and its sign test.
+
+```sh
+python3 scripts/paired-bench.py --pairs 20 --before "$OLD_COMMAND" --after "$NEW_COMMAND"
 ```
 
 The Linux source guard scans tracked files for local paths and looks for known wake APIs
