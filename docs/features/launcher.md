@@ -36,6 +36,18 @@ The native launcher uses the core palette for rows, keys and effects. The IME ow
 - The calculator reads and writes numbers in the Mac’s Language & Region format by default. Choose English in General to use a decimal dot and comma grouping.
 - After a visible change, render the states offscreen and look at them: `cargo run -p islandcast --example shots -- <folder>`.
 
+## Core latency
+
+The [opt-in release check](../../README.md#develop) warms each fixed query once and times
+1,000 individual calls per workload. The 990th sorted wall-clock sample is the p99.
+Setup and warm-up are outside the timed interval. The calculator uses a fixed date
+and exchange rates.
+
+The calculator and search over 500 pre-indexed entries each have a 1 ms budget.
+The dense 2,000-entry stress workload has a 4 ms budget. During review, three
+isolated runs on a loaded Linux host took 4.89 to 20.02 ms at p99 for 500 entries.
+Scheduler delays make wall-clock p99 unsuitable for the shared CI gate.
+
 ## Differences from Tinycast
 
 - A menu and a confirmation are drawn inside the launcher's window. Tinycast gives each a window of its own.
