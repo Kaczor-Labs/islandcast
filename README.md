@@ -59,6 +59,8 @@ To run the legacy build, use `cargo run --release -p islandcast`.
 
 ## Develop
 
+macOS CI runs the `islandcast-facade` suite, the `islandcast-mac` library and `romanization` tests, and the `islandcast-mac-backup` library tests. The `panel_keyboard` test in the local workspace suite needs an AppKit window session.
+
 ```sh
 python3 -B scripts/test-release-qualify.py
 cargo fmt --all --check
