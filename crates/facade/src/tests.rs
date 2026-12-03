@@ -50,7 +50,7 @@ fn abi_round_trip_with_filesystem_bytes_and_uninitialized_outputs() {
     unsafe {
         let mut version = MaybeUninit::uninit();
         assert_eq!(ic_abi_version(version.as_mut_ptr()), OK);
-        assert_eq!(version.assume_init(), 12);
+        assert_eq!(version.assume_init(), 13);
         let mut core = MaybeUninit::uninit();
         let bytes = path.as_os_str().as_bytes();
         assert_eq!(

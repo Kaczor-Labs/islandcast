@@ -140,12 +140,7 @@ impl Native {
             #[cfg(target_os = "macos")]
             Request::System(input) => {
                 let updates_window_commands = input.updates_window_commands();
-                let updates_script_commands = input.updates_script_commands();
                 let result = self.system.update(input, data)?;
-                if updates_script_commands {
-                    self.launcher
-                        .set_script_commands(self.system.script_entries());
-                }
                 if updates_window_commands {
                     self.launcher
                         .set_window_commands(self.system.window_entries());

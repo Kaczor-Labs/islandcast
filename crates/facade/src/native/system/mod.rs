@@ -37,15 +37,6 @@ pub(super) enum Lifecycle {
 }
 
 impl Input {
-    pub(super) fn updates_script_commands(&self) -> bool {
-        matches!(
-            self,
-            Self::ScriptCommands(
-                script_commands::Input::Scan { .. } | script_commands::Input::SetDirectory { .. }
-            )
-        )
-    }
-
     pub(super) fn updates_window_commands(&self) -> bool {
         matches!(
             self,
@@ -100,10 +91,6 @@ impl Host {
             .unwrap_or_default()
     }
 
-    pub(super) fn script_entries(&self) -> Vec<core_rules::launcher::index::Entry> {
-        self.scripts.entries()
-    }
-
     pub(super) fn started(&self) -> bool {
         self.started
     }
@@ -121,7 +108,17 @@ impl Host {
         {
             return Err(INVALID_ARGUMENT);
         }
-        if self.started && matches!(&input, Input::MacTools(_) | Input::Processes(_)) {
+        if self.started
+            && matches!(
+                &input,
+                Input::MacTools(_)
+                    | Input::Processes(_)
+                    | Input::ScriptCommands(
+                        script_commands::Input::Scan { .. }
+                            | script_commands::Input::SetDirectory { .. }
+                    )
+            )
+        {
             return Err(INVALID_ARGUMENT);
         }
         Ok(match input {

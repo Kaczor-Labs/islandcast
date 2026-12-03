@@ -226,10 +226,11 @@ final class EntryPointTests: XCTestCase {
         let core = NativeCore()
         XCTAssertTrue(core.open(dataRoot: Array(home.path.utf8)))
         defer { core.close() }
-        let commands = ScriptCommands(core: core, executable: workerExecutable, attempts: home)
-        try commands.scan(directory: home)
+        let commands = ScriptCommands(core: core, executable: workerExecutable, attempts: home,
+                                      root: Array(home.path.utf8))
+        try await commands.scan(directory: home)
         let id = try XCTUnwrap(commands.commands.first?.id)
-        let plan = try commands.prepare(id, arguments: ["Value": "one & two"])
+        let plan = try await commands.prepare(id, arguments: ["Value": "one & two"])
         let output = try await commands.run(plan)
         let argument = Data("one%20%26%20two\n".utf8)
         XCTAssertEqual(output.stdout.prefix(argument.count), argument)
@@ -239,6 +240,7 @@ final class EntryPointTests: XCTestCase {
         let presentation = try commands.present(plan, output: output)
         XCTAssertTrue(presentation.text?.contains("Output cut at 256 KB.") == true)
         XCTAssertTrue(presentation.text?.contains("Fixture failed (exit 4)") == true)
+        await commands.stop()
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path), ["fake-tool"])
     }
 
@@ -256,10 +258,11 @@ final class EntryPointTests: XCTestCase {
         let core = NativeCore()
         XCTAssertTrue(core.open(dataRoot: Array(home.path.utf8)))
         defer { core.close() }
-        let commands = ScriptCommands(core: core, executable: workerExecutable, attempts: home)
-        try commands.scan(directory: home)
+        let commands = ScriptCommands(core: core, executable: workerExecutable, attempts: home,
+                                      root: Array(home.path.utf8))
+        try await commands.scan(directory: home)
         let id = try XCTUnwrap(commands.commands.first?.id)
-        let plan = try commands.prepare(id, arguments: [:])
+        let plan = try await commands.prepare(id, arguments: [:])
         let task = Task { try await commands.run(plan) }
         defer { task.cancel() }
         let pids = try await Task.detached { [fd = ready.fd] in
@@ -283,6 +286,7 @@ final class EntryPointTests: XCTestCase {
             XCTAssertEqual(kill(pid, 0), -1)
             XCTAssertEqual(errno, ESRCH)
         }
+        await commands.stop()
         XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: home.path)), ["fake-tool", "ready"])
     }
 

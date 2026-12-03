@@ -103,6 +103,8 @@ final class Launcher {
     private var quitTargets: [NSRunningApplication] = []
     private let actions = SystemActions()
     private let scripts: ScriptCommands
+    private var scriptScan: Task<Void, Never>?
+    private var scriptPreparation: Task<Void, Never>?
     private var scriptTask: Task<Void, Never>?
     private(set) var scriptOutput: ScriptOutput?
     var showScriptCard: (ScriptCommands.Presentation) -> Void = { _ in }
@@ -143,7 +145,7 @@ final class Launcher {
         resetNextOpen = false
         let locale = preferences.values["calculatorNumberStyle"] as? String == "english"
             ? Locale(identifier: "en_US_POSIX") : .current
-        try? scripts.scan()
+        refreshScriptCatalogue()
         _ = update("open", [
             "reset": reset, "decimal": locale.decimalSeparator ?? ".", "grouping": locale.groupingSeparator ?? ",",
             "time_zone": TimeZone.current.identifier, "region": locale.currency?.identifier as Any? ?? NSNull()
@@ -151,6 +153,8 @@ final class Launcher {
     }
 
     func closed() {
+        scriptScan?.cancel()
+        scriptPreparation?.cancel()
         if scriptOutput != nil { closeScriptOutput() }
         features?.closed()
         cancel()
@@ -269,20 +273,42 @@ final class Launcher {
         onScreenChange()
     }
 
+    private func refreshScriptCatalogue() {
+        scriptScan?.cancel()
+        scriptScan = Task { [weak self, scripts] in
+            let commands = (try? await scripts.scan()) ?? []
+            guard !Task.isCancelled else { return }
+            self?.update("script_catalogue", ["commands": commands])
+        }
+    }
+
     private func runScript(_ id: String) {
         guard let command = scripts.commands.first(where: { $0.id == id }) else { return }
         if command.arguments.isEmpty {
-            do {
-                startScript(try scripts.prepare(id, arguments: [:]))
-            } catch {
-                self.error = error.localizedDescription
-            }
+            prepareScript(id, arguments: [:], fromForm: false)
         } else {
-            features?.scriptArguments(command.arguments) { [weak self] arguments in
-                guard let self else { return }
-                let plan = try scripts.prepare(id, arguments: arguments)
-                features?.finishScriptArguments()
+            features?.scriptArguments(command.arguments, cancel: { [weak self] in
+                self?.scriptPreparation?.cancel()
+            }) { [weak self] arguments in
+                self?.prepareScript(id, arguments: arguments, fromForm: true)
+            }
+        }
+    }
+
+    private func prepareScript(_ id: String, arguments: [String: String], fromForm: Bool) {
+        scriptPreparation?.cancel()
+        scriptPreparation = Task { [weak self, scripts] in
+            do {
+                let plan = try await scripts.prepare(id, arguments: arguments)
+                guard !Task.isCancelled, let self else { return }
+                if fromForm { features?.finishScriptArguments() }
+                scriptPreparation = nil
                 startScript(plan)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                if fromForm { features?.report(error.localizedDescription) }
+                else { self.error = error.localizedDescription }
+                scriptPreparation = nil
             }
         }
     }

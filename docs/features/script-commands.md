@@ -44,6 +44,6 @@ Executable files in one folder become launcher commands. Islandcast reads the sa
 
 ## Native host
 
-The native launcher scans on open and lists matching scripts with the other commands. It uses the core catalogue to prepare and validate their arguments. The host creates a fresh attempt directory for each run and sends the plan to a Tools worker. It reads the capped streams after Done and a successful worker exit, removes the attempt directory and asks core to format the output for the selected mode.
+The native launcher scans on a background executor when it opens and lists matching scripts with the other commands. It uses the core catalogue to prepare and validate their arguments. The host creates a fresh attempt directory for each run and sends the plan to a Tools worker. It reads the capped streams after Done and a successful worker exit, removes the attempt directory and asks core to format the output for the selected mode.
 
 The native launcher shows full output in its scrollable page. Back or Escape cancels a run on that page. Other modes close the launcher and use the pill's existing activity display. Clicking the activity opens the action or detail when present. Headless tests run fixture scripts through the native host and cover the stream caps, output formatting, cancellation, reaping and attempt cleanup.

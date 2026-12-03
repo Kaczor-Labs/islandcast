@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use core_rules::{
-    launcher::index::Entry,
     script_commands::{Finished, Mode, OUTPUT_LIMIT, presentation},
     text_items::placeholders::Arguments,
 };
@@ -36,10 +35,6 @@ pub(in crate::native) enum Input {
 pub(super) struct Host(mac::Host);
 
 impl Host {
-    pub(super) fn entries(&self) -> Vec<Entry> {
-        self.0.entries()
-    }
-
     pub(super) fn update(&mut self, input: Input, data: Option<&Path>) -> Value {
         match input {
             Input::Scan { directory } => {
@@ -56,7 +51,7 @@ impl Host {
                     .map(|script| {
                         let entry = script.entry();
                         json!({"id":entry.id,"title":entry.name,"subtitle":entry.subtitle,
-                            "symbol":script.header.symbol(),"mode":script.header.mode,
+                            "symbol":script.header.symbol(),"mode":script.header.mode,"keywords":entry.keywords,
                             "arguments":entry.arguments.iter().map(|field| json!({
                                 "name":field.name,"required":field.required,"default_value":field.default,
                                 "options":field.options

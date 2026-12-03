@@ -188,6 +188,9 @@ fn system_script_catalogue_and_plan_are_headless() {
         );
         assert_eq!(result["commands"].as_array().unwrap().len(), 1);
         assert_eq!(result["skipped"], 1);
+        update(json!({
+            "kind":"launcher", "event":"script_catalogue", "now":1, "commands":result["commands"]
+        }));
         let result = update(
             json!({"kind":"system", "feature":"script_commands", "event":"prepare", "id":result["commands"][0]["id"], "arguments":{}}),
         );

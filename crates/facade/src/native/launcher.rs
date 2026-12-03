@@ -62,6 +62,9 @@ enum Change {
     PageCommands {
         pages: Commands,
     },
+    ScriptCatalogue {
+        commands: Vec<EntryInput>,
+    },
     Catalogue {
         bundles: Vec<Bundle>,
         reset: bool,
@@ -122,13 +125,20 @@ struct EntryInput {
     title: String,
     subtitle: Option<String>,
     symbol: Option<String>,
+    #[serde(default)]
+    keywords: Vec<String>,
 }
 
 impl EntryInput {
-    fn entry(self, kind: Kind, prefix: &str) -> Entry {
-        let mut entry = Entry::new(format!("{prefix}:{}", self.id), self.title, kind);
+    fn entry(self, kind: Kind, prefix: Option<&str>) -> Entry {
+        let id = match prefix {
+            Some(prefix) => format!("{prefix}:{}", self.id),
+            None => self.id,
+        };
+        let mut entry = Entry::new(id, self.title, kind);
         entry.subtitle = self.subtitle;
         entry.symbol = self.symbol;
+        entry.keywords = self.keywords;
         entry
     }
 }
@@ -249,17 +259,6 @@ impl Launcher {
             .replace_kind(Kind::WindowCommand, commands);
     }
 
-    #[cfg(target_os = "macos")]
-    pub(super) fn set_script_commands(&mut self, commands: Vec<Entry>) {
-        self.palette
-            .get_or_insert_with(initial_palette)
-            .index
-            .replace_commands(
-                |id| id.starts_with(core_rules::script_commands::ENTRY_PREFIX),
-                commands,
-            );
-    }
-
     pub(super) fn update(&mut self, input: Input, data: Option<&Path>) -> Value {
         let palette = self.palette.get_or_insert_with(initial_palette);
         let env = Environment {
@@ -291,12 +290,12 @@ impl Launcher {
                 self.quicklinks.extend(
                     quicklinks
                         .into_iter()
-                        .map(|item| item.entry(Kind::Quicklink, "quicklink")),
+                        .map(|item| item.entry(Kind::Quicklink, Some("quicklink"))),
                 );
                 self.snippets.extend(
                     snippets
                         .into_iter()
-                        .map(|item| item.entry(Kind::Snippet, "snippet")),
+                        .map(|item| item.entry(Kind::Snippet, Some("snippet"))),
                 );
                 if complete {
                     palette
@@ -331,6 +330,14 @@ impl Launcher {
                     .map(|(index, row)| json!({"id": index, "title": row.result, "subtitle": row.expression, "text": row.copy_text()}))
                     .collect::<Vec<_>>();
                 return json!({"rows": rows});
+            }
+            Change::ScriptCatalogue { commands } => {
+                let owns = |id: &str| id.starts_with(core_rules::script_commands::ENTRY_PREFIX);
+                let scripts = commands
+                    .into_iter()
+                    .filter(|item| owns(&item.id))
+                    .map(|item| item.entry(Kind::Command, None));
+                palette.index.replace_commands(owns, scripts);
             }
             Change::PageCommands { pages } => {
                 self.pages = pages;
