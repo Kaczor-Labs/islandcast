@@ -140,6 +140,14 @@ class WorkflowRunnerTest(unittest.TestCase):
                 with self.subTest(workflow=path.name, trigger=trigger):
                     self.assertNotIn(trigger, text)
 
+    def test_macos_runs_headless_rust_tests(self):
+        workflow = (WORKFLOWS / "ci.yml").read_text()
+        macos = workflow.partition("\n  macos:\n")[2]
+        macos = re.split(r"^  [\w-]+:$", macos, maxsplit=1, flags=re.MULTILINE)[0]
+        commands = re.findall(r"^      - run: (cargo test .+)$", macos, re.MULTILINE)
+        self.assertIn("cargo test -p islandcast-facade --locked", commands)
+        self.assertIn("cargo test -p islandcast-mac --locked --lib --test romanization", commands)
+
     def test_native_build_directory_is_fresh_for_each_job(self):
         workflow = (WORKFLOWS / "ci.yml").read_text()
         steps = dict(re.findall(

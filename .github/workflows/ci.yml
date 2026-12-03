@@ -66,6 +66,7 @@ jobs:
     # must never run on our machines, so only a push or a pull request from a branch of this
     # repository gets them. Everything else, including an unknown head repository, gets a GitHub Mac.
     runs-on: ${{ fromJSON((github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && '["self-hosted", "macOS", "pool"]' || '["macos-26"]') }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -78,8 +79,11 @@ jobs:
       # Use cargo-gc to build test binaries and plain Cargo to run them.
       - run: cargo $GC test -p islandcast-ui --lib --no-run --locked
       - run: cargo test -p islandcast-ui --lib --locked
-      - run: cargo $GC test -p islandcast-mac --lib --no-run --locked
-      - run: 'cargo test -p islandcast-mac --lib --locked backup::'
+      - run: cargo $GC test -p islandcast-facade --no-run --locked
+      - run: cargo test -p islandcast-facade --locked
+      # The panel_keyboard integration test needs an AppKit window session.
+      - run: cargo $GC test -p islandcast-mac --locked --lib --test romanization --no-run
+      - run: cargo test -p islandcast-mac --locked --lib --test romanization
       - run: cargo $GC build --release --locked
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Allocate native build directory
