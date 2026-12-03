@@ -1,4 +1,5 @@
 use std::io::{self, ErrorKind, Write};
+use std::net::Shutdown;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{self, Receiver};
@@ -204,9 +205,13 @@ fn a_stalled_writer_cancels_the_job() {
 fn failed_cancel_write_does_not_turn_premature_eof_into_a_clean_end() {
     let (host, peer) = sockets();
     let job = open(&host, Kind::Web, b"");
+    // A child can hold a copy of a close-on-exec descriptor until it execs.
+    let inherited_peer = peer.try_clone().unwrap();
+    peer.shutdown(Shutdown::Both).unwrap();
     drop(peer);
     // SAFETY: The job is live, and Cancel's payload is empty.
     let send = unsafe { ic_worker_send(job, Message::Cancel as u8, 0, ptr::null(), 0) };
+    drop(inherited_peer);
     let first_read = next(job).0;
     let second_read = next(job).0;
     // SAFETY: The job is closed exactly once and has no overlapping calls.

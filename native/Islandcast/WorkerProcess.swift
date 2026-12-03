@@ -29,18 +29,19 @@ final class WorkerChild: @unchecked Sendable {
         defer {
             for socket in sockets where socket >= 0 { close(socket) }
         }
-        // Keep both ends away from the child descriptor and standard streams.
-        let host = fcntl(sockets[0], F_DUPFD_CLOEXEC, workerDescriptor + 1)
-        guard host >= 0 else { throw posix(errno) }
-        var keepHost = false
-        defer { if !keepHost { close(host) } }
-        let inherited = fcntl(sockets[1], F_DUPFD_CLOEXEC, workerDescriptor + 1)
-        guard inherited >= 0 else { throw posix(errno) }
-        defer { close(inherited) }
-        for index in sockets.indices {
-            close(sockets[index])
-            sockets[index] = -1
+        // Darwin cannot set close-on-exec in socketpair.
+        for socket in sockets {
+            guard fcntl(socket, F_SETFD, FD_CLOEXEC) == 0 else { throw posix(errno) }
         }
+        // Keep both ends away from the child descriptor and standard streams.
+        for index in sockets.indices where sockets[index] <= workerDescriptor {
+            let socket = sockets[index]
+            let moved = fcntl(socket, F_DUPFD_CLOEXEC, workerDescriptor + 1)
+            guard moved >= 0 else { throw posix(errno) }
+            close(socket)
+            sockets[index] = moved
+        }
+        let (host, inherited) = (sockets[0], sockets[1])
 
         var actions: posix_spawn_file_actions_t?
         try check(posix_spawn_file_actions_init(&actions))
@@ -75,7 +76,7 @@ final class WorkerChild: @unchecked Sendable {
                                      args.baseAddress!, environment.baseAddress!))
             }
         }
-        keepHost = true
+        sockets[0] = -1
         return WorkerChild(pid: pid, socket: host)
     }
 

@@ -108,6 +108,7 @@ UNTRUSTED = {
         "event_name": "pull_request_target"},
     "workflow_dispatch": {"event_name": "workflow_dispatch", "repository": REPO, "event": {}},
     "workflow_run": {"event_name": "workflow_run", "repository": REPO, "event": {}},
+    "schedule": {"event_name": "schedule", "repository": REPO, "event": {}},
 }
 
 
