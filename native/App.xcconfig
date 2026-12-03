@@ -24,4 +24,5 @@ OTHER_LDFLAGS = $(inherited) "-Wl,-export_dynamic,-exported_symbol,_ic_*" \
     -Wl,-u,_ic_abi_version,-u,_ic_buf_free,-u,_ic_call,-u,_ic_chord_decide,-u,_ic_core_close \
     -Wl,-u,_ic_core_open,-u,_ic_drain,-u,_ic_gesture_decide,-u,_ic_pill_frame,-u,_ic_push_frame \
     -Wl,-u,_ic_worker_close,-u,_ic_worker_open,-u,_ic_worker_publish,-u,_ic_worker_read,-u,_ic_worker_run,-u,_ic_worker_send \
+    -Wl,-u,_ic_worker_index_commit,-u,_ic_worker_index_crawl,-u,_ic_worker_publish_file \
     -Wl,-u,_sqlite3_libversion,-u,_sqlite3_sourceid
