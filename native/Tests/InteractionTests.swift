@@ -307,4 +307,234 @@ final class InteractionTests: XCTestCase {
         type("anim", in: window)
         XCTAssertEqual(search.stringValue, "anim")
     }
+
+
+    // Launcher sub-views: each opens from the launcher, takes a typed filter, and Escape clears the
+    // filter, then returns to the root launcher.
+
+    @MainActor
+    func testClipboardHistoryTakesAFilterAndEscapesToSearch() {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        island.clipboard.setEnabled(true, fallback: false)
+        island.clipboard.sessionWake()
+        // Each launcher open checks the pasteboard, as the app does; the test copies into its own pasteboard.
+        // The history keeps a copy only while the pasteboard still holds it, so each copy is read back first.
+        var history: [String] = []
+        for copied in ["alpha fixture", "beta fixture"] {
+            island.board.clearContents()
+            island.board.setString(copied, forType: .string)
+            island.controller.toggle()
+            settle { panel.isKeyWindow }
+            island.controller.close(animated: false)
+            var reply: [String: Any]?
+            Task { reply = await island.text.clipboard.send("search", ["query": "", "files": false]) }
+            settle { reply != nil }
+            history = (reply?["rows"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
+        }
+        XCTAssertEqual(history, ["beta fixture", "alpha fixture"], "The launcher did not capture the copies")
+
+        island.run("command:clipboard-history", typing: "clipboard")
+        settle("Clipboard History did not list the copies") {
+            island.text.page == .clipboard && island.text.rows.map(\.title) == ["beta fixture", "alpha fixture"]
+        }
+        type("alp", in: panel)
+        settle("The filter did not narrow the history") { island.text.rows.map(\.title) == ["alpha fixture"] }
+        XCTAssertEqual(island.text.query, "alp")
+        key(.escape, in: panel)
+        settle("Escape did not clear the filter") { island.text.rows.count == 2 }
+        XCTAssertEqual(island.text.page, .clipboard)
+        island.escapeToSearch()
+        XCTAssertEqual(island.actions, [], "Clipboard History left the app")
+    }
+
+    @MainActor
+    func testSnippetsTakeAFilterAndEscapeToSearch() {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        seed(island, "snippet_save", ["name": "Greeting", "body": "Hello"])
+        seed(island, "snippet_save", ["name": "Signature", "body": "Regards"])
+
+        island.run("command:search-snippets", typing: "snip")
+        settle("Snippets did not list the saved snippets") { island.text.page == .snippets && island.text.rows.count == 2 }
+        type("greet", in: panel)
+        settle("The filter did not narrow the snippets") { island.text.rows.map(\.title) == ["Greeting"] }
+        key(.escape, in: panel)
+        settle("Escape did not clear the filter") { island.text.rows.count == 2 }
+        island.escapeToSearch()
+    }
+
+    @MainActor
+    func testQuicklinksTakeAFilterAndEscapeToSearch() {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        seed(island, "quicklink_settings", ["enabled": true])
+        seed(island, "quicklink_save", ["name": "Docs", "link": "https://example.com/docs?q={query}"])
+        seed(island, "quicklink_save", ["name": "Mail", "link": "https://example.com/mail"])
+
+        island.run("command:search-quicklinks", typing: "quickl")
+        settle("Quicklinks did not list the saved links") { island.text.page == .quicklinks && island.text.rows.count == 2 }
+        type("mai", in: panel)
+        settle("The filter did not narrow the quicklinks") { island.text.rows.map(\.title) == ["Mail"] }
+        key(.escape, in: panel)
+        settle("Escape did not clear the filter") { island.text.rows.count == 2 }
+        island.escapeToSearch()
+    }
+
+    @MainActor
+    func testEmojiTakeAFilterAndEscapeToSearch() {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+
+        island.run("command:search-emoji", typing: "emoji")
+        settle("Emoji did not list symbols") { island.text.page == .emoji && !island.text.rows.isEmpty }
+        let unfiltered = island.text.rows.count
+        type("grinning", in: panel)
+        settle("The filter did not find the grinning face") {
+            island.text.rows.count < unfiltered && island.text.rows.contains { $0.id == "😀" }
+        }
+        key(.escape, in: panel)
+        settle("Escape did not clear the filter") { island.text.query.isEmpty && island.text.rows.count == unfiltered }
+        island.escapeToSearch()
+    }
+
+    // Island pages: each opens from the launcher, one control responds, and Escape returns to search.
+    // Pages read the fixed sources `LiveIsland` gives them; controls that leave the app are recorded.
+
+    @MainActor
+    func testTimerStartsFromItsFieldAndEscapesToSearch() throws {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        island.run("downloads-extras:timer", typing: "timer")
+        settle("The Timer page did not open") { field("Duration and label", in: panel) != nil }
+
+        let duration = try XCTUnwrap(field("Duration and label", in: panel))
+        click(duration.convert(NSPoint(x: duration.bounds.midX, y: duration.bounds.midY), to: nil), in: panel)
+        type("5m", in: panel)
+        key(.return, in: panel)
+        settle("The timer did not start") { field("Duration and label", in: panel) == nil }
+        XCTAssertEqual(island.pages.timer.reply?.badge, "05:00")
+        island.escapeToSearch()
+    }
+
+    @MainActor
+    func testAlarmsAddFromTheirFieldAndEscapeToSearch() throws {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        island.run("alarm:open", typing: "alarms")
+        settle("The Alarms page did not open") { field("Time, repeat and label", in: panel) != nil }
+
+        let time = try XCTUnwrap(field("Time, repeat and label", in: panel))
+        click(time.convert(NSPoint(x: time.bounds.midX, y: time.bounds.midY), to: nil), in: panel)
+        type("7:00", in: panel)
+        key(.return, in: panel)
+        settle("The alarm was not added") { island.pages.alarms.reply?.rows.count == 1 }
+        XCTAssertNil(island.pages.alarms.reply?.error)
+        XCTAssertEqual(time.stringValue, "", "The field kept the added alarm")
+        island.escapeToSearch()
+    }
+
+    @MainActor
+    func testDayRefreshesWithCommandRAndEscapesToSearch() {
+        let island = LiveIsland(files: ["day.json": #"{"enabled":true}"#])
+        defer { island.stop() }
+        let panel = island.place()
+        island.run("day:open", typing: "day")
+        settle("The Day page did not read the calendar") { island.pages.day.reply?.calendar == "Calendar" }
+        XCTAssertEqual(island.actions.filter { $0 == "calendar" }.count, 1)
+
+        key(15, "r", .command, in: panel)
+        settle("Command-R did not refresh the day") { island.actions.filter { $0 == "calendar" }.count == 2 }
+        island.escapeToSearch()
+    }
+
+    @MainActor
+    func testMusicPlayButtonSendsTheControlAndEscapesToSearch() {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        island.pages.music.setEnabled(true, observe: false)
+        island.pages.updateCommands()
+        island.run("music:now-playing", typing: "now playing")
+        settle("The Music page did not show the track") { island.pages.music.reply?.title == "Fixture Song" }
+
+        // Buttons in order: Back, Previous, Play, Next.
+        island.press(2)
+        settle("Play did not send the control") { island.actions.contains { $0.contains("to playpause") } }
+        XCTAssertTrue(panel.isKeyWindow)
+        island.escapeToSearch()
+    }
+
+    @MainActor
+    func testAIUsageRefreshButtonChecksTheAccountAndEscapesToSearch() {
+        let id = LiveIsland.account
+        let island = LiveIsland(files: [
+            "ai-usage-accounts.json": #"{"accounts":[{"id":"\#(id)","provider":"codex","label":"Fixture","pinned":false}]}"#,
+            "ai-usage-cache.json": #"{"entries":{"\#(id)":{"report":{"binary_path":"","observed_at":100,"windows":[{"period_type":"weekly","label":"Weekly","used_percent":20,"remaining_percent":80}]},"checked_at":100}}}"#
+        ])
+        defer { island.stop() }
+        island.place()
+        island.run("command:ai-usage", typing: "ai usage")
+        settle("The AI Usage page did not show the account") { island.pages.usage.cards.first?.label == "Fixture" }
+        XCTAssertFalse(island.actions.contains("usage:\(id)"), "A fresh cache was checked again")
+
+        // Buttons in order: Back, Refresh.
+        island.press(1)
+        settle("Refresh did not check the account") { island.pages.usage.cards.first?.error == "Fixture failure" }
+        XCTAssertEqual(island.actions.filter { $0 == "usage:\(id)" }.count, 1)
+        island.escapeToSearch()
+    }
+
+    @MainActor
+    func testSystemMonitorEjectButtonEjectsAndEscapesToSearch() {
+        let island = LiveIsland(["systemMonitorEnabled": true])
+        defer { island.stop() }
+        island.place()
+        island.run("command:system-monitor", typing: "system monitor")
+        settle("The System Monitor page did not list the disk") {
+            island.pages.monitor.reading?.volumes?.map(\.id) == [LiveIsland.volume]
+        }
+
+        // Buttons in order: Back, Eject.
+        island.press(1)
+        settle("Eject did not eject the disk") { island.actions.contains("eject:\(LiveIsland.volume)") }
+        settle("The disk shows no eject result") { island.pages.monitor.results[LiveIsland.volume].map { $0 != "Ejecting…" } ?? false }
+        island.escapeToSearch()
+    }
+
+    @MainActor
+    func testWaitingDismissButtonClearsTheEntryAndEscapesToSearch() {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        XCTAssertNil(island.pushes.update(["frame": #"{"v":1,"event":{"kind":"alert","id":"fixture","source":"Agent","title":"Review the plan"}}"#]))
+        island.run("push:waiting", typing: "waiting")
+        settle("The Waiting page did not list the entry") {
+            all(NSTableView.self, in: panel.contentView).first?.numberOfRows == 1
+        }
+
+        // Buttons in order: Back, Dismiss.
+        island.press(1)
+        settle("Dismiss did not clear the entry") { all(NSTableView.self, in: panel.contentView).isEmpty }
+        XCTAssertTrue(island.pushes.entries.isEmpty)
+        island.escapeToSearch()
+    }
+}
+
+@MainActor
+private func seed(_ island: LiveIsland, _ event: String, _ values: [String: Any],
+                  file: StaticString = #filePath, line: UInt = #line) {
+    var reply: [String: Any]?
+    Task { reply = await island.text.items(event, values) }
+    settle("Could not save the fixture", file: file, line: line) { reply != nil }
+    var loaded = false
+    Task { await island.text.refreshCatalogue(); loaded = true }
+    settle { loaded }
+    XCTAssertNil(reply?["error"], "\(reply ?? [:])", file: file, line: line)
 }

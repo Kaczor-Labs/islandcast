@@ -39,15 +39,17 @@ final class IslandPages {
 
     var present: (IslandPage) -> Void = { _ in }
 
-    init(core: NativeCore, preferences: Preferences, launcher: Launcher) {
+    init(core: NativeCore, preferences: Preferences, launcher: Launcher, usage: UsagePage? = nil,
+         monitor: MonitorPage? = nil, music: MusicPage? = nil, day: DayPage? = nil, timer: TimerPage? = nil,
+         alarms: AlarmPage? = nil) {
         self.preferences = preferences
         self.launcher = launcher
-        usage = UsagePage(core: core)
-        monitor = MonitorPage(core: core)
-        music = MusicPage(core: core)
-        day = DayPage(core: core)
-        timer = TimerPage(core: core)
-        alarms = AlarmPage(core: core)
+        self.usage = usage ?? UsagePage(core: core)
+        self.monitor = monitor ?? MonitorPage(core: core)
+        self.music = music ?? MusicPage(core: core)
+        self.day = day ?? DayPage(core: core)
+        self.timer = timer ?? TimerPage(core: core)
+        self.alarms = alarms ?? AlarmPage(core: core)
         notices = SystemNotices(core: core)
     }
 

@@ -1,6 +1,6 @@
 # Island
 
-A small frosted pill at the top centre of the first external display. Its bottom edge sits on the menu bar's bottom edge. It stays there on every Space, has no Dock icon and never takes the keyboard. Click it and it grows into the [launcher](launcher.md); right-click it to quit. With no external display connected it is hidden.
+A small frosted pill at the top centre of the first external display. Its bottom edge sits on the menu bar's bottom edge. It stays there on every Space, has no Dock icon and never takes the keyboard. The bare pill lets clicks through to what lies below it; the [launcher](launcher.md) opens from its shortcut. While the pill shows an activity, a click goes to that activity and a right-click offers to quit. With no external display connected it is hidden.
 
 ## Appearance
 
