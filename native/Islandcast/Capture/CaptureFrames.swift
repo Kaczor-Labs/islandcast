@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vorssaint
-// Ported from Vorssaint Utils, Sources/Vorssaint/Services/QuickTools/ScreenshotCaptureEngine.swift
-// (89d2626 and 1dca3339), via Islandcast's crates/mac/src/capture/screen.rs.
+// Ported from Vorssaint Utils, Sources/Vorssaint/Services/QuickTools/ScreenshotCaptureEngine.swift (89d2626 and 1dca3339).
+// Via Islandcast's crates/mac/src/capture/screen.rs.
 
 import CIslandcast
 import CoreGraphics

@@ -1,6 +1,5 @@
-// Ported from the reference app, Screenshots/UI/ScreenshotSelectionSurface.swift,
-// via Islandcast's crates/ui/src/capture/selector.rs
-// (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
+// Ported from the reference app, Screenshots/UI/ScreenshotSelectionSurface.swift (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
+// Via Islandcast's crates/ui/src/capture/selector.rs.
 // AGPL-3.0-or-later.
 
 import AppKit

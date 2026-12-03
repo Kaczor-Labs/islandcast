@@ -1,6 +1,5 @@
-// Ported from the reference app, ScreenRecording/Service/ScreenRecordingModule.swift
-// (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b, AGPL-3.0-or-later), via Islandcast's
-// crates/app/src/capture/recording.rs at the cutover baseline c151138.
+// Ported from the reference app, ScreenRecording/Service/ScreenRecordingModule.swift (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
+// AGPL-3.0-or-later. Via Islandcast's crates/app/src/capture/recording.rs.
 
 import AppKit
 import AVFoundation

@@ -1,6 +1,5 @@
-// Ported from the reference app, Screenshots/UI/CaptureEditor{Toolbar,Canvas}.swift,
-// via Islandcast's crates/ui/src/capture/editor.rs
-// (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
+// Ported from the reference app, Screenshots/UI/CaptureEditor{Toolbar,Canvas}.swift (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
+// Via Islandcast's crates/ui/src/capture/editor.rs.
 // AGPL-3.0-or-later.
 
 import SwiftUI

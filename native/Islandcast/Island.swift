@@ -81,7 +81,7 @@ final class Island: NSObject, NSApplicationDelegate {
         window.orderFrontRegardless()
     }
 
-    private static func makePanel() -> NSPanel {
+    static func makePanel() -> NSPanel {
         let window = NSPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: true

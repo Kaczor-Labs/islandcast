@@ -1,6 +1,5 @@
-// Ported from the reference app, Screenshots/UI/CaptureEditor{View,Toolbar,Canvas}.swift,
-// via Islandcast's crates/ui/src/capture/editor.rs
-// (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
+// Ported from the reference app, Screenshots/UI/CaptureEditor{View,Toolbar,Canvas}.swift (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
+// Via Islandcast's crates/ui/src/capture/editor.rs.
 // AGPL-3.0-or-later.
 
 import AppKit
@@ -93,21 +92,28 @@ final class CaptureEditor: ObservableObject, Identifiable {
         ]).image
     }
 
-    private func key(_ event: NSEvent, forward: @escaping @MainActor () -> Void) -> Bool {
+    static func keyFields(for event: NSEvent) -> [String: any Sendable]? {
+        guard event.type == .keyDown else { return nil }
         let key: String
         switch event.keyCode {
         case 53: key = "escape"
         case 36, 76: key = "enter"
         case 51, 117: key = "delete"
         default:
-            guard let character = event.charactersIgnoringModifiers, character.unicodeScalars.count == 1 else { return false }
+            guard let character = event.charactersIgnoringModifiers, character.unicodeScalars.count == 1 else { return nil }
             key = character
         }
         let flags = event.modifierFlags
         let modifiers = (flags.contains(.command) ? 1 : 0) | (flags.contains(.shift) ? 2 : 0)
             | (flags.contains(.option) ? 4 : 0) | (flags.contains(.control) ? 8 : 0)
-        var fields: [String: any Sendable] = ["key": key, "modifiers": modifiers, "repeat": event.isARepeat]
-        if flags.contains(.command), key.lowercased() == "c", let cgEvent = event.cgEvent {
+        return ["key": key, "modifiers": modifiers, "repeat": event.isARepeat]
+    }
+
+    private func key(_ event: NSEvent, forward: @escaping @MainActor () -> Void) -> Bool {
+        guard var fields = Self.keyFields(for: event) else { return false }
+        let flags = event.modifierFlags
+        let key = (fields["key"] as? String)?.lowercased()
+        if flags.contains(.command), key == "c", let cgEvent = event.cgEvent {
             fields["source"] = cgEvent.getIntegerValueField(.eventSourceUnixProcessID)
         }
         if let lastPointer {
@@ -272,7 +278,7 @@ final class CaptureEditor: ObservableObject, Identifiable {
     }
 }
 
-private final class CaptureEditorPanel: NSPanel {
+final class CaptureEditorPanel: NSPanel {
     var onClose: (() -> Void)?
     var onKey: ((NSEvent) -> Bool)?
     private var forwarding = false
@@ -294,6 +300,32 @@ private final class CaptureEditorPanel: NSPanel {
         guard isKeyWindow, attachedSheet == nil else { return }
         forwarding = true
         defer { forwarding = false }
-        if !super.performKeyEquivalent(with: event) { super.sendEvent(event) }
+        if !performTextCommand(event), !super.performKeyEquivalent(with: event) {
+            super.sendEvent(event)
+        }
+    }
+
+    func performTextCommand(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, let text = firstResponder as? NSTextView else { return false }
+        let shortcuts: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
+        let flags = event.modifierFlags.intersection(shortcuts)
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if flags == [.command, .shift], key == "z", let undo = text.undoManager {
+            undo.redo()
+            return true
+        }
+        guard flags == .command else { return false }
+        let action: Selector
+        switch key {
+        case "c": action = #selector(NSText.copy(_:))
+        case "v": action = #selector(NSText.paste(_:))
+        case "x": action = #selector(NSText.cut(_:))
+        case "z":
+            guard let undo = text.undoManager else { return false }
+            undo.undo()
+            return true
+        default: return false
+        }
+        return NSApp.sendAction(action, to: text, from: nil)
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import CIslandcast
 import CoreGraphics
 import Foundation
@@ -111,4 +112,80 @@ final class CaptureTests: XCTestCase {
         XCTAssertThrowsError(try WorkerJob.checkTerminalReply(kind: UInt8(IC_WORKER_WEB),
                                                                message: UInt8(IC_WORKER_DONE), wasCancelled: true))
     }
+}
+
+
+extension CaptureTests {
+    @MainActor
+    func testRestingPillRemainsClickThrough() {
+        _ = NSApplication.shared
+        let panel = Island.makePanel()
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    @MainActor
+    func testEditorMapsNativeKeyCodesAndModifiers() throws {
+        _ = NSApplication.shared
+        for (code, key) in [(53, "escape"), (36, "enter"), (76, "enter"), (51, "delete"), (117, "delete")] {
+            let event = try keyEvent(code: UInt16(code), character: "")
+            XCTAssertEqual(CaptureEditor.keyFields(for: event)?["key"] as? String, key)
+        }
+        for (flag, bit) in [(NSEvent.ModifierFlags.command, 1), (.shift, 2), (.option, 4), (.control, 8)] {
+            let event = try keyEvent(code: 1, character: "s", modifiers: flag, repeatKey: true)
+            let fields = try XCTUnwrap(CaptureEditor.keyFields(for: event))
+            XCTAssertEqual(fields["key"] as? String, "s")
+            XCTAssertEqual(fields["modifiers"] as? Int, bit)
+            XCTAssertEqual(fields["repeat"] as? Bool, true)
+        }
+    }
+
+    @MainActor
+    func testEditorRoutesCommandKeysToItsTextFirstResponder() throws {
+        _ = NSApplication.shared
+        let panel = CaptureEditorPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        let field = CommandTextView(frame: .zero, textContainer: nil)
+        panel.contentView = field
+        XCTAssertTrue(panel.makeFirstResponder(field))
+        XCTAssertTrue(panel.firstResponder === field)
+        XCTAssertFalse(panel.isVisible)
+
+        for key in ["c", "v", "x", "z"] {
+            XCTAssertTrue(panel.performTextCommand(try keyEvent(code: 0, character: key, modifiers: .command)))
+        }
+        XCTAssertEqual(field.commands, ["copy", "paste", "cut", "undo"])
+        XCTAssertFalse(panel.performTextCommand(try keyEvent(code: 0, character: "c", modifiers: [.command, .option])))
+    }
+
+    @MainActor
+    private func keyEvent(code: UInt16, character: String, modifiers: NSEvent.ModifierFlags = [],
+                          repeatKey: Bool = false) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+            timestamp: 0, windowNumber: 0, context: nil, characters: character,
+            charactersIgnoringModifiers: character, isARepeat: repeatKey, keyCode: code))
+    }
+}
+
+private final class CommandTextView: NSTextView {
+    private let testUndo = UndoManager()
+    var commands: [String] = []
+
+    override var undoManager: UndoManager? { testUndo }
+
+    override init(frame: NSRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        testUndo.groupsByEvent = false
+        testUndo.beginUndoGrouping()
+        testUndo.registerUndo(withTarget: self) { view in
+            MainActor.assumeIsolated { view.commands.append("undo") }
+        }
+        testUndo.endUndoGrouping()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func copy(_ sender: Any?) { commands.append("copy") }
+    override func paste(_ sender: Any?) { commands.append("paste") }
+    override func cut(_ sender: Any?) { commands.append("cut") }
 }
