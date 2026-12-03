@@ -61,7 +61,24 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo fmt --all --check
-      - run: python3 native/Islandcast/Design/check-tokens.py
+      - name: Check native design tokens and UI quality gates
+        run: |
+          python3 -B -m unittest native/Islandcast/Design/test-check-tokens.py
+          extra_flag=""
+          if python3 -c 'import json; raise SystemExit(0 if not json.load(open("native/Islandcast/Design/tokens-baseline.json")) else 1)'; then
+            extra_flag="--no-baseline"
+          fi
+          python3 native/Islandcast/Design/check-tokens.py $extra_flag
+      - name: Run pinned ai-design-check UI rules
+        env:
+          AI_DESIGN_CHECK_COMMIT: 3e3fc0783148a2623b0cadcd0db27002d6a1839f
+          AI_DESIGN_CHECK_SHA256: 29a41f53f549a3bfe0a71ff269c9ff3a84dd9b43576eed666fe71a2d6505728e
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/ai-design-check.tar.gz" "https://github.com/enmerasoftware/ai-design-check/archive/${AI_DESIGN_CHECK_COMMIT}.tar.gz"
+          echo "${AI_DESIGN_CHECK_SHA256}  $RUNNER_TEMP/ai-design-check.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ai-design-check"
+          tar -xzf "$RUNNER_TEMP/ai-design-check.tar.gz" -C "$RUNNER_TEMP/ai-design-check" --strip-components=1
+          node "$RUNNER_TEMP/ai-design-check/bin/ai-design-check.js" native/Islandcast
       - run: python3 -B scripts/test-release-qualify.py
       - run: python3 -B -m unittest scripts/test-rollback-rehearsal.py
       - run: python3 -B -m unittest scripts/test-ci-runner.py

@@ -1,8 +1,6 @@
 import SwiftUI
 
 enum InterfaceDesign {
-    static let grow: TimeInterval = 0.18
-    static let shrink: TimeInterval = 0.12
     static let highlightHold: TimeInterval = 2
     static let selection = Color(nsColor: .selectedContentBackgroundColor)
     static let highlight = Color.accentColor.opacity(0.25)

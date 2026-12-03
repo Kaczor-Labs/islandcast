@@ -11,7 +11,7 @@ struct PanelTransition {
         expanded: Bool, animated: Bool, showsAnimations: Bool, reduceMotion: Bool
     ) -> Self? {
         guard animated, showsAnimations, !reduceMotion, source != destination else { return nil }
-        let duration = expanded && destination.height >= source.height ? InterfaceDesign.grow : InterfaceDesign.shrink
+        let duration = expanded && destination.height >= source.height ? RoleTokens.islandGrow : RoleTokens.islandShrink
         return Self(source: source, destination: destination, start: start, duration: duration)
     }
 

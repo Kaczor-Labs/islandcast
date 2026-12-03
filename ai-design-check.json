@@ -1,0 +1,26 @@
+{
+  "include": [
+    "native/Islandcast"
+  ],
+  "ignore": [
+    "native/Islandcast/Design/tests/**"
+  ],
+  "i18n": {
+    "files": [],
+    "keysAreSource": true
+  },
+  "properNouns": [
+    "Islandcast",
+    "Finder",
+    "Quicklinks",
+    "Quicklink",
+    "System Monitor"
+  ],
+  "componentDirs": [],
+  "rules": {},
+  "allow": {
+    "type-scale": [],
+    "radius-scale": [],
+    "glow-in-charts-only": []
+  }
+}
