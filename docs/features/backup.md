@@ -23,4 +23,4 @@ The backup rules live in `crates/core/src/backup` under the `storage` feature. C
 
 ## Native host
 
-The native Backup Settings page validates and exports format 2 through a headless worker. Confirmation queues the staged payload, and the next app start applies it under the data lock before Settings or feature stores open. The restore status appears on the Backup page. The core receipt and stage sweep recover interruptions on either side of the swap.
+The native Backup Settings page validates and exports format 2 through a headless worker. Confirmation queues the staged payload, and the next app start applies it under the data lock before Settings or feature stores open. Closing the instance unlocks the data lock before its file closes, so a worker forked at that moment cannot keep it held. The restore status appears on the Backup page. The core receipt and stage sweep recover interruptions on either side of the swap.
