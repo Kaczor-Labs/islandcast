@@ -347,9 +347,18 @@ final class WorkerIndexBuild: @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    private let spawn: @Sendable (UInt64, Data) throws -> WorkerJob
+    private let commitIndex: @Sendable (Data, URL) throws -> Void
     private var started = false
     private var cancelled = false
     private var job: WorkerJob?
+
+    init(spawn: @escaping @Sendable (UInt64, Data) throws -> WorkerJob = { id, request in
+        try WorkerJob(id: id, kind: UInt8(IC_WORKER_INDEX), input: request)
+    }, commitIndex: @escaping @Sendable (Data, URL) throws -> Void = WorkerJob.commitIndex) {
+        self.spawn = spawn
+        self.commitIndex = commitIndex
+    }
 
     func cancel() {
         let active = lock.withLock {
@@ -375,11 +384,21 @@ final class WorkerIndexBuild: @unchecked Sendable {
         let stage = String(decoding: path.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self)
         defer { unlink(stage) }
         let request = Data("ICJ1\n".utf8) + (try JSONEncoder().encode(Input(stage: stage, policy: policy)))
-        let active = try lock.withLock {
-            guard !cancelled else { throw CancellationError() }
-            let active = try WorkerJob(id: id, kind: UInt8(IC_WORKER_INDEX), input: request)
+        let active: WorkerJob
+        do {
+            active = try spawn(id, request)
+        } catch {
+            if isCancelled { throw CancellationError() }
+            throw error
+        }
+        let published = lock.withLock {
+            guard !cancelled else { return false }
             job = active
-            return active
+            return true
+        }
+        guard published else {
+            active.terminate()
+            throw CancellationError()
         }
         defer { lock.withLock { job = nil } }
         while let reply = try active.next() {
@@ -415,7 +434,7 @@ final class WorkerIndexBuild: @unchecked Sendable {
         guard authorized() else { throw POSIXError(.EACCES) }
         try lock.withLock {
             guard !cancelled else { throw CancellationError() }
-            try WorkerJob.commitIndex(request, to: destination)
+            try commitIndex(request, destination)
         }
     }
 }
