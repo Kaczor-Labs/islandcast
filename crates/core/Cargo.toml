@@ -44,4 +44,4 @@ subtle = "2"
 url = "2"
 time = { version = "0.3", optional = true, features = ["formatting", "parsing"] }
 percent-encoding = "2"
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["event", "fs", "process"] }

@@ -42,11 +42,6 @@ crates/app/src/window_management.rs	cx.background_executor().timer(delay).await;
 crates/app/src/window_management.rs	cx.background_executor().timer(delay).await;
 crates/app/src/window_management.rs	.timer(Duration::from_millis(1500))
 # Active process deadlines, backup retry and display work.
-crates/core/src/ai_usage/process.rs	let stdout = match collect(stdout, OUTPUT_LIMIT).recv_timeout(timeout) {
-crates/core/src/ai_usage/process.rs	Ok(None) if Instant::now() < deadline => thread::sleep(EXIT_CHECK),
-crates/core/src/ai_usage/process.rs	let stderr = stderr.recv_timeout(STDERR_GRACE).unwrap_or_default();
-crates/core/src/ai_usage/process.rs	match lines.recv_timeout(left) {
-crates/core/src/ai_usage/process.rs	let detail = stderr.recv_timeout(STDERR_GRACE).unwrap_or_default();
 crates/core/src/backup/storage.rs	thread::sleep(Duration::from_millis(25));
 crates/core/src/display_sound/worker.rs	thread::sleep(Duration::from_millis(5));
 # Platform operations, active jobs and clipboard observation.

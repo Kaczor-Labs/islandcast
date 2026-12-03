@@ -192,14 +192,19 @@ class ReleaseChecks(unittest.TestCase):
             ("missing", "exports"),
             ("extra", "exports"),
             ("graph", "dependency graph"),
+            ("gpui-with-adapter", "dependency graph"),
             ("no-facade", "dependency graph"),
             ("macho", "Mach-O"),
+            ("dynamic-objc2", "Mach-O"),
             ("map", "check-linkage"),
+            ("static-adapter", None),
             (None, None),
         ):
             for arch in ARCHS:
                 (self.folder / f"cargo-{arch}.txt").write_text(
-                    ("objc2 v1\n" if fault == "graph" else "")
+                    ("objc2 v1\n" if fault in {"graph", "static-adapter", "dynamic-objc2", "gpui-with-adapter"} else "")
+                    + ("islandcast-mac v1\n" if fault in {"static-adapter", "dynamic-objc2", "gpui-with-adapter"} else "")
+                    + ("gpui v1\n" if fault == "gpui-with-adapter" else "")
                     + ("islandcast-facade v1\n" if fault != "no-facade" else "")
                     + "libsqlite3-sys v0.40.0\n"
                 )
@@ -215,6 +220,8 @@ class ReleaseChecks(unittest.TestCase):
                         exported = symbols + ["ic_extra"]
                     return "".join(f"0x000100 _{name}\n" for name in exported).encode()
                 if "-L" in args:
+                    if fault == "dynamic-objc2":
+                        return b"binary:\n/usr/lib/libobjc2.dylib\n"
                     return b"binary:\n/usr/lib/libgpui.dylib\n" if fault == "macho" else b"binary:\n/usr/lib/libSystem.B.dylib\n"
                 if any(str(arg).endswith("check-linkage.sh") for arg in args) and fault == "map":
                     raise release.CheckError("check-linkage.sh exited 1")
@@ -261,12 +268,16 @@ class ReleaseChecks(unittest.TestCase):
         ledger = release.ROOT / "docs/cutover/parity.md"
         release.check_ledger(ledger)
         broken = self.folder / "parity.md"
-        for text in (
-            ledger.read_text().replace("| 34 |", "| 33 |"),
-            ledger.read_text().replace("Cached usage and fake clock.", ""),
-            ledger.read_text().replace("/issues/", "/pull/"),
+        text = ledger.read_text()
+        row = next(line for line in text.splitlines() if line.startswith("| 1 |"))
+        fields = row.split("|")
+        fields[5] = " "
+        for mutation in (
+            text.replace("| 34 |", "| 33 |"),
+            text.replace(row, "|".join(fields)),
+            text.replace("/issues/", "/pull/"),
         ):
-            broken.write_text(text)
+            broken.write_text(mutation)
             with self.assertRaisesRegex(release.CheckError, "ledger"):
                 release.check_ledger(broken)
 
