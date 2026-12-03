@@ -345,15 +345,11 @@ final class WorkerIndexBuild: @unchecked Sendable {
         let policy: Policy
     }
 
-    private enum State {
-        case pending, cancelled, committing
-    }
-
     private let lock = NSLock()
     private let spawn: @Sendable (UInt64, Data) throws -> WorkerJob
     private let commitIndex: @Sendable (Data, URL) throws -> Void
     private var started = false
-    private var state = State.pending
+    private var cancelled = false
     private var job: WorkerJob?
 
     init(spawn: @escaping @Sendable (UInt64, Data) throws -> WorkerJob = { id, request in
@@ -364,9 +360,8 @@ final class WorkerIndexBuild: @unchecked Sendable {
     }
 
     func cancel() {
-        let active = lock.withLock { () -> WorkerJob? in
-            guard state == .pending else { return nil }
-            state = .cancelled
+        let active = lock.withLock {
+            cancelled = true
             return job
         }
         active?.cancel()
@@ -377,7 +372,7 @@ final class WorkerIndexBuild: @unchecked Sendable {
         guard authorized() else { throw POSIXError(.EACCES) }
         guard destination.isFileURL else { throw POSIXError(.EINVAL) }
         try lock.withLock {
-            guard !started, state == .pending else { throw CancellationError() }
+            guard !started, !cancelled else { throw CancellationError() }
             started = true
         }
         let template = destination.deletingLastPathComponent().appendingPathComponent(".index-XXXXXX")
@@ -388,9 +383,15 @@ final class WorkerIndexBuild: @unchecked Sendable {
         let stage = String(decoding: path.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self)
         defer { unlink(stage) }
         let request = Data("ICJ1\n".utf8) + (try JSONEncoder().encode(Input(stage: stage, policy: policy)))
-        let active = try spawn(id, request)
+        let active: WorkerJob
+        do {
+            active = try spawn(id, request)
+        } catch {
+            if isCancelled { throw CancellationError() }
+            throw error
+        }
         let published = lock.withLock {
-            guard state == .pending else { return false }
+            guard !cancelled else { return false }
             job = active
             return true
         }
@@ -425,16 +426,15 @@ final class WorkerIndexBuild: @unchecked Sendable {
     }
 
     var isCancelled: Bool {
-        lock.withLock { state == .cancelled }
+        lock.withLock { cancelled }
     }
 
     private func commit(_ request: Data, to destination: URL, authorized: () -> Bool) throws {
         guard authorized() else { throw POSIXError(.EACCES) }
         try lock.withLock {
-            guard state == .pending else { throw CancellationError() }
-            state = .committing
+            guard !cancelled else { throw CancellationError() }
+            try commitIndex(request, destination)
         }
-        try commitIndex(request, destination)
     }
 }
 

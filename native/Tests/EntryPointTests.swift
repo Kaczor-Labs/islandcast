@@ -3,6 +3,7 @@ import CIslandcast
 import Darwin
 import Dispatch
 import Foundation
+import os
 import XCTest
 
 final class EntryPointTests: XCTestCase {
@@ -489,47 +490,76 @@ final class EntryPointTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: stage.path))
     }
 
-    func testIndexCancellationDoesNotWaitForSpawnOrCommit() throws {
+    func testIndexCancellationDuringSpawnAndCommit() throws {
+        enum Phase: CaseIterable {
+            case spawn, failedSpawn, commit
+        }
         let executable = workerExecutable
-        for duringSpawn in [true, false] {
+        for phase in Phase.allCases {
             let home = try temporaryHome()
             defer { try? FileManager.default.removeItem(at: home) }
             let (destination, _, _) = try indexFixture(in: home)
+            let idleWorker = try script("exec /bin/cat <&3 >/dev/null", under: home)
             let scope = home.appendingPathComponent("scope")
             let policy = WorkerIndexBuild.Policy(home: home.path, roots: [scope.path], ignores: [],
                                                  includeHidden: false)
             let entered = DispatchSemaphore(value: 0)
             let resume = DispatchSemaphore(value: 0)
+            let cancelling = DispatchSemaphore(value: 0)
             let returned = DispatchGroup()
             let finished = DispatchGroup()
+            let spawned = OSAllocatedUnfairLock(initialState: Optional<WorkerJob>.none)
             let pause: @Sendable () -> Void = {
                 entered.signal()
                 resume.wait()
             }
             let build = WorkerIndexBuild(spawn: { id, request in
-                if duringSpawn { pause() }
-                return try WorkerJob(id: id, kind: UInt8(IC_WORKER_INDEX), input: request, executable: executable)
+                if phase != .commit { pause() }
+                if phase == .failedSpawn { throw POSIXError(.EIO) }
+                let job = try WorkerJob(id: id, kind: UInt8(IC_WORKER_INDEX), input: request,
+                                        executable: phase == .spawn ? idleWorker : executable)
+                spawned.withLock { $0 = job }
+                return job
             }, commitIndex: { request, destination in
-                if !duringSpawn { pause() }
+                pause()
                 try WorkerJob.commitIndex(request, to: destination)
             })
             DispatchQueue.global().async(group: finished) {
                 do {
                     try build.rebuild(id: 1, policy: policy, destination: destination, authorized: { true })
-                    XCTAssertFalse(duringSpawn, "A build cancelled during spawn must throw")
+                    XCTAssertEqual(phase, .commit, "A build cancelled during spawn must throw")
                 } catch {
-                    XCTAssertTrue(duringSpawn && error is CancellationError, "\(error)")
+                    XCTAssertTrue(phase != .commit && error is CancellationError, "\(phase): \(error)")
                 }
             }
-            XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
-            DispatchQueue.global().async(group: returned) { build.cancel() }
-            let phase = duringSpawn ? "spawn" : "commit"
-            XCTAssertEqual(returned.wait(timeout: .now() + 1), .success, "Cancel waited for \(phase)")
+            XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+            DispatchQueue.global().async(group: returned) {
+                cancelling.signal()
+                build.cancel()
+                if phase == .commit {
+                    do {
+                        XCTAssertEqual(try Data(contentsOf: destination).prefix(8), Data("ICFILES3".utf8))
+                        try FileManager.default.removeItem(at: destination)
+                    } catch {
+                        XCTFail("Could not remove the index after cancel: \(error)")
+                    }
+                }
+            }
+            XCTAssertEqual(cancelling.wait(timeout: .now() + 2), .success)
+            let expected: DispatchTimeoutResult = phase == .commit ? .timedOut : .success
+            XCTAssertEqual(returned.wait(timeout: .now() + 1), expected, "Unexpected cancel timing during \(phase)")
             resume.signal()
             XCTAssertEqual(finished.wait(timeout: .now() + 3), .success)
             XCTAssertEqual(returned.wait(timeout: .now() + 1), .success)
-            XCTAssertEqual(try Data(contentsOf: destination).prefix(8), Data((duringSpawn ? "ICFILES2" : "ICFILES3").utf8))
-            XCTAssertEqual(build.isCancelled, duringSpawn)
+            if phase == .commit {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path), "Index reappeared after cancel and delete")
+            } else {
+                XCTAssertEqual(try Data(contentsOf: destination).prefix(8), Data("ICFILES2".utf8))
+            }
+            if phase == .spawn {
+                let job = try XCTUnwrap(spawned.withLock { $0 })
+                XCTAssertEqual(job.waitForExit(until: .now()), SIGKILL, "The late worker must be killed and reaped")
+            }
         }
     }
 
