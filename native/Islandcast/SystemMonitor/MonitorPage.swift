@@ -24,6 +24,7 @@ final class MonitorPage {
     private let read: () async -> Reading?
     private let stop: () -> Void
     private let core: NativeCore?
+    private let ejectVolume: @Sendable (String) -> (ejected: Bool, holder: String?)
     private let wake = OneShot()
     private var task: Task<Void, Never>?
     private var ejections: [String: Task<Void, Never>] = [:]
@@ -37,13 +38,16 @@ final class MonitorPage {
         self.read = read
         self.stop = {}
         self.core = nil
+        ejectVolume = SystemReadings.eject
     }
 
-    init(core: NativeCore) {
+    init(core: NativeCore, sample: @escaping @Sendable () -> SystemReadings.Sample = SystemReadings.sample,
+         eject: @escaping @Sendable (String) -> (ejected: Bool, holder: String?) = SystemReadings.eject) {
         self.core = core
+        ejectVolume = eject
         self.stop = { _ = core.response(["kind": "system_monitor", "event": "stop"]) }
         self.read = {
-            let sample = await Task.detached(priority: .userInitiated) { SystemReadings.sample() }.value
+            let sample = await Task.detached(priority: .userInitiated) { sample() }.value
             guard !Task.isCancelled,
                   let data = try? JSONEncoder().encode(sample),
                   var fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
@@ -87,10 +91,10 @@ final class MonitorPage {
         guard visible, ejections[path] == nil, let core,
               core.update(["kind": "system_monitor", "event": "begin_eject", "path": path], as: Bool.self) == true else { return }
         results[path] = "Ejecting…"
-        ejections[path] = Task { [weak self] in
+        ejections[path] = Task { [weak self, ejectVolume] in
             defer { self?.ejections[path] = nil }
             guard !Task.isCancelled else { return }
-            let result = await Task.detached(priority: .userInitiated) { SystemReadings.eject(path) }.value
+            let result = await Task.detached(priority: .userInitiated) { ejectVolume(path) }.value
             guard !Task.isCancelled, let self, self.visible else { return }
             let detail: String? = core.update(["kind": "system_monitor", "event": "finish_eject",
                 "path": path, "ejected": result.ejected, "holder": result.holder as Any? ?? NSNull()])

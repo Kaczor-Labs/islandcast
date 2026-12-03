@@ -64,7 +64,7 @@ final class PushBoard {
         _ = update(["dismiss": id])
     }
 
-    private func update(_ payload: [String: Any] = [:]) -> String? {
+    func update(_ payload: [String: Any] = [:]) -> String? {
         var request = payload
         request["kind"] = "push"
         request["now_ms"] = NativeCore.monotonicMilliseconds

@@ -59,8 +59,9 @@ final class TextHost {
 
     private let pasteEnvironment: PasteEnvironment
     private let itemsRequest: (@MainActor (String, [String: Any]) async -> [String: Any])?
-    let storage = TextStorage()
-    @ObservationIgnored private(set) lazy var clipboard = ClipboardHistory { [weak self] in await self?.request($0) ?? [:] }
+    let storage: TextStorage
+    private let board: NSPasteboard
+    @ObservationIgnored private(set) lazy var clipboard = ClipboardHistory(board: board) { [weak self] in await self?.request($0) ?? [:] }
     private var target: PasteTarget?
     private var targetRevision = 0
     private var searchRevision = 0
@@ -99,8 +100,11 @@ final class TextHost {
     private var workspaceObserver: NSObjectProtocol?
 
     init(pasteEnvironment: PasteEnvironment = .init(),
-         itemsRequest: (@MainActor (String, [String: Any]) async -> [String: Any])? = nil) {
+         itemsRequest: (@MainActor (String, [String: Any]) async -> [String: Any])? = nil,
+         storage: TextStorage = TextStorage(), board: NSPasteboard = .general) {
         self.pasteEnvironment = pasteEnvironment
+        self.storage = storage
+        self.board = board
         self.itemsRequest = itemsRequest
         clipboard.onChange = { [weak self] in self?.refreshClipboard() }
         clipboard.onError = { [weak self] error in self?.report(error) }
