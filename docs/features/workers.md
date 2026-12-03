@@ -54,6 +54,8 @@ The native host starts AI Usage jobs only while the page is visible. The worker 
 
 Capture uses a codec callback in the headless worker entry point. Its media jobs stage output until the host confirms publication. Cancellation before the commit prevents publishing. A completed publication still returns DONE after a late cancel.
 
+The separate text worker uses pipes for one request and one reply. The host rejects replies larger than `IC_MAX_FRAME_BYTES` and waits for every started text worker to exit, including after a broken input pipe. Cancellation, timeout and pipe failures send SIGTERM and send SIGKILL after 100 ms if the worker remains alive.
+
 ## Privacy leases
 
 - App features request a lease after an explicit user action. The service is Screen Recording, Microphone, Accessibility or Apple Events to Finder. Consent checks and calls that use these grants execute in the app process. The Finder consent prompt, permission checks and reply wait run on a dedicated serial dispatch queue. If a waiting task is cancelled, its turn ends before it checks permission or sends an event. The worker receives only data from the granted operation, such as PCM or pixels.

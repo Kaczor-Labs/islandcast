@@ -6,6 +6,7 @@ enum TextWorker {
         private let lock = NSLock()
         private var cancelled = false
         private var process: Process?
+        private var escalation: DispatchSourceTimer?
 
         func start(_ process: Process) throws {
             try lock.withLock {
@@ -16,63 +17,92 @@ enum TextWorker {
         }
 
         func cancel() {
-            let process = lock.withLock {
+            lock.withLock {
+                guard !cancelled else { return }
                 cancelled = true
-                return self.process
+                guard let process, process.isRunning else { return }
+                process.terminate()
+                let escalationTimer = DispatchSource.makeTimerSource()
+                escalationTimer.schedule(deadline: .now() + .milliseconds(100))
+                escalationTimer.setEventHandler { [weak self] in
+                    guard let self else { return }
+                    self.lock.withLock {
+                        if let process = self.process, process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                    }
+                }
+                escalation = escalationTimer
+                escalationTimer.activate()
             }
-            if let process, process.isRunning { process.terminate() }
+        }
+
+        func finish() -> Bool {
+            lock.withLock {
+                process = nil
+                escalation?.cancel()
+                escalation = nil
+                return cancelled
+            }
         }
     }
 
-    static func run(_ request: Data, limit: TimeInterval = 60) async -> Data? {
+    static func run(_ request: Data, limit: TimeInterval = 60, executable: URL? = Bundle.main.executableURL,
+                    arguments: [String] = ["--text-worker"]) async -> Data? {
         let job = Job()
         return await withTaskCancellationHandler {
-            await run(job, request: request, limit: limit)
+            await run(job, request: request, limit: limit, executable: executable, arguments: arguments)
         } onCancel: { job.cancel() }
     }
 
-    private static func run(_ job: Job, request: Data, limit: TimeInterval) async -> Data? {
+    private static func run(_ job: Job, request: Data, limit: TimeInterval, executable: URL?, arguments: [String]) async -> Data? {
         await Task.detached(priority: .userInitiated) {
             let process = Process()
-            process.executableURL = Bundle.main.executableURL
-            process.arguments = ["--text-worker"]
+            process.executableURL = executable
+            process.arguments = arguments
             let input = Pipe()
             let output = Pipe()
             process.standardInput = input
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
+            // A worker that closes stdin early must fail the write without killing the host.
+            guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { return nil }
+            do { try job.start(process) } catch { return nil }
+
+            let timer = DispatchSource.makeTimerSource()
+            timer.schedule(deadline: .now() + limit)
+            timer.setEventHandler { job.cancel() }
+            timer.activate()
+
+            let reply: Data?
             do {
-                try job.start(process)
-                let timer = DispatchSource.makeTimerSource()
-                timer.schedule(deadline: .now() + limit)
-                timer.setEventHandler { job.cancel() }
-                timer.resume()
-                defer { timer.cancel() }
                 try input.fileHandleForWriting.write(contentsOf: request)
                 try input.fileHandleForWriting.close()
-                let reply = output.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                return process.terminationStatus == 0 ? reply : nil
+                let frame = try readFrame(from: output.fileHandleForReading)
+                if frame.count > IC_MAX_FRAME_BYTES { job.cancel() }
+                reply = frame
             } catch {
                 job.cancel()
-                return nil
+                reply = nil
             }
+            process.waitUntilExit()
+            timer.cancel()
+            let cancelled = job.finish()
+            return !cancelled && process.terminationStatus == 0 ? reply : nil
         }.value
     }
 
-    private static func readRequest() throws -> Data {
-        var request = Data()
+    private static func readFrame(from handle: FileHandle) throws -> Data {
+        var frame = Data()
         let limit = Int(IC_MAX_FRAME_BYTES) + 1
-        while request.count < limit,
-              let next = try FileHandle.standardInput.read(upToCount: limit - request.count),
+        while frame.count < limit,
+              let next = try handle.read(upToCount: min(16_384, limit - frame.count)),
               !next.isEmpty {
-            request.append(next)
+            frame.append(next)
         }
-        return request
+        return frame
     }
 
     static func main() -> Int32 {
-        guard let data = try? readRequest(),
+        guard let data = try? readFrame(from: .standardInput),
               data.count <= IC_MAX_FRAME_BYTES,
               let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return 2 }
         let reply: Data?

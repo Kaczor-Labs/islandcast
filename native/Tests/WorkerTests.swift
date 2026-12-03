@@ -1,7 +1,102 @@
+import CIslandcast
 import Darwin
 import Foundation
 import os
 import XCTest
+
+final class TextWorkerTests: XCTestCase {
+    func testBrokenStdinReapsWorkerBeforeReturning() async throws {
+        try await withReadyPipe { path, pipe in
+            let run = Task { [perl, stalledWorker] in
+                await TextWorker.run(Data(repeating: 0, count: 1_048_576), executable: perl, arguments: [
+                    "-e", stalledWorker + "close STDIN; select undef, undef, undef, undef;", path,
+                ])
+            }
+            let pid = try readWorkerPID(pipe)
+            let reply = await run.value
+            XCTAssertNil(reply)
+            let alive = kill(pid, 0) == 0
+            let error = errno
+            if alive { kill(pid, SIGKILL) }
+            XCTAssertFalse(alive, "Worker still exists after the failed request")
+            if !alive { XCTAssertEqual(error, ESRCH) }
+        }
+    }
+
+    func testWorkerRejectsRepliesAboveTheFrameLimit() async throws {
+        let head = URL(fileURLWithPath: "/usr/bin/head")
+        let limit = Int(IC_MAX_FRAME_BYTES)
+        let exact = await TextWorker.run(Data(), executable: head, arguments: ["-c", "\(limit)", "/dev/zero"])
+        XCTAssertEqual(exact?.count, limit)
+        try await withReadyPipe { path, pipe in
+            let script = stalledWorker + "$| = 1; print 'x' x \(limit + 1); select undef, undef, undef, undef;"
+            let run = Task { [perl] in
+                await TextWorker.run(Data(), executable: perl, arguments: ["-e", script, path])
+            }
+            let pid = try readWorkerPID(pipe)
+            let reply = await run.value
+            XCTAssertNil(reply)
+            assertStoppedBeforeAlarm(pid, pipe)
+        }
+    }
+
+    func testCancellationAndDeadlineKillWorkerThatIgnoresTerm() async throws {
+        for cancel in [true, false] {
+            try await withReadyPipe { path, pipe in
+                let run = Task { [perl, stalledWorker] in
+                    await TextWorker.run(Data(), limit: cancel ? 60 : 0.2, executable: perl, arguments: [
+                        "-e", stalledWorker + "select undef, undef, undef, undef;", path,
+                    ])
+                }
+                let pid = try readWorkerPID(pipe)
+                if cancel { run.cancel() }
+                let reply = await run.value
+                XCTAssertNil(reply, cancel ? "Worker survived cancellation" : "Worker survived its deadline")
+                assertStoppedBeforeAlarm(pid, pipe)
+            }
+        }
+    }
+
+    private let perl = URL(fileURLWithPath: "/usr/bin/perl")
+    private let stalledWorker = """
+        $SIG{TERM} = 'IGNORE';
+        open my $ready, '>', $ARGV[0] or die $!;
+        $SIG{ALRM} = sub { syswrite $ready, "alarm\\n"; exit 0 };
+        alarm 3;
+        syswrite $ready, "$$\\n";
+        """
+
+    private func withReadyPipe(_ body: (String, FileHandle) async throws -> Void) async throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).path
+        guard mkfifo(path, 0o600) == 0 else { throw POSIXError(.EIO) }
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let fd = open(path, O_RDWR | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        let pipe = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try await body(path, pipe)
+    }
+
+    private func readWorkerPID(_ pipe: FileHandle) throws -> pid_t {
+        var ready = pollfd(fd: pipe.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        guard poll(&ready, 1, 2_000) == 1 else { throw POSIXError(.ETIMEDOUT) }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let count = read(pipe.fileDescriptor, &bytes, bytes.count)
+        guard count > 0 else { throw POSIXError(.EIO) }
+        let pid = String(decoding: bytes.prefix(count), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let pid = pid_t(pid), pid > 0 else { throw POSIXError(.EINVAL) }
+        return pid
+    }
+
+    private func assertStoppedBeforeAlarm(_ pid: pid_t, _ pipe: FileHandle) {
+        let alive = kill(pid, 0) == 0
+        let error = errno
+        if alive { kill(pid, SIGKILL) }
+        XCTAssertFalse(alive, "Worker still exists after the request returned")
+        if !alive { XCTAssertEqual(error, ESRCH) }
+        var ready = pollfd(fd: pipe.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        XCTAssertEqual(poll(&ready, 1, 0), 0, "Worker reached the test's failsafe deadline")
+    }
+}
 
 final class WorkerTests: XCTestCase {
     func testSpawnClosesUnrelatedDescriptorsAndReaps() throws {

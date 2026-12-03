@@ -462,6 +462,96 @@ extension IslandPanelTests {
 
 extension IslandPanelTests {
     @MainActor
+    func testSnippetWatcherDescriptorClosesOnExec() throws {
+        let descriptor = TextHost.openSnippetFolder(FileManager.default.temporaryDirectory.path)
+        guard descriptor >= 0 else { throw POSIXError(.EIO) }
+        defer { close(descriptor) }
+        XCTAssertEqual(fcntl(descriptor, F_GETFD), FD_CLOEXEC)
+    }
+
+    @MainActor
+    func testStaleKeywordActionFinishesPrompt() async throws {
+        for eventToSuspend in ["placeholder_history", "snippet_expand"] {
+            let (pending, started) = AsyncStream<CheckedContinuation<[String: Any], Never>>.makeStream()
+            let (finished, promptFinished) = AsyncStream<Void>.makeStream()
+            let host = TextHost(pasteEnvironment: .init(changeCount: { 0 }, text: { nil })) { event, _ in
+                if event == eventToSuspend {
+                    return await withCheckedContinuation { started.yield($0) }
+                }
+                if event == "snippet_prompt_finished" { promptFinished.yield(()) }
+                return [:]
+            }
+            let action = host.startTextAction(id: "test", quicklink: false, copy: false, target: nil, trigger: ";test")
+            var requests = pending.makeAsyncIterator()
+            let suspended = await requests.next()
+            let reply = try XCTUnwrap(suspended)
+            XCTAssertTrue(host.keywordPrompt)
+            host.closed()
+            reply.resume(returning: [:])
+            await action.value
+            XCTAssertFalse(host.keywordPrompt, "The prompt stayed open after \(eventToSuspend)")
+            if !host.keywordPrompt {
+                var completions = finished.makeAsyncIterator()
+                _ = await completions.next()
+            }
+        }
+    }
+
+    @MainActor
+    func testStaleSnippetReplacementKeepsNewKeywordPromptOpen() async throws {
+        let element = AXUIElementCreateApplication(42)
+        var emptyRange = CFRange(location: 0, length: 0)
+        let selection = try XCTUnwrap(AXValueCreate(.cfRange, &emptyRange))
+        let target = PasteTarget(pid: 42, environment: .init(
+            frontmost: { 42 }, secureInput: { false }, focused: { _ in element },
+            attribute: { _, name in
+                switch name {
+                case kAXRoleAttribute: kAXTextFieldRole as CFString
+                case kAXValueAttribute: "" as CFString
+                case kAXSelectedTextRangeAttribute: selection
+                default: nil
+                }
+            }))
+        let (pending, started) = AsyncStream<CheckedContinuation<[String: Any], Never>>.makeStream()
+        let (finished, promptFinished) = AsyncStream<Void>.makeStream()
+        var finishRequests = 0
+        let host = TextHost(pasteEnvironment: .init(changeCount: { 0 }, text: { nil })) { event, values in
+            switch event {
+            case "snippet_expand" where values["id"] as? String == "manual":
+                return ["text": "replacement"]
+            case "snippet_plan", "snippet_expand":
+                return await withCheckedContinuation { started.yield($0) }
+            case "snippet_prompt_finished":
+                finishRequests += 1
+                promptFinished.yield(())
+                return [:]
+            default:
+                return [:]
+            }
+        }
+
+        var requests = pending.makeAsyncIterator()
+        let stale = host.startTextAction(id: "manual", quicklink: false, copy: false, target: target)
+        let plan = await requests.next()
+        let planReply = try XCTUnwrap(plan)
+        let keyword = host.startTextAction(id: "keyword", quicklink: false, copy: false, target: nil, trigger: ";test")
+        let expansion = await requests.next()
+        let expansionReply = try XCTUnwrap(expansion)
+
+        planReply.resume(returning: [:])
+        await stale.value
+        XCTAssertTrue(host.keywordPrompt, "The old replacement closed the newer keyword prompt")
+        XCTAssertEqual(finishRequests, 0)
+
+        expansionReply.resume(returning: [:])
+        await keyword.value
+        var completions = finished.makeAsyncIterator()
+        _ = await completions.next()
+        XCTAssertFalse(host.keywordPrompt)
+        XCTAssertEqual(finishRequests, 1)
+    }
+
+    @MainActor
     func testDelayedPasteKeepsTheCapturedProcessAndClipboardVersion() async {
         var frontmost: pid_t? = 42
         var changeCount = 7

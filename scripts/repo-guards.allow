@@ -119,3 +119,4 @@ native/Islandcast/TextItems/TextHost.swift	try? await Task.sleep(for: .milliseco
 native/Islandcast/TextItems/TextHost.swift	try? await Task.sleep(for: .milliseconds(150))
 # One watchdog while a text worker process is running.
 native/Islandcast/TextItems/TextWorker.swift	let timer = DispatchSource.makeTimerSource()
+native/Islandcast/TextItems/TextWorker.swift	let escalationTimer = DispatchSource.makeTimerSource()
