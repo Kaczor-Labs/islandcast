@@ -39,7 +39,7 @@ The native launcher routes text and island page commands through the core palett
 - A row spells the hot key of its entry after the alias, and an entry with a hot key is never suggested. Show suggestions defaults to on and honors the value saved in General. An application's hot key lives in the palette (`app_hotkeys`). Every other feature keeps its own and reports the key caps with `Palette::replace_hotkey_caps` whenever they change; a window command's ride on its entry.
 - Favourites, hidden entries, aliases, the applications' hot keys, the launcher settings and the shortcut are kept in `settings.json`, and what ranking learned in `launcher-ranking.json`, both in `~/Library/Application Support/Islandcast`. Each save replaces its JSON file atomically. The keys are Tinycast's.
 - The calculator reads and writes numbers in the Mac’s Language & Region format by default. Choose English in General to use a decimal dot and comma grouping.
-- After a visible change, render the states offscreen and look at them: `cargo run -p islandcast --example shots -- <folder>`.
+- After a visible change, render the pill, the launcher and Settings offscreen and look at them: run `ViewSnapshotTests` with `TEST_RUNNER_ISLANDCAST_SNAPSHOTS=<folder>`, as the [README](../../README.md#develop) shows. `ViewSnapshot` in `native/Tests/ViewSnapshot.swift` renders each surface's real root view at 2x, dark, on the fixed data of `LiveIsland` and without animation, and the same input gives byte-identical PNG files on one Mac. The folder lies outside the checkout. A capture shows the solid surface, so glass is judged in the running app.
 
 ## Core latency
 

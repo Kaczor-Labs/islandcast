@@ -2,7 +2,9 @@
 
 Guidance that coding agents load while working on this repository. `.claude/skills` links here, so every agent reads the same files.
 
-The folders below are copies of other projects' work and keep those projects' licences. To refresh one, copy the same paths from a newer commit and update its row.
+`ui-verification` is written for this repository and carries its licence, AGPL-3.0-or-later. It verifies a change to the native app with a build, the end-to-end tests, 2x offscreen captures and a bounded critic pass.
+
+The folders in the table are copies of other projects' work and keep those projects' licences. To refresh one, copy the same paths from a newer commit and update its row.
 
 | Folder                   | Source                                                                                              | Version           | Licence    | Changes                                                |
 | ------------------------ | --------------------------------------------------------------------------------------------------- | ----------------- | ---------- | ------------------------------------------------------ |

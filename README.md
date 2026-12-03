@@ -38,6 +38,7 @@ To run the legacy build, use `cargo run --release -p islandcast`.
 - `crates/mac`: everything that touches macOS, through objc2.
 - `crates/app`: the legacy `islandcast` binary, which wires the three together.
 - `crates/app/examples/shots.rs`: renders the launcher's states and the Settings pages offscreen, for looking at a visible change.
+- `native/Tests/ViewSnapshot.swift`: renders the native pill, launcher and Settings offscreen as 2x PNG files, for looking at a visible change.
 - `crates/core/src/url_cleaner`: [the URL cleaner](docs/features/url-cleaner.md), which strips tracking parameters for the Clean URL command.
 - `ai_usage` in core, ui and app: [the island's Agents page](docs/features/ai-usage.md), with each AI account's quota read through its own CLI.
 - `crates/core/src/clipboard` and `crates/mac/src/clipboard`: [clipboard history and file commands](docs/features/clipboard.md).
@@ -68,6 +69,7 @@ python3 -B -m unittest scripts/test-rollback-rehearsal.py
 python3 -B -m unittest scripts/test-ci-runner.py
 python3 -B -m unittest scripts/test-paired-bench.py
 python3 -B -m unittest scripts/test-repo-guards.py
+python3 -B -m unittest scripts/test-require-skills.py
 python3 -B scripts/repo-guards.py
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
@@ -102,6 +104,15 @@ in production code. Review changes to `scripts/repo-guards.allow` for when the c
 an idle app. Each entry covers one matching call site. Remove its entry when you remove the call.
 
 For signed archives and the G1–G9 report, see [release qualification](docs/cutover/qualification.md).
+
+After a visible change to the native app, render the pill, the launcher and Settings offscreen at 2x and look at the PNG files in `$captures`, a folder outside the checkout:
+
+```sh
+captures=$(mktemp -d)
+TEST_RUNNER_ISLANDCAST_SNAPSHOTS="$captures" xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
+  -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES \
+  -derivedDataPath target/xcode-tests test -only-testing:IslandcastTests/ViewSnapshotTests
+```
 
 After a visible change to the legacy app, render the launcher’s states and the Settings pages:
 
