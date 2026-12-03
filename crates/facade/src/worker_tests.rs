@@ -98,6 +98,8 @@ fn abi_question_answer_and_cancel_use_the_same_running_job() {
             assert_eq!(control.ask(b"next".to_vec())?, b"block");
             assert!(control.ask(b"finish".to_vec()).is_err());
             assert!(control.cancelled());
+            #[cfg(target_os = "macos")]
+            assert!(control.speech_cancellation().is_cancelled());
             control.progress(b"late progress".to_vec());
             Err(io::Error::other("cancelled"))
         })
