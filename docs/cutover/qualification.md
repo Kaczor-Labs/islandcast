@@ -15,7 +15,7 @@ python3 scripts/release-qualify.py archive "$release_dir"
 python3 scripts/release-qualify.py verify "$release_dir" --static-only
 ```
 
-The verifier reads the archive and prints a JSON report. It checks the ledger, both code signatures and their designated requirements, the exact entitlements, the export trie, dynamic linkage, link maps and Cargo graphs. It checks both Mach-O slices for the bundled SQLite version and source ID without running the executable. G3 still requires the signed-process observation and the storage matrix in the release epic.
+The verifier reads the archive and prints a JSON report. It checks the ledger, both code signatures and their designated requirements, the exact entitlements, the export trie, dynamic linkage, link maps and Cargo graphs. A Cargo graph fails when it holds GPUI or when any path from `islandcast-facade` reaches an `objc2` crate without passing through `islandcast-mac`. It checks both Mach-O slices for the bundled SQLite version and source ID without running the executable. G3 still requires the signed-process observation and the storage matrix in the release epic.
 
 The report records the signing team and secure timestamp for each architecture. Verification requires a secure timestamp by default. For an approved development archive signed with `ISLANDCAST_SIGN_TIMESTAMP=none`, pass `--allow-untimestamped` to `verify`. For certificates with a leaf-pinned designated requirement, keep the approved certificate's SHA-1 in `ISLANDCAST_SIGN_IDENTITY` during verification too.
 

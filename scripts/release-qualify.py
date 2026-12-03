@@ -91,7 +91,7 @@ def archive(root: Path, output: Path) -> None:
     build_env["LIBSQLITE3_SYS_USE_PKG_CONFIG"] = "0"
     for arch, target in ARCHITECTURES.items():
         graph = run("cargo", "tree", "--locked", "-p", "islandcast-facade", "--target", target,
-                    "--edges", "normal,build", "--prefix", "none", "--format", "{p}", cwd=root, env=build_env)
+                    "--edges", "normal,build", "--prefix", "depth", "--format", "{p}", cwd=root, env=build_env)
         (output / f"cargo-{arch}.txt").write_bytes(graph)
 
     # Xcode can archive without searching the user's keychain list. Sign the archived product in place.
@@ -224,10 +224,28 @@ def check_linkage(app: Path, folder: Path) -> None:
         raise CheckError("no nominated exports in the facade header")
     for arch in architectures(binary):
         graph = (folder / f"cargo-{arch}.txt").read_text()
-        static_mac_adapter = re.search(r"^islandcast-mac\s", graph, re.MULTILINE)
-        if (not re.search(r"^islandcast-facade\s", graph, re.MULTILINE)
-                or re.search(r"^(?:gpui[\w-]*|islandcast-ui)\s", graph, re.MULTILINE | re.IGNORECASE)
-                or (not static_mac_adapter and re.search(r"^objc2[\w-]*\s", graph, re.MULTILINE | re.IGNORECASE))):
+        nodes, children, stack = [], {}, []
+        for line in filter(str.strip, graph.splitlines()):
+            match = re.fullmatch(r"(\d+)(\S+) (v\S+)(?: .*)?", line)
+            # One root, and each line at most one level below the previous: anything else could re-parent crates.
+            if not match or int(match[1]) > len(stack) or (int(match[1]) == 0) != (not stack):
+                raise CheckError(f"{arch}: invalid native dependency graph")
+            depth, name, version = match.groups()
+            nodes.append((depth, name, version))
+            del stack[int(depth):]
+            if stack:
+                children.setdefault(stack[-1], set()).add(f"{name} {version}")
+            stack.append(f"{name} {version}")
+        # objc2 may be reached only through islandcast-mac: walk from the facade without entering it.
+        reached, todo = set(), [f"{n} {v}" for d, n, v in nodes[:1] if d == "0" and n == "islandcast-facade"]
+        while todo:
+            node = todo.pop()
+            if node not in reached and not node.startswith("islandcast-mac "):
+                reached.add(node)
+                todo.extend(children.get(node, ()))
+        if (not reached
+                or any(re.fullmatch(r"gpui[\w-]*|islandcast-ui", name, re.IGNORECASE) for _, name, _ in nodes)
+                or any(node.lower().startswith("objc2") for node in reached)):
             raise CheckError(f"{arch}: invalid native dependency graph")
         dylibs = run("xcrun", "otool", "-arch", arch, "-L", binary).decode().splitlines()[1:]
         if re.search(r"gpui|objc2", "\n".join(dylibs), re.IGNORECASE):
