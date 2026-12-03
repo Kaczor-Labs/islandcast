@@ -1,0 +1,21 @@
+{
+  "Capture/CaptureEditor.swift": {
+    "panel-key-without-nonactivating": 2
+  },
+  "Capture/CaptureTrimmer.swift": {
+    "panel-key-without-nonactivating": 1
+  },
+  "Launcher/LauncherView.swift": {
+    "dynamic-type-swiftui": 1,
+    "icon-accessibility": 3
+  },
+  "Settings/SettingsCatalogue.swift": {
+    "icon-accessibility": 1
+  },
+  "Settings/SettingsState.swift": {
+    "reduce-motion-guard": 1
+  },
+  "Settings/SettingsView.swift": {
+    "icon-accessibility": 2
+  }
+}

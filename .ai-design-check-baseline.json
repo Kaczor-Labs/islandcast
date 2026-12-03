@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "note": "Findings that existed when the baseline was written; only new ones are reported.",
+  "counts": {
+    "native/Islandcast/Alarms/AlarmPage.swift\u0000sentence-case": 1,
+    "native/Islandcast/Backup/BackupPage.swift\u0000sentence-case": 4,
+    "native/Islandcast/Capture/CaptureEditorView.swift\u0000sentence-case": 2,
+    "native/Islandcast/Island.swift\u0000sentence-case": 1,
+    "native/Islandcast/Island/IslandPanel.swift\u0000spacing-scale": 1,
+    "native/Islandcast/Launcher/LauncherView.swift\u0000spacing-scale": 5,
+    "native/Islandcast/Launcher/LauncherView.swift\u0000icon-button-name": 1,
+    "native/Islandcast/Settings/SettingsCatalogue.swift\u0000sentence-case": 2,
+    "native/Islandcast/Settings/SettingsView.swift\u0000icon-button-name": 2,
+    "native/Islandcast/Settings/SettingsView.swift\u0000sentence-case": 8,
+    "native/Islandcast/TextItems/TextItemsView.swift\u0000spacing-scale": 2,
+    "native/Islandcast/TextItems/TextItemsView.swift\u0000sentence-case": 5,
+    "native/Islandcast/TextItems/TextSettings.swift\u0000sentence-case": 3
+  }
+}

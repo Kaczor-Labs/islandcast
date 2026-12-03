@@ -9,5 +9,7 @@ enum RoleTokens {
     static let launcherRowRadius: CGFloat = 8
     static let launcherKeycapRadius: CGFloat = 4
     static let settingsHighlightRadius: CGFloat = 8
+    static let islandGrow: TimeInterval = 0.18
+    static let islandShrink: TimeInterval = 0.12
     static let settingsHighlightFade: TimeInterval = 0.6
 }
