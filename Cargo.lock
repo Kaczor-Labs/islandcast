@@ -4033,6 +4033,7 @@ version = "0.1.0"
 dependencies = [
  "islandcast-core",
  "islandcast-mac",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

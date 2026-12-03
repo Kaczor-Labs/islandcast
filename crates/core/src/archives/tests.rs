@@ -234,6 +234,24 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[test]
+fn archive_tools_use_checked_in_executables() {
+    let fixtures = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/archives"
+    ));
+    for tool in ["hatchzip", "ditto"] {
+        let path = test_tools(tool).expect("the tool fixture exists");
+        assert_eq!(path, fixtures.join(tool), "{tool} must ship with the tests");
+        let mode = path
+            .metadata()
+            .expect("the tool fixture has metadata")
+            .permissions()
+            .mode();
+        assert_ne!(mode & 0o100, 0, "{tool} must be executable");
+    }
+}
+
+#[test]
 fn a_password_proven_by_the_listing_is_not_asked_for_again() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("proven.zip");

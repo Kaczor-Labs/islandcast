@@ -17,7 +17,7 @@ The GPUI baseline is `c151138e8432464b9c5f979a3456a5cd6083857f`, the merge of ma
 11. [Qualify the signed release candidate](https://github.com/Kaczor-Labs/islandcast/issues/209)
 12. [Rehearse rollback and promote the native release](https://github.com/Kaczor-Labs/islandcast/issues/210)
 
-The first eleven pull requests target `native-cutover`. Position 12 rehearses rollback and promotes the qualified branch. The launcher occupies one ledger row. Position 6 owns its shell, input and effects and position 7 owns its calculator, history and ranking.
+The first eleven positions target `native-cutover`. Position 12 adds the [rollback rehearsal](rollback-rehearsal.md) there and uses a separate [promotion pull request](promotion.md) to `main` after approval. The launcher occupies one ledger row. Position 6 owns its shell, input and effects and position 7 owns its calculator, history and ranking.
 
 ## Feature contract ledger
 

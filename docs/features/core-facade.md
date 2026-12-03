@@ -4,13 +4,13 @@ Cargo builds `libislandcast_core.a` from `crates/facade`. The [C header](../../c
 
 ## Invariants
 
-- The ABI is at version 5. The palette JSON envelope and the separate push socket frame both use version 1. An ABI change raises the version in the Rust facade and C header and updates the checked header and module map hashes.
+- The ABI is at version 6. The palette JSON envelope, the push socket frame and the [worker protocol](workers.md) each use version 1. An ABI change raises the version in the Rust facade and C header and updates the checked header and module map hashes.
 - Each palette has one serial owner. Submit a storage request on the host's serial storage executor. Schedule a drain when the wake flag is 1, then apply effects on the main actor. A full queue rejects the next call without advancing the revision. The boundary has no callbacks, timers or polling.
 - Discard effects for a palette generation that has closed or been replaced. Revisions increase for the lifetime of a handle. Request and generation IDs come from the caller.
 - Inputs are borrowed byte ranges. JSON is UTF-8. Directory paths use Unix filesystem bytes. The buffer returned by a drain belongs to the caller until it uses `ic_buf_free`. Close a poisoned handle and open a fresh one.
 - The scalar chord and gesture calls share the core's rules. Device identity stays with the host. A future audio or pixel operation uses a binary path.
 
-The Xcode app builds the facade for each requested architecture and links the resulting archive into its executable. The native shell uses `ic_native_update` for panel placement, clipboard polling, push dispatch and the launcher and Settings. The call accepts a JSON object with `version: 2` and `kind` and returns a snapshot for that schema. It rejects missing and unknown versions before dispatch. Changes to the native request or snapshot schema raise both the schema and ABI versions. The host owns the timers, socket and windows. The CLI uses `ic_push_frame` to encode the socket frame with core's argument and frame rules.
+The Xcode app builds the facade for each requested architecture and links the resulting archive into its executable. The native shell uses `ic_native_update` for panel placement, clipboard polling, push dispatch and the launcher and Settings. The call accepts a JSON object with `version: 2` and `kind` and returns a snapshot for that schema. It rejects missing and unknown versions before dispatch. Changes to the native request or snapshot schema raise both the schema and ABI versions. The host owns the timers, socket and windows. The CLI uses `ic_push_frame` to encode the socket frame with core's argument and frame rules. The headless entry point uses `ic_worker_run` to serve its inherited socket without opening the app interface.
 
 ## Native system adapters
 
