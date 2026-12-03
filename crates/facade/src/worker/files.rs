@@ -22,13 +22,7 @@ unsafe extern "C" fn ic_worker_publish_file(
                 path_from_bytes(frame(destination, destination_len)?)?,
             )
         };
-        let fd = rustix::fs::open(
-            stage,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-            Mode::empty(),
-        )
-        .map_err(|_| INTERNAL)?;
-        let file = fs::File::from(fd);
+        let file = open_staged_file(stage)?;
         if !file.metadata().map_err(|_| INTERNAL)?.is_file() {
             return Err(INVALID_ARGUMENT);
         }
@@ -45,6 +39,16 @@ unsafe extern "C" fn ic_worker_publish_file(
         }
         parent.sync_all().map_err(|_| INTERNAL)
     })
+}
+
+fn open_staged_file(stage: &std::path::Path) -> Result<fs::File, Status> {
+    rustix::fs::open(
+        stage,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map(fs::File::from)
+    .map_err(|_| INTERNAL)
 }
 
 fn publish_status(error: std::io::Error) -> Status {
@@ -135,6 +139,17 @@ fn index_commit(_: &[u8], _: &std::path::Path) -> Result<(), Status> {
 mod tests {
     use super::*;
     use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn staged_file_is_close_on_exec() {
+        let stage = tempfile::NamedTempFile::new().unwrap();
+        let file = open_staged_file(stage.path()).unwrap();
+        let flags = rustix::io::fcntl_getfd(&file).unwrap();
+        assert!(
+            flags.contains(rustix::io::FdFlags::CLOEXEC),
+            "staged file descriptor flags: {flags:?}"
+        );
+    }
 
     #[test]
     fn abi_publishes_synced_staging_once_without_clobbering() {
