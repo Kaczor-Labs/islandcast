@@ -7,9 +7,12 @@ mod decision;
 mod native;
 mod protocol;
 mod shell;
+mod worker;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod worker_tests;
 
 use std::ffi::OsStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -30,7 +33,7 @@ const INVALID_ENVELOPE: Status = -6;
 const UNSUPPORTED_VERSION: Status = -7;
 const QUEUE_FULL: Status = -8;
 const INTERNAL: Status = -9;
-const ABI_VERSION: u32 = 4;
+const ABI_VERSION: u32 = 5;
 const MAX_FRAME_BYTES: u32 = 64 * 1024;
 
 #[derive(Default)]
