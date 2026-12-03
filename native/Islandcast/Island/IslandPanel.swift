@@ -332,6 +332,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         if expanded { close() } else { open() }
     }
 
+    var isMoving: Bool { frames != nil }
+
     func open(page: IslandPage? = nil) {
         if let page, !pages.canOpen(page) { return }
         if expanded {

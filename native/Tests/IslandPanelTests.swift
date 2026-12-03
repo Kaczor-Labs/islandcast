@@ -707,71 +707,44 @@ extension IslandPanelTests {
 extension IslandPanelTests {
     @MainActor
     func testShortcutOpenedLauncherTakesTyping() throws {
-        _ = NSApplication.shared
-        let core = NativeCore()
-        XCTAssertTrue(core.open(dataRoot: []))
-        defer { core.close() }
-        let preferences = Preferences(file: FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString).appendingPathComponent("settings.json"))
-        preferences.save(["islandAppearance": ["displays": "primaryDisplay"], "launcherSearchScopes": []], notify: false)
-        let launcher = Launcher(core: core, preferences: preferences)
-        let pages = IslandPages(core: core, preferences: preferences, launcher: launcher)
-        let controller = PanelController(core: core, preferences: preferences, launcher: launcher,
-                                         pushes: PushBoard(core: core), clipboard: ClipboardMonitor(), pages: pages)
-        var settingsOpened = 0
-        launcher.showSettings = { _ in settingsOpened += 1 }
-        launcher.runWindowAction = { _ in XCTFail("Window action") }
-        launcher.runNoiseControl = { _ in XCTFail("Noise control"); return nil }
-        launcher.runVolume = { _, _ in XCTFail("Volume"); return true }
-        launcher.runSystemAction = { _, _, _ in XCTFail("System action") }
-        launcher.load()
-        controller.connectPages()
-        launcher.runPageCommand = { _, _ in XCTFail("Page command") }
-        let panel = controller.makePanel()
-        controller.place()
-        defer { controller.close(animated: false); panel.orderOut(nil) }
-        let resting = panel.frame
+        let island = LiveIsland(["animationsEnabled": true])
+        defer { island.stop() }
+        let panel = island.place()
+        let resting = island.resting
         XCTAssertTrue(panel.isVisible)
 
-        controller.toggle()
-        spin { panel.frame.height == PanelLayout.searchHeight }
-        let editor = try XCTUnwrap(find(SearchEditor.self, in: panel.contentView), "The search field left the window")
+        island.controller.toggle()
+        settle { panel.frame.height == PanelLayout.searchHeight }
+        let editor = try XCTUnwrap(island.editor, "The search field left the window")
         XCTAssertTrue(editor.window === panel)
         XCTAssertTrue(panel.isKeyWindow)
         XCTAssertTrue(panel.firstResponder === editor)
 
-        type("sett", into: panel)
+        type("sett", in: panel)
         XCTAssertEqual(editor.string, "sett")
-        XCTAssertEqual(launcher.screen.query, "sett")
+        XCTAssertEqual(island.launcher.screen.query, "sett")
         let full = min(PanelLayout.height, resting.maxY - (panel.screen?.visibleFrame.minY ?? 0))
-        spin { panel.frame.height == full }
+        settle { panel.frame.height == full }
         XCTAssertGreaterThan(full, PanelLayout.searchHeight)
-        XCTAssertEqual(panel.frame.height, full)
-        key(125, "\u{F701}", into: panel)
-        let below = launcher.screen.selection
-        key(126, "\u{F700}", into: panel)
-        XCTAssertNotEqual(launcher.screen.selection, below)
-        let selected = { launcher.screen.rows.first { $0.row == launcher.screen.selection }?.item }
-        for _ in launcher.screen.rows where selected() != "command:settings" { key(125, "\u{F701}", into: panel) }
-        // Return must reach only the stubbed Settings action: a test never opens an app or runs a command.
-        guard selected() == "command:settings" else {
-            return XCTFail("Settings is not among \(launcher.screen.rows.map(\.item))")
-        }
-        key(36, "\r", into: panel)
-        XCTAssertEqual(settingsOpened, 1)
+        key(.down, in: panel)
+        let below = island.launcher.screen.selection
+        key(.up, in: panel)
+        XCTAssertNotEqual(island.launcher.screen.selection, below)
+        island.select("command:settings", in: panel)
+        key(.return, in: panel)
+        XCTAssertEqual(island.actions, ["settings"])
 
-        if !panel.isKeyWindow { controller.toggle() }
-        spin { panel.firstResponder === editor }
-        for _ in 0..<4 { key(51, "\u{7F}", into: panel) }
-        type("2+2", into: panel)
+        if !panel.isKeyWindow { island.controller.toggle() }
+        settle { panel.firstResponder === editor }
+        for _ in 0..<4 { key(.delete, in: panel) }
+        type("2+2", in: panel)
         XCTAssertEqual(editor.string, "2+2")
-        XCTAssertEqual(launcher.screen.query, "2+2")
-        XCTAssertFalse(launcher.screen.rows.isEmpty)
+        XCTAssertEqual(island.launcher.screen.query, "2+2")
+        XCTAssertFalse(island.launcher.screen.rows.isEmpty)
 
-        for _ in 0..<3 where panel.isKeyWindow { key(53, "\u{1B}", into: panel) }
-        spin { panel.frame == resting }
+        for _ in 0..<3 where panel.isKeyWindow { key(.escape, in: panel) }
+        settle { panel.frame == resting }
         XCTAssertFalse(panel.isKeyWindow)
-        XCTAssertEqual(panel.frame, resting)
     }
 
     @MainActor
@@ -803,33 +776,5 @@ extension IslandPanelTests {
         XCTAssertTrue(editor.superview === rebuilt)
         editor.unmount(from: rebuilt)
         XCTAssertTrue(editor.superview === live, "The editor left the window for a detached host")
-    }
-
-    @MainActor
-    private func spin(until done: () -> Bool) {
-        let deadline = Date().addingTimeInterval(2)
-        while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
-    }
-
-    @MainActor
-    private func type(_ text: String, into panel: NSPanel) {
-        for character in text { key(0, String(character), into: panel) }
-    }
-
-    @MainActor
-    private func key(_ code: UInt16, _ character: String, into panel: NSPanel) {
-        for type in [NSEvent.EventType.keyDown, .keyUp] {
-            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
-                windowNumber: panel.windowNumber, context: nil, characters: character,
-                charactersIgnoringModifiers: character, isARepeat: false, keyCode: code) else { continue }
-            NSApp.sendEvent(event)
-        }
-        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
-    }
-
-    private func find<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
-        guard let view else { return nil }
-        if let match = view as? T { return match }
-        return view.subviews.lazy.compactMap { self.find(type, in: $0) }.first
     }
 }
