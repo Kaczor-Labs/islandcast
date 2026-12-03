@@ -163,6 +163,7 @@ final class SettingsState {
         highlightTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(InterfaceDesign.highlightHold)) } catch { return }
             if fade {
+                // disable-next-line reduce-motion-guard -- caller SettingsView guards fade with preferences.animations && !reduceMotion
                 withAnimation(.easeOut(duration: RoleTokens.settingsHighlightFade)) { self?.highlight = nil }
             } else {
                 self?.highlight = nil

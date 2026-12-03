@@ -56,11 +56,15 @@ struct CleanView: View {
                     }
                 }
                 Label("Calendar", systemImage: "calendar")
+                Label { Text("Sync") } icon: { Image(systemName: "arrow.triangle.2.circlepath") }
                 Picker("Mode", selection: $choice) {
                     ForEach([0, 1], id: \.self) { Text("\($0)").tag($0) }
                 }
                 Toggle("Show animation", isOn: $expanded)
+                    .backgroundStyle(.quaternary)
                     .padding(4)
+                Text("Preview")
+                    .shadow(color: .black.opacity(0.3), radius: RoleTokens.launcherRadius)
             }
             .onChange(of: expanded) { _, value in
                 if reduceMotion {

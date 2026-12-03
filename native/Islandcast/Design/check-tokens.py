@@ -295,6 +295,43 @@ def scan_swift(source: str) -> tuple[str, str, dict[int, str]]:
                         pdepth = 1
                         while j < n and pdepth > 0:
                             c = source[j]
+                            if c == '"':
+                                nested_multi = source.startswith('"""', j)
+                                nquote = '"""' if nested_multi else '"'
+                                nj = j + len(nquote)
+                                push_blank(nquote, out_code=False, out_nc=False)
+                                while nj < n:
+                                    if nested_multi and source.startswith('"""', nj) and source[nj - 1] != "\\":
+                                        push_blank('"""', out_code=False, out_nc=False)
+                                        nj += 3
+                                        break
+                                    if not nested_multi and source[nj] == '"':
+                                        push_blank('"', out_code=False, out_nc=False)
+                                        nj += 1
+                                        break
+                                    if source[nj] == "\\":
+                                        esc = source[nj : min(n, nj + 2)]
+                                        for ec in esc:
+                                            if ec == "\n":
+                                                line += 1
+                                                code_chars.append("\n")
+                                                nocomment_chars.append("\n")
+                                            else:
+                                                code_chars.append(" ")
+                                                nocomment_chars.append(ec)
+                                        nj += len(esc)
+                                        continue
+                                    nc_ch = source[nj]
+                                    if nc_ch == "\n":
+                                        line += 1
+                                        code_chars.append("\n")
+                                        nocomment_chars.append("\n")
+                                    else:
+                                        code_chars.append(" ")
+                                        nocomment_chars.append(nc_ch)
+                                    nj += 1
+                                j = nj
+                                continue
                             if c == "(":
                                 pdepth += 1
                             elif c == ")":
@@ -445,11 +482,13 @@ def skip_ws_backward(text: str, idx: int) -> int:
 def is_enclosing_button_or_label(code_only: str, pos: int) -> bool:
     for start, end in enclosing_scopes(code_only, pos):
         cur = skip_ws_backward(code_only, start - 1)
-        # Skip `label:` closure header and preceding action `{ ... }` closure if present.
-        if cur >= 5 and code_only[cur - 5 : cur + 1] == "label:":
-            cur = skip_ws_backward(code_only, cur - 6)
-            if cur >= 0 and code_only[cur] == "}":
-                cur = skip_ws_backward(code_only, find_matching_backward(code_only, cur) - 1)
+        # Skip `label:` / `icon:` closure header and preceding `{ ... }` closure if present.
+        for kw in ("label:", "icon:"):
+            if cur >= len(kw) - 1 and code_only[cur - len(kw) + 1 : cur + 1] == kw:
+                cur = skip_ws_backward(code_only, cur - len(kw))
+                if cur >= 0 and code_only[cur] == "}":
+                    cur = skip_ws_backward(code_only, find_matching_backward(code_only, cur) - 1)
+                break
         if cur >= 0 and code_only[cur] == ")":
             cur = skip_ws_backward(code_only, find_matching_backward(code_only, cur) - 1)
         m = re.search(r"([A-Za-z_]\w*)$", code_only[max(0, cur - 40) : cur + 1])
@@ -499,18 +538,66 @@ def has_available_macos26(code_only: str, pos: int) -> bool:
 
 
 def has_reduce_motion_guard(code_only: str, pos: int) -> bool:
-    # Accept conditional ternary `reduceMotion ? ... : .animation(...)`, `if !reduceMotion`, or `guard !reduceMotion`.
+    if code_only.startswith(".animation", pos):
+        open_p = code_only.find("(", pos)
+        if open_p != -1:
+            anim_call = code_only[pos : find_matching(code_only, open_p)]
+            if re.search(r"\b(?:reduceMotion|accessibilityReduceMotion)\b", anim_call):
+                return True
     line_start = code_only.rfind("\n", 0, pos) + 1
-    same_stmt = code_only[max(0, pos - 120) : min(len(code_only), pos + 80)]
-    if "reduceMotion" in code_only[line_start : pos + 60] or re.search(r"reduceMotion\s*\?", same_stmt):
+    prefix = code_only[line_start:pos]
+    if re.search(r"\b(?:if|guard)\b[^\n]*\b(?:reduceMotion|accessibilityReduceMotion)\b", prefix) or re.search(
+        r"\b(?:reduceMotion|accessibilityReduceMotion)\b[^\n;]*\?", prefix
+    ):
         return True
+    # Walk innermost -> outermost scopes, stopping at any enclosing type declaration.
     for start, _ in enclosing_scopes(code_only, pos):
-        header = code_only[max(0, start - 160) : start]
-        if "reduceMotion" in header or "accessibilityReduceMotion" in header:
+        header_line_start = code_only.rfind("\n", 0, start) + 1
+        header = code_only[max(header_line_start, start - 200) : start].strip()
+        if re.search(r"\b(?:struct|class|enum|extension|actor|protocol)\b", header):
+            break
+        if re.search(r"\bif\b[^\{]*\b(?:reduceMotion|accessibilityReduceMotion)\b", header):
             return True
-        if "reduceMotion" in code_only[start : pos]:
+        if re.search(r"\belse\s*$", header):
+            else_pos = code_only.rfind("else", max(0, start - 30), start)
+            before_else = skip_ws_backward(code_only, else_pos - 1) if else_pos != -1 else -1
+            if before_else >= 0 and code_only[before_else] == "}":
+                if_open = find_matching_backward(code_only, before_else)
+                if_header_start = code_only.rfind("\n", 0, if_open) + 1
+                if_header = code_only[max(if_header_start, if_open - 200) : if_open]
+                if re.search(r"\bif\b[^\{]*\b(?:reduceMotion|accessibilityReduceMotion)\b", if_header):
+                    return True
+        scope_prefix = code_only[start:pos]
+        if re.search(r"\bguard\b[^;\{\n]*\b(?:reduceMotion|accessibilityReduceMotion)\b", scope_prefix):
             return True
     return False
+
+
+def parse_top_level_shadow_color(args: str) -> Optional[str]:
+    m = re.search(r"\bcolor\s*:", args)
+    if not m:
+        return None
+    i = m.end()
+    n = len(args)
+    depth = 0
+    chars: list[str] = []
+    # Args includes `.shadow(` prefix through matching `)`.
+    end_limit = n - 1 if args.endswith(")") else n
+    while i < end_limit:
+        ch = args[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif ch == "," and depth == 0:
+            break
+        chars.append(ch)
+        i += 1
+    expr = "".join(chars).strip()
+    expr = re.sub(r"(?:\.(?:opacity|withAlphaComponent)\s*\([^()]*\)\s*)+$", "", expr).strip()
+    return expr
 
 
 def line_at(text: str, idx: int) -> int:
@@ -611,13 +698,13 @@ def inspect_swift_file(
             if dynamic_or_anim:
                 add("no-animated-blur", match.start(), "avoid animated or state-driven .blur(...) transitions")
 
-        for match in re.finditer(
-            r"\.repeatForever\b|\bTimelineView\s*\(\s*\.(?:animation|periodic|everyMinute)\b|\bTimer\s*\.\s*publish\s*\(",
-            code_only,
-        ):
-            add("idle-wakeup", match.start(), "continuous animation/timer wake primitive forbidden in views")
-
         if is_swiftui:
+            for match in re.finditer(
+                r"\.repeatForever\b|\bTimelineView\s*\(\s*\.(?:animation|periodic|everyMinute)\b|\bTimer\s*\.\s*publish\s*\(",
+                code_only,
+            ):
+                add("idle-wakeup", match.start(), "continuous animation/timer wake primitive forbidden in views")
+
             for match in re.finditer(r"\bDispatchQueue\s*\.\s*main\s*\.\s*asyncAfter\s*\(", code_only):
                 add("no-async-after-choreography", match.start(), "do not use DispatchQueue.main.asyncAfter for view choreography")
 
@@ -629,9 +716,9 @@ def inspect_swift_file(
         for match in re.finditer(r"\.shadow\s*\(", code_only):
             call_end = find_matching(code_only, code_only.find("(", match.start()))
             args = code_only[match.start() : call_end]
-            color_m = re.search(r"\bcolor\s*:\s*([^,)]+)", args)
-            if color_m and color_m.group(1).strip() not in ALLOWED_SHADOW_COLORS:
-                add("no-colored-glow-shadow", match.start(), f"avoid colored glow shadow ({color_m.group(1).strip()})")
+            color_expr = parse_top_level_shadow_color(args)
+            if color_expr and color_expr not in ALLOWED_SHADOW_COLORS:
+                add("no-colored-glow-shadow", match.start(), f"avoid colored glow shadow ({color_expr})")
 
         for match in re.finditer(r"\bCircle\s*\(\s*\)", code_only):
             chain = extract_modifier_chain(code_only, match.end())
@@ -668,7 +755,7 @@ def inspect_swift_file(
             ctl_end = consume_call_tail(code_only, code_only.find("(", match.start()))
             chain = extract_modifier_chain(code_only, ctl_end)
             for mod in VISUAL_CHROME_MODS:
-                if f".{mod}" in chain:
+                if re.search(rf"\.{mod}\s*(?:\(|\{{)", chain):
                     add("no-stock-control-restyling", match.start(), f"keep stock control unstyled beyond layout modifiers (found .{mod})")
                     break
 

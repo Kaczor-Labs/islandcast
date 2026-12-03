@@ -12,9 +12,6 @@
   "Settings/SettingsCatalogue.swift": {
     "icon-accessibility": 1
   },
-  "Settings/SettingsState.swift": {
-    "reduce-motion-guard": 1
-  },
   "Settings/SettingsView.swift": {
     "icon-accessibility": 2
   }

@@ -250,6 +250,52 @@ class UIStyleLintTest(unittest.TestCase):
             self.assertEqual(run.returncode, 1)
             self.assertIn("wcag-contrast", run.stderr)
 
+    def test_reduce_motion_environment_declaration_does_not_guard_later_animation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            design, root = self.make_workspace(Path(tmp))
+            (root / "Unguarded.swift").write_text(
+                "import SwiftUI\n"
+                "struct A: View {\n"
+                "    @Environment(\\.accessibilityReduceMotion) private var reduceMotion\n"
+                "    @State private var on = false\n"
+                "    var body: some View {\n"
+                "        Text(\"Hi\").onAppear { withAnimation { on.toggle() } }\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            run = self.run_checker(design, "--no-baseline")
+            self.assertEqual(run.returncode, 1, run.stderr)
+            self.assertIn("reduce-motion-guard", run.stderr)
+
+    def test_nested_quotes_in_interpolation_and_scoped_idle_and_stock_modifiers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            design, root = self.make_workspace(Path(tmp))
+            (root / "Interp.swift").write_text(
+                "import SwiftUI\n"
+                "struct V: View {\n"
+                "    var a = true\n"
+                "    var body: some View {\n"
+                "        Text(\"\\(a ? \")\" : \"(\") x\")\n"
+                "            .foregroundStyle(.red)\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            run = self.run_checker(design, "--no-baseline")
+            self.assertEqual(run.returncode, 1)
+            self.assertIn("Interp.swift:6: [floor:design-role-token]", run.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            design, root = self.make_workspace(Path(tmp))
+            (root / "ModelTimer.swift").write_text(
+                "import Combine\n"
+                "final class Model { let t = Timer.publish(every: 1, on: .main, in: .common) }\n",
+                encoding="utf-8",
+            )
+            run = self.run_checker(design, "--no-baseline")
+            self.assertEqual(run.returncode, 0, run.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
