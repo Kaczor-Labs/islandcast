@@ -2,7 +2,7 @@
 
 A Dynamic Island for macOS that grows into a launcher. The native shell uses SwiftUI and AppKit with rules from the Rust core. It shows a pill at the top centre of an external display.
 
-Status: experimental. The native shell currently shows the resting pill. The legacy GPUI build remains available while its launcher, Settings and other features move to the native app.
+Status: experimental. The native shell shows the pill, the launcher that grows out of it with the Waiting page, and the Settings window. The legacy GPUI build remains available while its other features move to the native app.
 
 ## Run
 
@@ -60,7 +60,12 @@ To run the legacy build, use `cargo run --release -p islandcast`.
 ## Develop
 
 ```sh
+python3 -B scripts/test-release-qualify.py
 cargo fmt --all --check
+python3 -m unittest scripts/test-rollback-rehearsal.py
+python3 -B scripts/test-ci-runner.py
+python3 -B -m unittest scripts/test-repo-guards.py
+python3 -B scripts/repo-guards.py
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
@@ -73,6 +78,19 @@ xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
   -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES \
   -derivedDataPath target/xcode-tests test
 ```
+
+Run the opt-in [release latency check](docs/features/launcher.md#core-latency) alone on a quiet machine.
+
+```sh
+cargo test --release -p islandcast-core --test adversarial_invariants --locked \
+  -- --ignored --exact search_and_calculator_stay_within_latency_budget --nocapture
+```
+
+The Linux source guard scans tracked files for local paths and looks for known wake APIs
+in production code. Review changes to `scripts/repo-guards.allow` for when the call can wake
+an idle app. Each entry covers one matching call site. Remove its entry when you remove the call.
+
+For signed archives and the G1–G9 report, see [release qualification](docs/cutover/qualification.md).
 
 After a visible change to the legacy app, render the launcher’s states and the Settings pages:
 

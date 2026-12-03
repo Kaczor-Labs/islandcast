@@ -21,7 +21,7 @@ for arch in $archs; do
         echo "$arch: link map is missing libislandcast_core.a facade objects" >&2
         exit 1
     fi
-    for symbol in ic_abi_version ic_core_open ic_pill_frame ic_push_frame ic_worker_run ic_speech_open; do
+    for symbol in ic_abi_version ic_core_open ic_native_update ic_push_frame ic_worker_run ic_speech_open; do
         if ! grep -Eq "^_${symbol} [Tt] " <<< "$symbols" ||
            ! awk -v sym="_$symbol" '
                /^# Symbols:/ { live = 1 }
