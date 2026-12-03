@@ -117,10 +117,10 @@ final class Launcher {
     var showSettings: (Bool) -> Void = { _ in }
     var runSystemAction: ((String, [NSRunningApplication], @escaping @MainActor @Sendable (String?) -> Void) -> Void)?
 
-    init(core: NativeCore, preferences: Preferences) {
+    init(core: NativeCore, preferences: Preferences, scripts: ScriptCommands = ScriptCommands()) {
         self.core = core
         self.preferences = preferences
-        scripts = ScriptCommands()
+        self.scripts = scripts
     }
 
     func load() {
