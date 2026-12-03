@@ -365,7 +365,8 @@ impl<P: Platform> Drop for Restore<'_, P> {
     }
 }
 
-fn unicode_chunks(text: &str) -> Vec<Vec<u16>> {
+/// Splits text into bounded UTF-16 keyboard event payloads.
+pub fn unicode_chunks(text: &str) -> Vec<Vec<u16>> {
     let mut chunks = Vec::new();
     let mut chunk = Vec::new();
     for ch in text.chars() {

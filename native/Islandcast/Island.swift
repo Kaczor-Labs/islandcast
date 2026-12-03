@@ -1,7 +1,9 @@
 import AppKit
+import CIslandcast
 
 @MainActor
 final class Island: NSObject, NSApplicationDelegate {
+    private var speech: OpaquePointer?
     private let core = NativeCore()
     private lazy var system = SystemAdapters(core: core)
     private lazy var preferences = Preferences()
@@ -35,6 +37,16 @@ final class Island: NSObject, NSApplicationDelegate {
             writeError("Islandcast could not open its core")
             NSApp.terminate(nil)
             return
+        }
+        let dataRoot = homePath("Library/Application Support/Islandcast") ?? []
+        if let modelRoot = homePath("Library/Caches/Islandcast/Speech") {
+            let status = dataRoot.withUnsafeBufferPointer { data in
+                modelRoot.withUnsafeBufferPointer { model in
+                    ic_speech_open(data.baseAddress, UInt32(data.count),
+                                   model.baseAddress, UInt32(model.count), &speech)
+                }
+            }
+            if status != IC_OK { writeError("Islandcast could not open speech services") }
         }
         system.start()
         system.summonLauncher = { [weak self] in self?.panel.toggle() }
@@ -74,6 +86,10 @@ final class Island: NSObject, NSApplicationDelegate {
         clipboard.stop()
         hotKey.stop()
         system.stop()
+        if let speech {
+            _ = ic_speech_close(speech)
+            self.speech = nil
+        }
         core.close()
     }
 

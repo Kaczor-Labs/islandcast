@@ -88,6 +88,8 @@ fn serve_with_disconnect_deadline(
             if result.is_err() {
                 let grace = if extraction {
                     extraction_grace
+                } else if kind == Kind::Speech {
+                    Duration::ZERO
                 } else {
                     DEFAULT_DISCONNECT_GRACE
                 };
@@ -149,6 +151,8 @@ impl State {
 pub(crate) struct Control {
     state: Mutex<State>,
     changed: Condvar,
+    #[cfg(target_os = "macos")]
+    speech_cancellation: core_rules::downloads_extras::Cancellation,
 }
 
 impl Control {
@@ -167,6 +171,8 @@ impl Control {
                 cancelled_reply: None,
             }),
             changed: Condvar::new(),
+            #[cfg(target_os = "macos")]
+            speech_cancellation: Default::default(),
         }
     }
 
@@ -333,11 +339,23 @@ impl Control {
     }
 
     fn stop(&self, reason: Stop) {
-        let callback = self.lock().stop(reason);
+        let callback = self.stop_locked(&mut self.lock(), reason);
         if let Some(callback) = callback {
             callback();
         }
         self.changed.notify_all();
+    }
+
+    fn stop_locked(&self, state: &mut State, reason: Stop) -> Option<Box<dyn FnOnce() + Send>> {
+        let callback = state.stop(reason);
+        #[cfg(target_os = "macos")]
+        self.speech_cancellation.cancel();
+        callback
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn speech_cancellation(&self) -> &core_rules::downloads_extras::Cancellation {
+        &self.speech_cancellation
     }
 
     fn receive(&self, stream: &UnixStream) {
@@ -352,7 +370,7 @@ impl Control {
                     self.changed.notify_all();
                 }
                 Message::Cancel => {
-                    let callback = state.stop(Stop::Cancelled);
+                    let callback = self.stop_locked(&mut state, Stop::Cancelled);
                     drop(state);
                     if let Some(callback) = callback {
                         callback();

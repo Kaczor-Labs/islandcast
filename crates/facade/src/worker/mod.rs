@@ -11,8 +11,8 @@ mod files;
 mod jobs;
 pub(crate) mod media;
 mod script_commands;
-mod serve;
-mod socket;
+pub(crate) mod serve;
+pub(crate) mod socket;
 #[cfg(target_os = "macos")]
 mod taildrop;
 
@@ -35,7 +35,7 @@ pub(super) use serve::{serve, serve_with_writer};
 #[cfg(test)]
 pub(super) use socket::write_with_timeout;
 
-pub(super) const CLOSED: Status = -10;
+pub(crate) const CLOSED: Status = -10;
 pub(super) const DESTINATION_EXISTS: Status = -11;
 pub(super) const ARCHIVE_CANCEL_SECONDS: u32 = 30;
 #[cfg(any(target_os = "macos", test))]
@@ -43,7 +43,7 @@ pub(super) const ACCESS_DENIED: Status = -12;
 #[cfg(any(target_os = "macos", test))]
 pub(super) const CANCELLED: Status = -13;
 
-pub(super) struct IcWorker {
+pub(crate) struct IcWorker {
     socket: UnixStream,
     job: u64,
     state: Mutex<Host>,
@@ -57,7 +57,12 @@ struct Host {
 }
 
 impl IcWorker {
-    fn open(socket: UnixStream, job: u64, kind: Kind, bytes: &[u8]) -> Result<Self, Status> {
+    pub(crate) fn open(
+        socket: UnixStream,
+        job: u64,
+        kind: Kind,
+        bytes: &[u8],
+    ) -> Result<Self, Status> {
         let start = Frame {
             job,
             sequence: 1,
@@ -79,7 +84,7 @@ impl IcWorker {
         })
     }
 
-    fn send(&self, message: Message, payload: Vec<u8>) -> Result<(), Status> {
+    pub(crate) fn send(&self, message: Message, payload: Vec<u8>) -> Result<(), Status> {
         let mut state = self.state.lock().map_err(|_| INTERNAL)?;
         if state.terminal_received {
             return Err(CLOSED);
@@ -100,7 +105,7 @@ impl IcWorker {
         Ok(())
     }
 
-    fn read(&self) -> Result<Frame, Status> {
+    pub(crate) fn read(&self) -> Result<Frame, Status> {
         let state = self.state.lock().map_err(|_| INTERNAL)?;
         if state.terminal_received {
             return Err(CLOSED);
