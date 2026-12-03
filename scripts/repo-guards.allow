@@ -42,11 +42,6 @@ crates/app/src/window_management.rs	cx.background_executor().timer(delay).await;
 crates/app/src/window_management.rs	cx.background_executor().timer(delay).await;
 crates/app/src/window_management.rs	.timer(Duration::from_millis(1500))
 # Active process deadlines, backup retry and display work.
-crates/core/src/ai_usage/process.rs	let stdout = match collect(stdout, OUTPUT_LIMIT).recv_timeout(timeout) {
-crates/core/src/ai_usage/process.rs	Ok(None) if Instant::now() < deadline => thread::sleep(EXIT_CHECK),
-crates/core/src/ai_usage/process.rs	let stderr = stderr.recv_timeout(STDERR_GRACE).unwrap_or_default();
-crates/core/src/ai_usage/process.rs	match lines.recv_timeout(left) {
-crates/core/src/ai_usage/process.rs	let detail = stderr.recv_timeout(STDERR_GRACE).unwrap_or_default();
 crates/core/src/backup/storage.rs	thread::sleep(Duration::from_millis(25));
 crates/core/src/display_sound/worker.rs	thread::sleep(Duration::from_millis(5));
 # Platform operations, active jobs and clipboard observation.
@@ -65,13 +60,12 @@ crates/mac/src/display_sound/audio.rs	std::thread::sleep(interval);
 crates/mac/src/display_sound/display_hardware.rs	thread::sleep(GAP.saturating_sub(last.elapsed()));
 crates/mac/src/downloads_extras/model_download.rs	.wait_timeout(outcome, Duration::from_millis(100))
 crates/mac/src/downloads_extras/process.rs	thread::sleep(POLL);
-crates/mac/src/downloads_extras/process.rs	thread::sleep(remaining.min(POLL));
-crates/mac/src/downloads_extras/process.rs	thread::sleep(POLL);
-crates/mac/src/downloads_extras/proxy.rs	Err(error) if error.kind() == io::ErrorKind::WouldBlock => thread::sleep(POLL),
-crates/mac/src/downloads_extras/renderer.rs	match events.recv_timeout(remaining.min(Duration::from_millis(50))) {
+# An active download or render waits once for its delay or cancellation.
+crates/mac/src/downloads_extras/process.rs	let _ = wait.recv_timeout(duration);
 crates/mac/src/downloads_extras/torrents.rs	std::thread::sleep(Duration::from_millis(40));
 crates/mac/src/downloads_extras/torrents.rs	if receive.recv_timeout(Duration::from_secs(30)) == Ok(true) {
-crates/mac/src/downloads_extras/web.rs	match receiver.recv_timeout(remaining.min(Duration::from_millis(50))) {
+# Active web work waits for an event, cancellation or its one-shot deadline.
+crates/mac/src/downloads_extras/web.rs	let result = events.recv_timeout(remaining);
 crates/mac/src/ipc/mod.rs	thread::sleep(ACCEPT_BACKOFF);
 crates/mac/src/mac_tools/process.rs	Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
 crates/mac/src/mac_tools/process.rs	stdout: stdout.recv_timeout(GRACE).unwrap_or_default(),
