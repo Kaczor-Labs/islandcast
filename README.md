@@ -38,6 +38,7 @@ To run the legacy build, use `cargo run --release -p islandcast`.
 - `crates/mac`: everything that touches macOS, through objc2.
 - `crates/app`: the legacy `islandcast` binary, which wires the three together.
 - `crates/app/examples/shots.rs`: renders the launcher's states and the Settings pages offscreen, for looking at a visible change.
+- `native/HotReload`: [dev-only hot reload](docs/hot-reload.md) of Swift edits in a separate Debug build; the standard app never uses it.
 - `native/Tests/ViewSnapshot.swift`: renders the native pill, launcher and Settings offscreen as 2x PNG files, for looking at a visible change.
 - `crates/core/src/url_cleaner`: [the URL cleaner](docs/features/url-cleaner.md), which strips tracking parameters for the Clean URL command.
 - `ai_usage` in core, ui and app: [the island's Agents page](docs/features/ai-usage.md), with each AI account's quota read through its own CLI.
@@ -69,6 +70,7 @@ python3 -B -m unittest scripts/test-rollback-rehearsal.py
 python3 -B -m unittest scripts/test-ci-runner.py
 python3 -B -m unittest scripts/test-paired-bench.py
 python3 -B -m unittest scripts/test-repo-guards.py
+python3 -B -m unittest scripts/test-hot-reload.py
 python3 -B -m unittest scripts/test-require-skills.py
 python3 -B scripts/repo-guards.py
 cargo clippy --workspace --all-targets -- -D warnings
@@ -84,6 +86,8 @@ xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
   -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES \
   -derivedDataPath target/xcode-tests test
 ```
+
+To reload SwiftUI edits in a running dev build, see [hot reload](docs/hot-reload.md).
 
 Run the opt-in [release latency check](docs/features/launcher.md#core-latency) alone on a quiet machine.
 
