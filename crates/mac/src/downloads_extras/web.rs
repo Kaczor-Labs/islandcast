@@ -446,6 +446,7 @@ mod tests {
                     Err(error) => panic!("could not read curl request: {error}"),
                 }
             };
+            // The accepted stream can inherit the listener's nonblocking mode.
             stream.set_nonblocking(false).unwrap();
             use std::os::fd::AsRawFd;
 

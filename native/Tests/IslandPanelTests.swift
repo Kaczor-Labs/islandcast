@@ -69,6 +69,12 @@ extension IslandPanelTests {
         XCTAssertTrue(reopened.query.isEmpty)
         XCTAssertFalse(reopened.canGoBack)
 
+        settings.query = "system monitor"
+        let monitor = try XCTUnwrap(settings.results.first { $0.target == "System Monitor" })
+        settings.open(monitor)
+        XCTAssertEqual(settings.page, .island)
+        XCTAssertEqual(settings.jump?.target, "System Monitor")
+
         var executions = 0
         launcher.runSystemAction = { _, _, done in executions += 1; done(nil) }
         launcher.query("Shut Down")
