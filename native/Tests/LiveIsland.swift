@@ -126,6 +126,7 @@ final class LiveIsland {
         text.stop()
         core.close()
         board.releaseGlobally()
+        NSApp.accessibilitySetValue(false, forAttribute: enhancedInterface)
         var closed = false
         Task { await text.storage.stop(); await scripts.stop(); closed = true }
         settle("The storage did not close") { closed }
@@ -278,4 +279,46 @@ func focusSearch(in window: NSWindow, file: StaticString = #filePath, line: UInt
 @MainActor
 func field(_ placeholder: String, in window: NSWindow?) -> NSTextField? {
     all(NSTextField.self, in: window?.contentView).first { $0.isEditable && $0.placeholderString == placeholder }
+}
+
+private let enhancedInterface = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+
+// Reads the window's accessibility tree, as VoiceOver and UI automation do, for the element with `identifier`.
+// SwiftUI builds that tree only for an assistive client, which announces itself with the attribute set here;
+// `LiveIsland.stop` clears it. SwiftUI's elements answer the NSAccessibility methods without adopting the
+// protocol, so each is read by its method name; list row proxies answer only the attribute API.
+@MainActor
+func element(_ identifier: String, in window: NSWindow?) -> NSObject? {
+    NSApp.accessibilitySetValue(true, forAttribute: enhancedInterface)
+    func read(_ node: NSObject, _ method: String, _ attribute: String) -> Any? {
+        if node.responds(to: NSSelectorFromString(method)) { return node.value(forKey: method) }
+        let legacy = NSSelectorFromString("accessibilityAttributeValue:")
+        return node.responds(to: legacy) ? node.perform(legacy, with: attribute)?.takeUnretainedValue() : nil
+    }
+    func search(_ node: Any) -> NSObject? {
+        guard let node = node as? NSObject else { return nil }
+        if read(node, "accessibilityIdentifier", "AXIdentifier") as? String == identifier { return node }
+        return (read(node, "accessibilityChildren", "AXChildren") as? [Any] ?? []).lazy.compactMap(search).first
+    }
+    return window.flatMap { search($0) }
+}
+
+// Finds the element by its identifier and clicks the centre of its accessibility frame.
+@MainActor
+@discardableResult
+func click(_ identifier: String, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) -> NSObject? {
+    settle("No accessibility element \(identifier)", file: file, line: line) { element(identifier, in: window) != nil }
+    guard let found = element(identifier, in: window), let frame = (found as? NSAccessibilityElementProtocol)?.accessibilityFrame()
+    else { return nil }
+    click(window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), in: window)
+    return found
+}
+
+// Finds the element by its identifier and sends it the press action, as VoiceOver does. Settings is not the
+// key window of the inactive test runner, so its SwiftUI controls take a click only to activate it.
+@MainActor
+func press(_ identifier: String, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) {
+    settle("No accessibility element \(identifier)", file: file, line: line) { element(identifier, in: window) != nil }
+    let pressed = (element(identifier, in: window) as AnyObject?)?.accessibilityPerformPress?() ?? false
+    XCTAssertTrue(pressed, "\(identifier) did not take the press action", file: file, line: line)
 }

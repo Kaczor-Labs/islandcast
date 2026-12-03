@@ -124,6 +124,7 @@ struct LauncherView: View {
                                     LauncherRowView(row: row, selected: index == launcher.screen.selection)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityIdentifier(row.item.map(AccessibilityID.launcherRow) ?? "")
                                 .id(index)
                                 .contextMenu {
                                     Button("Actions") { launcher.update("actions", ["row": index]) }
