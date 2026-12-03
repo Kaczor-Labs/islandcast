@@ -110,8 +110,21 @@ fn write<T>(device: u32, mut property: AudioObjectPropertyAddress, value: T) -> 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CoreAudio;
 
+#[cfg(test)]
+type UidReader = fn(OutputId) -> Option<String>;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_UID_READER: std::cell::Cell<Option<UidReader>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl CoreAudio {
     pub(crate) fn output_uid(output: OutputId) -> Option<String> {
+        #[cfg(test)]
+        if let Some(reader) = TEST_UID_READER.get() {
+            return reader(output);
+        }
         let uid = read::<Option<NonNull<CFString>>>(output.0, DEVICE_UID)??;
         // SAFETY: CoreAudio transfers ownership of the returned device UID string.
         Some(unsafe { CFRetained::from_raw(uid) }.to_string())
@@ -195,6 +208,10 @@ impl AudioOutput for CoreAudio {
             .map(OutputId)
     }
 
+    fn output_uid(&self, output: OutputId) -> Option<String> {
+        Self::output_uid(output)
+    }
+
     fn stereo_channels(&self, output: OutputId) -> Vec<u32> {
         read::<[u32; 2]>(
             output.0,
@@ -259,6 +276,13 @@ impl std::fmt::Debug for AudioChanges {
 
 type OutputIdentity = (OutputId, Option<String>);
 
+fn output_identity(
+    output: Option<OutputId>,
+    read_uid: impl FnOnce(OutputId) -> Option<String>,
+) -> Option<OutputIdentity> {
+    output.map(|id| (id, read_uid(id)))
+}
+
 fn needs_rebind(old: Option<&OutputIdentity>, new: Option<&OutputIdentity>) -> bool {
     old != new
 }
@@ -288,9 +312,7 @@ impl AudioChanges {
 
     /// Rebinds the device listeners after a default-output notification.
     pub fn refresh(&mut self) {
-        let output = CoreAudio
-            .default_output()
-            .map(|id| (id, CoreAudio::output_uid(id)));
+        let output = output_identity(CoreAudio.default_output(), CoreAudio::output_uid);
         if !needs_rebind(self.output.as_ref(), output.as_ref()) {
             return;
         }
@@ -361,13 +383,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn core_audio_exposes_device_uid_through_audio_output() {
+        TEST_UID_READER.set(Some(|output| {
+            assert_eq!(output, OutputId(12));
+            Some("fixture".into())
+        }));
+        let observed = AudioOutput::output_uid(&CoreAudio, OutputId(12));
+        TEST_UID_READER.set(None);
+        assert_eq!(observed.as_deref(), Some("fixture"));
+    }
+
+    #[test]
     fn reused_output_id_rebinds_when_uid_changes() {
-        let old = (OutputId(12), Some("old".into()));
-        let new = (OutputId(12), Some("new".into()));
-        assert!(needs_rebind(Some(&old), Some(&new)));
-        assert!(!needs_rebind(Some(&old), Some(&old)));
-        assert!(needs_rebind(Some(&old), None));
-        assert!(needs_rebind(None, Some(&new)));
+        let id = OutputId(12);
+        let old = output_identity(Some(id), |_| Some("old".into()));
+        let new = output_identity(Some(id), |output| {
+            assert_eq!(output, id);
+            Some("new".into())
+        });
+        assert!(needs_rebind(old.as_ref(), new.as_ref()));
+        assert!(!needs_rebind(old.as_ref(), old.as_ref()));
+        assert!(needs_rebind(old.as_ref(), None));
+        assert!(needs_rebind(None, new.as_ref()));
+        assert_eq!(output_identity(None, |_| panic!("no default device")), None);
         assert!(!needs_rebind(None, None));
     }
 }

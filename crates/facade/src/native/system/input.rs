@@ -94,10 +94,10 @@ impl Host {
             }
             HyperInput::Select { key } => settings.select(key),
             HyperInput::Configure { settings: proposed } => {
-                if proposed.key != settings.key {
-                    return error("Select the physical Hyper Key separately.");
-                }
-                settings = proposed;
+                settings = match validate_hyper_configuration(settings, proposed) {
+                    Ok(settings) => settings,
+                    Err(problem) => return error(problem),
+                };
             }
             HyperInput::Restart => {
                 runtime.restart();
@@ -183,6 +183,16 @@ impl Host {
     }
 }
 
+fn validate_hyper_configuration(
+    current: Preferences,
+    proposed: Preferences,
+) -> Result<Preferences, &'static str> {
+    if proposed.key != current.key {
+        return Err("Select the physical Hyper Key separately.");
+    }
+    Ok(proposed)
+}
+
 fn any_enabled(settings: Settings) -> bool {
     Feature::ALL.into_iter().any(|feature| {
         if feature == Feature::QuitProtection {
@@ -222,6 +232,25 @@ fn hyper_status(status: Status) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configuring_hyper_key_cannot_select_a_different_physical_key() {
+        let current = Preferences {
+            key: PhysicalKey::CapsLock,
+            ..Preferences::default()
+        };
+        let mut proposed = Preferences {
+            includes_shift: !current.includes_shift,
+            ..current
+        };
+        assert_eq!(
+            validate_hyper_configuration(current, proposed),
+            Ok(proposed)
+        );
+
+        proposed.key = PhysicalKey::None;
+        assert!(validate_hyper_configuration(current, proposed).is_err());
+    }
 
     #[test]
     fn keyboard_stays_idle_when_all_switches_are_off() {

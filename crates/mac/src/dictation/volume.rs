@@ -149,6 +149,9 @@ mod tests {
         fn default_output(&self) -> Option<OutputId> {
             Some(OUTPUT)
         }
+        fn output_uid(&self, output: OutputId) -> Option<String> {
+            self.uid(output)
+        }
         fn stereo_channels(&self, _: OutputId) -> Vec<u32> {
             Vec::new()
         }

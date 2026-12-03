@@ -213,6 +213,59 @@ mod tests {
     }
 
     #[test]
+    fn lifecycle_stop_refuses_a_worker_thread() {
+        use crate::{OK, ic_core_close, ic_core_open, native::tests::system_request};
+        use std::ptr;
+
+        assert!(!is_main_thread());
+        // SAFETY: This test owns the handle. Setting the flag creates no observers.
+        unsafe {
+            let mut core = ptr::null_mut();
+            assert_eq!(ic_core_open(ptr::null(), 0, &mut core), OK);
+            let stop = json!({"feature":"lifecycle","event":"stop"});
+            for started in [false, true] {
+                (*core).native.system.started = started;
+                let result = system_request(core, stop.clone());
+                assert_eq!(result, (INVALID_ARGUMENT, Value::Null), "started={started}");
+                assert_eq!((*core).native.system.started, started);
+            }
+            (*core).native.system.started = false;
+            assert_eq!(ic_core_close(core), OK);
+        }
+    }
+
+    #[test]
+    fn native_update_rejects_live_handle_on_a_worker_thread() {
+        use crate::{
+            IcBuf, OK, ic_buf_free, ic_core_close, ic_core_open,
+            native::{SCHEMA_VERSION, ic_native_update},
+        };
+        use std::ptr;
+
+        assert!(!is_main_thread());
+        let request = json!({"version": SCHEMA_VERSION, "kind":"clipboard_preference"}).to_string();
+        // SAFETY: This test owns the handle and lends disjoint, live buffers.
+        unsafe {
+            let mut core = ptr::null_mut();
+            assert_eq!(ic_core_open(ptr::null(), 0, &mut core), OK);
+            (*core).native.system.started = true;
+            let mut out = IcBuf::default();
+            let status = ic_native_update(
+                core,
+                request.as_ptr(),
+                request.len().try_into().unwrap(),
+                &mut out,
+            );
+            let empty = out.data.is_null() && out.len == 0;
+            assert_eq!(ic_buf_free(out), OK);
+            (*core).native.system.started = false;
+            assert_eq!(ic_core_close(core), OK);
+            assert_eq!(status, INVALID_ARGUMENT);
+            assert!(empty);
+        }
+    }
+
+    #[test]
     fn closing_a_live_handle_refuses_a_worker_thread() {
         use crate::{OK, ic_core_close, ic_core_open};
         use std::ptr;
