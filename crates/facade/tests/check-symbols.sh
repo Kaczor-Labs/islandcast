@@ -20,6 +20,7 @@ ic_core_close
 ic_core_open
 ic_drain
 ic_gesture_decide
+ic_native_update
 ic_pill_frame
 ic_push_frame
 ic_worker_close

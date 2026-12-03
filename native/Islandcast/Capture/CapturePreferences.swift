@@ -6,6 +6,7 @@ struct CapturePreferences: Decodable, Sendable {
 
     let screenshots: Bool
     let shareHost: Bool
+    let captureSharesHost: Bool
     let editAfterCapture: Bool
     let screenshotFolder: String?
     let destination: Destination

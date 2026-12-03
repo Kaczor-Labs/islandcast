@@ -1,5 +1,6 @@
 //! The island's rules: where the resting pill goes.
 
+pub mod activity;
 pub mod appearance;
 pub mod notice;
 

@@ -24,6 +24,9 @@ jobs:
           persist-credentials: false
       - run: cargo fmt --all --check
       - run: python3 native/Islandcast/Design/check-tokens.py
+      - run: python3 -B scripts/test-release-qualify.py
+      - run: python3 -m unittest scripts/test-rollback-rehearsal.py
+      - run: python3 -m unittest scripts/test-ci-runner.py
       - run: bash crates/facade/tests/check-contract.sh
       - run: cargo clippy -p islandcast-core -p islandcast-facade --all-targets --locked -- -D warnings
       - run: cargo test -p islandcast-core -p islandcast-facade --locked -- --show-output
@@ -55,9 +58,10 @@ jobs:
       - run: bash crates/facade/tests/run-c.sh target/asan/x86_64-unknown-linux-gnu/debug/libislandcast_core.a target/asan/facade-c-test
 
   macos:
-    # Our own Macs take this job, because GitHub's free Macs often queue for minutes. Code from a
-    # fork must never run on our machines, so a pull request from a fork gets a GitHub-hosted Mac.
-    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["macos-26"]' || '["self-hosted", "macOS", "pool"]') }}
+    # Our own Macs take this job, because GitHub's free Macs often queue for minutes. Outside code
+    # must never run on our machines, so only a push or a pull request from a branch of this
+    # repository gets them. Everything else, including an unknown head repository, gets a GitHub Mac.
+    runs-on: ${{ fromJSON((github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && '["self-hosted", "macOS", "pool"]' || '["macos-26"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

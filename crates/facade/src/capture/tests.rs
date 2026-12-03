@@ -169,6 +169,7 @@ fn abi_recording_switch_preserves_existing_capture_options() {
             assert_eq!(state["recordingEnabled"], expected);
             assert_eq!(state["editAfterCapture"], true);
             assert_eq!(state["shareHost"], false);
+            assert_eq!(state["captureSharesHost"], true);
             assert_eq!(ic_buf_free(out), OK);
         }
     }

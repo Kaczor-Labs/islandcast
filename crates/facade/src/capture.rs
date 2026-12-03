@@ -472,6 +472,7 @@ unsafe extern "C" fn ic_capture_settings(
         let value = serde_json::json!({
             "screenshots": prefs.screenshots,
             "shareHost": prefs.show_own_windows && island_shares,
+            "captureSharesHost": prefs.show_own_windows,
             "editAfterCapture": prefs.edit_after_capture,
             "screenshotFolder": prefs.screenshot_folder,
             "destination": match prefs.destination {

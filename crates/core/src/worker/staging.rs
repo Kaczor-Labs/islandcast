@@ -18,8 +18,19 @@ impl StagedFile {
     /// # Errors
     /// Returns an error if the destination has no parent or staging cannot be created.
     pub fn new(destination: &Path) -> io::Result<Self> {
-        let directory = destination.parent().ok_or_else(missing_directory)?;
-        Self::new_in(destination, directory)
+        let parent = destination
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "missing staging directory")
+            })?;
+        Ok(Self {
+            parent: File::open(parent)?,
+            file: tempfile::Builder::new()
+                .prefix(".islandcast-pending-")
+                .tempfile_in(parent)?,
+            destination: destination.to_owned(),
+        })
     }
 
     /// Stage in a host-owned private directory on the destination volume.

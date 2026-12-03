@@ -119,7 +119,13 @@ extension CaptureTests {
     @MainActor
     func testRestingPillRemainsClickThrough() {
         _ = NSApplication.shared
-        let panel = Island.makePanel()
+        let core = NativeCore()
+        let settings = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let preferences = Preferences(file: settings.appendingPathComponent("settings.json"))
+        let launcher = Launcher(core: core, preferences: preferences)
+        let controller = PanelController(core: core, preferences: preferences, launcher: launcher,
+                                         pushes: PushBoard(core: core), clipboard: ClipboardMonitor(core: core))
+        let panel = controller.makePanel()
         XCTAssertTrue(panel.ignoresMouseEvents)
         XCTAssertFalse(panel.isVisible)
     }

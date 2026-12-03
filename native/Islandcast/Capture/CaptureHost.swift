@@ -75,7 +75,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
         recovery = Task { [weak self] in
             guard let self else { return }
             self.preferences = try? await CapturePreferences.load(from: self.directory)
-            if let preferences { onSharing?(preferences.shareHost) }
+            if let preferences { onSharing?(preferences.captureSharesHost) }
             await recoverPending()
         }
     }
@@ -111,7 +111,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
             do {
                 let preferences = try await CapturePreferences.load(from: directory)
                 self.preferences = preferences
-                self.onSharing?(preferences.shareHost)
+                self.onSharing?(preferences.captureSharesHost)
                 try Task.checkCancellation()
                 let id = UInt64.random(in: 1...UInt64.max)
                 if command == .stillArea || command == .stillScreen {

@@ -5,6 +5,7 @@ compile_error!("the C facade requires panic unwinding");
 
 mod capture;
 mod decision;
+mod native;
 mod protocol;
 mod shell;
 mod worker;
@@ -33,13 +34,14 @@ const INVALID_ENVELOPE: Status = -6;
 const UNSUPPORTED_VERSION: Status = -7;
 const QUEUE_FULL: Status = -8;
 const INTERNAL: Status = -9;
-const ABI_VERSION: u32 = 4;
+const ABI_VERSION: u32 = 6;
 const MAX_FRAME_BYTES: u32 = 64 * 1024;
 
 #[derive(Default)]
 struct IcCore {
     data: Option<PathBuf>,
     palette: Palette,
+    native: native::Native,
     poisoned: bool,
     #[cfg(test)]
     panic_next: bool,
