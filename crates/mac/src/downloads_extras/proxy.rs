@@ -292,6 +292,9 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut fds = [process::readable(listener.as_raw_fd())];
+        assert!(process::wait_ready(&mut fds, Some(deadline)).unwrap());
         let (socket, _) = listener.accept().unwrap();
         let accepted = socket.try_clone().unwrap();
         let state = State {
