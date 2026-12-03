@@ -2,7 +2,7 @@
 
 A Dynamic Island for macOS that grows into a launcher. The native shell uses SwiftUI and AppKit with rules from the Rust core. It shows a pill at the top centre of an external display.
 
-Status: experimental. The native shell currently shows the resting pill. The legacy GPUI build remains available while its launcher, Settings and other features move to the native app.
+Status: experimental. The native shell shows the pill, the launcher that grows out of it with the Waiting page, and the Settings window. The legacy GPUI build remains available while its other features move to the native app.
 
 ## Run
 
@@ -63,6 +63,7 @@ To run the legacy build, use `cargo run --release -p islandcast`.
 python3 -B scripts/test-release-qualify.py
 cargo fmt --all --check
 python3 -m unittest scripts/test-rollback-rehearsal.py
+python3 -B scripts/test-ci-runner.py
 python3 -B -m unittest scripts/test-repo-guards.py
 python3 -B scripts/repo-guards.py
 cargo clippy --workspace --all-targets -- -D warnings
