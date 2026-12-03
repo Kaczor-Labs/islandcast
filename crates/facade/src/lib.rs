@@ -33,7 +33,7 @@ const INVALID_ENVELOPE: Status = -6;
 const UNSUPPORTED_VERSION: Status = -7;
 const QUEUE_FULL: Status = -8;
 const INTERNAL: Status = -9;
-const ABI_VERSION: u32 = 6;
+const ABI_VERSION: u32 = 7;
 const MAX_FRAME_BYTES: u32 = 64 * 1024;
 
 #[derive(Default)]
