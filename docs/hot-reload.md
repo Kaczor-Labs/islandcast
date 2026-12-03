@@ -6,7 +6,7 @@
 HOT_RELOAD_DIR="$(mktemp -d)" native/HotReload/run.sh
 ```
 
-Quit with Ctrl-C; the script then exits 0. Builds go to `HOT_RELOAD_DIR`, by default a folder in `$TMPDIR`.
+Save Swift files after the script prints `run.sh: hot reload ready`; a save before that line is lost. Quit with Ctrl-C or SIGTERM to the script: it stops the app and exits 0. Builds go to `HOT_RELOAD_DIR`, by default a folder in `$TMPDIR`. After a change to `HotReload.xcconfig`, clean that folder's build with the same `-xcconfig`: Xcode does not relink for it.
 
 ## Invariants
 
@@ -28,4 +28,4 @@ A reloaded view body shows on the view's next redraw: the next state change that
 
 ## Measured
 
-On an Apple silicon Mac with Xcode 27.2, six one-line `.padding(.horizontal, N)` edits in `native/Islandcast/Island/IslandPanel.swift` reloaded in 2.09 to 2.67 s, mean 2.26 s, from saving the file to InjectionLite's `Hot reload complete` line. Compiling the file takes about 1.0 s of that.
+On an Apple silicon Mac with Xcode 27.2, after a clean dev build, six one-line `.padding(.horizontal, N)` edits in `native/Islandcast/Island/IslandPanel.swift`, the first saved right after the ready line, reloaded in 2.03 to 2.27 s, mean 2.09 s, from saving the file to InjectionLite's `Hot reload complete` line. Compiling the file takes about 1.0 s of that.
