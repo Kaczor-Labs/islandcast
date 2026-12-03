@@ -3,6 +3,7 @@ import AVFoundation
 import CoreGraphics
 import Dispatch
 import Foundation
+import os
 
 @MainActor
 final class PrivacyLeases {
@@ -46,10 +47,19 @@ final class PrivacyLeases {
     private static let finderQueue = DispatchQueue(label: "islandcast.finder-events", qos: .userInitiated)
 
     private static func onFinderQueue<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            finderQueue.async {
-                continuation.resume(with: Result(catching: operation))
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                finderQueue.async {
+                    if cancelled.withLock({ $0 }) {
+                        continuation.resume(throwing: CancellationError())
+                    } else {
+                        continuation.resume(with: Result(catching: operation))
+                    }
+                }
             }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
         }
     }
 

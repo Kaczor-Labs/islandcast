@@ -119,6 +119,18 @@ fn scalar_calls_validate_flags_and_run_core_decisions() {
             ic_gesture_decide(core, 1, f64::NAN, 0., 0, 0., &mut decision),
             INVALID_ARGUMENT
         );
+        assert_eq!(
+            ic_gesture_decide(core, 1, 0.05, 0.05, 2, 0.1, &mut decision),
+            INVALID_ARGUMENT
+        );
+        assert_eq!(
+            ic_gesture_decide(core, 1, 0.05, 0.05, 1, f64::NAN, &mut decision),
+            INVALID_ARGUMENT
+        );
+        assert_eq!(
+            ic_gesture_decide(core, 1, 0.05, 0.05, 0, f64::NAN, &mut decision),
+            OK
+        );
         assert_eq!(ic_core_close(core), OK);
     }
 }
@@ -140,11 +152,22 @@ fn invalid_pointer_pairs_are_rejected_without_dereferencing() {
             ic_core_open(ptr::null(), MAX_FRAME_BYTES + 1, &mut core),
             FRAME_TOO_LARGE
         );
-        let path = b"/data\0";
-        assert_eq!(
-            ic_core_open(path.as_ptr(), path.len() as u32, &mut core),
-            INVALID_ARGUMENT
-        );
+        for path in [b"/data\0".as_slice(), b"data"] {
+            assert_eq!(
+                ic_core_open(path.as_ptr(), path.len() as u32, &mut core),
+                INVALID_ARGUMENT,
+                "path {path:?}"
+            );
+            assert!(core.is_null());
+        }
+        let mut byte = 0;
+        for (data, len) in [(ptr::null_mut(), 1), (&raw mut byte, 0)] {
+            assert_eq!(
+                ic_buf_free(IcBuf { data, len }),
+                INVALID_ARGUMENT,
+                "buffer {data:?} {len}"
+            );
+        }
     }
 }
 

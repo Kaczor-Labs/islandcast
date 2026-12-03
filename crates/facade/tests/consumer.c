@@ -70,6 +70,23 @@ int main(void) {
     assert(ic_gesture_decide(core, 1, 0.05, 0.05, 1, 0.1, &decision) == IC_OK &&
            decision == IC_GESTURE_BOUNCE);
 
+    ic_display display = {{0, 0, 1200, 800}, 30, 0};
+    ic_rect rect;
+    uint8_t visible;
+    assert(ic_pill_frame(&display, 1, &rect, &visible) == IC_OK && visible == 1 &&
+           rect.width > 0);
+    display.frame.width = 0;
+    assert(ic_pill_frame(&display, 1, &rect, &visible) == IC_INVALID_ARGUMENT);
+
+    ic_buf native;
+    const char *preference = "{\"version\":2,\"kind\":\"clipboard_preference\"}";
+    assert(ic_native_update(core, (const uint8_t *)preference, (uint32_t)strlen(preference),
+                            &native) == IC_OK);
+    assert(native.len == 5 && find_text(native, "false") != NULL);
+    assert(ic_buf_free(native) == IC_OK);
+    assert(ic_native_update(core, (const uint8_t *)"[1]", 3, &native) == IC_INVALID_ENVELOPE);
+    assert(ic_buf_free(native) == IC_OK);
+
     assert(ic_core_close(core) == IC_OK);
     assert(ic_buf_free(out) == IC_OK);
     return 0;

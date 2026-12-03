@@ -115,8 +115,12 @@ fn native_shell_rejects_missing_and_unsupported_schema_versions() {
         let missing = invoke(r#"{"kind":"clipboard_preference"}"#);
         let future = invoke(r#"{"version":3,"kind":"clipboard_preference"}"#);
         let malformed = invoke(r#"{"version":"1","kind":"clipboard_preference"}"#);
-        let current = invoke(r#"{"version":2,"kind":"clipboard_preference"}"#);
+        let current = invoke(
+            &json!({"version": super::SCHEMA_VERSION, "kind": "clipboard_preference"}).to_string(),
+        );
+        let not_objects = ["[2]", "[1]", " [2]", "2", "null", "\"x\""].map(invoke);
         assert_eq!(ic_core_close(core), OK);
+        assert_eq!(not_objects, [(crate::INVALID_ENVELOPE, false); 6]);
         assert_eq!(missing, (crate::INVALID_ENVELOPE, false));
         assert_eq!(future, (crate::UNSUPPORTED_VERSION, false));
         assert_eq!(malformed, (crate::INVALID_ENVELOPE, false));
@@ -307,4 +311,57 @@ fn process_snapshot_refuses_a_stale_generation_through_the_abi() {
         assert!(result["error"].is_string(), "{result}");
         assert!(child.0.try_wait().unwrap().is_none());
     }
+}
+
+#[test]
+fn clipboard_preference_reads_the_clipboard_folder_and_fails_closed() {
+    let enabled = |data: &std::path::Path| {
+        let path = data.as_os_str().as_encoded_bytes();
+        let input =
+            json!({"version": super::SCHEMA_VERSION, "kind": "clipboard_preference"}).to_string();
+        // SAFETY: The handle and buffer are used serially and freed once. All
+        // pointers refer to disjoint, initialized storage for their stated ranges.
+        unsafe {
+            let mut core = ptr::null_mut();
+            assert_eq!(
+                ic_core_open(path.as_ptr(), u32::try_from(path.len()).unwrap(), &mut core),
+                OK
+            );
+            let mut out = IcBuf::default();
+            assert_eq!(
+                ic_native_update(
+                    core,
+                    input.as_ptr(),
+                    u32::try_from(input.len()).unwrap(),
+                    &mut out,
+                ),
+                OK
+            );
+            let result: Value =
+                serde_json::from_slice(std::slice::from_raw_parts(out.data, out.len as usize))
+                    .unwrap();
+            assert_eq!(ic_buf_free(out), OK);
+            assert_eq!(ic_core_close(core), OK);
+            result
+        }
+    };
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(enabled(empty.path()), true);
+
+    let disabled = tempfile::tempdir().unwrap();
+    let folder = core_rules::clipboard::folder(disabled.path());
+    let mut history = core_rules::clipboard::History::open(&folder, 0).unwrap();
+    let settings = core_rules::clipboard::Settings {
+        history_enabled: false,
+        ..history.settings().clone()
+    };
+    history.set_settings(settings, 0).unwrap();
+    drop(history);
+    assert_eq!(enabled(disabled.path()), false);
+
+    let corrupt = tempfile::tempdir().unwrap();
+    let folder = core_rules::clipboard::folder(corrupt.path());
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("clipboard.sqlite3"), b"unreadable").unwrap();
+    assert_eq!(enabled(corrupt.path()), false);
 }

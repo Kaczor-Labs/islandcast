@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the signed native bundle to the GPUI packaging contract."""
+"""Compare the signed native bundle to the native app's Info.plist, entitlements and xcconfig."""
 
 import pathlib
 import plistlib
@@ -7,26 +7,44 @@ import re
 import subprocess
 import sys
 
-repo = pathlib.Path(__file__).resolve().parent.parent
-baseline = repo / "crates/app"
+native = pathlib.Path(__file__).resolve().parent
+repo = native.parent
 app = pathlib.Path(sys.argv[1])
 contents = app / "Contents"
 
-with (baseline / "Info.plist").open("rb") as source:
-    expected_info = plistlib.load(source)
+
+def xcconfig(path, settings):
+    text = re.sub(r"\\\n", " ", path.read_text())
+    for line in text.splitlines():
+        line = line.split("//", 1)[0].strip()
+        if include := re.fullmatch(r'#include "([^"]+)"', line):
+            xcconfig(path.parent / include[1], settings)
+        elif setting := re.fullmatch(r"(\w+)\s*=\s*(.*)", line):
+            settings[setting[1]] = setting[2]
+    return settings
+
+
+def resolve(value, settings):
+    if isinstance(value, str):
+        return re.sub(r"\$\((\w+)\)", lambda name: settings[name[1]], value)
+    if isinstance(value, list):
+        return [resolve(item, settings) for item in value]
+    if isinstance(value, dict):
+        return {key: resolve(item, settings) for key, item in value.items()}
+    return value
+
+
+settings = xcconfig(native / "App.xcconfig", {})
+with (native / settings["INFOPLIST_FILE"]).open("rb") as source:
+    expected_info = resolve(plistlib.load(source), settings)
 with (contents / "Info.plist").open("rb") as source:
     actual_info = plistlib.load(source)
 
 config = (repo / ".cargo/config.toml").read_text()
 deployment = re.search(r'^MACOSX_DEPLOYMENT_TARGET = "([^"]+)"$', config, re.MULTILINE)
 if not deployment or deployment[1] != expected_info["LSMinimumSystemVersion"]:
-    sys.exit("Cargo deployment target differs from the baseline")
-expected_info.update(
-    CFBundleShortVersionString="0.1.0",
-    CFBundleVersion="1",
-    CFBundleSupportedPlatforms=["MacOSX"],
-    NSMicrophoneUsageDescription="Islandcast uses the microphone for Dictation and to include audio in screen recordings when you turn it on.",
-)
+    sys.exit("Cargo deployment target differs from the native app's")
+expected_info["CFBundleSupportedPlatforms"] = ["MacOSX"]
 
 # These fields come from Xcode and vary with the build environment.
 for key in (
@@ -42,7 +60,7 @@ for key in (
 ):
     actual_info.pop(key, None)
 
-with (baseline / "entitlements.plist").open("rb") as source:
+with (native / settings["CODE_SIGN_ENTITLEMENTS"]).open("rb") as source:
     expected_entitlements = plistlib.load(source)
 signature_entitlements = subprocess.run(
     ["codesign", "-d", "--entitlements", ":-", str(app)], capture_output=True,
