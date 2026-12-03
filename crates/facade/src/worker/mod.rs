@@ -8,6 +8,7 @@ mod downloads;
 mod file_search;
 mod files;
 mod jobs;
+pub(crate) mod media;
 pub(crate) mod serve;
 pub(crate) mod socket;
 #[cfg(target_os = "macos")]
@@ -248,6 +249,19 @@ pub(super) unsafe extern "C" fn ic_worker_close(worker: *mut IcWorker) -> Status
 /// The inherited descriptor must remain live. The tool-group flag must be writable when non-null.
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn ic_worker_run(fd: i32, tool_group: *mut u8) -> Status {
+    // SAFETY: Both arguments have the same requirements as the extended entry point.
+    unsafe { ic_worker_run_media(fd, tool_group, None) }
+}
+
+/// # Safety
+/// The descriptor and tool-group flag follow the same rules as `ic_worker_run`.
+/// The optional callback may read the borrowed paths only for its duration and may not unwind.
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn ic_worker_run_media(
+    fd: i32,
+    tool_group: *mut u8,
+    codec: Option<media::MovieCodec>,
+) -> Status {
     boundary(|| {
         if tool_group.is_null() {
             return Err(INVALID_ARGUMENT);
@@ -263,6 +277,11 @@ pub(super) unsafe extern "C" fn ic_worker_run(fd: i32, tool_group: *mut u8) -> S
         serve::serve(&socket, |kind, bytes, control| {
             // SAFETY: The flag is still exclusively borrowed and written only by this thread.
             unsafe { tool_group.write(u8::from(matches!(kind, Kind::Tools | Kind::Web))) };
+            if kind == Kind::Media
+                && let Some(request) = bytes.strip_prefix(media::PREFIX)
+            {
+                return media::run(request, control, codec);
+            }
             jobs::run(kind, bytes, control)
         })
         .map_err(|_| INTERNAL)

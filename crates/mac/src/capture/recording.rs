@@ -741,27 +741,9 @@ pub fn recover(directory: &Path, folder: &Path) -> Option<PathBuf> {
 }
 
 fn is_pending_recording(path: &Path) -> bool {
-    if !path
-        .extension()
-        .is_some_and(|ext| ext == "mov" || ext == "mp4")
-    {
-        return false;
-    }
-    let Some((pid, id)) = path
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_prefix("pending-"))
-        .and_then(|name| name.split_once('-'))
-    else {
+    let Some(pid) = islandcast_core::capture::pending_recording_owner(path) else {
         return false;
     };
-    let id = id.split_once('@').map_or(id, |(id, _)| id);
-    let Ok(pid) = pid.parse::<libc::pid_t>() else {
-        return false;
-    };
-    if pid <= 0 || Uuid::parse_str(id).is_err() {
-        return false;
-    }
     // SAFETY: pid is positive, and signal zero only checks whether that process exists.
     let status = unsafe { libc::kill(pid, 0) };
     status == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)

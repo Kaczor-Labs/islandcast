@@ -15,6 +15,23 @@ final class Island: NSObject, NSApplicationDelegate {
     private lazy var hotKey = LauncherHotKey(core: core, preferences: preferences) { [weak self] in self?.panel.toggle() }
     private lazy var settings = SettingsController(core: core, preferences: preferences, launcher: launcher, hotKey: hotKey, pages: pages)
 
+    private var capture: CaptureHost?
+    private var captureItem: NSStatusItem?
+
+    private func startCapture() {
+        let capture = CaptureHost(directory: URL.applicationSupportDirectory.appending(path: "Islandcast", directoryHint: .isDirectory))
+        capture.onSharing = { [weak self] share in self?.panel.setCaptureSharing(share) }
+        self.capture = capture
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.title = "Capture"
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = capture
+        item.menu = menu
+        captureItem = item
+        capture.prepare()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard core.open() else {
             writeError("Islandcast could not open its core")
@@ -58,11 +75,13 @@ final class Island: NSObject, NSApplicationDelegate {
         clipboard.start()
         pushes.start()
         pages.start()
+        startCapture()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         guard core.handle != nil else { return }
         pages.stop()
+        capture?.shutdown()
         pushes.stop()
         clipboard.stop()
         hotKey.stop()
