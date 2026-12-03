@@ -211,7 +211,11 @@ fn a_stalled_writer_cancels_the_job() {
 fn failed_cancel_write_does_not_turn_premature_eof_into_a_clean_end() {
     let (host, peer) = sockets();
     let job = open(&host, Kind::Web, b"");
-    drop(peer);
+    {
+        // A fork can temporarily keep the peer open even when close-on-exec is set.
+        let _spawn = SPAWN.lock().unwrap();
+        drop(peer);
+    }
     let started = Instant::now();
     // SAFETY: The job is live, and Cancel's payload is empty.
     let send = unsafe { ic_worker_send(job, Message::Cancel as u8, 0, ptr::null(), 0) };
