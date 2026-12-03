@@ -6,6 +6,8 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use core_rules::{
@@ -13,12 +15,15 @@ use core_rules::{
     worker::{Frame, Kind, Message},
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::{FdFlags, fcntl_setfd};
+use rustix::process::Pid;
 use serde_json::{Value, json};
 
 use super::{OK, ic_worker_run};
 
 const REPLY_LIMIT: Duration = Duration::from_secs(45);
+const CANCEL_LIMIT: Duration = Duration::from_secs(3);
 
 #[test]
 fn tools_worker_entry() {
@@ -141,7 +146,7 @@ fn tools_worker_script_rejects_invalid_headers() {
 fn tools_worker_script_preserves_arguments_and_caps_each_stream() {
     let folder = tempfile::tempdir().unwrap();
     let program = executable(
-        folder.path(),
+        &folder.path().canonicalize().unwrap(),
         "script",
         r#"# @raycast.title Fixture
 # @raycast.mode fullOutput
@@ -223,59 +228,82 @@ wait
 "#,
     );
     let fifo = folder.path().join("ready");
-    assert!(
-        Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let read = rustix::fs::open(
-        &fifo,
-        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK,
-        rustix::fs::Mode::empty(),
-    )
-    .unwrap();
-    let mut pipe = BufReader::new(fs::File::from(read));
+    let mut pipe = ready_pipe(&fifo);
     let stage = tempfile::tempdir().unwrap();
-    let mut worker = Worker::start(&script_job(
+    let worker = Worker::start(&script_job(
         &program,
         stage.path(),
         &[fifo.to_str().unwrap()],
     ));
-    let timeout = Timespec {
-        tv_sec: 3,
-        tv_nsec: 0,
-    };
+    let pid = wait_for_pid(&mut pipe);
+    cancel_promptly(worker);
+    assert_reaped(pid);
+
+    let file = pipe.get_ref();
+    fcntl_setfl(file, fcntl_getfl(file).unwrap() - OFlags::NONBLOCK).unwrap();
+    let (result, eof) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        let _ = result.send(pipe.read(&mut [0]));
+    });
+    let read = eof
+        .recv_timeout(CANCEL_LIMIT)
+        .expect("descendant holds its pipe open");
+    assert!(matches!(read, Ok(0)), "{read:?}");
+    reader.join().unwrap();
+    assert!(!stage.path().join("stdout").exists());
+}
+
+fn ready_pipe(path: &Path) -> BufReader<fs::File> {
+    assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    let fd = rustix::fs::open(path, OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty()).unwrap();
+    BufReader::new(fs::File::from(fd))
+}
+
+fn wait_for_pid(pipe: &mut BufReader<fs::File>) -> Pid {
+    let timeout = Timespec::try_from(CANCEL_LIMIT).unwrap();
+    let ready = &mut [PollFd::new(pipe.get_ref(), PollFlags::IN)];
     assert_eq!(
-        poll(
-            &mut [PollFd::new(pipe.get_ref(), PollFlags::IN)],
-            Some(&timeout)
-        )
-        .unwrap(),
+        poll(ready, Some(&timeout)).unwrap(),
         1,
-        "script did not start"
+        "child did not start"
     );
+    assert!(ready[0].revents().contains(PollFlags::IN));
     let mut pid = String::new();
     pipe.read_line(&mut pid).unwrap();
-    let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+    Pid::from_raw(pid.trim().parse().unwrap()).unwrap()
+}
+
+fn cancel_promptly(mut worker: Worker) {
+    let start = Instant::now();
     worker.send(Message::Cancel, 2, vec![]);
     assert_eq!(worker.finish(Message::Error), b"cancelled");
+    let elapsed = start.elapsed();
+    assert!(elapsed < CANCEL_LIMIT, "cancellation took {elapsed:?}");
+}
+
+fn assert_reaped(pid: Pid) {
     assert_eq!(
         rustix::process::test_kill_process(pid),
         Err(rustix::io::Errno::SRCH)
     );
-    assert_eq!(
-        poll(
-            &mut [PollFd::new(pipe.get_ref(), PollFlags::IN)],
-            Some(&timeout)
-        )
-        .unwrap(),
-        1,
-        "descendant holds its pipe open"
+}
+
+#[test]
+fn tools_worker_ai_usage_cancel_kills_the_cli() {
+    let folder = tempfile::tempdir().unwrap();
+    let binary = executable(
+        folder.path(),
+        "agy",
+        r#"exec 3>"$(dirname "$0")/ready"
+printf '%s\n' "$$" >&3
+exec sleep 90
+"#,
     );
-    assert_eq!(pipe.read(&mut [0]).unwrap(), 0);
-    assert!(!stage.path().join("stdout").exists());
+    let mut pipe = ready_pipe(&folder.path().join("ready"));
+    let worker = Worker::start(&ai_job(&binary));
+    let pid = wait_for_pid(&mut pipe);
+    cancel_promptly(worker);
+    assert_reaped(pid);
 }
 
 #[test]
