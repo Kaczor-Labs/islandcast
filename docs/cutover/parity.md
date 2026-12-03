@@ -64,7 +64,7 @@ The system adapter slice covers the host for rows 5, 11, 15, 17, 19, 22 and 34. 
 
 ## Native clipboard, text items and backup fixtures
 
-Native ABI 10 and schema 4 cover rows 4, 8, 13, 18, 21, 24, 27 and 33. Headless fixtures cover staged and interrupted restore, a retired OCR completion, changed paste targets and versions, accepted calculator results, literal and encoded substitutions, duplicate imports, concurrent snippet edits and clipboard echo. The row 7 fallback runs only when History is enabled in an active session without a keyboard monitor. Installing the keyboard monitor or resigning the session cancels the fallback.
+Native ABI 12 and schema 4 cover rows 4, 8, 13, 18, 21, 24, 27 and 33. Headless fixtures cover staged and interrupted restore, a retired OCR completion, changed paste targets and versions, accepted calculator results, literal and encoded substitutions, duplicate imports, concurrent snippet edits and clipboard echo. The row 7 fallback runs only when History is enabled in an active session without a keyboard monitor. Installing the keyboard monitor or resigning the session cancels the fallback.
 
 ## Native island page fixtures
 

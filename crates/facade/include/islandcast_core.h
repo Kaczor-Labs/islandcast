@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define IC_ABI_VERSION 10
+#define IC_ABI_VERSION 12
 #define IC_NATIVE_SCHEMA_VERSION 4
 #define IC_MAX_FRAME_BYTES 65536
 #define IC_MAX_PENDING_EFFECTS 32
