@@ -12,7 +12,7 @@ use islandcast_core::downloads_extras::web::{self, Article, TOOL_OUTPUT_LIMIT};
 use tempfile::NamedTempFile;
 use url::Url;
 
-use super::{find_tool, process};
+use super::process;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Error {
@@ -195,6 +195,57 @@ impl Drop for LookupSlot<'_> {
     }
 }
 
+pub(super) struct Reply<T>(std::sync::Arc<std::sync::mpsc::SyncSender<Option<T>>>);
+
+impl<T> Clone for Reply<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T: Send + 'static> Reply<T> {
+    pub fn channel(
+        cancel: &Cancellation,
+    ) -> (
+        Self,
+        std::sync::mpsc::Receiver<Option<T>>,
+        islandcast_core::downloads_extras::CancelWake,
+    ) {
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        let send = std::sync::Arc::new(send);
+        let wake = std::sync::Arc::downgrade(&send);
+        let subscription = cancel.on_cancel(move || {
+            if let Some(send) = wake.upgrade() {
+                let _ = send.try_send(None);
+            }
+        });
+        (Self(send), receive, subscription)
+    }
+
+    pub fn send(&self, value: T) {
+        let _ = self.0.try_send(Some(value));
+    }
+}
+
+pub(super) fn receive<T>(
+    events: &std::sync::mpsc::Receiver<Option<T>>,
+    deadline: Instant,
+    cancel: &Cancellation,
+) -> Result<Option<T>, Error> {
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .ok_or(web::Error::Timeout)?;
+    let result = events.recv_timeout(remaining);
+    if cancel.is_cancelled() {
+        return Err(process::Error::Cancelled.into());
+    }
+    match result {
+        Ok(event) => Ok(event),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(None),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(web::Error::Timeout.into()),
+    }
+}
+
 pub(super) fn resolve(
     host: &str,
     port: u16,
@@ -210,36 +261,27 @@ pub(super) fn resolve(
         return Err(web::Error::Timeout.into());
     }
     let slot = LOOKUPS.reserve(32).ok_or(web::Error::Unresolved)?;
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let (sender, receiver, _subscription) = Reply::channel(cancel);
     let name = host.to_owned();
     std::thread::Builder::new().spawn(move || {
         let _slot = slot;
         let result = (name.as_str(), port)
             .to_socket_addrs()
             .map(|addresses| addresses.map(|address| address.ip()).collect::<Vec<_>>());
-        let _ = sender.send(result);
+        sender.send(result);
     })?;
-    loop {
-        if cancel.is_cancelled() {
-            return Err(process::Error::Cancelled.into());
-        }
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .ok_or(web::Error::Timeout)?;
-        match receiver.recv_timeout(remaining.min(Duration::from_millis(50))) {
-            Ok(Ok(addresses)) => {
-                web::validate_resolution(&addresses)?;
-                return Ok(addresses);
-            }
-            Ok(Err(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(web::Error::Unresolved.into());
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-        }
-    }
+    let addresses = receive(&receiver, deadline, cancel)?
+        .and_then(std::result::Result::ok)
+        .ok_or(web::Error::Unresolved)?;
+    web::validate_resolution(&addresses)?;
+    Ok(addresses)
 }
 
-pub(super) fn article(source: &str, cancel: &Cancellation) -> Result<Article, Error> {
+pub(super) fn article(
+    source: &str,
+    cancel: &Cancellation,
+    find_tool: impl Fn(Tool) -> Option<std::path::PathBuf>,
+) -> Result<Article, Error> {
     let source = web::public_url(source)?;
     if let Some((site, args)) = web::social(&source)
         && let Some(tool) = find_tool(Tool::Rsrc)
@@ -404,6 +446,17 @@ mod tests {
                     Err(error) => panic!("could not read curl request: {error}"),
                 }
             };
+            stream.set_nonblocking(false).unwrap();
+            use std::os::fd::AsRawFd;
+
+            // SAFETY: the stream stays open while fcntl reads its flags.
+            let flags = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) };
+            assert!(flags >= 0);
+            assert_eq!(
+                flags & libc::O_NONBLOCK,
+                0,
+                "curl's server stream must block"
+            );
             stream
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();

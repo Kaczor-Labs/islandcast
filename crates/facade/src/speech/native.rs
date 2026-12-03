@@ -17,7 +17,7 @@ use super::host::{DownloadError, Host};
 use super::infer::MAX_TRANSCRIPT;
 use crate::{INTERNAL, INVALID_ARGUMENT, IcBuf, Status, boundary, frame, path_from_bytes};
 
-pub(super) const SPEECH_BUSY: Status = -12;
+pub(super) const SPEECH_BUSY: Status = -14;
 
 pub(super) struct IcSpeech {
     pub(super) host: Arc<Host>,

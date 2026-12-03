@@ -2,6 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -11,9 +12,8 @@ use base64::Engine as _;
 use islandcast_core::downloads_extras::Cancellation;
 use islandcast_core::downloads_extras::web::{Error, public_url};
 
-use super::web;
+use super::{process, web};
 
-const POLL: Duration = Duration::from_millis(50);
 const CONNECTIONS: usize = 32;
 const MAX_BYTES: usize = 200 * 1024 * 1024;
 
@@ -55,8 +55,15 @@ impl Proxy {
         let state = Arc::clone(&proxy.state);
         let username = Arc::<str>::from(proxy.username.as_str());
         let password = Arc::<str>::from(proxy.password.as_str());
+        let (stopping, subscription) = process::cancel_pipe(&state.cancellation)?;
         thread::Builder::new().spawn(move || {
-            while !state.stopped() {
+            let _subscription = subscription;
+            let mut fds = [
+                process::readable(stopping.as_raw_fd()),
+                process::readable(listener.as_raw_fd()),
+            ];
+            while process::wait_ready(&mut fds, Some(deadline)).unwrap_or(false) && !state.stopped()
+            {
                 match listener.accept() {
                     Ok((socket, _)) => {
                         if state.connections.fetch_add(1, Ordering::Relaxed) >= CONNECTIONS {
@@ -76,7 +83,7 @@ impl Proxy {
                             state.connections.fetch_sub(1, Ordering::Relaxed);
                         }
                     }
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => thread::sleep(POLL),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
                     Err(_) => break,
                 }
             }
@@ -116,7 +123,11 @@ fn credential() -> io::Result<String> {
 }
 
 fn tunnel(mut socket: TcpStream, username: &str, password: &str, state: &State) -> io::Result<()> {
-    socket.set_read_timeout(Some(POLL))?;
+    socket.set_nonblocking(false)?;
+    let client = socket.try_clone()?;
+    let _client_wake = state.cancellation.on_cancel(move || {
+        let _ = client.shutdown(Shutdown::Both);
+    });
     socket.set_write_timeout(Some(Duration::from_secs(2)))?;
     let upstream = handshake(&mut socket, username, password, state);
     let mut upstream = match upstream {
@@ -127,7 +138,10 @@ fn tunnel(mut socket: TcpStream, username: &str, password: &str, state: &State) 
         }
     };
     socket.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])?;
-    upstream.set_read_timeout(Some(POLL))?;
+    let remote = upstream.try_clone()?;
+    let _remote_wake = state.cancellation.on_cancel(move || {
+        let _ = remote.shutdown(Shutdown::Both);
+    });
     upstream.set_write_timeout(Some(Duration::from_secs(2)))?;
     let mut upstream_reader = upstream.try_clone()?;
     let mut client_writer = socket.try_clone()?;
@@ -212,10 +226,11 @@ fn read_vec(socket: &mut TcpStream, size: u8, state: &State) -> io::Result<Vec<u
 
 fn read_into(socket: &mut TcpStream, mut bytes: &mut [u8], state: &State) -> io::Result<()> {
     while !bytes.is_empty() && !state.stopped() {
+        socket.set_read_timeout(Some(remaining(state)?))?;
         match socket.read(bytes) {
             Ok(0) => break,
             Ok(count) => bytes = &mut bytes[count..],
-            Err(error) if pending(&error) => {}
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => return Err(error),
         }
     }
@@ -226,16 +241,23 @@ fn read_into(socket: &mut TcpStream, mut bytes: &mut [u8], state: &State) -> io:
     }
 }
 
-fn pending(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-    )
+fn remaining(state: &State) -> io::Result<Duration> {
+    state
+        .deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
 }
 
 fn copy(from: &mut TcpStream, to: &mut TcpStream, state: &State) {
     let mut buffer = [0; 16 * 1024];
     while !state.stopped() {
+        if remaining(state)
+            .and_then(|left| from.set_read_timeout(Some(left)))
+            .is_err()
+        {
+            break;
+        }
         match from.read(&mut buffer) {
             Ok(0) => break,
             Ok(count) => {
@@ -254,9 +276,38 @@ fn copy(from: &mut TcpStream, to: &mut TcpStream, state: &State) {
                     break;
                 }
             }
-            Err(error) if pending(&error) => {}
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => break,
         }
     }
     let _ = to.shutdown(Shutdown::Write);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tunnel_restores_blocking_mode_before_waiting_for_the_client() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut fds = [process::readable(listener.as_raw_fd())];
+        assert!(process::wait_ready(&mut fds, Some(deadline)).unwrap());
+        let (socket, _) = listener.accept().unwrap();
+        let accepted = socket.try_clone().unwrap();
+        let state = State {
+            cancellation: Cancellation::default(),
+            deadline: Instant::now() + Duration::from_millis(50),
+            connections: AtomicUsize::new(1),
+            bytes: AtomicUsize::new(MAX_BYTES),
+            refusal: Mutex::new(None),
+        };
+        assert!(tunnel(socket, "user", "password", &state).is_err());
+        // SAFETY: the clone keeps the descriptor open while fcntl reads its flags.
+        let flags = unsafe { libc::fcntl(accepted.as_raw_fd(), libc::F_GETFL) };
+        assert!(flags >= 0);
+        assert_eq!(flags & libc::O_NONBLOCK, 0, "the SOCKS tunnel must block");
+    }
 }

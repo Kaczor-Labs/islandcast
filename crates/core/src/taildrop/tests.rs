@@ -130,7 +130,7 @@ impl Default for World {
 }
 
 impl System for World {
-    fn cli(&self) -> Option<&'static str> {
+    fn cli(&self) -> Option<&str> {
         self.cli
     }
     fn trusted(&self, _: &str) -> bool {

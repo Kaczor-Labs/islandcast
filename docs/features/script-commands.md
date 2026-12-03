@@ -40,3 +40,7 @@ Executable files in one folder become launcher commands. Islandcast reads the sa
 - Card text is limited: title 80 characters, subtitle 120, badge 16, detail 2,000. Terminal escape codes are removed.
 - A card widens the pill to fit, up to 460 points. A level being shown, an archive notice and the system and Bluetooth notices take precedence over it; it takes precedence over the countdown, the push badge and a download. See the [pill order](island.md#invariants).
 - A card stays 6 seconds, with one timer that a newer card replaces. A click opens its link, or else its detail as a page, and takes it down.
+
+## Native host
+
+The native host scans on request and keeps the resulting catalogue for argument validation. Preparing a command returns the executable, working directory, argument vector and output mode. The `tools` worker will receive that job. The host creates no child and schedules no scan. Folder selection and catalogue presentation can call the host independently of execution.

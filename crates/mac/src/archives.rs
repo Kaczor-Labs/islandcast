@@ -18,8 +18,13 @@ use objc2_app_kit::{
 use objc2_foundation::{NSBundle, NSError, NSFileManager, NSString, NSURL, ns_string};
 use objc2_uniform_type_identifiers::UTType;
 
-pub fn tools() -> Tools {
+pub fn tools() -> Tools<'static> {
     Tools::new(crate::locate_executable, copy_item, move_item)
+}
+
+/// Uses the macOS copy and move operations with the host's tool overrides.
+pub fn worker_tools(overrides: &std::collections::BTreeMap<String, PathBuf>) -> Tools<'_> {
+    Tools::new(crate::locate_executable, copy_item, move_item).with_overrides(overrides)
 }
 
 /// Reads Finder's selection through the reader Taildrop uses, like the source's shared

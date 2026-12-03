@@ -4,19 +4,32 @@ use std::os::unix::net::UnixStream;
 use std::process::{Child, ExitStatus};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread;
+use std::time::Duration;
 
 use core_rules::worker::{Flow, Frame, Kind, MAX_PAYLOAD, Message, Replies};
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, waitid};
+use rustix::process::{
+    Pid, Signal, WaitId, WaitIdOptions, getpgrp, getpid, kill_process, kill_process_group, waitid,
+};
 
 use super::socket;
 
-#[cfg(test)]
 pub(crate) fn serve(
     stream: &UnixStream,
     handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
 ) -> io::Result<()> {
-    serve_with_writer(stream, socket::write, handle)
+    serve_with_disconnect_deadline(
+        stream,
+        socket::write,
+        Duration::from_secs(super::ARCHIVE_CANCEL_SECONDS.into()),
+        || {
+            let group = getpgrp();
+            if group == getpid() {
+                let _ = kill_process_group(group, Signal::KILL);
+            }
+        },
+        handle,
+    )
 }
 
 #[cfg(test)]
@@ -25,21 +38,15 @@ pub(crate) fn serve_with_writer(
     write: impl Fn(&UnixStream, &Frame) -> io::Result<()> + Sync,
     handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
 ) -> io::Result<()> {
-    serve_with(stream, write, handle, false)
+    serve_with_disconnect_deadline(stream, write, Duration::ZERO, || {}, handle)
 }
 
-pub(crate) fn serve_process(
-    stream: &UnixStream,
-    handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
-) -> io::Result<()> {
-    serve_with(stream, socket::write, handle, true)
-}
-
-fn serve_with(
+fn serve_with_disconnect_deadline(
     stream: &UnixStream,
     write: impl Fn(&UnixStream, &Frame) -> io::Result<()> + Sync,
+    grace: Duration,
+    expire: impl FnOnce() + Send,
     handle: impl FnOnce(Kind, &[u8], &Control) -> io::Result<Vec<u8>>,
-    dedicated_process: bool,
 ) -> io::Result<()> {
     socket::configure(stream)?;
     let start = socket::read(stream, true)?
@@ -53,6 +60,11 @@ fn serve_with(
         ));
     };
     let kind = Kind::try_from(*kind)?;
+    let extraction = kind == Kind::Tools
+        && input
+            .strip_prefix(b"ICJ1\n")
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+            .is_some_and(|request| request["op"] == "extract");
     let hello = Frame {
         job: start.job,
         sequence: 1,
@@ -71,9 +83,10 @@ fn serve_with(
             stop: None,
             finished: false,
             tool: None,
+            on_stop: None,
+            cancelled_reply: None,
         }),
         changed: Condvar::new(),
-        exit_on_disconnect: dedicated_process && kind == Kind::Speech,
         #[cfg(target_os = "macos")]
         speech_cancellation: Default::default(),
     };
@@ -85,6 +98,13 @@ fn serve_with(
                 control.stop(Stop::Disconnected);
             }
             let _ = stream.shutdown(Shutdown::Both);
+            if result.is_err() {
+                if extraction {
+                    control.finish_or_expire(grace, expire);
+                } else if kind == Kind::Speech {
+                    control.finish_or_expire(Duration::ZERO, expire);
+                }
+            }
             result
         }) {
             Ok(egress) => egress,
@@ -120,21 +140,26 @@ struct State {
     stop: Option<Stop>,
     finished: bool,
     tool: Option<Pid>,
+    on_stop: Option<Box<dyn FnOnce() + Send>>,
+    cancelled_reply: Option<Vec<u8>>,
 }
 
 impl State {
-    fn stop(&mut self, reason: Stop) {
+    fn stop(&mut self, reason: Stop) -> Option<Box<dyn FnOnce() + Send>> {
+        if self.stop == Some(Stop::Disconnected) {
+            return None;
+        }
         self.stop = Some(reason);
         if let Some(pid) = self.tool {
             let _ = kill_process(pid, Signal::KILL);
         }
+        self.on_stop.take()
     }
 }
 
 pub(crate) struct Control {
     state: Mutex<State>,
     changed: Condvar,
-    exit_on_disconnect: bool,
     #[cfg(target_os = "macos")]
     speech_cancellation: core_rules::downloads_extras::Cancellation,
 }
@@ -178,6 +203,22 @@ impl Control {
         self.lock().stop.is_some()
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn on_stop(&self, callback: impl FnOnce() + Send + 'static) {
+        let mut state = self.lock();
+        if state.stop.is_none() {
+            state.on_stop = Some(Box::new(callback));
+        } else {
+            drop(state);
+            callback();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn cancelled_reply(&self, bytes: Vec<u8>) {
+        self.lock().cancelled_reply = Some(bytes);
+    }
+
     #[cfg(test)]
     pub(crate) fn wait_until_cancelled(&self) {
         drop(
@@ -193,7 +234,11 @@ impl Control {
             let mut state = self.lock();
             state.tool = Some(pid);
             if let Some(reason) = state.stop {
-                state.stop(reason);
+                debug_assert!(
+                    state.on_stop.is_none(),
+                    "raw tools have no cancellation callback"
+                );
+                let _ = state.stop(reason);
             }
         }
         let exited = loop {
@@ -222,31 +267,48 @@ impl Control {
     fn finish(&self, result: io::Result<Vec<u8>>) {
         let mut state = self.lock();
         let reply = if state.stop == Some(Stop::Cancelled) {
-            Err(b"cancelled".to_vec())
+            Err(state
+                .cancelled_reply
+                .take()
+                .unwrap_or_else(|| b"cancelled".to_vec()))
         } else {
-            result.map_err(|error| error.to_string().into_bytes())
+            result.map_err(|error| {
+                if error.kind() == ErrorKind::PermissionDenied {
+                    return b"permission_denied".to_vec();
+                }
+                error.to_string().into_bytes()
+            })
         };
-        state.finished = true;
         state.replies.finish(reply);
+        state.finished = true;
         self.changed.notify_all();
+    }
+
+    fn finish_or_expire(&self, grace: Duration, expire: impl FnOnce()) {
+        let (state, timeout) = self
+            .changed
+            .wait_timeout_while(self.lock(), grace, |state| !state.finished)
+            .expect("worker state lock poisoned");
+        let expired = !state.finished && timeout.timed_out();
+        drop(state);
+        if expired {
+            expire();
+        }
     }
 
     fn stop(&self, reason: Stop) {
-        let mut state = self.lock();
-        if self.exit_on_disconnect && reason == Stop::Disconnected && !state.finished {
-            // Core ML can be inside an uninterruptible prediction when the app dies.
-            // SAFETY: This process owns only the worker. Exit immediately without waiting
-            // for inference or running cleanup callbacks in the worker.
-            unsafe { libc::_exit(1) };
+        let callback = self.stop_locked(&mut self.lock(), reason);
+        if let Some(callback) = callback {
+            callback();
         }
-        self.stop_locked(&mut state, reason);
+        self.changed.notify_all();
     }
 
-    fn stop_locked(&self, state: &mut State, reason: Stop) {
-        state.stop(reason);
+    fn stop_locked(&self, state: &mut State, reason: Stop) -> Option<Box<dyn FnOnce() + Send>> {
+        let callback = state.stop(reason);
         #[cfg(target_os = "macos")]
         self.speech_cancellation.cancel();
-        self.changed.notify_all();
+        callback
     }
 
     #[cfg(target_os = "macos")]
@@ -266,10 +328,12 @@ impl Control {
                     self.changed.notify_all();
                 }
                 Message::Cancel => {
-                    self.stop_locked(&mut state, Stop::Cancelled);
-                    if !self.exit_on_disconnect {
-                        return;
+                    let callback = self.stop_locked(&mut state, Stop::Cancelled);
+                    drop(state);
+                    if let Some(callback) = callback {
+                        callback();
                     }
+                    self.changed.notify_all();
                 }
                 _ => break,
             }
@@ -323,5 +387,69 @@ impl Drop for FinishOnUnwind<'_> {
             self.0
                 .finish(Err(io::Error::other("worker handler panicked")));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn host_loss_after_cancel_bounds_the_remaining_extraction() {
+        let (host, worker) = UnixStream::pair().unwrap();
+        let (cancelled, observed_cancel) = mpsc::channel();
+        let (expired, observed_expiry) = mpsc::channel();
+        let grace = Duration::from_millis(20);
+        let runner = thread::spawn(move || {
+            serve_with_disconnect_deadline(
+                &worker,
+                socket::write,
+                grace,
+                || expired.send(Instant::now()).unwrap(),
+                |_, _, control| {
+                    control.wait_until_cancelled();
+                    let start_of_recovery = Instant::now();
+                    cancelled.send(()).unwrap();
+                    let when = observed_expiry
+                        .recv_timeout(Duration::from_secs(2))
+                        .expect("the disconnected worker did not enforce its deadline");
+                    assert!(when >= start_of_recovery + grace);
+                    Ok(vec![])
+                },
+            )
+        });
+        socket::configure(&host).unwrap();
+        socket::write(
+            &host,
+            &Frame {
+                job: 1,
+                sequence: 1,
+                message: Message::Start,
+                payload: [&[Kind::Tools as u8][..], b"ICJ1\n{\"op\":\"extract\"}"].concat(),
+            },
+        )
+        .unwrap();
+        let hello = socket::read(&host, true).unwrap().unwrap();
+        assert_eq!(hello.message, Message::Hello);
+        socket::write(
+            &host,
+            &Frame {
+                job: 1,
+                sequence: 2,
+                message: Message::Cancel,
+                payload: vec![],
+            },
+        )
+        .unwrap();
+        observed_cancel
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        drop(host);
+        assert_eq!(
+            runner.join().unwrap().unwrap_err().kind(),
+            ErrorKind::BrokenPipe
+        );
     }
 }

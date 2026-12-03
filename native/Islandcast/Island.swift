@@ -5,6 +5,7 @@ import CIslandcast
 final class Island: NSObject, NSApplicationDelegate {
     private var speech: OpaquePointer?
     private let core = NativeCore()
+    private lazy var system = SystemAdapters(core: core)
     private lazy var preferences = Preferences()
     private lazy var launcher = Launcher(core: core, preferences: preferences)
     private lazy var clipboard = ClipboardMonitor(core: core)
@@ -29,6 +30,14 @@ final class Island: NSObject, NSApplicationDelegate {
             }
             if status != IC_OK { writeError("Islandcast could not open speech services") }
         }
+        system.start()
+        system.summonLauncher = { [weak self] in self?.panel.toggle() }
+        system.reportProblem = { [weak self] message in self?.launcher.error = message }
+        launcher.willOpen = { [weak self] in self?.system.launcherOpening() }
+        launcher.runWindowAction = { [weak self] id in self?.system.runWindow(id) }
+        launcher.runNoiseControl = { [weak self] id in self?.system.runNoiseControl(id) }
+        launcher.runVolume = { [weak self] id, finish in self?.system.runVolume(id, finish: finish) ?? false }
+        hotKey.onChange = { [weak self] chord, recording in self?.system.launcherShortcut(chord, recording: recording) }
         launcher.load()
         launcher.showSettings = { [weak self] about in
             guard let self else { return }
@@ -52,11 +61,16 @@ final class Island: NSObject, NSApplicationDelegate {
         pushes.stop()
         clipboard.stop()
         hotKey.stop()
+        system.stop()
         if let speech {
             _ = ic_speech_close(speech)
             self.speech = nil
         }
         core.close()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if core.handle != nil { system.refreshPermissions() }
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
