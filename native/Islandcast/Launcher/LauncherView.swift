@@ -238,9 +238,20 @@ private struct EditorView: NSViewRepresentable {
     let editor: SearchEditor
     let query: String
 
-    func makeNSView(context: Context) -> SearchEditor { editor }
+    func makeNSView(context: Context) -> NSView {
+        let host = NSView()
+        editor.mount(in: host)
+        return host
+    }
 
-    func updateNSView(_ view: SearchEditor, context: Context) {
-        view.display(query)
+    func makeCoordinator() -> SearchEditor { editor }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        editor.reattach(to: view)
+        editor.display(query)
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: SearchEditor) {
+        coordinator.unmount(from: view)
     }
 }
