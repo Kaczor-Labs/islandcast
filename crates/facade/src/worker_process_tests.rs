@@ -20,7 +20,7 @@ use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::process::Pid;
 use serde_json::{Value, json};
 
-use super::{OK, ic_worker_run};
+use super::{OK, ic_worker_run, lock_spawn, sockets};
 
 const REPLY_LIMIT: Duration = Duration::from_secs(45);
 const CANCEL_LIMIT: Duration = Duration::from_secs(3);
@@ -49,7 +49,7 @@ struct Worker {
 
 impl Worker {
     fn start(request: &Value) -> Self {
-        let (host, worker) = UnixStream::pair().unwrap();
+        let (host, worker) = sockets();
         host.set_read_timeout(Some(REPLY_LIMIT)).unwrap();
         let fd = worker.as_raw_fd();
         let mut command = Command::new(std::env::current_exe().unwrap());
@@ -65,8 +65,12 @@ impl Worker {
                 Ok(())
             });
         }
-        let child = command.spawn().unwrap();
-        drop(worker);
+        let child = {
+            let _spawn = lock_spawn();
+            let child = command.spawn().unwrap();
+            drop(worker);
+            child
+        };
         let mut worker = Self {
             socket: host,
             child,
@@ -254,7 +258,10 @@ wait
 }
 
 fn ready_pipe(path: &Path) -> BufReader<fs::File> {
-    assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    {
+        let _spawn = lock_spawn();
+        assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    }
     let fd = rustix::fs::open(path, OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty()).unwrap();
     BufReader::new(fs::File::from(fd))
 }

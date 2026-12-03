@@ -466,14 +466,18 @@ mod tests {
     fn host_loss_before_tool_registration_kills_the_tool() {
         let control = Control::for_test();
         control.stop(Stop::Disconnected);
-        let mut child = Command::new("/bin/cat")
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut child = {
+            let _spawn = crate::worker_tests::lock_spawn();
+            Command::new("/bin/cat")
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
         let stdin = child.stdin.take().unwrap();
         let (finished, observed_finish) = mpsc::channel::<()>();
         let watchdog = thread::spawn(move || {
             let _ = observed_finish.recv_timeout(Duration::from_secs(2));
+            let _spawn = crate::worker_tests::lock_spawn();
             drop(stdin);
         });
         let status = control.wait_for_tool(child);
@@ -497,7 +501,7 @@ mod tests {
     }
 
     fn assert_host_loss_deadline(request: &[u8], grace: Duration) {
-        let (host, worker) = UnixStream::pair().unwrap();
+        let (host, worker) = crate::worker_tests::sockets();
         let (cancelled, observed_cancel) = mpsc::channel();
         let (expired, observed_expiry) = mpsc::channel();
         let runner = thread::spawn(move || {
@@ -544,7 +548,7 @@ mod tests {
         observed_cancel
             .recv_timeout(Duration::from_secs(2))
             .unwrap();
-        drop(host);
+        crate::worker_tests::close_socket(host);
         assert_eq!(
             runner.join().unwrap().unwrap_err().kind(),
             ErrorKind::BrokenPipe

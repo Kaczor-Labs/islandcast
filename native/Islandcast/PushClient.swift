@@ -69,6 +69,7 @@ enum PushClient {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Failure() }
         defer { close(fd) }
+        guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 else { throw Failure() }
         var noSignal: Int32 = 1
         var timeout = timeval(tv_sec: 2, tv_usec: 0)
         guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size)) == 0,

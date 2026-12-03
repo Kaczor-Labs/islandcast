@@ -26,6 +26,7 @@ The frame on the socket is one line: `{"v":1,"event":{"kind":"alert","id":"pr-7"
 
 - Idle CPU stays 0.0%. The legacy listener blocks in `accept`. The native listener uses a dispatch read source for the listening socket and reads each client on its serial queue. Nothing polls. The only timer is one wake for the next entry whose `ttl_secs` runs out, set again after every change; with no such entry there is none. Time to live runs on `CLOCK_MONOTONIC`, so time asleep counts.
 - `islandcast push` runs before anything starts GPUI or AppKit: it opens no window and no Dock icon, writes one frame and exits.
+- The native listener, its startup probe, accepted connections, and the push client mark their descriptors close-on-exec immediately after opening or accepting them.
 - The socket is `~/.local/state/islandcast/island.sock`, its folder `0700` and the socket `0600`. At start a socket that answers a connection belongs to another running island and is left alone, a socket that does not is removed, and a file that is not a socket is never removed. Quitting removes the socket.
 - A frame is at most 16 KB with its newline, one line, version 1, with no unknown kinds or fields. Ids are at most 128 characters, sources 64, titles 200, details 2,000 and links 2,048. `ttl_secs` is 1 to 604,800. A progress `fraction` is clamped to 0 through 1 and NaN is refused. Anything else is refused whole.
 - A client has 2 seconds in total to write its frame, so a slow writer cannot hold the listener.

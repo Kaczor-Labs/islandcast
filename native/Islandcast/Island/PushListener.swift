@@ -19,7 +19,8 @@ final class PushListener {
     private let identity: Identity
     private let source: any DispatchSourceRead
 
-    init(path: String, receive: @escaping @Sendable (String) -> String?) throws {
+    init(path: String, inspectDescriptors: (@Sendable (Int32, Int32) -> Void)? = nil,
+         receive: @escaping @Sendable (String) -> String?) throws {
         self.path = path
         let directory = URL(fileURLWithPath: path).deletingLastPathComponent().path
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true,
@@ -51,6 +52,8 @@ final class PushListener {
             let client = accept(descriptor, nil, nil)
             guard client >= 0 else { return }
             defer { Darwin.close(client) }
+            guard fcntl(client, F_SETFD, FD_CLOEXEC) == 0 else { return }
+            inspectDescriptors?(descriptor, client)
             Self.serve(client, receive: receive)
         }
         source.setCancelHandler { Darwin.close(descriptor) }
@@ -70,7 +73,8 @@ final class PushListener {
             let probe = socket(AF_UNIX, SOCK_STREAM, 0)
             guard probe >= 0 else { throw failure() }
             defer { Darwin.close(probe) }
-            guard fcntl(probe, F_SETFL, O_NONBLOCK) == 0 else { throw failure() }
+            guard fcntl(probe, F_SETFD, FD_CLOEXEC) == 0,
+                  fcntl(probe, F_SETFL, O_NONBLOCK) == 0 else { throw failure() }
             let connected = connect(probe, address, length)
             let reason = errno
             if connected == 0 || reason == EINPROGRESS || reason == EAGAIN { throw POSIXError(.EADDRINUSE) }
@@ -86,7 +90,8 @@ final class PushListener {
         guard descriptor >= 0 else { throw failure() }
         var keepDescriptor = false
         defer { if !keepDescriptor { Darwin.close(descriptor) } }
-        guard fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0,
+        guard fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0,
+              fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0,
               Darwin.bind(descriptor, address, length) == 0 else { throw failure() }
         guard let identity = Identity(path) else { throw POSIXError(.EIO) }
         guard chmod(path, 0o600) == 0, Darwin.listen(descriptor, SOMAXCONN) == 0 else {

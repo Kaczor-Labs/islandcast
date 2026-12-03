@@ -286,12 +286,14 @@ fn process_snapshot_refuses_a_stale_generation_through_the_abi() {
         }
     }
 
+    let spawn = crate::worker_tests::lock_spawn();
     let mut child = Fixture(
         Command::new("/bin/cat")
             .stdin(Stdio::piped())
             .spawn()
             .unwrap(),
     );
+    drop(spawn);
     // SAFETY: This test exclusively owns the handle and closes it on this thread.
     unsafe {
         let mut core = ptr::null_mut();
