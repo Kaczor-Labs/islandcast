@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, native-cutover]
 
 permissions:
   contents: read
@@ -11,8 +11,10 @@ permissions:
 env:
   LIBSQLITE3_SYS_USE_PKG_CONFIG: "0"
 
+# A new pull request commit cancels the older run. Each pushed tip gets its own group, so every tip
+# keeps its run.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'pr' }}
   cancel-in-progress: true
 
 jobs:
