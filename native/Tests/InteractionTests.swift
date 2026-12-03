@@ -309,6 +309,71 @@ final class InteractionTests: XCTestCase {
     }
 
 
+    // Each test finds a control by its accessibility identifier, as VoiceOver and UI automation do, and drives it there.
+
+    @MainActor
+    func testPillIdentifierOpensTheLauncher() {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        island.pushes.onBadge("3 agents are waiting for an answer")
+        click(AccessibilityID.pill, in: panel)
+        settle("A click on the pill did not open what it shows") { panel.frame.height == island.fullHeight }
+        XCTAssertTrue(panel.isKeyWindow)
+    }
+
+    @MainActor
+    func testSearchIdentifierTakesTyping() {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        island.controller.toggle()
+        settle { panel.frame == island.searchFrame }
+        let search = click(AccessibilityID.search, in: panel)
+        XCTAssertTrue(search === island.editor, "The search identifier is not on the search editor")
+        type("ab", in: panel)
+        XCTAssertEqual(island.editor?.string, "ab")
+        XCTAssertEqual(island.launcher.screen.query, "ab")
+    }
+
+    @MainActor
+    func testLauncherRowIdentifierRunsItsItem() {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        island.controller.toggle()
+        settle { panel.isKeyWindow }
+        type("noise control", in: panel)
+        settle { panel.frame.height == island.fullHeight }
+        XCTAssertNotEqual(island.selected, "command:noise-control-transparency")
+        click(AccessibilityID.launcherRow("command:noise-control-transparency"), in: panel)
+        XCTAssertEqual(island.actions, ["command:noise-control-transparency"])
+    }
+
+    @MainActor
+    func testSettingsSidebarIdentifierOpensItsPage() throws {
+        let island = LiveIsland()
+        defer { island.stop() }
+        island.settings.show(about: false)
+        let window = try XCTUnwrap(island.settingsWindow, "Settings did not open")
+        XCTAssertNil(field("City", in: window))
+        press(AccessibilityID.settingsSidebar(.island), in: window)
+        settle("The Island page did not open") { field("City", in: window) != nil }
+        press(AccessibilityID.settingsSidebar(.general), in: window)
+        settle("The General page did not open") { field("City", in: window) == nil }
+    }
+
+    @MainActor
+    func testSettingsToggleIdentifierSavesItsKey() throws {
+        let island = LiveIsland()
+        defer { island.stop() }
+        island.settings.show(about: false)
+        let window = try XCTUnwrap(island.settingsWindow, "Settings did not open")
+        press(AccessibilityID.settingsToggle("animationsEnabled"), in: window)
+        settle("The toggle did not save its key") { island.preferences.values["animationsEnabled"] as? Bool == true }
+        XCTAssertEqual(island.preferences.values["launcherShowsSuggestions"] as? Bool, nil, "The press changed another toggle")
+    }
+
     // Launcher sub-views: each opens from the launcher, takes a typed filter, and Escape clears the
     // filter, then returns to the root launcher.
 

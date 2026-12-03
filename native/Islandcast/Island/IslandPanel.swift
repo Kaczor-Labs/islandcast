@@ -83,6 +83,7 @@ final class IslandCanvas {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(state.badge ?? "Open Launcher")
+                            .accessibilityIdentifier(AccessibilityID.pill)
                             .contextMenu { Button("Quit Islandcast") { NSApp.terminate(nil) } }
                         }
                     }
@@ -474,6 +475,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
         editor.setAccessibilityLabel("Search")
+        editor.setAccessibilityIdentifier(AccessibilityID.search)
         editor.textContainer?.maximumNumberOfLines = 1
         editor.textContainer?.lineBreakMode = .byClipping
         editor.onQuery = { [weak self] query in
