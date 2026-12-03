@@ -1,6 +1,8 @@
 import Foundation
 
 struct PanelTransition {
+    static let stiffness = 8.5
+
     let source: CGRect
     let destination: CGRect
     let start: TimeInterval
@@ -15,10 +17,17 @@ struct PanelTransition {
         return Self(source: source, destination: destination, start: start, duration: duration)
     }
 
+    /// Critically damped unit-step response, normalised to reach exactly 1 at the end: no overshoot, no bounce.
+    static func curve(_ fraction: Double) -> Double {
+        let u = min(1, max(0, fraction))
+        let k = stiffness
+        let raw = 1 - (1 + k * u) * exp(-k * u)
+        return min(1, raw / (1 - (1 + k) * exp(-k)))
+    }
+
     func frame(at time: TimeInterval) -> CGRect {
         guard duration > 0 else { return destination }
-        let fraction = min(1, max(0, (time - start) / duration))
-        let step = fraction * fraction * (3 - 2 * fraction)
+        let step = Self.curve((time - start) / duration)
         func mix(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * step }
         return CGRect(x: mix(source.minX, destination.minX), y: mix(source.minY, destination.minY),
                       width: mix(source.width, destination.width), height: mix(source.height, destination.height))

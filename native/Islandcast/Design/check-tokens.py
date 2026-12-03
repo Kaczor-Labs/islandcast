@@ -14,9 +14,12 @@ import sys
 from typing import Optional
 
 COLORS = ("islandSurface", "launcherSurface", "settingsSurface")
-RADII = ("launcherRadius", "launcherRowRadius", "launcherKeycapRadius", "settingsHighlightRadius")
-MOTION = ("islandGrow", "islandShrink", "settingsHighlightFade")
-EXPECTED_KEYS = ["generation", *COLORS, *RADII, *MOTION]
+POINTS = (
+    "islandOuterRadius", "cardRadius", "launcherRadius", "launcherRowRadius", "launcherKeycapRadius",
+    "settingsHighlightRadius", "rowVerticalPadding", "cardPadding",
+)
+DURATIONS = ("islandGrow", "islandShrink", "settingsHighlightFade")
+EXPECTED_KEYS = ["generation", *COLORS, *POINTS, *DURATIONS]
 
 RULE_TIERS = {
     "wcag-contrast": ("floor", False),
@@ -888,9 +891,9 @@ def verify_tokens_and_contrast(design: Path, *, write_mapping: bool) -> tuple[di
         else:
             mapping.append(f"    static let {name} = Color(red: {r_i}/255.0, green: {g_i}/255.0, blue: {b_i}/255.0)")
 
-    for name in RADII:
+    for name in POINTS:
         mapping.append(f"    static let {name}: CGFloat = {tokens[name]}")
-    for name in MOTION:
+    for name in DURATIONS:
         mapping.append(f"    static let {name}: TimeInterval = {tokens[name]}")
     mapping_text = "\n".join([*mapping, "}", ""])
 

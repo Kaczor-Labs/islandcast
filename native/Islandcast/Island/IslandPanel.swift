@@ -34,7 +34,8 @@ final class IslandCanvas {
     var alpha = 0.60
     var width = PanelLayout.width
     var height = PanelLayout.height
-    var roundness: CGFloat = RoleTokens.launcherRadius
+    var roundness: CGFloat = RoleTokens.islandOuterRadius
+    var notch: CGFloat = 0
     var open: () -> Void = {}
     var showSearch: () -> Void = {}
 
@@ -47,9 +48,18 @@ final class IslandCanvas {
 
         var body: some View {
             GeometryReader { available in
-                let shape = RoundedRectangle(cornerRadius: state.roundness)
-                InterfaceSurface(fill: state.showsLauncher ? RoleTokens.launcherSurface : RoleTokens.islandSurface,
-                                 roundness: state.roundness, tint: state.alpha, interactive: !state.showsLauncher)
+                let notched = state.notch > 0
+                let shape = notched ? AnyShape(NotchShape(bottomCornerRadius: state.roundness))
+                    : AnyShape(RoundedRectangle(cornerRadius: state.roundness, style: .continuous))
+                Group {
+                    if notched {
+                        shape.fill(RoleTokens.islandSurface)
+                    } else {
+                        InterfaceSurface(fill: state.showsLauncher ? RoleTokens.launcherSurface : RoleTokens.islandSurface,
+                                         roundness: state.roundness, tint: state.showsLauncher ? 1 : state.alpha,
+                                         interactive: !state.showsLauncher)
+                    }
+                }
                     .overlay(alignment: .top) {
                         if state.showsLauncher {
                             Group {
@@ -63,6 +73,7 @@ final class IslandCanvas {
                             .frame(width: state.width, height: state.height)
                             .offset(x: (available.size.width - state.width) / 2)
                             .frame(width: available.size.width, alignment: .leading)
+                            .padding(.top, state.notch)
                         } else {
                             Button(action: state.open) {
                                 Group {
@@ -85,6 +96,7 @@ final class IslandCanvas {
                             .accessibilityLabel(state.badge ?? "Open Launcher")
                             .accessibilityIdentifier(AccessibilityID.pill)
                             .contextMenu { Button("Quit Islandcast") { NSApp.terminate(nil) } }
+                            .padding(.top, state.notch)
                         }
                     }
                     .clipShape(shape)
@@ -308,6 +320,19 @@ final class PanelController: NSObject, NSWindowDelegate {
             let width = (badge as NSString).size(withAttributes: [.font: font]).width + (canvas.symbol == nil ? 30 : 48)
             frame = frame.insetBy(dx: -(min(screen.visibleFrame.width, max(width, frame.width)) - frame.width) / 2, dy: 0)
         }
+        // A display with a camera housing tucks the idle island behind it and hangs activity below it, top edge flush.
+        let notch = screen.safeAreaInsets.top
+        canvas.notch = notch
+        if notch > 0 {
+            var housing = frame.width
+            if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+                housing = screen.frame.width - left.width - right.width
+            }
+            let chin = activity == nil ? 0 : frame.height
+            let width = max(housing, frame.width) + (activity == nil ? 0 : 2 * NotchShape.earRadius)
+            frame = CGRect(x: floor(screen.frame.midX - width / 2), y: screen.frame.maxY - notch - chin,
+                           width: width, height: notch + chin)
+        }
         resting = frame
         let panel = surface ?? makePanel()
         applySharing(to: panel)
@@ -504,15 +529,18 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private func move(animated: Bool) {
         guard let resting, let display, let surface else { return }
-        let size = CGSize(width: min(PanelLayout.width, display.visibleFrame.width),
-                          height: min(PanelLayout.height, resting.maxY - display.visibleFrame.minY))
+        let notch = canvas.notch
+        let ears = notch > 0 ? 2 * NotchShape.earRadius : 0
+        let size = CGSize(width: min(PanelLayout.width, display.visibleFrame.width - ears),
+                          height: min(PanelLayout.height, resting.maxY - notch - display.visibleFrame.minY))
         let full = launcher.features?.active == true || launcher.scriptOutput != nil || canvas.page != nil || !launcher.screen.compact || launcher.prompt != nil || launcher.error != nil
         let height = full ? size.height : PanelLayout.searchHeight
         if expanded {
             canvas.width = size.width
             canvas.height = height
         }
-        let open = CGRect(x: resting.midX - size.width / 2, y: resting.maxY - height, width: size.width, height: height)
+        let open = CGRect(x: resting.midX - (size.width + ears) / 2, y: resting.maxY - notch - height,
+                          width: size.width + ears, height: height + notch)
         let destination = expanded ? open : resting
         let time = CACurrentMediaTime()
         let current = transition?.frame(at: time) ?? surface.frame
@@ -553,8 +581,11 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private func setFrame(_ frame: CGRect) {
         let base = resting?.height ?? frame.height
-        let progress = min(1, max(0, (frame.height - base) / (PanelLayout.searchHeight - base)))
-        canvas.roundness = base / 2 + (RoleTokens.launcherRadius - base / 2) * progress
+        let notch = canvas.notch
+        let rest = notch > 0 ? max(RoleTokens.launcherRowRadius, (base - notch) / 2) : base / 2
+        let span = PanelLayout.searchHeight + notch - base
+        let progress = span > 0 ? min(1, max(0, (frame.height - base) / span)) : (frame.height > base ? 1 : 0)
+        canvas.roundness = rest + (RoleTokens.islandOuterRadius - rest) * progress
         surface?.setFrame(frame, display: true)
     }
 

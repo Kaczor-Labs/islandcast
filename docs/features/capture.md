@@ -17,7 +17,7 @@
 
 ## Native cutover
 
-- The Capture menu bar item opens Capture Area, Capture Screen and Edit Last Screenshot. The Screen Recording switch enables Record Area, Record Window and Record Screen. During a recording the same menu offers Stop Recording. The idle resting pill stays click-through. The launcher shortcut opens the interactive panel.
+- Capture has no menu bar item of its own (#231). Its commands open from the island and the launcher only. The Screen Recording switch enables Record Area, Record Window and Record Screen. The idle resting pill stays click-through. The launcher shortcut opens the interactive panel.
 - The host reads existing capture preferences and honors either stored sharing opt-out. Selection, editor and trimmer windows have sharing off and their IDs are excluded from ScreenCaptureKit requests.
 - Selection finishes once. Task cancellation closes its panels and returns no selection.
 - Cancelling recording startup stops the stream, removes the pending movie even if the output finishes late, and keeps the trimmer closed. When quitting during active recording, the host requests a stop and waits until recording finishes or three seconds pass. Shutdown closes the editor and trimmer and cancels their exports. Unexported movies remain available for recovery.
@@ -26,4 +26,4 @@
 - A media job reads the host's raw still or pending movie. It stages the result in a private directory on the destination volume and waits for publication consent. Cancellation before publication leaves the destination and pending movie intact. Automatic exports number collisions. Save As replaces the exact filename when the user confirms Replace. The host reaps the worker and removes the attempt directory.
 - Startup submits readable pending movies from exited processes to the media worker. The worker claims the pending file, checks that the movie is readable, and removes it only after publishing. Recovery does not request Screen Recording.
 - Hostless tests cover grant refusal and revocation, Retina and cross-display crop geometry, exclusion policy, 60 editor undo steps, PNG density, cancellation at the publish prompt, and recovery from generated movie frames. Rust tests directly exercise cancellation between write chunks, the publication commit point, rejection of live recording owners, and staging-directory validation. Signed acquisition, live selection and visual approval require a separate validation run.
-- Capture Text, Pick Color, the full Capture Settings page, launcher aliases and global shortcuts remain on the legacy path. Capture commands use the menu bar item. The native launcher and Settings do not expose these options yet.
+- Capture Text, Pick Color, the full Capture Settings page, launcher aliases and global shortcuts remain on the legacy path. The native launcher and Settings do not expose capture commands yet, so until they do the native app offers no way to start a capture.

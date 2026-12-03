@@ -71,12 +71,31 @@ extension IslandPanelTests {
         let midway = opening.frame(at: RoleTokens.islandGrow / 2)
         XCTAssertLessThan(midway.width, launcher.width)
         XCTAssertGreaterThan(midway.width, pill.width)
-        XCTAssertEqual(midway.maxY, pill.maxY)
+        XCTAssertEqual(midway.maxY, pill.maxY, accuracy: 1e-9)
         let closing = PanelTransition(source: midway, destination: pill, start: 1, duration: RoleTokens.islandShrink)
         XCTAssertEqual(closing.frame(at: 1), midway)
         XCTAssertEqual(closing.frame(at: 2), pill)
         let instant = PanelTransition(source: pill, destination: launcher, start: 2, duration: 0)
         XCTAssertEqual(instant.frame(at: 2), launcher)
+    }
+
+    func testCurveIsACriticallyDampedSpringWithoutOvershoot() {
+        XCTAssertEqual(PanelTransition.curve(0), 0)
+        XCTAssertEqual(PanelTransition.curve(1), 1)
+        XCTAssertGreaterThan(PanelTransition.curve(0.5), 0.75)
+        var previous = 0.0
+        for step in 1...200 {
+            let fraction = Double(step) / 200
+            let value = PanelTransition.curve(fraction)
+            XCTAssertGreaterThan(value, previous)
+            XCTAssertLessThanOrEqual(value, 1)
+            previous = value
+        }
+        for fraction in [0.05, 0.1, 0.2, 0.3] {
+            XCTAssertGreaterThan(PanelTransition.curve(fraction), fraction * fraction * (3 - 2 * fraction))
+        }
+        XCTAssertEqual(PanelTransition.curve(1.5), 1)
+        XCTAssertEqual(PanelTransition.curve(-1), 0)
     }
 
     @MainActor
@@ -217,8 +236,8 @@ extension IslandPanelTests {
                                               animated: true, showsAnimations: true, reduceMotion: false)
         let close = PanelTransition.forMovement(from: launcher, to: pill, at: 0, expanded: false,
                                                animated: true, showsAnimations: true, reduceMotion: false)
-        XCTAssertEqual(open?.duration, 0.18)
-        XCTAssertEqual(close?.duration, 0.12)
+        XCTAssertEqual(open?.duration, 0.11)
+        XCTAssertEqual(close?.duration, 0.09)
         for expanded in [false, true] {
             let from = expanded ? pill : launcher
             let to = expanded ? launcher : pill

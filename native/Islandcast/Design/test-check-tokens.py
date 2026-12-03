@@ -35,11 +35,11 @@ class UIStyleLintTest(unittest.TestCase):
 
     def test_tokens_include_grow_shrink_and_exclude_surface_timing_duplicates(self):
         tokens = json.loads((DESIGN / "tokens.json").read_text(encoding="utf-8"))
-        self.assertEqual(tokens["islandGrow"], 0.18)
-        self.assertEqual(tokens["islandShrink"], 0.12)
+        self.assertEqual(tokens["islandGrow"], 0.11)
+        self.assertEqual(tokens["islandShrink"], 0.09)
         role_tokens = (DESIGN / "RoleTokens.swift").read_text(encoding="utf-8")
-        self.assertIn("static let islandGrow: TimeInterval = 0.18", role_tokens)
-        self.assertIn("static let islandShrink: TimeInterval = 0.12", role_tokens)
+        self.assertIn("static let islandGrow: TimeInterval = 0.11", role_tokens)
+        self.assertIn("static let islandShrink: TimeInterval = 0.09", role_tokens)
         surface = (DESIGN / "Surface.swift").read_text(encoding="utf-8")
         self.assertNotIn("static let grow", surface)
         self.assertNotIn("static let shrink", surface)
@@ -65,7 +65,7 @@ class UIStyleLintTest(unittest.TestCase):
                     self.assertEqual(run.returncode, 1, run.stderr)
                     self.assertIn("Probe.swift:1: [floor:design-role-token] use a design role token", run.stderr)
 
-            source.write_text("let fill = Color(red: 14/255.0, green: 15/255.0, blue: 18/255.0)", encoding="utf-8")
+            source.write_text("let fill = Color(red: 2/255.0, green: 2/255.0, blue: 3/255.0)", encoding="utf-8")
             hint_run = self.run_checker(design, "--no-baseline")
             self.assertEqual(hint_run.returncode, 1, hint_run.stderr)
             self.assertIn("RoleTokens.islandSurface", hint_run.stderr)

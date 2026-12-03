@@ -11,9 +11,19 @@ The Island settings page stores `islandAppearance` in settings.json. Unknown or 
 - **Resting pill opacity**: the tint's alpha. Subtle 0.45, Balanced 0.60 (default), Solid 0.82.
 - **Reset to Defaults** restores all three.
 
-On a built-in display the pill hangs just below the menu bar, clear of the camera housing. Activity can widen the pill but never narrow it below the chosen size. A change moves the pill at once, from a task of its own.
+On a built-in display the core places the pill just below the menu bar, clear of the camera housing. The native shell overrides that on a display with a camera housing (`safeAreaInsets.top > 0`): the idle island is exactly the housing's size, flush with the screen's top edge, so nothing shows below the bezel and clicks pass through. An activity hangs below the housing as a chin, and the open panel keeps its top edge flush with the screen's top edge. Activity can widen the pill but never narrow it below the chosen size. A change moves the pill at once, from a task of its own.
 
-The native shell uses the display placement and size from core and responds to AppKit display changes. One nonactivating panel provides the resting pill and the launcher. Settings can become key in its own titled window. The pill uses native glass on macOS 26 and newer. It uses a solid surface on older systems and when Reduce Transparency or Increase Contrast is on.
+The native shell uses the display placement and size from core and responds to AppKit display changes. One nonactivating panel provides the resting pill and the launcher. Settings can become key in its own titled window. The pill uses native glass on macOS 26 and newer. It uses a solid surface on older systems and when Reduce Transparency or Increase Contrast is on. On a display with a camera housing the island is always opaque `#000000` and drawn with `NotchShape`, so it shows no seam against the housing.
+
+## Look
+
+The role tokens in `native/Islandcast/Design/tokens.json` hold the owner's picks from #231.
+
+- **Variant A**: module cards (`IslandCard`) sit inside the island. The island is `#000000`; the launcher and Settings are `#141519`. The open island's outline has a 24-point radius, cards and the launcher 14, rows and the Settings highlight 8, keycaps 4. Every rounded rectangle uses continuous corners.
+- **Standard density**: rows have 8 points of vertical padding; cards have 12 points of padding.
+- **Monochrome white**: selection, highlights, keycaps, card fills and progress are white at fixed opacities (`InterfaceDesign`), never the system accent. Status icons keep their meaning through `InterfaceDesign.good`, `warn`, `danger` and `destructive`. Increase Contrast adds a white outline at 0.46.
+- **Motion**: a critically damped spring (no overshoot, no bounce) moves the outline: 0.11 s out, 0.09 s back.
+- The open launcher's glass tint is fully opaque, so the resting pill opacity never dilutes the launcher's contrast.
 
 Code: `native/Islandcast/Island` (native panel and event handlers), `crates/core/src/island` (placement and activity priority), `crates/ui/src/island` (legacy pill and surfaces), the legacy panels in `crates/mac`.
 
@@ -24,7 +34,8 @@ Code: `native/Islandcast/Island` (native panel and event handlers), `crates/core
 - The blur is the system's (`NSVisualEffectView` behind the window). Use public AppKit API only, and nothing that needs a privacy permission, such as screen capture.
 - A placement rule covers every display layout: none, one, several, built-in only. Test it in `crates/core/src/island`.
 - Move the panel from a task of its own, never while gpui's app state is borrowed: gpui drops the scale update that a move to another display causes.
-- A surface that opens from the island grows out of the pill and shrinks back into it: 0.18 s out, 0.12 s back, or at once when the system reduces motion or General’s Show animations switch is off. A shrink that is turned around keeps growing from where it was.
+- A surface that opens from the island grows out of the pill and shrinks back into it: 0.11 s out, 0.09 s back, along a critically damped spring that never overshoots (`PanelTransition.curve`), or at once when the system reduces motion or General’s Show animations switch is off. A shrink that is turned around keeps growing from where it was.
+- Opening the launcher makes the panel key and puts the search field first at once, before the outline finishes growing, so typing works from the first frame.
 - The native panel grows around the launcher content, which keeps its layout while the outline moves. The resting pill returns when the shrink ends. The legacy app uses two panels.
 - The surface follows the outline frame by frame. The native panel requests display-link frames only while it moves. The legacy panel uses `Panel::set_outline`.
 - The resting pill shows one thing at a time, in this order: a level being shown, a ringing alarm, an archive notice, a low disk or low battery notice, a low Bluetooth battery notice, a script command's card, Dictation's recording or transcribing state, the countdown, the push badge, a download, the playing track, the System Monitor's warning. A click goes to what the pill shows. The visible activity widens the pill when its label needs more space. The native panel shows live alarm, system notice, script card, countdown, push, music and System Monitor activities. It tells the timer when the countdown becomes visible or covered, and stops page work when closing starts.
