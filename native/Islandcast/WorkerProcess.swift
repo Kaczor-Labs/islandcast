@@ -345,14 +345,28 @@ final class WorkerIndexBuild: @unchecked Sendable {
         let policy: Policy
     }
 
+    private enum State {
+        case pending, cancelled, committing
+    }
+
     private let lock = NSLock()
+    private let spawn: @Sendable (UInt64, Data) throws -> WorkerJob
+    private let commitIndex: @Sendable (Data, URL) throws -> Void
     private var started = false
-    private var cancelled = false
+    private var state = State.pending
     private var job: WorkerJob?
 
+    init(spawn: @escaping @Sendable (UInt64, Data) throws -> WorkerJob = { id, request in
+        try WorkerJob(id: id, kind: UInt8(IC_WORKER_INDEX), input: request)
+    }, commitIndex: @escaping @Sendable (Data, URL) throws -> Void = WorkerJob.commitIndex) {
+        self.spawn = spawn
+        self.commitIndex = commitIndex
+    }
+
     func cancel() {
-        let active = lock.withLock {
-            cancelled = true
+        let active = lock.withLock { () -> WorkerJob? in
+            guard state == .pending else { return nil }
+            state = .cancelled
             return job
         }
         active?.cancel()
@@ -363,7 +377,7 @@ final class WorkerIndexBuild: @unchecked Sendable {
         guard authorized() else { throw POSIXError(.EACCES) }
         guard destination.isFileURL else { throw POSIXError(.EINVAL) }
         try lock.withLock {
-            guard !started, !cancelled else { throw CancellationError() }
+            guard !started, state == .pending else { throw CancellationError() }
             started = true
         }
         let template = destination.deletingLastPathComponent().appendingPathComponent(".index-XXXXXX")
@@ -374,11 +388,15 @@ final class WorkerIndexBuild: @unchecked Sendable {
         let stage = String(decoding: path.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self)
         defer { unlink(stage) }
         let request = Data("ICJ1\n".utf8) + (try JSONEncoder().encode(Input(stage: stage, policy: policy)))
-        let active = try lock.withLock {
-            guard !cancelled else { throw CancellationError() }
-            let active = try WorkerJob(id: id, kind: UInt8(IC_WORKER_INDEX), input: request)
+        let active = try spawn(id, request)
+        let published = lock.withLock {
+            guard state == .pending else { return false }
             job = active
-            return active
+            return true
+        }
+        guard published else {
+            active.terminate()
+            throw CancellationError()
         }
         defer { lock.withLock { job = nil } }
         while let reply = try active.next() {
@@ -407,15 +425,16 @@ final class WorkerIndexBuild: @unchecked Sendable {
     }
 
     var isCancelled: Bool {
-        lock.withLock { cancelled }
+        lock.withLock { state == .cancelled }
     }
 
     private func commit(_ request: Data, to destination: URL, authorized: () -> Bool) throws {
         guard authorized() else { throw POSIXError(.EACCES) }
         try lock.withLock {
-            guard !cancelled else { throw CancellationError() }
-            try WorkerJob.commitIndex(request, to: destination)
+            guard state == .pending else { throw CancellationError() }
+            state = .committing
         }
+        try commitIndex(request, destination)
     }
 }
 
