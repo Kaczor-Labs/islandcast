@@ -224,11 +224,14 @@ def check_linkage(app: Path, folder: Path) -> None:
         raise CheckError("no nominated exports in the facade header")
     for arch in architectures(binary):
         graph = (folder / f"cargo-{arch}.txt").read_text()
-        nodes = re.findall(r"^(\d+)(\S+) (v\S+)", graph, re.MULTILINE)
-        children, stack = {}, []
-        for depth, name, version in nodes:
-            if int(depth) > len(stack):
+        nodes, children, stack = [], {}, []
+        for line in filter(str.strip, graph.splitlines()):
+            match = re.fullmatch(r"(\d+)(\S+) (v\S+)(?: .*)?", line)
+            # One root, and each line at most one level below the previous: anything else could re-parent crates.
+            if not match or int(match[1]) > len(stack) or (int(match[1]) == 0) != (not stack):
                 raise CheckError(f"{arch}: invalid native dependency graph")
+            depth, name, version = match.groups()
+            nodes.append((depth, name, version))
             del stack[int(depth):]
             if stack:
                 children.setdefault(stack[-1], set()).add(f"{name} {version}")
