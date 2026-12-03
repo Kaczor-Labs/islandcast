@@ -33,9 +33,10 @@ enum ViewSnapshot {
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         guard let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale,
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-            bytesPerRow: 0, bitsPerPixel: 0) else { throw Failure.noImage }
+            bitmapDataPlanes: nil, pixelsWide: Int((size.width * CGFloat(scale)).rounded()),
+            pixelsHigh: Int((size.height * CGFloat(scale)).rounded()), bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { throw Failure.noImage }
         bitmap.size = size
         host.cacheDisplay(in: host.bounds, to: bitmap)
         guard let data = bitmap.representation(using: .png, properties: [:]) else { throw Failure.noImage }
@@ -44,14 +45,35 @@ enum ViewSnapshot {
 
     // A capture never lands in the checkout, and never in a personal folder, where the write would also
     // raise a privacy prompt.
-    static func refuses(_ folder: URL) -> Bool {
+    static var closed: [URL] {
         let checkout = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         let personal = [FileManager.SearchPathDirectory.desktopDirectory, .documentDirectory, .downloadsDirectory]
             .flatMap { FileManager.default.urls(for: $0, in: .userDomainMask) }
-        let target = folder.resolvingSymlinksInPath().path
-        return ([checkout] + personal).map { $0.resolvingSymlinksInPath().path }
-            .contains { target == $0 || target.hasPrefix($0 + "/") }
+        return [checkout] + personal
+    }
+
+    // The one real path of a folder. A symlink, the `/private` alias and the letter case resolve only for
+    // what exists, so the deepest existing ancestor is resolved and the missing folders are appended. Nil
+    // when the path has no real form: `..` behind a symlink is not the parent its text names.
+    private static func realPath(_ folder: URL) -> String? {
+        guard !folder.pathComponents.contains("..") else { return nil }
+        var existing = folder.standardizedFileURL
+        var missing: [String] = []
+        while existing.path != "/", (try? existing.checkResourceIsReachable()) != true {
+            missing.insert(existing.lastPathComponent, at: 0)
+            existing.deleteLastPathComponent()
+        }
+        // The canonical path fixes the alias and the case, and leaves a symlink in the last place as it is.
+        guard let real = try? existing.resolvingSymlinksInPath().resourceValues(forKeys: [.canonicalPathKey])
+            .canonicalPath else { return nil }
+        return missing.reduce(URL(fileURLWithPath: real)) { $0.appendingPathComponent($1) }.path
+    }
+
+    // Refuses as well a folder whose real path cannot be told.
+    static func refuses(_ folder: URL, closed: [URL] = closed) -> Bool {
+        guard let target = realPath(folder) else { return true }
+        return closed.compactMap(realPath).contains { target == $0 || target.hasPrefix($0 == "/" ? $0 : $0 + "/") }
     }
 
     // Writes `<name>.png` into `folder`, a scratch folder the caller owns.

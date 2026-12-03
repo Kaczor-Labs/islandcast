@@ -58,6 +58,11 @@ final class ViewSnapshotTests: XCTestCase {
             XCTAssertNotEqual(data, try ViewSnapshot.png(of: Color.clear, size: surface.size),
                               "\(surface.name) drew nothing")
         }
+
+        // Half a point is a whole pixel at 2x.
+        let half = try ViewSnapshot.png(of: Color.clear, size: CGSize(width: 10.5, height: 20.5))
+        let image = try XCTUnwrap(NSBitmapImageRep(data: half))
+        XCTAssertEqual([image.pixelsWide, image.pixelsHigh], [21, 41])
     }
 
     // Byte-identical PNG data: every surface twice in turn from one fixture, so no state of an earlier
@@ -101,5 +106,66 @@ final class ViewSnapshotTests: XCTestCase {
             XCTAssertEqual($0 as? ViewSnapshot.Failure, .closedFolder(folder.path))
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    // A path names a closed folder in more ways than one, and only what exists resolves: a symlink, the
+    // `/private` alias of a system folder, another letter case, each followed by folders `write` would make.
+    @MainActor
+    func testRefusesEveryNameOfAClosedFolder() throws {
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = base.appendingPathComponent("Closed")
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: base) }
+        let link = base.appendingPathComponent("link")
+        try files.createSymbolicLink(at: link, withDestinationURL: root)
+        XCTAssertTrue(ViewSnapshot.refuses(link, closed: [root]), "a symlink")
+        XCTAssertTrue(ViewSnapshot.refuses(link.appendingPathComponent("missing/sub"), closed: [root]),
+                      "a missing folder behind a symlink")
+        // Behind a symlink `..` is the parent of the folder it points to, here the closed one.
+        try files.createDirectory(at: root.appendingPathComponent("inner"), withIntermediateDirectories: false)
+        let deep = base.appendingPathComponent("deep")
+        try files.createSymbolicLink(at: deep, withDestinationURL: root.appendingPathComponent("inner"))
+        XCTAssertTrue(ViewSnapshot.refuses(deep.appendingPathComponent("../missing"), closed: [root]),
+                      "a path that climbs out of a symlink with ..")
+
+        // The temporary directory is `/var/…`, an alias of `/private/var/…`.
+        let real = try XCTUnwrap(base.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)
+        let alias = try XCTUnwrap(real.hasPrefix("/private/") ? String(real.dropFirst("/private".count)) : nil,
+                                  "The temporary directory has no /private alias")
+        let named = { (path: String, child: String) in URL(fileURLWithPath: path).appendingPathComponent(child) }
+        XCTAssertTrue(ViewSnapshot.refuses(named(real, "Closed/missing"), closed: [named(alias, "Closed")]),
+                      "a missing folder under /private, closed by its alias")
+        XCTAssertTrue(ViewSnapshot.refuses(named(alias, "Closed/missing"), closed: [named(real, "Closed")]),
+                      "a missing folder under the alias, closed by /private")
+        XCTAssertTrue(ViewSnapshot.refuses(named(alias, "Closed/missing"), closed: [named(alias, "Absent"), root]),
+                      "a closed folder listed after one that does not exist")
+
+        // On a volume that tells letter case apart, another case is another folder.
+        let home = files.homeDirectoryForCurrentUser
+        if try root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == false {
+            XCTAssertTrue(ViewSnapshot.refuses(base.appendingPathComponent("closed/missing"), closed: [root]),
+                          "another letter case")
+        }
+        if try home.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == false {
+            XCTAssertTrue(ViewSnapshot.refuses(home.appendingPathComponent("desktop/captures")), "desktop in lower case")
+        }
+
+        for open in [base, base.appendingPathComponent("Closed-captures/missing"), named(real, "open")] {
+            XCTAssertFalse(ViewSnapshot.refuses(open, closed: [root]), open.lastPathComponent)
+        }
+
+        // The same through `write`, with the checkout behind the symlink.
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let made = tests.appendingPathComponent("missing-\(UUID().uuidString)")
+        let checkout = base.appendingPathComponent("checkout")
+        try files.createSymbolicLink(at: checkout, withDestinationURL: tests)
+        defer { try? files.removeItem(at: made) }
+        let folder = checkout.appendingPathComponent(made.lastPathComponent).appendingPathComponent("sub")
+        XCTAssertThrowsError(try ViewSnapshot.write(Color.clear, size: CGSize(width: 1, height: 1), named: "refused",
+                                                    in: folder)) {
+            XCTAssertEqual($0 as? ViewSnapshot.Failure, .closedFolder(folder.path))
+        }
+        XCTAssertFalse(files.fileExists(atPath: made.path), "write made a folder in the checkout")
     }
 }
