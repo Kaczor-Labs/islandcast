@@ -6,6 +6,112 @@ import XCTest
 
 final class CaptureTests: XCTestCase {
     @MainActor
+    func testSelectionFinishesOnceAndCancellationClosesItsPanels() async {
+        var finishes = 0
+        let selector = CaptureSelector(mode: .area, displays: [], windows: []) { _ in finishes += 1 }
+        selector.choose(nil)
+        selector.choose(nil)
+        XCTAssertEqual(finishes, 1)
+
+        _ = NSApplication.shared
+        let host = CaptureHost(directory: FileManager.default.temporaryDirectory)
+        let returned = expectation(description: "Cancelled selection returns")
+        var presented: CaptureSelector?
+        var task: Task<Void, Never>!
+        task = Task {
+            let result = await host.select(.area, displays: [], windows: []) { selector in
+                presented = selector
+                let panel = NSPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+                panel.isReleasedWhenClosed = false
+                selector.panels.append(panel)
+                task.cancel()
+            }
+            XCTAssertNil(result)
+            XCTAssertEqual(presented?.panels.count, 0)
+            returned.fulfill()
+        }
+        await fulfillment(of: [returned], timeout: 2)
+        if presented?.panels.isEmpty == false { presented?.choose(nil) }
+        await task.value
+    }
+
+    @MainActor
+    func testCancellingRecordingStartStopsAndDiscardsWithoutCompletion() async throws {
+        guard #available(macOS 15, *) else { return }
+        let folder = try CaptureFiles.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("Pending.mov")
+        try Data([1]).write(to: file)
+        let host = CaptureHost(directory: folder)
+        let (started, markStarted) = AsyncStream<Void>.makeStream()
+        let (pending, _) = AsyncStream<Void>.makeStream()
+        var stops = 0
+        var completions = 0
+        enum StopError: Error { case failed }
+        let record = CaptureRecording(file: file, stopCapture: {
+            stops += 1
+            throw StopError.failed
+        }) { _ in completions += 1 }
+        let task = Task {
+            try await host.startRecording(record) {
+                markStarted.finish()
+                for await _ in pending {}
+            }
+        }
+        for await _ in started {}
+        task.cancel()
+        try await task.value
+        XCTAssertEqual(stops, 1)
+        XCTAssertEqual(completions, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @MainActor
+    func testShutdownStopsRecordingAndClosesEditor() async throws {
+        let folder = try CaptureFiles.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await makeEditor(in: folder)
+        defer { editor.close() }
+        let host = CaptureHost(directory: folder)
+        host.editor = editor
+        var stops = 0
+        host.stop = { stops += 1 }
+        host.shutdown()
+        XCTAssertEqual(stops, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: editor.dragDirectory.path))
+    }
+
+    @MainActor
+    func testPendingDragCanWriteAfterEditorCloses() async throws {
+        let folder = try CaptureFiles.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await makeEditor(in: folder)
+        defer { editor.close() }
+        let provider = editor.drag { _, destination in
+            editor.close()
+            try Data([42]).write(to: destination)
+            return destination
+        }
+        let loaded = expectation(description: "Drag file loads after close")
+        provider.loadFileRepresentation(forTypeIdentifier: "public.png") { url, error in
+            defer { loaded.fulfill() }
+            XCTAssertNil(error)
+            guard let url else { return XCTFail("Missing drag file") }
+            XCTAssertEqual(try? Data(contentsOf: url), Data([42]))
+        }
+        await fulfillment(of: [loaded], timeout: 2)
+    }
+
+    @MainActor
+    private func makeEditor(in folder: URL) async throws -> CaptureEditor {
+        let data = Data(repeating: 255, count: 8 * 8 * 4)
+        let image = try XCTUnwrap(CaptureFrame.makeImage(data, width: 8, height: 8))
+        let frame = CaptureFrame(image: image, scale: 1)
+        let source = try await CaptureFiles.raw(frame, in: folder)
+        return try await CaptureEditor(source: source, dimensions: CaptureDimensions(frame), saveFolder: nil)
+    }
+
+    @MainActor
     func testScreenGrantDenialAndRevocationNeverAcquireFrames() async throws {
         for (requested, authorized) in [(false, false), (true, false), (true, true)] {
             let leases = PrivacyLeases(requestAccess: { service in

@@ -12,11 +12,11 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     private let directory: URL
     private let leases = PrivacyLeases()
     private var selector: CaptureSelector?
-    private var editor: CaptureEditor?
+    var editor: CaptureEditor?
     private var openingEditor = false
     private var trimmer: CaptureTrimmer?
     private var recording: AnyObject?
-    private var stop: (() -> Void)?
+    var stop: (() -> Void)?
     private var task: Task<Void, Never>?
     private var recovery: Task<Void, Never>?
     private var clipboardFolder: URL?
@@ -26,6 +26,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     private(set) var capturing = false
     private(set) var recordingActive = false
     private var reviewingRecording = false
+    private var shuttingDown = false
 
     var onSharing: ((Bool) -> Void)?
 
@@ -81,8 +82,13 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     }
 
     func shutdown() {
+        guard !shuttingDown else { return }
+        shuttingDown = true
         recovery?.cancel()
         cancel()
+        stop?()
+        editor?.close()
+        trimmer?.close()
         if let last { try? FileManager.default.removeItem(at: last.source.deletingLastPathComponent()) }
         if let clipboardFolder { try? FileManager.default.removeItem(at: clipboardFolder) }
     }
@@ -103,7 +109,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     }
 
     private func run(_ command: Command) {
-        guard task == nil, !recordingActive, !openingEditor else { return }
+        guard !shuttingDown, task == nil, !recordingActive, !openingEditor else { return }
         capturing = true
         task = Task { [weak self] in
             guard let self else { return }
@@ -188,7 +194,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     }
 
     private func editLast(replace: Bool = false) {
-        guard !openingEditor, preferences?.screenshots != false, let last else { return }
+        guard !shuttingDown, !openingEditor, preferences?.screenshots != false, let last else { return }
         if let editor {
             if replace { editor.requestClose { [weak self] in self?.editLast() } }
             else { editor.focus() }
@@ -201,26 +207,36 @@ final class CaptureHost: NSObject, NSMenuDelegate {
             defer { openingEditor = false }
             do {
                 let editor = try await CaptureEditor(source: last.source, dimensions: last.dimensions, saveFolder: saveFolder)
+                guard !shuttingDown else { editor.close(); return }
                 editor.onClose = { [weak self] in self?.editor = nil }
                 self.editor = editor
                 editor.show()
             } catch {
-                report(error)
+                if !shuttingDown { report(error) }
             }
         }
     }
 
-    private func select(
-        _ mode: CaptureSelector.Mode, displays: [CaptureDisplay], windows: [CaptureWindow]
+    func select(
+        _ mode: CaptureSelector.Mode, displays: [CaptureDisplay], windows: [CaptureWindow],
+        show: (CaptureSelector) -> Void = { $0.show() }
     ) async -> CaptureSelection? {
-        await withCheckedContinuation { continuation in
-            let selector = CaptureSelector(mode: mode, displays: displays, windows: windows) { [weak self] choice in
-                self?.selector = nil
-                continuation.resume(returning: choice)
+        let selector = CaptureSelector(mode: mode, displays: displays, windows: windows)
+        self.selector = selector
+        defer { self.selector = nil }
+        let selection = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                selector.finish = { continuation.resume(returning: $0) }
+                if Task.isCancelled {
+                    selector.choose(nil)
+                } else {
+                    show(selector)
+                }
             }
-            self.selector = selector
-            selector.show()
+        } onCancel: {
+            Task { @MainActor in selector.choose(nil) }
         }
+        return Task.isCancelled ? nil : selection
     }
 
     @available(macOS 15, *)
@@ -252,8 +268,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
         ).appendingPathExtension(preferences.container)
         let record = CaptureRecording(file: file) { [weak self] result in self?.recorded(result, preferences: preferences) }
         guard CGPreflightScreenCaptureAccess() else { throw CaptureFailure.denied }
-        recording = record
-        do {
+        try await startRecording(record) {
             if preferences.microphone {
                 try await CaptureGrant.run(leases, job: UInt64.random(in: 1...UInt64.max), service: .microphone) {
                     try await record.start(selection, preferences: preferences, excluding: exclusions)
@@ -261,15 +276,30 @@ final class CaptureHost: NSObject, NSMenuDelegate {
             } else {
                 try await record.start(selection, preferences: preferences, excluding: exclusions)
             }
+        }
+    }
+
+    @available(macOS 15, *)
+    func startRecording(_ record: CaptureRecording, start: () async throws -> Void) async throws {
+        recording = record
+        do {
+            try await start()
         } catch {
+            if Task.isCancelled {
+                await record.discard()
+                recording = nil
+                throw CancellationError()
+            }
             recording = nil
             throw error
         }
         if Task.isCancelled {
-            await record.stop()
+            await record.discard()
+            recording = nil
         } else if recording != nil {
             recordingActive = true
             stop = { Task { await record.stop() } }
+            record.didStart()
         }
     }
 
@@ -277,6 +307,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
         recording = nil
         stop = nil
         recordingActive = false
+        guard !shuttingDown else { return }
         switch result {
         case .success(let url):
             reviewingRecording = true
@@ -284,6 +315,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
                 guard let self else { return }
                 do {
                     let duration = try await AVURLAsset(url: url).load(.duration).seconds
+                    guard !shuttingDown else { return }
                     guard duration.isFinite, duration > 0 else { throw MediaWorker.Failure.movie }
                     let trimmer = CaptureTrimmer(source: url, duration: duration, preferences: preferences)
                     trimmer.onClose = { [weak self] in
@@ -298,7 +330,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
                     trimmer.show()
                 } catch {
                     reviewingRecording = false
-                    report(error)
+                    if !shuttingDown { report(error) }
                 }
             }
         case .failure(let error):

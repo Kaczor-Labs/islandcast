@@ -13,7 +13,7 @@ final class CaptureEditor: ObservableObject, Identifiable {
     private let saveFolder: URL?
     private var viewport: CGSize?
     private var lastPointer: TimeInterval?
-    private let dragDirectory: URL
+    let dragDirectory: URL
     private var exportTask: Task<Void, Never>?
     private var window: NSPanel?
 
@@ -211,10 +211,13 @@ final class CaptureEditor: ObservableObject, Identifiable {
         }
     }
 
-    func drag() -> NSItemProvider {
+    func drag(
+        write: @escaping @MainActor @Sendable (CaptureFrame, URL) async throws -> URL = {
+            try await CaptureFiles.write($0, to: $1)
+        }
+    ) -> NSItemProvider {
         let provider = NSItemProvider()
         let frames = render()
-        let folder = dragDirectory
         let name = CaptureFiles.screenshotName()
         provider.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier,
                                             fileOptions: [], visibility: .all) { completion in
@@ -223,7 +226,9 @@ final class CaptureEditor: ObservableObject, Identifiable {
                 do {
                     let frame = try await frames.value
                     try Task.checkCancellation()
-                    let result = try await CaptureFiles.write(frame, to: folder.appendingPathComponent(name))
+                    let folder = try CaptureFiles.temporaryDirectory()
+                    defer { try? FileManager.default.removeItem(at: folder) }
+                    let result = try await write(frame, folder.appendingPathComponent(name))
                     completion(result, false, nil)
                     progress.completedUnitCount = 1
                 } catch {
@@ -261,7 +266,7 @@ final class CaptureEditor: ObservableObject, Identifiable {
         }
     }
 
-    private func close() {
+    func close() {
         exportTask?.cancel()
         window?.close()
         window = nil
