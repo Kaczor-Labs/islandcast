@@ -276,3 +276,48 @@ extension IslandPanelTests {
         XCTAssertEqual(requests, ["/Applications/Fixture.app", "/Applications/Other.app"])
     }
 }
+
+final class SystemAdapterTests: XCTestCase {
+    @MainActor
+    func testAudioQueueMatchesEachCompletionByID() {
+        var requests: [String] = []
+        var completionID = 0
+        var results: [String] = []
+        let adapters = SystemAdapters { request in
+            let event = request["event"] as? String
+            switch event {
+            case "start", "stop":
+                return Data("true".utf8)
+            case "step_volume", "toggle_mute":
+                requests.append(event ?? "")
+                return Data("{\"id\":\(requests.count)}".utf8)
+            case "snapshot":
+                return Data("{\"audio_command\":{\"id\":\(completionID)}}".utf8)
+            default:
+                return nil
+            }
+        }
+        let changed = Notification.Name("IslandcastDisplaySoundChanged")
+        adapters.start()
+        defer { adapters.stop() }
+        XCTAssertTrue(adapters.runVolume("volume-up") { results.append($0 ?? "step") })
+        XCTAssertTrue(adapters.runVolume("toggle-mute") { results.append($0 ?? "mute") })
+        XCTAssertEqual(requests, ["step_volume"])
+
+        completionID = 2
+        NotificationCenter.default.post(name: changed, object: nil)
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertEqual(requests, ["step_volume"])
+
+        completionID = 1
+        NotificationCenter.default.post(name: changed, object: nil)
+        XCTAssertEqual(results, ["step"])
+        XCTAssertEqual(requests, ["step_volume", "toggle_mute"])
+        NotificationCenter.default.post(name: changed, object: nil)
+        XCTAssertEqual(results, ["step"])
+
+        completionID = 2
+        NotificationCenter.default.post(name: changed, object: nil)
+        XCTAssertEqual(results, ["step", "mute"])
+    }
+}

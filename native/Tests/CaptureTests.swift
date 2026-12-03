@@ -160,6 +160,8 @@ extension CaptureTests {
             XCTAssertTrue(panel.performTextCommand(try keyEvent(code: 0, character: key, modifiers: .command)))
         }
         XCTAssertEqual(field.commands, ["copy", "paste", "cut", "undo"])
+        XCTAssertTrue(panel.performTextCommand(try keyEvent(code: 6, character: "Z", modifiers: [.shift, .command])))
+        XCTAssertEqual(field.commands, ["copy", "paste", "cut", "undo", "redo"])
         XCTAssertFalse(panel.performTextCommand(try keyEvent(code: 0, character: "c", modifiers: [.command, .option])))
     }
 
@@ -183,7 +185,12 @@ private final class CommandTextView: NSTextView {
         testUndo.groupsByEvent = false
         testUndo.beginUndoGrouping()
         testUndo.registerUndo(withTarget: self) { view in
-            MainActor.assumeIsolated { view.commands.append("undo") }
+            MainActor.assumeIsolated {
+                view.commands.append("undo")
+                view.testUndo.registerUndo(withTarget: view) { view in
+                    MainActor.assumeIsolated { view.commands.append("redo") }
+                }
+            }
         }
         testUndo.endUndoGrouping()
     }

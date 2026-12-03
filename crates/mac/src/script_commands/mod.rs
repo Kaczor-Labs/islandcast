@@ -1,6 +1,7 @@
 //! Script commands on macOS: where the folder is, how it is chosen and opened, and the runner.
 //! The folder is read only when the launcher opens or Reload is pressed; nothing watches it.
 
+mod host;
 mod run;
 
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSWorkspace};
 use objc2_foundation::{NSString, NSURL, ns_string};
 
+pub use host::{Host, Job, directory, save_directory};
 pub use run::run;
 
 /// `~/.config/islandcast/commands`.

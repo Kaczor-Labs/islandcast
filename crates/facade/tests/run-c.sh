@@ -10,6 +10,11 @@ if [[ ${IC_ASAN:-0} == 1 ]]; then
 fi
 if [[ $(uname -s) == Linux ]]; then
     flags+=(-ldl -lpthread -lm)
+else
+    flags+=(-Wl,-dead_strip)
+    for framework in AppKit Foundation ApplicationServices Carbon ColorSync CoreAudio CoreFoundation CoreGraphics IOKit QuartzCore; do
+        flags+=(-framework "$framework")
+    done
 fi
 
 "${CC:-cc}" -I "$facade/include" \
