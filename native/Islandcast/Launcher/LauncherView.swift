@@ -247,6 +247,7 @@ private struct EditorView: NSViewRepresentable {
     func makeCoordinator() -> SearchEditor { editor }
 
     func updateNSView(_ view: NSView, context: Context) {
+        editor.reattach(to: view)
         editor.display(query)
     }
 

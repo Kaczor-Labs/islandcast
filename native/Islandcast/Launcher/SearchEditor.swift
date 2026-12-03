@@ -7,18 +7,28 @@ final class SearchEditor: NSTextView {
     var onShortcut: (NSEvent) -> Bool = { _ in false }
     private var inputDepth = 0
     private var published = ""
-    private var hosts: [NSView] = []
+    private struct Host { weak var view: NSView? }
+    private var hosts: [Host] = []
 
     // SwiftUI can build a second host for the search bar and free one of them later. Freeing the
-    // host that holds the editor would take it out of the window, so it moves to the one left.
+    // host that holds the editor would take it out of the window, so it moves to a host still
+    // mounted, and a new host outside the window never takes it from one inside.
     func mount(in host: NSView) {
-        hosts.append(host)
+        hosts = hosts.filter { $0.view != nil } + [Host(view: host)]
+        if let current = superview, current.window != nil, host.window == nil,
+           hosts.contains(where: { $0.view === current }) { return }
         attach(to: host)
     }
 
     func unmount(from host: NSView) {
-        hosts.removeAll { $0 === host }
-        if superview === host, let next = hosts.last { attach(to: next) }
+        hosts.removeAll { $0.view == nil || $0.view === host }
+        guard superview === host else { return }
+        let live = hosts.compactMap(\.view)
+        if let next = live.last(where: { $0.window != nil }) ?? live.last { attach(to: next) }
+    }
+
+    func reattach(to host: NSView) {
+        if window == nil, host.window != nil { attach(to: host) }
     }
 
     private func attach(to host: NSView) {

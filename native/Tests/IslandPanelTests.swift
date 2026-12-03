@@ -713,20 +713,20 @@ extension IslandPanelTests {
         defer { core.close() }
         let preferences = Preferences(file: FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("settings.json"))
-        preferences.save(["islandAppearance": ["displays": "primaryDisplay"]], notify: false)
+        preferences.save(["islandAppearance": ["displays": "primaryDisplay"], "launcherSearchScopes": []], notify: false)
         let launcher = Launcher(core: core, preferences: preferences)
         let pages = IslandPages(core: core, preferences: preferences, launcher: launcher)
         let controller = PanelController(core: core, preferences: preferences, launcher: launcher,
                                          pushes: PushBoard(core: core), clipboard: ClipboardMonitor(), pages: pages)
         var settingsOpened = 0
         launcher.showSettings = { _ in settingsOpened += 1 }
-        launcher.runPageCommand = { _, _ in XCTFail("Page command") }
         launcher.runWindowAction = { _ in XCTFail("Window action") }
         launcher.runNoiseControl = { _ in XCTFail("Noise control"); return nil }
         launcher.runVolume = { _, _ in XCTFail("Volume"); return true }
         launcher.runSystemAction = { _, _, _ in XCTFail("System action") }
         launcher.load()
         controller.connectPages()
+        launcher.runPageCommand = { _, _ in XCTFail("Page command") }
         let panel = controller.makePanel()
         controller.place()
         defer { controller.close(animated: false); panel.orderOut(nil) }
@@ -772,6 +772,37 @@ extension IslandPanelTests {
         spin { panel.frame == resting }
         XCTAssertFalse(panel.isKeyWindow)
         XCTAssertEqual(panel.frame, resting)
+    }
+
+    @MainActor
+    func testSearchEditorStaysInAMountedHostAndHoldsNone() {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+        let root = NSView()
+        window.contentView = root
+        let editor = SearchEditor()
+        let live = NSView()
+        root.addSubview(live)
+        editor.mount(in: live)
+        XCTAssertTrue(editor.window === window)
+
+        weak var transient: NSView?
+        autoreleasepool {
+            let host = NSView()
+            transient = host
+            editor.mount(in: host)
+            XCTAssertTrue(editor.superview === live, "A host outside the window took the editor")
+        }
+        XCTAssertNil(transient, "The editor keeps a freed host alive")
+
+        let detached = NSView()
+        let rebuilt = NSView()
+        root.addSubview(rebuilt)
+        editor.mount(in: rebuilt)
+        editor.mount(in: detached)
+        XCTAssertTrue(editor.superview === rebuilt)
+        editor.unmount(from: rebuilt)
+        XCTAssertTrue(editor.superview === live, "The editor left the window for a detached host")
     }
 
     @MainActor
