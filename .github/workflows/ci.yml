@@ -25,8 +25,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: python3 native/Islandcast/Design/check-tokens.py
       - run: python3 -B scripts/test-release-qualify.py
-      - run: python3 -m unittest scripts/test-rollback-rehearsal.py
-      - run: python3 -m unittest scripts/test-ci-runner.py
+      - run: python3 -B -m unittest scripts/test-rollback-rehearsal.py
+      - run: python3 -B -m unittest scripts/test-ci-runner.py
       - name: Reject background polling and local paths
         run: |
           python3 -B -m unittest scripts/test-repo-guards.py

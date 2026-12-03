@@ -5,7 +5,7 @@ import XCTest
 
 final class WorkerTests: XCTestCase {
     func testSpawnClosesUnrelatedDescriptorsAndReaps() throws {
-        let source = open("/dev/null", O_RDONLY)
+        let source = open("/dev/null", O_RDONLY | O_CLOEXEC)
         guard source >= 0 else { throw POSIXError(.EIO) }
         defer { close(source) }
         let unrelated = fcntl(source, F_DUPFD, 40)
@@ -16,6 +16,7 @@ final class WorkerTests: XCTestCase {
             executable: "/bin/sh",
             arguments: ["-c", "test ! -e /dev/fd/\(unrelated) && printf ready >&3"]
         )
+        XCTAssertEqual(fcntl(child.connection.fileDescriptor, F_GETFD), FD_CLOEXEC)
         let pid = child.pid
         var ready = pollfd(fd: child.connection.fileDescriptor, events: Int16(POLLIN), revents: 0)
         guard poll(&ready, 1, 2_000) == 1 else { return XCTFail("The child did not report its descriptors") }

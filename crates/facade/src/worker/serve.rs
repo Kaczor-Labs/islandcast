@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn host_loss_after_cancel_bounds_the_remaining_extraction() {
-        let (host, worker) = UnixStream::pair().unwrap();
+        let (host, worker) = crate::worker_tests::sockets();
         let (cancelled, observed_cancel) = mpsc::channel();
         let (expired, observed_expiry) = mpsc::channel();
         let grace = Duration::from_millis(20);
@@ -505,7 +505,7 @@ mod tests {
         observed_cancel
             .recv_timeout(Duration::from_secs(2))
             .unwrap();
-        drop(host);
+        crate::worker_tests::close_socket(host);
         assert_eq!(
             runner.join().unwrap().unwrap_err().kind(),
             ErrorKind::BrokenPipe

@@ -1,8 +1,11 @@
 use std::io::{self, ErrorKind, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::sync::{
+    Mutex, MutexGuard, PoisonError,
+    mpsc::{self, Receiver},
+};
+use std::time::{Duration, Instant};
 use std::{path::Path, ptr, slice, thread};
 
 use core_rules::worker::{Frame, Kind, Message};
@@ -50,10 +53,25 @@ fn next(worker: *mut IcWorker) -> (i32, u8, u64, Vec<u8>) {
     }
 }
 
-fn sockets() -> (UnixStream, UnixStream) {
+// Process creation can copy descriptors before close-on-exec takes effect (fork/exec on
+// Linux, posix_spawn on Darwin). Rust also sets close-on-exec after socketpair on Darwin.
+// Serialize test socket creation, closes that must produce EOF or a broken pipe, and spawns.
+static SPAWN: Mutex<()> = Mutex::new(());
+
+pub(crate) fn lock_spawn() -> MutexGuard<'static, ()> {
+    SPAWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn sockets() -> (UnixStream, UnixStream) {
+    let _spawn = lock_spawn();
     let (host, worker) = UnixStream::pair().unwrap();
     host.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     (host, worker)
+}
+
+pub(crate) fn close_socket(socket: UnixStream) {
+    let _spawn = lock_spawn();
+    drop(socket);
 }
 
 fn run_worker<T: Send + 'static>(worker: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
@@ -154,7 +172,7 @@ fn host_death_unblocks_a_worker_waiting_for_an_answer() {
     assert_eq!(next(job).1, Message::Question as u8);
     // SAFETY: The job has no overlapping calls and is closed exactly once.
     assert_eq!(unsafe { ic_worker_close(job) }, OK);
-    drop(host);
+    close_socket(host);
     assert!(
         runner
             .recv_timeout(Duration::from_secs(5))
@@ -209,14 +227,20 @@ fn a_stalled_writer_cancels_the_job() {
 fn failed_cancel_write_does_not_turn_premature_eof_into_a_clean_end() {
     let (host, peer) = sockets();
     let job = open(&host, Kind::Web, b"");
-    drop(peer);
+    close_socket(peer);
+    let started = Instant::now();
     // SAFETY: The job is live, and Cancel's payload is empty.
     let send = unsafe { ic_worker_send(job, Message::Cancel as u8, 0, ptr::null(), 0) };
+    let elapsed = started.elapsed();
     let first_read = next(job).0;
     let second_read = next(job).0;
     // SAFETY: The job is closed exactly once and has no overlapping calls.
     assert_eq!(unsafe { ic_worker_close(job) }, OK);
-    assert_eq!(send, crate::INTERNAL);
+    assert_eq!(send, crate::INTERNAL, "Cancel write took {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "Cancel write took {elapsed:?}"
+    );
     assert_eq!(first_read, crate::INVALID_ENVELOPE);
     assert_eq!(second_read, crate::INVALID_ENVELOPE);
 }
@@ -245,7 +269,6 @@ fn abi_publication_never_replaces_an_existing_destination() {
 #[test]
 fn closing_the_host_kills_and_reaps_a_running_tool() {
     use std::fs;
-    use std::time::Instant;
 
     use rustix::io::Errno;
     use rustix::process::{Pid, WaitOptions, waitpid};
@@ -266,6 +289,7 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
         assert_eq!(group, 1);
         assert_ne!(status, OK);
     });
+    let spawn = lock_spawn();
     let job = open(&host, Kind::Tools, payload.as_bytes());
     assert_eq!(next(job).1, Message::Hello as u8);
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -282,9 +306,10 @@ fn closing_the_host_kills_and_reaps_a_running_tool() {
         }
         thread::sleep(Duration::from_millis(5));
     };
+    drop(spawn);
     // SAFETY: The job has no overlapping calls and is closed exactly once.
     assert_eq!(unsafe { ic_worker_close(job) }, OK);
-    drop(host);
+    close_socket(host);
     runner
         .recv_timeout(Duration::from_secs(5))
         .expect("worker did not finish");
