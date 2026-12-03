@@ -105,6 +105,15 @@ impl Restore {
     }
 }
 
+impl Drop for Restore {
+    fn drop(&mut self) {
+        if let Some(lock) = &self.lock {
+            // A child forked before its exec shares this open file description; closing alone leaves it locked.
+            let _ = lock.unlock();
+        }
+    }
+}
+
 fn validated_stage(parent: &Path, token: &str) -> io::Result<PathBuf> {
     let path = Path::new(token);
     if !token.starts_with(backup::STAGE_PREFIX)
@@ -117,4 +126,31 @@ fn validated_stage(parent: &Path, token: &str) -> io::Result<PathBuf> {
         return Err(io::Error::other("Invalid restore stage."));
     }
     Ok(stage)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Input, Restore};
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn closing_restore_releases_the_lock_a_duplicate_descriptor_shares() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("Data");
+        std::fs::create_dir(&data).unwrap();
+        let mut first = Restore::default();
+        assert_eq!(
+            first.update(Input::Startup, &data),
+            json!({"ready": true, "restored": false})
+        );
+        let inherited = first.lock.as_ref().unwrap().try_clone().unwrap();
+        drop(first);
+        assert_eq!(
+            Restore::default().update(Input::Startup, &data),
+            json!({"ready": true, "restored": false})
+        );
+        drop(inherited);
+    }
 }
