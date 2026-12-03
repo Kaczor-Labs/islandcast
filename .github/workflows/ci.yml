@@ -82,8 +82,8 @@ jobs:
       - run: cargo $GC test -p islandcast-facade --no-run --locked
       - run: cargo test -p islandcast-facade --locked
       # The panel_keyboard integration test needs an AppKit window session.
-      - run: cargo $GC test -p islandcast-mac --locked --lib --test romanization --no-run
-      - run: cargo test -p islandcast-mac --locked --lib --test romanization
+      - run: cargo $GC test -p islandcast-mac -p islandcast-mac-backup --locked --lib --test romanization --no-run
+      - run: cargo test -p islandcast-mac -p islandcast-mac-backup --locked --lib --test romanization
       - run: cargo $GC build --release --locked
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Allocate native build directory

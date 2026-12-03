@@ -144,9 +144,11 @@ class WorkflowRunnerTest(unittest.TestCase):
         workflow = (WORKFLOWS / "ci.yml").read_text()
         macos = workflow.partition("\n  macos:\n")[2]
         macos = re.split(r"^  [\w-]+:$", macos, maxsplit=1, flags=re.MULTILINE)[0]
-        commands = re.findall(r"^      - run: (cargo test .+)$", macos, re.MULTILINE)
+        commands = re.findall(r"^      - run: (cargo (?:\$GC )?test .+)$", macos, re.MULTILINE)
         self.assertIn("cargo test -p islandcast-facade --locked", commands)
-        self.assertIn("cargo test -p islandcast-mac --locked --lib --test romanization", commands)
+        mac_targets = "-p islandcast-mac -p islandcast-mac-backup --locked --lib --test romanization"
+        self.assertIn(f"cargo test {mac_targets}", commands)
+        self.assertIn(f"cargo $GC test {mac_targets} --no-run", commands)
 
     def test_native_build_directory_is_fresh_for_each_job(self):
         workflow = (WORKFLOWS / "ci.yml").read_text()
