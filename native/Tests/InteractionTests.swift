@@ -374,6 +374,74 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(island.preferences.values["launcherShowsSuggestions"] as? Bool, nil, "The press changed another toggle")
     }
 
+    // Capture: the page switches a feature on, the launcher lists its command, and the recorder stores a
+    // shortcut, ignores a plain key and leaves on Escape.
+    @MainActor
+    func testCapturePageSwitchesAFeatureAndRecordsItsShortcut() throws {
+        let island = LiveIsland(files: ["capture-fixture": ""])
+        defer { island.stop() }
+        island.settings.show(about: false)
+        let window = try XCTUnwrap(island.settingsWindow, "Settings did not open")
+        let pick = "command:nc-pick-color"
+        let command = { island.capture.state?.commands.first { $0.id == pick } }
+        let listed = {
+            island.launcher.query("pick color")
+            return island.launcher.screen.rows.first { $0.item == pick }
+        }
+        press(AccessibilityID.settingsSidebar(.capture), in: window)
+        settle("The Capture page did not load") { island.capture.state != nil }
+        XCTAssertEqual(command()?.enabled, false)
+        XCTAssertNil(listed(), "A command behind a disabled switch is in the launcher")
+
+        press(CaptureSettingsView.toggleID("colorPicker"), in: window)
+        settle("The switch did not save") { command()?.enabled == true }
+        XCTAssertNotNil(listed())
+
+        press(CaptureSettingsView.recorderID(pick), in: window)
+        XCTAssertEqual(island.capture.recording, pick)
+        type("x", in: window)
+        XCTAssertEqual(island.capture.recording, pick, "A key that cannot be a shortcut ended the recording")
+        key(8, "c", [.command, .control], in: window)
+        settle("The shortcut was not stored") { command()?.keycaps == ["⌃", "⌘", "C"] }
+        XCTAssertNil(island.capture.recording)
+        XCTAssertEqual(listed()?.keycaps, ["⌃", "⌘", "C"])
+
+        press(CaptureSettingsView.recorderID(pick), in: window)
+        key(.escape, in: window)
+        XCTAssertNil(island.capture.recording)
+        XCTAssertEqual(command()?.keycaps, ["⌃", "⌘", "C"])
+        XCTAssertTrue(window.isVisible)
+    }
+
+    // A notice outranks the pill's activities. It takes clicks only when it has somewhere to go.
+    @MainActor
+    func testANoticeWidensThePillAndOnlyAnActionTakesClicks() {
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        island.controller.showNotice(IslandNotice(text: "Recognizing text…", symbol: "text.viewfinder", progress: true))
+        XCTAssertGreaterThan(panel.frame.width, island.resting.width)
+        XCTAssertTrue(panel.ignoresMouseEvents, "A notice without an action must stay click-through")
+
+        island.controller.showNotice(IslandNotice(text: String(repeating: "A long first line ", count: 20), symbol: "text.viewfinder"))
+        island.controller.endProgress()
+        XCTAssertEqual(panel.frame.width, IslandCanvas.noticeWidth, "Ending progress removed a later notice")
+
+        var opened = 0
+        island.controller.showNotice(IslandNotice(text: "Capture Text is off", symbol: "text.viewfinder", failure: true) {
+            opened += 1
+        })
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        click(NSPoint(x: panel.frame.width / 2, y: panel.frame.height / 2), in: panel)
+        settle("A click on the notice did not run its action") { opened == 1 }
+        XCTAssertEqual(panel.frame.width, island.resting.width)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+
+        island.controller.showNotice(IslandNotice(text: "Recognizing text…", symbol: "text.viewfinder", progress: true))
+        island.controller.endProgress()
+        XCTAssertEqual(panel.frame.width, island.resting.width)
+    }
+
     // Launcher sub-views: each opens from the launcher, takes a typed filter, and Escape clears the
     // filter, then returns to the root launcher.
 

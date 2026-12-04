@@ -18,6 +18,7 @@ final class LiveIsland {
     let pushes: PushBoard
     let hotKey: LauncherHotKey
     let settings: SettingsController
+    let capture: CaptureSettings
     let scripts = ScriptCommands(root: [])
     let text: TextHost
     let board = NSPasteboard.withUniqueName()
@@ -82,8 +83,12 @@ final class LiveIsland {
         controller = PanelController(core: core, preferences: preferences, launcher: launcher, pushes: pushes,
                                      clipboard: clipboard, pages: pages)
         hotKey = LauncherHotKey(core: core, preferences: preferences) {}
+        // The capture store is a file of its own in the temporary folder; no capture, pasteboard or hot key is touched.
+        capture = CaptureSettings(directory: folder)
         settings = SettingsController(core: core, preferences: preferences, launcher: launcher, hotKey: hotKey,
-                                      pages: pages, text: text, backup: BackupPageState(host: text))
+                                      pages: pages, text: text, backup: BackupPageState(host: text), capture: capture)
+        capture.decide = { [unowned self] in hotKey.decide($0) }
+        capture.onChange = { [unowned self] _ in launcher.refreshCapture() }
         launcher.showSettings = { [unowned self] about in
             recorder.add(about ? "about" : "settings")
             guard mountsSettings else { return }

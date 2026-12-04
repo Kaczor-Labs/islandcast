@@ -7,6 +7,7 @@ enum SettingsPage: String, CaseIterable {
     case applications = "Applications"
     case actions = "System Actions"
     case smallTools = "Small Tools"
+    case capture = "Capture"
     case clipboard = "Clipboard"
     case clipboardFiles = "Clipboard & Files"
     case quicklinks = "Quicklinks"
@@ -21,6 +22,7 @@ enum SettingsPage: String, CaseIterable {
         case .applications: "square.grid.2x2"
         case .actions: "bolt"
         case .smallTools: "wrench.and.screwdriver"
+        case .capture: "camera.viewfinder"
         case .clipboard: "list.clipboard"
         case .clipboardFiles: "doc.on.clipboard"
         case .quicklinks: "link"
@@ -42,6 +44,7 @@ enum SettingsPage: String, CaseIterable {
         case .applications: ["Enable Applications", "Search Scopes"]
         case .actions: ["Enable System Actions"]
         case .smallTools: ["Island Timer"]
+        case .capture: ["Screenshots", "Screen Recording", "Color Picker"]
         case .clipboard: ["Enable Clipboard History", "Search text in images and PDFs"]
         case .clipboardFiles: ["Clean Copied Links"]
         case .quicklinks: ["Enable Quicklinks", "Import quicklinks", "Export quicklinks"]

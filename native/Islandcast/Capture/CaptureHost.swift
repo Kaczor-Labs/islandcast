@@ -1,5 +1,5 @@
 // Ported from the reference app, ScreenRecording/Service/ScreenRecordingModule.swift (fa0347111a49e004c6fe2ea2f0491eb41c5d1b1b).
-// AGPL-3.0-or-later. Via Islandcast's crates/app/src/capture/recording.rs.
+// AGPL-3.0-or-later. Via Islandcast's former crates/app/src/capture.rs and crates/app/src/capture/recording.rs.
 
 import AppKit
 import AVFoundation
@@ -7,8 +7,41 @@ import ScreenCaptureKit
 
 @MainActor
 final class CaptureHost: NSObject, NSMenuDelegate {
-    enum Command { case stillArea, stillScreen, recordArea, recordWindow, recordScreen }
+    // The raw value is the command's launcher ID in the Rust catalogue.
+    enum Command: String {
+        case stillArea = "command:nc-screenshot-area"
+        case stillScreen = "command:nc-screenshot-display"
+        case edit = "command:nc-edit-last-screenshot"
+        case text = "command:nc-capture-text"
+        case recordArea = "command:nc-record-area"
+        case recordWindow = "command:nc-record-window"
+        case recordScreen = "command:nc-record-screen"
+        case pickColor = "command:nc-pick-color"
 
+        var title: String {
+            switch self {
+            case .stillArea: "Capture Area"
+            case .stillScreen: "Capture Screen"
+            case .edit: "Edit Last Screenshot"
+            case .text: "Capture Text"
+            case .recordArea: "Record Area"
+            case .recordWindow: "Record Window"
+            case .recordScreen: "Record Screen"
+            case .pickColor: "Pick Color"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .text: "text.viewfinder"
+            case .pickColor: "eyedropper"
+            case .recordArea, .recordWindow, .recordScreen: "record.circle"
+            default: "camera"
+            }
+        }
+    }
+
+    let settings: CaptureSettings
     private let directory: URL
     private let leases = PrivacyLeases()
     private var selector: CaptureSelector?
@@ -17,10 +50,13 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     private var trimmer: CaptureTrimmer?
     private var recording: AnyObject?
     private var stop: (() -> Void)?
-    private var task: Task<Void, Never>?
+    private(set) var task: Task<Void, Never>?
     private var recovery: Task<Void, Never>?
     private var clipboardFolder: URL?
     private var last: (source: URL, dimensions: CaptureDimensions)?
+    private var running: Command?
+    // The pending eyedropper. Switching Color Picker off clears it, so its result cannot publish.
+    private var sampling: UInt64?
 
     private(set) var preferences: CapturePreferences?
     private(set) var capturing = false
@@ -31,11 +67,29 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     private var terminationDeadline: Timer?
 
     var onSharing: ((Bool) -> Void)?
+    var onState: (CaptureState) -> Void = { _ in }
+    var onNotice: (IslandNotice) -> Void = { _ in }
+    var endProgress: () -> Void = {}
+    var showSettings: () -> Void = {}
+    var warm: () -> Void = { CaptureText.warm() }
+    var recognize: (CaptureFrame) async throws -> CaptureText.Reading = { try await CaptureText.read($0) }
+    var copyText: (String) -> Bool = { text in
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString(text, forType: .string)
+    }
+    var sample: () async -> NSColor? = {
+        let sampler = NSColorSampler()
+        return await withCheckedContinuation { reply in sampler.show { reply.resume(returning: $0) } }
+    }
 
     init(directory: URL, editor: CaptureEditor? = nil, stop: (() -> Void)? = nil) {
         self.directory = directory
         self.editor = editor
         self.stop = stop
+        settings = CaptureSettings(directory: directory)
+        super.init()
+        settings.onChange = { [weak self] in self?.changed($0) }
+        settings.copy = { [weak self] in self?.copyRecent($0) }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -55,6 +109,9 @@ final class CaptureHost: NSObject, NSMenuDelegate {
             _ = add("Capture Area", action: #selector(captureArea), enabled: screenshots)
             _ = add("Capture Screen", action: #selector(captureScreen), enabled: screenshots)
             _ = add("Edit Last Screenshot", action: #selector(edit), enabled: screenshots && last != nil)
+            _ = add("Capture Text", action: #selector(captureText), enabled: screenshots)
+            menu.addItem(.separator())
+            _ = add("Pick Color", action: #selector(pickColor), enabled: preferences?.colorPicker == true && sampling == nil)
             menu.addItem(.separator())
             let recording = preferences?.recordingEnabled == true
             add("Screen Recording", action: #selector(toggleRecording)).state = recording ? .on : .off
@@ -69,6 +126,8 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     @objc private func captureArea() { run(.stillArea) }
     @objc private func captureScreen() { run(.stillScreen) }
     @objc private func edit() { editLast() }
+    @objc private func captureText() { run(.text) }
+    @objc private func pickColor() { run(.pickColor) }
     @objc private func cancelCapture() { cancel() }
     @objc private func stopRecording() { stop?() }
     @objc private func toggleRecording() { setRecording(preferences?.recordingEnabled != true) }
@@ -79,10 +138,42 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     func prepare() {
         recovery = Task { [weak self] in
             guard let self else { return }
-            self.preferences = try? await CapturePreferences.load(from: self.directory)
-            if let preferences { onSharing?(preferences.captureSharesHost) }
+            _ = await settings.apply().value
             await recoverPending()
         }
+    }
+
+    // Every stored change arrives here: from Settings, the menu, a pick and the first read.
+    private func changed(_ state: CaptureState) {
+        let started = state.preferences.screenshots && preferences?.screenshots != true
+        preferences = state.preferences
+        if started { warm() }
+        if !state.preferences.colorPicker { sampling = nil }
+        if !state.preferences.screenshots, let running, [.stillArea, .stillScreen, .text].contains(running) {
+            cancel()
+            endProgress()
+        }
+        onSharing?(state.preferences.captureSharesHost)
+        onState(state)
+    }
+
+    // The Island page owns the sharing switch; the capture store follows it.
+    func setSharing(_ share: Bool) {
+        guard let preferences, preferences.captureSharesHost != share else { return }
+        settings.set("captureSharesHost", share)
+    }
+
+    func run(id: String) {
+        if let command = Command(rawValue: id) { run(command) }
+    }
+
+    private func off(_ command: Command) {
+        onNotice(IslandNotice(text: "\(command.title) is off", symbol: command.symbol, failure: true,
+                              action: { [weak self] in self?.showSettings() }))
+    }
+
+    private func fail(_ text: String, _ command: Command) {
+        onNotice(IslandNotice(text: text, symbol: command.symbol, failure: true))
     }
 
     func terminationDecision(
@@ -129,13 +220,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     }
 
     private func setRecording(_ enabled: Bool) {
-        Task {
-            do {
-                preferences = try await CapturePreferences.load(from: directory, recording: enabled)
-            } catch {
-                report(error)
-            }
-        }
+        settings.set("recordingEnabled", enabled)
     }
 
     private func cancel() {
@@ -143,25 +228,36 @@ final class CaptureHost: NSObject, NSMenuDelegate {
         selector?.choose(nil)
     }
 
-    private func run(_ command: Command) {
+    func run(_ command: Command) {
+        if command == .pickColor {
+            pick()
+            return
+        }
         guard !shuttingDown, task == nil, !recordingActive, !openingEditor else { return }
         capturing = true
+        running = command
         task = Task { [weak self] in
             guard let self else { return }
-            defer { self.task = nil; self.capturing = false }
+            defer { self.task = nil; self.capturing = false; self.running = nil }
             do {
+                // A shortcut reaches a command whose switch is off; the stored switch decides.
                 let preferences = try await CapturePreferences.load(from: directory)
                 self.preferences = preferences
                 self.onSharing?(preferences.captureSharesHost)
                 try Task.checkCancellation()
                 let id = UInt64.random(in: 1...UInt64.max)
-                if command == .stillArea || command == .stillScreen {
-                    guard preferences.screenshots else { return }
+                if command == .edit {
+                    guard preferences.screenshots else { return off(command) }
+                    guard last != nil else { return fail("No screenshot to edit yet.", command) }
+                    editLast()
+                } else if command == .stillArea || command == .stillScreen || command == .text {
+                    guard preferences.screenshots else { return off(command) }
                     try await CaptureGrant.run(leases, job: id) {
                         try await self.still(command, preferences: preferences)
                     }
                 } else {
-                    guard preferences.recordingEnabled, !reviewingRecording else { return }
+                    guard preferences.recordingEnabled else { return off(command) }
+                    guard !reviewingRecording else { return }
                     guard #available(macOS 15, *) else { throw CaptureFailure.oldSystem }
                     try await CaptureGrant.run(leases, job: id) {
                         try await self.beginRecording(command, preferences: preferences)
@@ -183,7 +279,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
 
     private func still(_ command: Command, preferences: CapturePreferences) async throws {
         let frame: CaptureFrame
-        if command == .stillArea {
+        if command != .stillScreen {
             let (displays, windows) = try await CaptureAcquisition.freeze(excluding: exclusions(preferences))
             try Task.checkCancellation()
             guard case .still(let result)? = await select(.still, displays: displays, windows: windows) else { return }
@@ -193,6 +289,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
             frame = try await CaptureAcquisition.screen(at: pointer, excluding: exclusions(preferences))
         }
         try Task.checkCancellation()
+        if command == .text { return await readText(frame) }
         let folder = try CaptureFiles.temporaryDirectory()
         let source: URL
         do {
@@ -226,6 +323,79 @@ final class CaptureHost: NSObject, NSMenuDelegate {
                 to: destination.appendingPathComponent(CaptureFiles.screenshotName()), authorize: authorize)
             if preferences.destination == .both { try? await CaptureFiles.copyPNG(output) }
         }
+    }
+
+    // Text capture reads the selection in memory, so the last screenshot stays the original.
+    func readText(_ frame: CaptureFrame) async {
+        onNotice(IslandNotice(text: "Recognizing text…", symbol: Command.text.symbol, progress: true))
+        do {
+            let reading = try await recognize(frame)
+            // A result from a switched-off feature cannot publish.
+            guard !Task.isCancelled, try await CapturePreferences.load(from: directory).screenshots else {
+                return endProgress()
+            }
+            guard let first = reading.first else { return fail("No text found in the selected area.", .text) }
+            guard copyText(reading.text) else { return fail("Could not copy to clipboard.", .text) }
+            onNotice(IslandNotice(text: first, symbol: Command.text.symbol))
+        } catch is CancellationError {
+            endProgress()
+        } catch {
+            fail("Could not read text from the selection.", .text)
+        }
+    }
+
+    // The eyedropper runs beside a screenshot job; a second pick waits for the first.
+    @discardableResult
+    func pick() -> Task<Void, Never>? {
+        guard !shuttingDown, sampling == nil else { return nil }
+        let job = UInt64.random(in: 1...UInt64.max)
+        sampling = job
+        return Task { [weak self] in await self?.pick(job) }
+    }
+
+    private func pick(_ job: UInt64) async {
+        guard let state = try? await CaptureState.load(from: directory) else {
+            sampling = nil
+            return fail("Could not pick a color.", .pickColor)
+        }
+        guard sampling == job else { return }
+        guard state.preferences.colorPicker else {
+            sampling = nil
+            return off(.pickColor)
+        }
+        let picked = await sample()
+        // Switching the picker off while the loupe was open cleared the job.
+        guard sampling == job else { return }
+        sampling = nil
+        guard let picked else { return }
+        guard let color = picked.usingColorSpace(.sRGB) else { return fail("Could not pick a color.", .pickColor) }
+        let channels = [color.redComponent, color.greenComponent, color.blueComponent].map(Double.init)
+        await publish(rgb: channels)
+    }
+
+    // Copies in the current format. Only a pick moves the color to the front of history.
+    @discardableResult
+    func copyRecent(_ color: CaptureState.Color) -> Task<Void, Never> {
+        Task { [weak self] in await self?.publish(hex: color.hex) }
+    }
+
+    private func publish(hex: String? = nil, rgb: [Double]? = nil) async {
+        let record = rgb != nil
+        let request = { (record: Bool) -> [String: Any] in
+            ["op": "color", "hex": hex as Any? ?? NSNull(), "rgb": rgb as Any? ?? NSNull(), "record": record]
+        }
+        guard let state = try? await CaptureState.load(from: directory, request(false)) else {
+            return fail("Could not pick a color.", .pickColor)
+        }
+        guard let color = state.color else {
+            if !record { off(.pickColor) }
+            return
+        }
+        guard copyText(color.text) else { return fail("Could not copy to clipboard.", .pickColor) }
+        if record {
+            _ = await settings.apply(request(true)).value
+        }
+        onNotice(IslandNotice(text: color.text, symbol: Command.pickColor.symbol, swatch: color.swatch))
     }
 
     private func editLast(replace: Bool = false) {

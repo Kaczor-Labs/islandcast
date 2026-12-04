@@ -207,3 +207,165 @@ fn abi_recording_name_uses_the_core_date_rule_and_owner_check() {
         }
     }
 }
+
+fn store_call(folder: &std::path::Path, request: Value) -> (Status, Value) {
+    let path = folder.as_os_str().as_encoded_bytes();
+    let input = request.to_string();
+    let mut out = IcBuf::default();
+    // SAFETY: Both inputs and the disjoint output stay live and the buffer is freed once.
+    unsafe {
+        let status = store::ic_capture_store(
+            path.as_ptr(),
+            path.len() as u32,
+            input.as_ptr(),
+            input.len() as u32,
+            &mut out,
+        );
+        let state = if out.data.is_null() {
+            Value::Null
+        } else {
+            serde_json::from_slice(std::slice::from_raw_parts(out.data, out.len as usize)).unwrap()
+        };
+        assert_eq!(ic_buf_free(out), OK);
+        (status, state)
+    }
+}
+
+#[test]
+fn abi_capture_store_keeps_five_distinct_picks_and_command_overrides() {
+    let folder = tempfile::tempdir().unwrap();
+    let call = |request: Value| {
+        let (status, state) = store_call(folder.path(), request.clone());
+        assert_eq!(status, OK, "{request}");
+        state
+    };
+    let fresh = call(json!({"op":"read"}));
+    assert_eq!(fresh["preferences"]["screenshots"], true);
+    assert_eq!(fresh["preferences"]["colorPicker"], false);
+    let ids: Vec<_> = fresh["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids.len(), 8);
+    assert_eq!(ids[3], "command:nc-capture-text");
+    assert_eq!(fresh["commands"][7]["enabled"], false);
+
+    // A pending pick from a disabled picker cannot publish or reach history.
+    for record in [false, true] {
+        let off = call(json!({"op":"color","rgb":[1.0, 0.0, 0.0],"record":record}));
+        assert!(off["color"].is_null());
+        assert_eq!(off["recent"], json!([]));
+    }
+
+    let on = call(json!({"op":"preferences","colorPicker":true,"colorFormat":"rgb"}));
+    assert_eq!(on["preferences"]["colorPicker"], true);
+    assert_eq!(on["preferences"]["screenshots"], true);
+    assert_eq!(on["commands"][7]["enabled"], true);
+    let shade = |index: u32| json!([f64::from(index) / 255.0, 0.0, 0.0]);
+    // Formatting alone leaves history untouched until the host has copied the text.
+    let formatted = call(json!({"op":"color","rgb":shade(9)}));
+    assert_eq!(formatted["color"]["text"], "rgb(9, 0, 0)");
+    assert_eq!(formatted["recent"], json!([]));
+    for index in 1..=6 {
+        call(json!({"op":"color","rgb":shade(index),"record":true}));
+    }
+    let again = call(json!({"op":"color","rgb":shade(3),"record":true}));
+    assert_eq!(again["color"]["hex"], "#030000");
+    let hexes = |state: &Value| -> Vec<String> {
+        state["recent"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["hex"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let expected = ["#030000", "#060000", "#050000", "#040000", "#020000"];
+    assert_eq!(hexes(&again), expected);
+    assert_eq!(again["recent"][0]["text"], "rgb(3, 0, 0)");
+
+    // Copying an existing row uses the current format and keeps its place.
+    call(json!({"op":"preferences","colorFormat":"hex"}));
+    let copied = call(json!({"op":"color","hex":"#040000"}));
+    assert_eq!(copied["color"]["text"], "#040000");
+    assert_eq!(copied["color"]["rgb"], json!([4, 0, 0]));
+    assert_eq!(hexes(&copied), expected);
+
+    let pick = "command:nc-pick-color";
+    call(json!({"op":"alias","id":pick,"alias":"dropper"}));
+    call(json!({"op":"shown","id":pick,"shown":false}));
+    let bound =
+        call(json!({"op":"shortcut","id":pick,"keyCode":8,"modifiers":(1 << 8) | (1 << 9)}));
+    let row = &bound["commands"][7];
+    assert_eq!(row["title"], "Pick Color");
+    assert_eq!(row["symbol"], "eyedropper");
+    assert_eq!(row["alias"], "dropper");
+    assert_eq!(row["shown"], false);
+    assert_eq!(row["keyCode"], 8);
+    assert_eq!(row["keycaps"], json!(["⇧", "⌘", "C"]));
+    let cleared = call(json!({"op":"shortcut","id":pick,"keyCode":null,"modifiers":0}));
+    assert!(cleared["commands"][7]["keycaps"].is_null());
+    assert_eq!(cleared["commands"][7]["alias"], "dropper");
+
+    for refused in [
+        json!({"op":"shortcut","id":pick,"keyCode":8,"modifiers":0}),
+        json!({"op":"shortcut","id":"command:settings","keyCode":8,"modifiers":256}),
+        json!({"op":"preferences","screenshotFolder":"relative"}),
+        json!({"op":"preferences","destination":"printer"}),
+        json!({"op":"color","hex":"#04000"}),
+        json!({"op":"color","rgb":[f64::NAN, 0.0, 0.0]}),
+    ] {
+        assert_eq!(
+            store_call(folder.path(), refused.clone()).0,
+            INVALID_ARGUMENT,
+            "{refused}"
+        );
+    }
+    let saved = call(
+        json!({"op":"preferences","screenshotFolder":"/tmp","destination":"both","hevc":true}),
+    );
+    assert_eq!(saved["preferences"]["screenshotFolder"], "/tmp");
+    assert_eq!(saved["preferences"]["destination"], "both");
+    assert_eq!(saved["preferences"]["hevc"], true);
+    assert_eq!(saved["preferences"]["colorPicker"], true);
+}
+
+#[test]
+fn abi_capture_text_orders_rows_and_hints_supported_languages() {
+    let call = |request: Value| {
+        let input = request.to_string();
+        let mut out = IcBuf::default();
+        // SAFETY: The input and disjoint output stay live and the buffer is freed once.
+        unsafe {
+            let status = store::ic_capture_text(input.as_ptr(), input.len() as u32, &mut out);
+            let reply = if out.data.is_null() {
+                Value::Null
+            } else {
+                serde_json::from_slice(std::slice::from_raw_parts(out.data, out.len as usize))
+                    .unwrap()
+            };
+            assert_eq!(ic_buf_free(out), OK);
+            (status, reply)
+        }
+    };
+    let (status, hints) = call(json!({
+        "op":"languages","preferred":["pl-PL","en-GB","en-US","xx"],"supported":["en-US","pl-PL"]
+    }));
+    assert_eq!(status, OK);
+    assert_eq!(hints, json!(["pl-PL", "en-US"]));
+
+    let seen =
+        |text: &str, x: f64, y: f64| json!({"text":text,"x":x,"y":y,"width":0.2,"height":0.1});
+    let (status, read) = call(json!({"op":"order","observations":[
+        seen(" second ", 0.5, 0.11), seen("after gap", 0.1, 0.6), seen("first", 0.1, 0.1),
+        seen("next row", 0.1, 0.22), seen("  ", 0.1, 0.9)
+    ]}));
+    assert_eq!(status, OK);
+    assert_eq!(read["text"], "first second\nnext row\n\nafter gap");
+    assert_eq!(read["first"], "first second");
+    let (status, empty) = call(json!({"op":"order","observations":[]}));
+    assert_eq!(status, OK);
+    assert!(empty["first"].is_null());
+    assert_eq!(call(json!({"op":"order"})).0, INVALID_ARGUMENT);
+}

@@ -101,17 +101,39 @@ final class LauncherHotKey {
         restore()
     }
 
-    func capture(_ event: NSEvent) {
+    enum Decision { case cancel, clear, bind(LauncherChord) }
+
+    // What the recorder's chord rules make of a key press; nil for a key that cannot be a shortcut.
+    func decide(_ event: NSEvent) -> Decision? {
         let chord = LauncherChord(event: event)
         var decision: UInt8 = 0
         guard let handle = core.handle,
-              ic_chord_decide(handle, chord.key_code, chord.modifiers.encoded, &decision) == IC_OK else { return }
+              ic_chord_decide(handle, chord.key_code, chord.modifiers.encoded, &decision) == IC_OK else { return nil }
         switch Int32(decision) {
-        case IC_CHORD_CANCEL: cancel()
-        case IC_CHORD_CLEAR: replace(with: nil)
-        case IC_CHORD_BIND: replace(with: chord)
-        default: break
+        case IC_CHORD_CANCEL: return .cancel
+        case IC_CHORD_CLEAR: return .clear
+        case IC_CHORD_BIND: return .bind(chord)
+        default: return nil
         }
+    }
+
+    func capture(_ event: NSEvent) {
+        switch decide(event) {
+        case .cancel: cancel()
+        case .clear: replace(with: nil)
+        case .bind(let chord): replace(with: chord)
+        case nil: break
+        }
+    }
+
+    // Another recorder is listening: every shortcut steps aside until `resume`.
+    func suspend() {
+        unregister()
+        onChange(nil, true)
+    }
+
+    func resume() {
+        if !recording { restore() }
     }
 
     private func replace(with chord: LauncherChord?) {

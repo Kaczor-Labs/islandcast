@@ -431,6 +431,8 @@ fn rect(rect: Rect) -> [f64; 4] {
     [rect.x, rect.y, rect.width, rect.height]
 }
 
+mod store;
+pub(crate) use store::populate;
 #[cfg(test)]
 mod tests;
 
@@ -443,8 +445,7 @@ unsafe extern "C" fn ic_capture_settings(
     recording: i8,
     out: *mut IcBuf,
 ) -> Status {
-    use core_rules::capture::{Codec, Destination, Store};
-    use core_rules::launcher::stored::{FILE_NAME, Stored};
+    use core_rules::capture::Store;
 
     boundary(|| {
         // SAFETY: The caller lends a writable output and a readable, disjoint path.
@@ -462,31 +463,7 @@ unsafe extern "C" fn ic_capture_settings(
                 .map_err(|_| INTERNAL)?;
         }
         let prefs = store.preferences().map_err(|_| INTERNAL)?;
-        let island_shares = std::fs::read_to_string(path.join(FILE_NAME))
-            .ok()
-            .is_none_or(|json| {
-                Stored::from_json(&json)
-                    .preferences
-                    .island_shows_in_captures
-            });
-        let value = serde_json::json!({
-            "screenshots": prefs.screenshots,
-            "shareHost": prefs.show_own_windows && island_shares,
-            "captureSharesHost": prefs.show_own_windows,
-            "editAfterCapture": prefs.edit_after_capture,
-            "screenshotFolder": prefs.screenshot_folder,
-            "destination": match prefs.destination {
-                Destination::Clipboard => "clipboard",
-                Destination::File => "file",
-                Destination::Both => "both",
-            },
-            "recordingEnabled": prefs.recording.enabled,
-            "systemAudio": prefs.recording.system_audio,
-            "microphone": prefs.recording.microphone,
-            "hevc": prefs.recording.codec == Codec::Hevc,
-            "container": prefs.recording.container.extension(),
-            "recordingFolder": prefs.recording.folder,
-        });
+        let value = store::preferences_value(&prefs, path);
         *out = IcBuf::from_bytes(serde_json::to_vec(&value).map_err(|_| INTERNAL)?)?;
         Ok(())
     })

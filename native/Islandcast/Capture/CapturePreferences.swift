@@ -5,6 +5,8 @@ struct CapturePreferences: Decodable, Sendable {
     enum Destination: String, Decodable, Sendable { case clipboard, file, both }
 
     let screenshots: Bool
+    let colorPicker: Bool
+    let colorFormat: String
     let shareHost: Bool
     let captureSharesHost: Bool
     let editAfterCapture: Bool

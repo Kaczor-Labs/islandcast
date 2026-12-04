@@ -6,6 +6,143 @@ import XCTest
 
 final class CaptureTests: XCTestCase {
     @MainActor
+    private func capture(_ work: (CaptureHost, URL, Probe) async throws -> Void) async throws {
+        let folder = try CaptureFiles.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let host = CaptureHost(directory: folder)
+        let probe = Probe()
+        host.onNotice = { probe.notices.append($0) }
+        host.endProgress = { probe.ended += 1 }
+        host.copyText = { probe.copied.append($0); return probe.clipboardWorks }
+        host.warm = { probe.warms += 1 }
+        try await work(host, folder, probe)
+    }
+
+    @MainActor
+    private final class Probe {
+        var notices: [IslandNotice] = []
+        var copied: [String] = []
+        var ended = 0
+        var warms = 0
+        var clipboardWorks = true
+    }
+
+    @MainActor
+    func testTextCapturePublishesOnlyASuccessfulReadingWhileScreenshotsStayOn() async throws {
+        try await capture { host, folder, probe in
+            let image = try XCTUnwrap(CaptureFrame.makeImage(Data([0, 0, 0, 255]), width: 1, height: 1))
+            let frame = CaptureFrame(image: image, scale: 1)
+            host.recognize = { _ in .init(text: "First line\n\nSecond", first: "First line") }
+            await host.readText(frame)
+            XCTAssertEqual(probe.copied, ["First line\n\nSecond"])
+            XCTAssertEqual(probe.notices.map(\.text), ["Recognizing text…", "First line"])
+            XCTAssertEqual(probe.notices.map(\.progress), [true, false])
+            XCTAssertNil(probe.notices.last?.action, "A notice without an action stays click-through")
+
+            // Failed and empty readings leave the clipboard alone.
+            host.recognize = { _ in .init(text: "", first: nil) }
+            await host.readText(frame)
+            host.recognize = { _ in throw CaptureText.Failure.recognize }
+            await host.readText(frame)
+            XCTAssertEqual(probe.copied.count, 1)
+            XCTAssertEqual(probe.notices.filter(\.failure).map(\.text),
+                           ["No text found in the selected area.", "Could not read text from the selection."])
+
+            // Screenshots goes off while Vision reads: the result cannot publish.
+            host.recognize = { _ in
+                _ = try await CaptureState.load(from: folder, ["op": "preferences", "screenshots": false])
+                return .init(text: "Late", first: "Late")
+            }
+            await host.readText(frame)
+            XCTAssertEqual(probe.copied.count, 1)
+            XCTAssertEqual(probe.ended, 1)
+            XCTAssertNotEqual(probe.notices.last?.text, "Late")
+
+            // A shortcut still reaches the command; the switch stops it with a way to Settings.
+            host.run(id: "command:nc-capture-text")
+            await host.task?.value
+            XCTAssertEqual(probe.notices.last?.text, "Capture Text is off")
+            XCTAssertNotNil(probe.notices.last?.action)
+        }
+    }
+
+    @MainActor
+    func testPickColorCopiesWithoutAlphaKeepsHistoryAndDropsAPendingResultWhenSwitchedOff() async throws {
+        try await capture { host, _, probe in
+            var samples = 0
+            host.sample = {
+                samples += 1
+                return NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.25)
+            }
+            await host.pick()?.value
+            XCTAssertEqual(samples, 0, "The loupe opened with Color Picker off")
+            XCTAssertEqual(probe.notices.map(\.text), ["Pick Color is off"])
+
+            _ = await host.settings.apply(["op": "preferences", "colorPicker": true]).value
+            await host.pick()?.value
+            XCTAssertEqual(probe.copied, ["#FF0000"])
+            XCTAssertEqual(probe.notices.last?.swatch, host.settings.state?.recent.first?.swatch)
+            XCTAssertNotNil(probe.notices.last?.swatch)
+            XCTAssertEqual(host.settings.state?.recent.map(\.hex), ["#FF0000"])
+
+            // A failed copy keeps the pick out of history.
+            probe.clipboardWorks = false
+            host.sample = { NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1) }
+            await host.pick()?.value
+            XCTAssertEqual(host.settings.state?.recent.map(\.hex), ["#FF0000"])
+            probe.clipboardWorks = true
+            await host.pick()?.value
+
+            // An existing row copies in the current format and keeps its place.
+            _ = await host.settings.apply(["op": "preferences", "colorFormat": "rgb"]).value
+            let red = try XCTUnwrap(host.settings.state?.recent.last)
+            await host.copyRecent(red).value
+            XCTAssertEqual(probe.copied.last, "rgb(255, 0, 0)")
+            XCTAssertEqual(host.settings.state?.recent.map(\.hex), ["#0000FF", "#FF0000"])
+
+            // Color Picker goes off while the loupe is open.
+            let copies = probe.copied.count
+            host.sample = { [settings = host.settings] in
+                _ = await settings.apply(["op": "preferences", "colorPicker": false]).value
+                return NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)
+            }
+            await host.pick()?.value
+            XCTAssertEqual(probe.copied.count, copies)
+            XCTAssertEqual(host.settings.state?.recent.map(\.hex), ["#0000FF", "#FF0000"])
+        }
+    }
+
+    @MainActor
+    func testShortcutsStayBoundForHiddenCommandsAndVisionWarmsWhenScreenshotsStart() async throws {
+        try await capture { host, _, probe in
+            let text = "command:nc-capture-text"
+            _ = await host.settings.apply(["op": "shown", "id": text, "shown": false]).value
+            XCTAssertEqual(probe.warms, 1, "Screenshots starts enabled")
+            _ = await host.settings.apply(["op": "preferences", "screenshots": false]).value
+            let saved = await host.settings.apply(
+                ["op": "shortcut", "id": text, "keyCode": 17, "modifiers": 256 | 512]).value
+            let state = try XCTUnwrap(saved)
+            XCTAssertEqual(probe.warms, 1)
+            XCTAssertEqual(CaptureShortcuts.bindings(state.commands),
+                           [.init(id: 4, keyCode: 17, modifiers: 768, command: text)])
+
+            // Without `start` no hot key reaches macOS; `pressed` is what its handler calls.
+            var ran: [String] = []
+            let shortcuts = CaptureShortcuts { ran.append($0) }
+            XCTAssertEqual(shortcuts.register(state.commands), [])
+            shortcuts.suspend(true)
+            shortcuts.pressed(4)
+            shortcuts.suspend(false)
+            shortcuts.pressed(4)
+            shortcuts.pressed(5)
+            XCTAssertEqual(ran, [text])
+
+            _ = await host.settings.apply(["op": "preferences", "screenshots": true]).value
+            XCTAssertEqual(probe.warms, 2)
+        }
+    }
+
+    @MainActor
     func testSelectionFinishesOnceAndCancellationClosesItsPanels() async {
         var finishes = 0
         let selector = CaptureSelector(mode: .area, displays: [], windows: []) { _ in finishes += 1 }

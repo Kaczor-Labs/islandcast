@@ -23,6 +23,16 @@ final class IslandPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+// A short message on the resting pill. It outranks every activity while it shows.
+struct IslandNotice {
+    var text: String
+    var symbol: String
+    var swatch: Color?
+    var progress = false
+    var failure = false
+    var action: (() -> Void)?
+}
+
 @MainActor
 @Observable
 final class IslandCanvas {
@@ -31,12 +41,17 @@ final class IslandCanvas {
     var badge: String?
     var symbol: String?
     var badgeDimmed = false
+    var swatch: Color?
+    var progress = false
+    var failure = false
     var alpha = 0.60
     var width = PanelLayout.width
     var height = PanelLayout.height
     var roundness: CGFloat = RoleTokens.launcherRadius
     var open: () -> Void = {}
     var showSearch: () -> Void = {}
+    static let swatchSize: CGFloat = 10
+    static let noticeWidth: CGFloat = 300
 
     struct Content: View {
         let state: IslandCanvas
@@ -69,10 +84,16 @@ final class IslandCanvas {
                                     if let badge = state.badge {
                                         HStack(spacing: 5) {
                                             if let symbol = state.symbol { Image(systemName: symbol) }
-                                            Text(badge).lineLimit(1)
+                                            if let swatch = state.swatch {
+                                                Circle().fill(swatch).frame(width: IslandCanvas.swatchSize,
+                                                                            height: IslandCanvas.swatchSize)
+                                            }
+                                            Text(badge).lineLimit(1).truncationMode(.tail)
+                                            if state.progress { ProgressView().controlSize(.mini) }
                                         }
                                         .font(.caption.monospacedDigit())
-                                        .foregroundStyle(state.badgeDimmed ? .secondary : .primary)
+                                        .foregroundStyle(state.failure ? AnyShapeStyle(.red)
+                                            : AnyShapeStyle(state.badgeDimmed ? .secondary : .primary))
                                     } else {
                                         Image(systemName: "magnifyingglass").font(.caption)
                                     }
@@ -140,6 +161,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var activities: [Role: Activity] = [:]
     private var activity: Activity?
     private var activeRole: Role?
+    private var notice: IslandNotice?
+    private let noticeExpiry = OneShot()
 
     init(core: NativeCore, preferences: Preferences, launcher: Launcher, pushes: PushBoard, clipboard: ClipboardMonitor, pages: IslandPages) {
         self.core = core
@@ -298,26 +321,57 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         display = screen
         activity = placement.role.flatMap(Role.init(rawValue:)).flatMap { activities[$0] }
+        activeRole = placement.role.flatMap(Role.init(rawValue:))
+        if let notice {
+            activity = Activity(label: notice.text, symbol: notice.symbol, dimmed: false) { [weak self] in
+                self?.showNotice(nil)
+                notice.action?()
+            }
+            activeRole = nil
+        }
         canvas.badge = activity?.label
         canvas.symbol = activity?.symbol
         canvas.badgeDimmed = activity?.dimmed ?? false
-        activeRole = placement.role.flatMap(Role.init(rawValue:))
+        canvas.swatch = notice?.swatch
+        canvas.progress = notice?.progress ?? false
+        canvas.failure = notice?.failure ?? false
         canvas.alpha = placement.alpha
         if let badge = canvas.badge {
             let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-            let width = (badge as NSString).size(withAttributes: [.font: font]).width + (canvas.symbol == nil ? 30 : 48)
+            var width = (badge as NSString).size(withAttributes: [.font: font]).width + (canvas.symbol == nil ? 30 : 48)
+            if canvas.swatch != nil { width += IslandCanvas.swatchSize + 5 }
+            if canvas.progress { width += 21 }
+            if notice != nil { width = min(width, IslandCanvas.noticeWidth) }
             frame = frame.insetBy(dx: -(min(screen.visibleFrame.width, max(width, frame.width)) - frame.width) / 2, dy: 0)
         }
         resting = frame
         let panel = surface ?? makePanel()
         applySharing(to: panel)
-        panel.ignoresMouseEvents = !expanded && activity == nil
+        panel.ignoresMouseEvents = !expanded && restsClickThrough
         if expanded || canvas.showsLauncher {
             move(animated: transition != nil)
         } else {
             setFrame(frame)
         }
         if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    // A notice without an action lets clicks through, as the idle pill does.
+    private var restsClickThrough: Bool { notice.map { $0.action == nil } ?? (activity == nil) }
+
+    // Shows a notice until it is replaced; one that is not progress leaves after three seconds.
+    func showNotice(_ next: IslandNotice?) {
+        noticeExpiry.cancel()
+        notice = next
+        if let next, !next.progress {
+            noticeExpiry.schedule(after: 3) { [weak self] in self?.showNotice(nil) }
+        }
+        place()
+    }
+
+    // Ends a progress notice and leaves a later notice in place.
+    func endProgress() {
+        if notice?.progress == true { showNotice(nil) }
     }
 
     func setCaptureSharing(_ share: Bool) {
@@ -381,7 +435,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let previousWindow = savedKeyWindow
         savedFocus = nil
         savedKeyWindow = nil
-        surface?.ignoresMouseEvents = activity == nil
+        surface?.ignoresMouseEvents = restsClickThrough
         surface?.acceptsKeys = false
         editor?.wantsFocus = false
         editor?.discardComposition()
