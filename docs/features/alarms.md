@@ -2,7 +2,7 @@
 
 Alarms that ring on the island. Set one from the launcher, see the ringing alarm on the resting pill, and snooze, dismiss, switch off or delete alarms on the Alarms page.
 
-Code: `crates/core/src/alarm` (what a typed alarm means, when each alarm rings next, Snooze and Dismiss, the alarms file), `crates/ui/src/alarm` (the Alarms page and the pill's ringing alarm), `crates/mac/src/alarm.rs` (the wall clock and the ring sound), `crates/app/src/alarm.rs` (the wiring). The switches sit on the Island settings page.
+Code: `crates/core/src/alarm` (what a typed alarm means, when each alarm rings next, Snooze and Dismiss, the alarms file), `crates/mac/src/alarm.rs` (the wall clock and the ring sound), `native/Islandcast/Alarms` (the Alarms page). The switches sit on the Island settings page.
 
 The native host passes wall time and the current time zone to core and keeps one cancelable wake for the returned deadline. AppKit wake events recheck overdue alarms. The native page keeps the existing alarms file and plays the Glass sound only when core reports a new ring.
 

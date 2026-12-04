@@ -110,7 +110,6 @@ jobs:
           tar -xzf "$RUNNER_TEMP/ai-design-check.tar.gz" -C "$RUNNER_TEMP/ai-design-check" --strip-components=1
           node "$RUNNER_TEMP/ai-design-check/bin/ai-design-check.js" native/Islandcast
       - run: python3 -B scripts/test-release-qualify.py
-      - run: python3 -B -m unittest scripts/test-rollback-rehearsal.py
       - run: python3 -B -m unittest scripts/test-ci-runner.py
       - run: python3 -B -m unittest scripts/test-paired-bench.py
       - run: python3 -B -m unittest scripts/test-idle-measure.py
@@ -128,8 +127,8 @@ jobs:
       - run: bash crates/facade/tests/check-symbol-mutations.sh
       - run: bash crates/facade/tests/run-c.sh
       - run: cargo build -p islandcast-core --no-default-features --locked
-      # Type-checks the macOS calls without linking them. gpui's macOS backend only builds on a
-      # Mac. Keep checking the legacy adapter while its remaining rules are ported.
+      # Type-checks the macOS adapter without linking it, so Linux catches its errors before the
+      # macOS job runs.
       - run: rustup target add aarch64-apple-darwin
       - run: cargo clippy -p islandcast-mac --all-targets --target aarch64-apple-darwin --locked -- -D warnings
 
@@ -192,20 +191,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          # Keep the legacy Cargo build cache on the macOS runners.
+          # Keep the Cargo build cache on the macOS runners.
           clean: false
       - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: if command -v cargo-gc >/dev/null; then echo "GC=gc" >> "$GITHUB_ENV"; fi
       - run: cargo $GC clippy --workspace --all-targets --locked -- -D warnings
       # Use cargo-gc to build test binaries and plain Cargo to run them.
-      - run: cargo $GC test -p islandcast-ui --lib --no-run --locked
-      - run: cargo test -p islandcast-ui --lib --locked
       - run: cargo $GC test -p islandcast-facade --no-run --locked
       - run: cargo test -p islandcast-facade --locked
       # The panel_keyboard integration test needs an AppKit window session.
       - run: cargo $GC test -p islandcast-mac -p islandcast-mac-backup --locked --lib --test romanization --no-run
       - run: cargo test -p islandcast-mac -p islandcast-mac-backup --locked --lib --test romanization
-      - run: cargo $GC build --release --locked
+      - run: cargo $GC build -p islandcast-facade --release --locked
       - run: rustup target add aarch64-apple-darwin
       - name: Allocate native build directory
         # A reused Swift module can import an older C ABI while Cargo links a new archive.

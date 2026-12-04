@@ -1,4 +1,3 @@
 [env]
-# The minimum macOS. From 14, gpui paces frames with CAMetalDisplayLink and the app sleeps when
-# nothing changes; on older systems its fallback wakes the app on every display refresh.
+# The minimum macOS. The native app's deployment target names the same version.
 MACOSX_DEPLOYMENT_TARGET = "14.0"

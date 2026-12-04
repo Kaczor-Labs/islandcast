@@ -41,17 +41,8 @@ The [local transcription server](transcription-server.md) uses the same Parakeet
 
 ## Torrent app bundle
 
-The debug executable supports the launcher torrent commands on its own. For Finder and browser associations, build the executable and put it in a macOS app bundle with the supplied `Info.plist`:
-
-```sh
-DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo build
-mkdir -p Islandcast.app/Contents/MacOS
-cp crates/app/Info.plist Islandcast.app/Contents/Info.plist
-cp target/debug/islandcast Islandcast.app/Contents/MacOS/islandcast
-```
-
-Open the bundle on the Mac that should own the association. Turning off Torrents restores the previous handler when Launch Services still points to Islandcast.
+`native/Islandcast/Info.plist` declares the torrent document type and magnet links for Finder and browser associations. Build the native app as the [README](../../README.md#run) shows and open it on the Mac that should own the association. Turning off Torrents restores the previous handler when Launch Services still points to Islandcast.
 
 ## Native host
 
-The native calculator records accepted results in the same Downloads and Extras store used by the legacy interface. The calculator history page reads that store through the serial storage handle.
+The native calculator records accepted results in the same Downloads and Extras store used by the launcher. The calculator history page reads that store through the serial storage handle.

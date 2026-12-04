@@ -2,7 +2,7 @@
 
 Kill Process in the launcher lists running applications first, then the user's other processes. Type to filter, pick one, and Return ends it at once.
 
-Code: `crates/core/src/processes` (the rules), `crates/mac/src/processes` (snapshot and signal), `crates/ui/src/processes` (the page), `crates/app/src/processes.rs` (wiring).
+Code: `crates/core/src/processes` (the rules), `crates/mac/src/processes` (snapshot and signal).
 
 ## Invariants
 

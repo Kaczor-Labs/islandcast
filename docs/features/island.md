@@ -15,35 +15,36 @@ On a built-in display the pill hangs just below the menu bar, clear of the camer
 
 The native shell uses the display placement and size from core and responds to AppKit display changes. One nonactivating panel provides the resting pill and the launcher. Settings can become key in its own titled window. The pill uses native glass on macOS 26 and newer. It uses a solid surface on older systems and when Reduce Transparency or Increase Contrast is on.
 
-Code: `native/Islandcast/Island` (native panel and event handlers), `crates/core/src/island` (placement and activity priority), `crates/ui/src/island` (legacy pill and surfaces), the legacy panels in `crates/mac`.
+Code: `native/Islandcast/Island` (native panel and event handlers), `crates/core/src/island` (placement and activity priority).
 
 ## Invariants
 
-- Idle CPU is 0.0%. React to events (`islandcast_mac::on_displays_changed`); add no timers or polling. After a change that could wake the app, and after every GPUI Kit update, measure a release build left alone (see Measuring idle cost). Measure a release build of `main` the same way on the same Mac with the same displays, and put the CPU and idle wake-ups of both in the pull request.
+- Idle CPU is 0.0%. React to events (`islandcast_mac::on_displays_changed`); add no timers or polling. After a change that could wake the app, measure a release build of the native app left alone (see Measuring idle cost). Measure a release build of `main` the same way on the same Mac with the same displays, and put the CPU and idle wake-ups of both in the pull request.
 - The resting pill never takes the keyboard or activates the app. The non-activating [launcher panel](launcher.md) can become key while it is open and gives the keyboard back when dismissed.
 - The blur is the system's (`NSVisualEffectView` behind the window). Use public AppKit API only, and nothing that needs a privacy permission, such as screen capture.
 - A placement rule covers every display layout: none, one, several, built-in only. Test it in `crates/core/src/island`.
-- Move the panel from a task of its own, never while gpui's app state is borrowed: gpui drops the scale update that a move to another display causes.
 - A surface that opens from the island grows out of the pill and shrinks back into it: 0.18 s out, 0.12 s back, or at once when the system reduces motion or General’s Show animations switch is off. A shrink that is turned around keeps growing from where it was.
-- The native panel grows around the launcher content, which keeps its layout while the outline moves. The resting pill returns when the shrink ends. The legacy app uses two panels.
-- The surface follows the outline frame by frame. The native panel requests display-link frames only while it moves. The legacy panel uses `Panel::set_outline`.
+- The native panel grows around the launcher content, which keeps its layout while the outline moves. The resting pill returns when the shrink ends.
+- The surface follows the outline frame by frame. The native panel requests display-link frames only while it moves.
 - The resting pill shows one thing at a time, in this order: a level being shown, a ringing alarm, an archive notice, a low disk or low battery notice, a low Bluetooth battery notice, a script command's card, Dictation's recording or transcribing state, the countdown, the push badge, a download, the playing track, the System Monitor's warning. A click goes to what the pill shows. The visible activity widens the pill when its label needs more space. The native panel shows live alarm, system notice, script card, countdown, push, music and System Monitor activities. It tells the timer when the countdown becomes visible or covered, and stops page work when closing starts.
 - Interactive changes to the pill and its panel follow the end-to-end test rule in the [launcher](launcher.md) document.
 - The resting pill's button carries the accessibility identifier `island.pill`. The [launcher](launcher.md) document holds the identifier rule.
 - The Island settings page controls AppKit window sharing for the pill and every panel. Supported capture tools honor the preference.
-- The open surface's window shows nothing outside the outline. Open it with `island::open_clear_window` so the Kit root leaves the blur visible. `Panel::set_outline` clips the GPUI layer, including fills and dialog scrims, to the rounded outline on every frame.
+- The open surface's window shows nothing outside the outline.
 
-Run `cargo run -p islandcast --example shots -- <folder> --island-pages` to render the island's pages (Agents, System, Music, Day, Timer, Alarms, Waiting) and the countdown, alarm and push badge pills from fixed fixtures.
+Run `ViewSnapshotTests` with `TEST_RUNNER_ISLANDCAST_SNAPSHOTS=<folder>`, as the [README](../../README.md#develop) shows, to render the pill and its surfaces offscreen.
 
 ## Measuring idle cost
 
-Use this release measurement as the idle regression check for GPUI and its native successor. Review changes that schedule work against the event-driven rule above and record measured wake-ups when the change could affect idle behavior.
+Use this release measurement of the native app as the idle regression check. Review changes that schedule work against the event-driven rule above and record measured wake-ups when the change could affect idle behavior.
 
-`scripts/idle-measure.py` launches a release build once per config, waits a minute, then reads the kernel's per-process counters once a second for three one-minute runs. It prints one JSON line per config: CPU (mean and the highest one-second value), idle wake-ups per minute (times the app woke the CPU from idle, `top`'s IDLEW, which is a running total and needs the difference), all wake-ups per minute, physical footprint, and the macOS version, model, chip and RAM. It needs Python 3 from the Command Line Tools, no privacy permission and no `sudo`.
+`scripts/idle-measure.py` launches a release build once per config, waits a minute, then reads the kernel's per-process counters once a second for three one-minute runs. It prints one JSON line per config: CPU (mean and the highest one-second value), idle wake-ups per minute (times the app woke the CPU from idle, `top`'s IDLEW, which is a running total and needs the difference), all wake-ups per minute, physical footprint, and the macOS version, model, chip and RAM. It needs Python 3, no privacy permission and no `sudo`.
 
 ```sh
-DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo build --release -p islandcast
-scripts/idle-measure.py --binary target/release/islandcast --config history-off --config history-on
+xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast -configuration Release \
+  -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES -derivedDataPath target/xcode build
+scripts/idle-measure.py --binary target/xcode/Build/Products/Release/Islandcast.app/Contents/MacOS/Islandcast \
+  --config history-off --config history-on
 scripts/idle-measure.py --app tinycast --config history-on --config history-off   # the source app, for comparison
 ```
 

@@ -19,12 +19,12 @@ A Dynamic Island for macOS: a Rust core under a native SwiftUI and AppKit app bu
 
 ## Native app
 
-- The interface is a native Xcode app in SwiftUI and AppKit. It replaces the GPUI crates `ui` and `app`, which stay buildable until a cutover pull request removes them.
+- The interface is a native Xcode app in SwiftUI and AppKit.
 - The app is dark. Its surfaces use the system's native glass on macOS 26 and newer and are solid on older systems, down to macOS 14.
 - The native app holds views and windows only.
 - Swift reaches Rust only through the C ABI of one static library, `libislandcast_core.a`. Keep that ABI thin and versioned: plain C types cross it, and a change to it raises its version.
 - Heavy work runs in a worker: a short-lived process the app starts itself for one job. The worker exits when the job ends, so only the interface process runs between jobs.
-- Each C ABI function has a Rust test that calls it through the ABI. Swift code comes with tests that `xcodebuild test` runs in the macOS job; the pull request that adds the Xcode project adds that step.
+- Each C ABI function has a Rust test that calls it through the ABI. Swift code comes with tests that `xcodebuild test` runs in the macOS job.
 
 ## Interface
 
@@ -49,10 +49,9 @@ A Dynamic Island for macOS: a Rust core under a native SwiftUI and AppKit app bu
 
 - Xcode builds the native app. Cargo builds the Rust crates and `libislandcast_core.a`, and needs no Xcode.
 - A worktree made for one task has its own `target`. Delete that `target` when the task's pull request is pushed and its checks have run locally.
-- While the GPUI crates remain, a GPUI Kit update repeats the idle measurement in `docs/features/island.md`.
 - The minimum is macOS 14: `.cargo/config.toml` and the native app's deployment target name the same version.
 - The macOS job runs on our own Macs. A pull request from a fork gets a GitHub-hosted Mac, so outside code never runs on our machines; keep that condition.
-- CI uses plain workflow steps. The macOS jobs check what only a Mac builds: the GPUI crates while they remain, and the native app. Two exceptions, each pinned to a commit SHA: the hosted Linux jobs cache Cargo, saved only on a push and restored read-only in a pull request so a pull request never writes the cache, and a pull request that changes `native/` uploads its UI snapshots as an artifact for review.
+- CI uses plain workflow steps. The macOS jobs check what only a Mac builds: the macOS adapter and the native app. Two exceptions, each pinned to a commit SHA: the hosted Linux jobs cache Cargo, saved only on a push and restored read-only in a pull request so a pull request never writes the cache, and a pull request that changes `native/` uploads its UI snapshots as an artifact for review.
 - Run what the README's Develop section lists before pushing.
 - Where `cargo-gc` is installed, build through it so `target` stops growing: `cargo gc build`, `cargo gc clippy`, `cargo gc test --no-run`. Run the tests with plain `cargo test`: `cargo gc test` reads the test program's output as Cargo's log and can remove units still in use.
 
@@ -64,11 +63,10 @@ Load the skill in `.agents/skills` that matches the work.
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | Editing Swift under `native/` or verifying native UI   | `ui-verification`                                                                       |
 | The island pill or panel geometry in the native app    | `macos-notch-ui`                                                                        |
-| A view in the legacy GPUI crates `ui` and `app`        | `gpui-kit`, plus `gpui-kit-design-guides` when visible (retire both in the cutover PR)  |
 | Writing or changing Rust, the C ABI included           | `rust-best-practices` (optional reference; not enforced by the hook)                    |
 | Before opening a pull request                          | `rust-review` on your own diff; fix what it finds                                       |
 
-A hook refuses a Rust edit in the legacy GPUI crates (`crates/ui/` or `crates/app/`), a Swift edit under `native/` or `gh pr create` until the session has loaded the skill. Codex runs it only once it is trusted in that checkout (`/hooks`).
+A hook refuses a Swift edit under `native/` or `gh pr create` until the session has loaded the skill. Codex runs it only once it is trusted in that checkout (`/hooks`).
 
 ## Changing these rules
 

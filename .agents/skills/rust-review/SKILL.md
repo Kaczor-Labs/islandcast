@@ -66,8 +66,9 @@ Work through these in order. The first two categories are where real bugs live.
   B0001 panic on the first frame), systems that read each other's results with no
   order between them, and deferred `Commands` read back before they apply.
 - Destructors that panic, block, or can fail.
-- **GPUI idle wake-ups.** Flag idle timers or polling, observers left registered after
-  hide or close, and redraw requests when state is unchanged.
+- **Idle wake-ups.** In the native host and its workers, flag idle timers or polling,
+  observers left registered after hide or close, and redraw requests when state is
+  unchanged. A worker must exit when its job ends.
 - **macOS main thread.** Flag blocking semaphore waits and other synchronous waits on
   the main thread, including in callbacks and teardown.
 - **Swift/Objective-C FFI.** Require `extern "C"` for every C ABI callback and export,

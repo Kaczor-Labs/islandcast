@@ -29,8 +29,6 @@ The backend is a port: the four features and the shared event tap follow Tinycas
 
 The rules in `core` and the modules in `mac` are tested against fakes: no event tap is installed, no key or click is posted and no app is hidden or quit. The Dock call, the multitouch callbacks on built-in and external trackpads, device arrival and removal, the Three Finger Drag observation across processes and the tap on real keyboards need live verification.
 
-Run `cargo run -p islandcast --example shots -- <folder> --keyboard-mouse` to render the two permission states with fixture preferences.
-
 ## Boundaries
 
 The behaviors use fixed system inputs and have no launcher rows or island surfaces. Media-key decoding for observing taps belongs to the features that observe media keys.

@@ -1,46 +1,5 @@
 # One entry per existing call site. Each entry matches one occurrence of the stripped source line.
 # Keep these scoped to user actions, active work, deadlines, or documented platform exceptions.
-# Legacy app deadlines, animations, visible pages and active jobs.
-crates/app/src/alarm.rs	let wait = cx.background_executor().timer(Duration::from_secs(seconds));
-crates/app/src/archives.rs	cx.background_executor().timer(Duration::from_secs(4)).await;
-crates/app/src/bluetooth.rs	cx.background_executor().timer(wake).await;
-crates/app/src/capture.rs	cx.background_executor().timer(Duration::from_secs(3)).await;
-crates/app/src/capture/recording.rs	.timer(Duration::from_millis(delay))
-crates/app/src/clipboard.rs	cx.background_executor().timer(NOTICE_TIME).await;
-crates/app/src/clipboard.rs	cx.background_executor().timer(PREVIEW_WAIT).await;
-crates/app/src/clipboard.rs	mac::after(delay, move || {
-crates/app/src/clipboard.rs	mac::after(FOCUS_RETURN, move || {
-crates/app/src/clipboard.rs	mac::after(delay, move || {
-crates/app/src/clipboard.rs	mac::after(Duration::from_millis(wait), move || {
-crates/app/src/clipboard/taildrop.rs	cx.background_executor().timer(dwell).await;
-crates/app/src/day.rs	.timer(Duration::from_secs(wait.unsigned_abs()))
-crates/app/src/display_sound.rs	let wait = cx.background_executor().timer(Duration::from_millis(2400));
-crates/app/src/display_sound.rs	.timer(deadline.saturating_sub(uptime()));
-crates/app/src/display_sound.rs	.timer(due.saturating_sub(uptime()))
-crates/app/src/display_sound.rs	let wait = cx.background_executor().timer(MusicLaunch::FAILURE_DWELL);
-crates/app/src/downloads_extras.rs	cx.background_executor().timer(delay).await;
-crates/app/src/downloads_extras.rs	cx.background_executor().timer(UPDATE_INTERVAL).await;
-crates/app/src/downloads_extras.rs	cx.background_executor().timer(delay).await;
-crates/app/src/downloads_extras.rs	let wait = cx.background_executor().timer(remaining);
-crates/app/src/downloads_extras/tools.rs	cx.background_executor().timer(UPDATE_INTERVAL).await;
-crates/app/src/downloads_extras/tools.rs	cx.background_executor().timer(Duration::from_secs(1)).await;
-crates/app/src/downloads_extras/tools.rs	cx.background_executor().timer(UPDATE_INTERVAL).await;
-crates/app/src/downloads_extras/tools.rs	cx.background_executor().timer(UPDATE_INTERVAL).await;
-crates/app/src/file_search.rs	cx.background_executor().timer(delay).await;
-crates/app/src/hyper_key.rs	.timer(Duration::from_millis(2400))
-crates/app/src/main.rs	.timer(Duration::from_millis(50))
-crates/app/src/music.rs	cx.background_executor().timer(TICK).await;
-crates/app/src/push.rs	let timer = cx.background_executor().timer(wait);
-crates/app/src/script_commands.rs	cx.background_executor().timer(CARD_TIME).await;
-crates/app/src/text_items.rs	executor.timer(delay).await;
-crates/app/src/text_items/activation.rs	executor.timer(delay).await;
-crates/app/src/text_items/activation.rs	executor.timer(delay).await;
-crates/app/src/text_items/activation.rs	executor.timer(Duration::from_millis(75)).await;
-crates/app/src/text_items/activation.rs	cx.background_executor().timer(Duration::from_secs(2)).await;
-crates/app/src/timer.rs	let wait = cx.background_executor().timer(delay);
-crates/app/src/window_management.rs	cx.background_executor().timer(delay).await;
-crates/app/src/window_management.rs	cx.background_executor().timer(delay).await;
-crates/app/src/window_management.rs	.timer(Duration::from_millis(1500))
 # Active process deadlines, backup retry and display work.
 crates/core/src/backup/storage.rs	thread::sleep(Duration::from_millis(25));
 crates/core/src/display_sound/worker.rs	thread::sleep(Duration::from_millis(5));
@@ -78,12 +37,6 @@ crates/mac/src/system_actions.rs	std::thread::sleep(Duration::from_millis(100));
 crates/mac/src/system_actions.rs	std::thread::sleep(Duration::from_millis(50));
 crates/mac/src/system_actions.rs	std::thread::sleep(Duration::from_millis(150));
 crates/mac/src/window_management/space.rs	std::thread::sleep(Duration::from_millis(10));
-# Visible interaction and system monitor timers.
-crates/ui/src/launcher/mod.rs	cx.background_executor().timer(COMMAND_HOLD_DELAY).await;
-crates/ui/src/launcher/settings.rs	cx.background_executor().timer(CONFLICT_DWELL).await;
-crates/ui/src/settings/mod.rs	cx.background_executor().timer(form::MARK_DWELL).await;
-crates/ui/src/settings/mod.rs	cx.background_executor().timer(form::MARK_FADE).await;
-crates/ui/src/system_monitor/mod.rs	cx.background_executor().timer(wait).await;
 # Active animations, clipboard observation and Settings highlight.
 native/Islandcast/Island/IslandPanel.swift	let link = display.displayLink(target: self, selector: #selector(drawFrame))
 native/Islandcast/Settings/SettingsState.swift	do { try await Task.sleep(for: .seconds(InterfaceDesign.highlightHold)) } catch { return }

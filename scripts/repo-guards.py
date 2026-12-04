@@ -15,7 +15,6 @@ LOCAL_PATH = re.compile(
     re.IGNORECASE,
 )
 FIXTURE_ACCOUNTS = {
-    "crates/app/examples/clipboard/shots.rs": {"sam"},
     "crates/core/src/clipboard/screen.rs": {"sam", "samantha"},
     "crates/core/src/clipboard/tests/commands.rs": {"user"},
     "crates/core/src/file_search/query.rs": {"test"},
@@ -23,14 +22,11 @@ FIXTURE_ACCOUNTS = {
     "crates/core/src/launcher/search_scopes.rs": {"sample", "sampler"},
     "crates/core/tests/quicklinks.rs": {"example"},
     "crates/mac/src/file_search/ignores.rs": {"example"},
-    "crates/ui/src/clipboard/tests.rs": {"sam"},
-    "crates/ui/src/file_search/tests.rs": {"example"},
 }
 PORTABLE_PATHS = {
     r"~/[.]config/islandcast/commands/?": {
         "README.md", "crates/mac/src/script_commands/mod.rs", "docs/features/script-commands.md",
     },
-    r"~/[.]config": {"crates/ui/src/file_search/settings.rs"},
     r"~/[.]local/state/islandcast/island[.]sock": {
         "crates/mac/src/ipc/mod.rs", "docs/features/push-ipc.md",
     },
@@ -41,13 +37,10 @@ PORTABLE_PATHS = {
         "crates/mac/src/downloads_extras/mod.rs", "docs/features/ai-usage.md",
     },
     r"~/[.]cache": {"crates/core/src/file_search/policy.rs"},
-    r"/[V]olumes/\{name\}": {"crates/app/examples/shots/island_pages.rs"},
     r"/[V]olumes/Media": {"crates/core/src/file_search/mod.rs"},
     r"/[V]olumes/Backup": {"crates/core/src/file_search/policy.rs"},
     r"/[V]olumes/(?:Server|Dock|Image|Data|Odd)": {"crates/core/src/system_monitor/tests.rs"},
-    r"/[V]olumes/Stick": {
-        "crates/core/src/system_monitor/tests.rs", "crates/ui/src/system_monitor/tests.rs",
-    },
+    r"/[V]olumes/Stick": {"crates/core/src/system_monitor/tests.rs"},
 }
 
 WAKE = {

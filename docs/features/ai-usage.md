@@ -6,7 +6,7 @@ Each configured account has a card. Pinned accounts come first, then the rest in
 
 Accounts are set in **Settings → AI Usage**. An account has a provider (Antigravity, Claude Code, Codex or Grok), a name, an optional binary and an optional profile folder. The binary is a name looked up in the search folders, or a path. A blank binary uses the provider's own name (`agy`, `claude`, `codex` or `grok`). Separate wrappers such as `claude.work` work as binaries. The profile folder is passed as `CLAUDE_CONFIG_DIR` for Claude Code and `CODEX_HOME` for Codex, so one binary can read several logged-in profiles. A leading `~/` is the home folder.
 
-Code: `crates/core/src/ai_usage` holds the CLI calls, parsers, pace, cache and files. The [Tools job](workers.md#script-commands-and-ai-usage) fetches one account when called. The legacy page and wiring are in `crates/ui/src/ai_usage` and `crates/app/src/ai_usage.rs`.
+Code: `crates/core/src/ai_usage` holds the CLI calls, parsers, pace, cache and files. The [Tools job](workers.md#script-commands-and-ai-usage) fetches one account when called. The page is `native/Islandcast/AIUsage`.
 
 The CLI calls and their parsers are ported from [rust-llm-quota](https://github.com/conao3/rust-llm-quota) (Apache-2.0). Each ported file names its source in its first lines.
 
@@ -56,5 +56,3 @@ The native AI Usage page loads accounts and the cache through core when it opens
 ## Platform coverage
 
 The parsers, pace, cache, files and CLI runner are tested in `core` on Linux. Worker process tests use fake CLIs to verify the protocol, output caps and timeout. The native host tests check visibility, the freshness boundary and forced refresh with a fake clock and a fake CLI in a headless Tools worker. Reading real CLIs needs live verification on a Mac with each CLI logged in.
-
-Run `cargo run -p islandcast --example shots -- <folder> --ai-usage` to render the page and its Settings page with sample accounts.

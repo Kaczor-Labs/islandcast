@@ -9,15 +9,9 @@ publish = false
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
-# `storage` is off here so `mac` type-checks on Linux; the app turns it on.
+# `storage` is off here so `mac` type-checks on Linux; `crates/facade` turns it on.
 islandcast-core = { path = "crates/core", default-features = false }
 islandcast-mac = { path = "crates/mac" }
-islandcast-ui = { path = "crates/ui" }
-
-# The app runs on the latest GPUI Kit. It brings gpui, the macOS backend and the styled
-# components, and has the backend compile its Metal shaders at launch, so the build needs no
-# Xcode. Repeat the idle measurement in docs/features/island.md after an update.
-gpui-kit = "0.12.0"
 
 [workspace.lints.clippy]
 # Leftover debugging and unfinished code must not reach main.
