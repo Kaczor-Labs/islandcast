@@ -249,16 +249,16 @@ final class InteractionTests: XCTestCase {
 
     // No system accent in a focused field: the editor it borrows has the white caret and selection.
     @MainActor
-    func testFocusedSettingsFieldHasAWhiteCaretAndSelection() throws {
+    func testSettingsFieldHasADimPlaceholderAndAWhiteCaretAndSelection() throws {
         let island = LiveIsland()
         defer { island.stop() }
         island.settings.show(about: false)
         let window = try XCTUnwrap(island.settingsWindow, "Settings did not open")
         XCTAssertNotNil(focusSearch(in: window))
         let search = try XCTUnwrap(field("Search Settings", in: window))
-        let attributed = search.placeholderAttributedString
-        let ink = attributed.flatMap { $0.length > 0 ? $0.attributes(at: 0, effectiveRange: nil) : nil }
-        print("PLACEHOLDER-DIAG plain=\(String(describing: search.placeholderString)) attributed=\(attributed != nil) ink=\(String(describing: ink)) text=\(String(describing: search.textColor)) class=\(type(of: search)) cell=\(String(describing: search.cell.map { type(of: $0) }))")
+        // An empty field does not read as one that holds text: its placeholder has the secondary ink.
+        let ink = search.placeholderAttributedString?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        XCTAssertLessThan(try XCTUnwrap(ink, "The placeholder has no ink of its own").alphaComponent, 0.6)
         let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "The search has no field editor")
         XCTAssertEqual(editor.insertionPointColor, InterfaceDesign.editorCaret)
         XCTAssertEqual(editor.selectedTextAttributes[.backgroundColor] as? NSColor, InterfaceDesign.editorSelection)

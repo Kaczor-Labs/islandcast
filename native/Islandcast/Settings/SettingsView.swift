@@ -76,7 +76,6 @@ struct SettingsView: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("Search Settings", text: $state.query, prompt: .placeholder("Search Settings"))
                     .textFieldStyle(.plain)
-                    .fieldInk(empty: state.query.isEmpty)
                     .focused($searchFocused)
                     .onSubmit {
                         state.chooseSearchResult()

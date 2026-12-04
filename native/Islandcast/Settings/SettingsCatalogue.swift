@@ -75,7 +75,6 @@ private struct SettingsItem: View {
             LauncherRowView(row: row, inset: false)
             TextField("Alias", text: $alias, prompt: .placeholder("Alias"))
                 .textFieldStyle(.plain)
-                .fieldInk(empty: alias.isEmpty)
                 .frame(maxWidth: 120)
                 .focused($focused)
                 .onSubmit(save)

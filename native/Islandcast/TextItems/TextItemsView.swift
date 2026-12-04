@@ -52,7 +52,6 @@ struct TextItemsView: View {
                 } else if field.options.isEmpty {
                     TextField(field.name, text: value, prompt: .placeholder(field.name))
                         .textFieldStyle(.plain)
-                        .fieldInk(empty: value.wrappedValue.isEmpty)
                         .focused($fieldFocus, equals: field.name)
                         .inputSurface(focused: fieldFocus == field.name)
                 } else {
