@@ -1,0 +1,5 @@
+/* OBSIDIAN webfonts.
+ * Consumers load "Instrument Sans" and "JetBrains Mono" from this skill's fonts/ (or the repo-local
+ * @fontsource equivalents) before importing styles.css. Ship latin AND latin-ext.
+ * This file intentionally declares no remote @import or url() fallback.
+ */

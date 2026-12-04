@@ -1,0 +1,90 @@
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * Semantic roles for the dark web profiles.
+ */
+
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces — black ladder lit from above */
+  --background: var(--gray-975);
+  --card-low: var(--surface-2);
+  --card: var(--surface-1);
+  --popover: var(--surface-3);
+  --secondary: var(--surface-2);
+  --muted: var(--surface-4);
+  --input: var(--well);
+  --well: var(--ground);
+  --ground: var(--background);
+  --surface-1: #0d0e11;
+  --surface-2: #141519;
+  --surface-3: #1b1d22;
+  --surface-4: #24262c;
+
+  /* Text — white with distance, never gray-mud */
+  --foreground-strong: var(--gray-50);
+  --foreground: var(--gray-250);
+  --muted-foreground: var(--gray-450);
+  --foreground-faint: var(--muted-foreground);
+  --foreground-disabled: var(--gray-600);
+  --field-placeholder: var(--muted-foreground); /* a field's placeholder: the page's muted ink on every ground, glass included (references/component-states.md section 5) */
+  --foreground-large: var(--foreground-strong);
+
+  /* Lines — light edges, not drawn borders */
+  --border: rgb(255 255 255 / 0.08);
+  --border-strong: rgb(255 255 255 / 0.14);
+  --border-subtle: rgb(255 255 255 / 0.05);
+  --border-control: rgb(255 255 255 / 0.46); /* 3:1 boundary on --input (WCAG 1.4.11) */
+  --diagram-edge: var(--gray-600); /* the edge of a node in a pre-rendered diagram (an SVG needs an opaque colour) */
+  --diagram-edge-group: var(--gray-700); /* the edge of a group box in a pre-rendered diagram */
+
+  /* Accent = light (Halo) */
+  --accent: var(--gray-50);
+  --accent-emphasis: var(--gray-0);
+  --accent-foreground: var(--ground);
+  --accent-dim: rgb(255 255 255 / 0.08);
+  --row-selected: rgb(255 255 255 / 0.39); /* the fill of a selected row on a solid page or card */
+  --accent-muted: var(--gray-200);
+  --primary: var(--accent);
+  --primary-foreground: var(--ground);
+  --ring: rgb(244 245 247 / 0.55);
+  --selection: rgb(255 255 255 / 0.22);
+  --primary-pressed: #dcdcde;
+
+  /* Elevation — depth from caught light + ink shadow for overlays */
+  --edge-light: inset 0 1px 0 rgb(255 255 255 / 0.06); /* @kind shadow */
+  --edge-light-strong: inset 0 1px 0 rgb(255 255 255 / 0.09); /* @kind shadow */
+  --edge-light-modal: inset 0 1px 0 rgb(255 255 255 / 0.13); /* @kind shadow */
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.40);
+  --shadow-popover: 0 16px 48px rgb(0 0 0 / 0.60);
+  --shadow-modal: 0 28px 90px rgb(0 0 0 / 0.72);
+  --glow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 0 24px rgb(255 255 255 / 0.06);
+  --glow-top: radial-gradient(60% 40% at 50% 0%, rgb(120 150 210 / 0.06), transparent); /* @kind other */
+
+  /* Washes */
+  --hover-wash: rgb(255 255 255 / 0.04);
+  --active-wash: rgb(255 255 255 / 0.06);
+  --overlay-backdrop: rgb(0 0 0 / 0.72);
+  --scrollbar-thumb: rgb(255 255 255 / 0.28);
+  --opacity-disabled: 0.45; /* @kind other — a disabled control: its resting look at this opacity, fill, edge and ink together */
+
+  /* State inks and translucent badges and borders. */
+  --green: var(--green-bright);
+  --green-dim: rgb(134 211 155 / 0.13);
+  --green-border: rgb(134 211 155 / 0.46);
+  --yellow: var(--amber-bright);
+  --yellow-dim: rgb(232 198 106 / 0.13);
+  --yellow-border: rgb(232 198 106 / 0.46);
+  --red: var(--red-bright);
+  --red-dim: rgb(255 130 122 / 0.13);
+  --red-border: rgb(255 130 122 / 0.46);
+  --destructive: var(--red);
+  --destructive-foreground: var(--gray-975);
+
+  /* Neutral chart stroke and four data series. */
+  --chart-1: var(--accent);
+  --chart-2: #8794a3;
+  --chart-3: #b3a6c0;
+  --chart-4: #9fad95;
+  --chart-5: #c8b48c;
+}

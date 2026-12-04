@@ -1,0 +1,35 @@
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * Floating bars and panes use glass when available. Sheets and dialogs use solid surfaces.
+ */
+
+:root {
+  /* Tints — the fill over --glass-backdrop */
+  --glass-bar: rgb(24 25 28 / 0.82);
+  --glass-pane: rgb(32 33 37 / 0.86);
+  --glass-sheet: rgb(40 42 46 / 0.92); /* Tint used by the legacy contrast audit. Web sheets and dialogs use the solid role. */
+
+  /* No-blur solids — used alone where backdrop-filter is unavailable, reduced transparency or increased contrast is on, or the product's own less-transparency switch is set; --glass-sheet-solid is also every web dialog and sheet */
+  --glass-bar-solid: var(--surface-2);
+  --glass-pane-solid: var(--surface-3);
+  --glass-sheet-solid: var(--surface-3);
+
+  /* Backdrop, edge and lift */
+  --glass-backdrop: blur(36px) brightness(1.3) saturate(1.5); /* the backdrop-filter value */
+  --glass-edge: rgb(255 255 255 / 0.12); /* 1px border of every glass surface */
+  --glass-rule: rgb(255 255 255 / 0.16); /* divider inside glass */
+  --glass-lift-rest: 0 6px 18px -6px rgb(0 0 0 / 0.55);
+  --glass-lift-open: 0 30px 70px -26px rgb(0 0 0 / 0.75);
+
+  /* Text inks for floating layers. */
+  --glass-muted-foreground: var(--foreground);
+  --glass-destructive: #ffb3b3;
+
+  /* Row and control states on glass. Text on a pressed or cursor row is --foreground-strong: muted and destructive text sit on --glass-hover at most */
+  --glass-hover: rgb(255 255 255 / 0.08);
+  --glass-pressed: rgb(255 255 255 / 0.14);
+  --glass-cursor: rgb(255 255 255 / 0.16); /* the keyboard-selected row */
+  --glass-destructive-wash: rgb(255 130 122 / 0.16); /* an active destructive row and a destructive button at rest; carries --glass-destructive */
+
+  --radius-island: 26px; /* the island (notch) corner */
+}

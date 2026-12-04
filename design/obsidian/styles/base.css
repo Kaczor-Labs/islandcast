@@ -1,0 +1,66 @@
+/* OBSIDIAN — base layer. Resets, theme-aware body, the one ambient lamp, focus. */
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html { font-family: var(--font-sans); -webkit-text-size-adjust: 100%; }
+/* clip, not hidden: keeps sticky/fixed working and creates no scroll container; a .o-breakout can cross the container
+ * without page h-scroll. Set on body as well — the root's clip is not what stops the viewport from scrolling. */
+html, body { overflow-x: clip; }
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: var(--glow-top), var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--lh-normal);
+  font-feature-settings: var(--feature-text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  transition: background-color var(--transition-base) var(--ease-default), color var(--transition-base) var(--ease-default);
+}
+
+:where(h1, h2, h3, h4, h5, h6) { line-height: 1.2; }
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: none; padding: 0; }
+button:disabled { cursor: not-allowed; }
+a { color: inherit; text-decoration: none; }
+:where(figure, blockquote) { margin: 0; } /* a Workbench screen or a Quote-led quotation sits on its column's edge, not 40px in */
+[hidden]:not([hidden="until-found"]) { display: none !important; } /* the hidden attribute beats every .o-* display rule (.o-alert is flex) */
+::selection { background: var(--selection); color: var(--foreground-strong); }
+
+/* Instant focus ring at 3:1+ on every focusable element */
+:where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Scrollbars */
+* { scrollbar-color: var(--scrollbar-thumb) transparent; scrollbar-width: thin; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--radius-pill); border: 2px solid transparent; background-clip: content-box; }
+
+@keyframes o-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+@keyframes o-spin { to { transform: rotate(1turn); } }
+@keyframes o-skeleton { from { transform: translateX(calc(100% / 2.2 - 100%)); } to { transform: none; } } /* the 220%-wide band's highlight crosses the block left to right */
+@keyframes o-edge-fade { /* scroll-linked edge fade (.o-tabs): the timeline is inactive, so no fade, while nothing overflows */
+  0% { mask-size: 0 100%, var(--space-6) 100%, calc(100% - var(--space-6)) 100%; mask-position: 0 0, 100% 0, 0 0; }
+  8%, 92% { mask-size: var(--space-6) 100%, var(--space-6) 100%, calc(100% - 2 * var(--space-6)) 100%; mask-position: 0 0, 100% 0, var(--space-6) 0; }
+  100% { mask-size: var(--space-6) 100%, 0 100%, calc(100% - var(--space-6)) 100%; mask-position: 0 0, 100% 0, var(--space-6) 0; }
+}
+@keyframes o-in { from { opacity: 0; transform: translateY(-2px); } }
+@keyframes o-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition: none !important; /* not a 0.01ms duration: that turns every element into a transition on a theme switch */
+  }
+}

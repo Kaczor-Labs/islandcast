@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+# The design-system export pins each generated file by its SHA-256. A hash next to a file name that
+# contains "tokens" trips generic-api-key; only a bare 64-hex value in these two files is allowed.
+[[allowlists]]
+description = "SHA-256 file pins in the generated design lock and manifest"
+condition = "AND"
+paths = ['''^design/design-lock\.json$''', '''^design/obsidian/dist/manifest\.json$''']
+regexTarget = "secret"
+regexes = ['''^[0-9a-f]{64}$''']

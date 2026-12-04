@@ -1,0 +1,31 @@
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * Neutral and state primitives.
+ */
+
+:root {
+  /* Cool neutral ramp: ink to paper (internal — chrome reads themed names) */
+  --gray-0: #ffffff;
+  --gray-50: #f4f5f7;
+  --gray-100: #eceef1;
+  --gray-150: #dfe1e5;
+  --gray-200: #cfd2d8;
+  --gray-250: #c2c5cb;
+  --gray-300: #aab0b9;
+  --gray-400: #888e99;
+  --gray-450: #8e929a;
+  --gray-500: #5f636a;
+  --gray-600: #474b51;
+  --gray-700: #2a2e35;
+  --gray-800: #16171b;
+  --gray-850: #131417;
+  --gray-900: #101113;
+  --gray-925: #0b0c0e;
+  --gray-950: #08090b;
+  --gray-975: #060709;
+
+  /* State-hue primitives (theme.css maps them to --green / --yellow / --red) */
+  --green-bright: #86d39b;
+  --amber-bright: #e8c66a;
+  --red-bright: #ff827a;
+}

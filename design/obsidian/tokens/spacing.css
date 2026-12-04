@@ -1,0 +1,84 @@
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN — space, radii, containers, sizing. 4px base, no off-scale literals.
+ */
+
+:root {
+  /* Spacing scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 48px;
+  --space-9: 64px;
+  --space-10: 80px;
+
+  /* Section rhythm — web / marketing */
+  --space-12: 96px;
+  --space-14: 120px;
+  --space-16: 160px;
+  --page-pad: 24px;
+  --space-half: 2px; /* the one half step: pill and inline-code padding, the segmented control's inset and gap, the switch knob inset, the title-to-body gap in alerts and toasts */
+
+  /* Chips, controls, cards and dialogs use the radii in ascending order. */
+  --radius-sm: 4px; /* small: chips, small buttons; macOS keycaps */
+  --radius: 8px; /* default: controls and rows */
+  --radius-md: var(--radius);
+  --radius-lg: 12px; /* large: cards, panes, sheets; macOS panels */
+  --radius-xl: 16px;
+  --radius-2xl: 24px;
+  --radius-pill: 9999px;
+  --radius-chip: var(--radius-sm);
+  --radius-control: var(--radius);
+  --radius-card: var(--radius-lg);
+  --radius-dialog: var(--radius-xl);
+
+  /* Container max-widths — web layout */
+  --container-sm: 640px;
+  --container-md: 820px;
+  --container-lg: 1080px;
+  --container-xl: 1240px;
+  --container-2xl: 1440px;
+
+  /* Control sizing */
+  --control-h-sm: 28px;
+  --control-h: 32px;
+  --control-h-lg: 40px;
+  --control-h-xl: 48px;
+  --tap-min: 44px;
+  --target-min: 24px; /* WCAG 2.5.8 minimum target with a mouse (.o-link.is-standalone, nav links) */
+  --row-min: 52px;
+  --row-min-dense: 36px; /* Compact table row. */
+
+  /* Component geometry — the literals the grammar needs, named once */
+  --dot-size: 7px;
+  --control-icon: 16px; /* checkbox / radio box */
+  --icon-size: 14px; /* Lucide icon inline with 13px text */
+  --icon-size-lg: 16px; /* Lucide icon in an icon-only control */
+  --icon-size-xl: 28px; /* the one icon of an empty or error state */
+  --switch-w: 38px;
+  --switch-h: 22px;
+  --switch-knob: 16px;
+  --segment-h: 26px; /* 26 + 2·space-half inset + 2 border = --control-h */
+  --meter-h: 6px;
+  --avatar-size: 28px;
+  --float-min: 180px; /* menu / popover minimum width */
+  --tooltip-max: 240px;
+  --toast-w: 360px; /* .o-toast-host width, capped by the viewport */
+  --feature-min: 240px; /* .o-feature-grid cell minimum */
+  --blur-navbar: 12px; /* .o-navbar backdrop blur */
+  --blur-backdrop: 2px; /* .o-modal-overlay backdrop blur */
+  --band-min: 240px; /* .o-band cell minimum at ≥768 */
+  --row-label-min: 120px; /* a row field's label width before its control wraps under it */
+  --modal-sm: 420px;
+  --modal-md: 560px;
+  --modal-lg: 880px;
+  --navbar-h: 60px;
+  --underline-offset: 3px;
+  --textarea-min: 96px;
+  --spinner-size: 16px;
+  --tooltip-delay: 700ms; /* hover delay; focus shows instantly */
+}

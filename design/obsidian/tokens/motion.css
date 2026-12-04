@@ -1,0 +1,24 @@
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * Web interaction motion and shared spring parameters.
+ */
+
+:root {
+  --transition-fast: 0.10s; /* @kind other — a pane or a dim fades in or out: menu, popover, tooltip, dialog, backdrop */
+  --transition-base: 0.15s; /* @kind other — a control changes state: hover, press, checked */
+  --transition-spring: 0.25s; /* @kind other — a surface that travels arrives: sheet, toast, the island's panels */
+  --transition-slow: 0.40s; /* @kind other — layout moves: a section reveals, a card glides */
+  --transition-reveal: 0.60s; /* @kind other — staged-reveal ceiling; one spinner turn */
+  --transition-stagger: 0.05s; /* @kind other — the step between items of a staged reveal */
+  --transition-loop: 1.2s; /* @kind other — skeleton shimmer, live-dot pulse */
+
+  --ease-default: cubic-bezier(0.2, 0, 0, 1); /* @kind other */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); /* @kind other */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1); /* @kind other */
+
+  --spring-response: 0.44; /* @kind other */
+  --spring-damping-fraction: 0.86; /* @kind other */
+
+  --shape-duration: 0.430s;
+  --shape-ease: linear(0, 0.05904, 0.18969, 0.34346, 0.49282, 0.62401, 0.73184, 0.81612, 0.87926, 0.92475, 0.95628, 0.97723, 0.99048, 0.99835, 1.00259, 1.00451, 1);
+}

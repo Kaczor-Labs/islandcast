@@ -1,0 +1,60 @@
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * Web typography. Instrument Sans for UI and reading. JetBrains Mono for code.
+ */
+
+:root {
+  /* Families (match the app's bundled families) */
+  --font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Roboto Mono", monospace;
+
+  /* Web font sizes in pixels. */
+  --text-xs: 11px; /* @kind font */
+  --text-sm: 12px; /* @kind font */
+  --text-base: 13px; /* @kind font */
+  --text-md: 14px; /* @kind font */
+  --text-lg: 16px; /* @kind font */
+  --text-xl: 18px; /* @kind font */
+  --text-2xl: 20px; /* @kind font */
+  --text-3xl: 24px; /* @kind font */
+  --text-4xl: 32px; /* @kind font */
+  --text-5xl: 40px; /* @kind font */
+
+  /* Display roles — web / marketing headlines (extends the product scale) */
+  --display-sm: 48px; /* @kind font */
+  --display-md: 60px; /* @kind font */
+  --display-lg: 72px; /* @kind font */
+  --display-xl: 96px; /* @kind font */
+
+  /* Weights */
+  --fw-regular: 400; /* @kind other */
+  --fw-medium: 500; /* @kind other */
+  --fw-semibold: 600; /* @kind other */
+  --fw-bold: 700; /* @kind other */
+
+  /* Line heights */
+  --lh-tight: 44px; /* @kind other */
+  --lh-snug: 28px; /* @kind other */
+  --lh-heading: 24px; /* @kind other */
+  --lh-normal: 20px; /* @kind other */
+  --lh-relaxed: var(--lh-heading); /* @kind other */
+  --lh-label: 16px; /* @kind other */
+  --lh-reading: var(--lh-heading); /* @kind other */
+  --lh-title: 40px; /* @kind other */
+  --lh-small-heading: var(--lh-normal); /* @kind other */
+  --lh-display: 104px; /* @kind other */
+
+  /* Tracking */
+  --tracking-tighter: -0.03em; /* @kind other */
+  --tracking-tight: -0.018em; /* @kind other */
+  --tracking-snug: -0.008em; /* @kind other */
+  --tracking-normal: 0; /* @kind other */
+  --tracking-wide: 0.06em; /* @kind other */
+  --tracking-wider: 0.10em; /* @kind other */
+  --word-spacing-label: 0.04em; /* @kind other */
+
+  /* Numerics — tabular everywhere a number must align */
+  --feature-numeric: "tnum" 1; /* @kind other — numerals: .o-stat, .o-hero-num, .o-tnum, .o-mono */
+  --feature-text: normal; /* @kind other — body: proportional figures */
+}
