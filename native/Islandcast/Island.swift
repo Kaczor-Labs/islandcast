@@ -17,15 +17,51 @@ final class Island: NSObject, NSApplicationDelegate {
     private lazy var pages = IslandPages(core: core, preferences: preferences, launcher: launcher)
     private lazy var panel = PanelController(core: core, preferences: preferences, launcher: launcher, pushes: pushes, clipboard: clipboard, pages: pages)
     private lazy var hotKey = LauncherHotKey(core: core, preferences: preferences) { [weak self] in self?.panel.toggle() }
-    private lazy var settings = SettingsController(core: core, preferences: preferences, launcher: launcher, hotKey: hotKey, pages: pages, text: text, backup: backup)
+    private lazy var capture = CaptureHost(directory: URL.applicationSupportDirectory.appending(path: "Islandcast", directoryHint: .isDirectory))
+    private lazy var captureShortcuts = CaptureShortcuts { [weak self] id in self?.runCapture(id) }
+    private lazy var settings = SettingsController(core: core, preferences: preferences, launcher: launcher, hotKey: hotKey, pages: pages, text: text, backup: backup, capture: capture.settings)
 
-    private var capture: CaptureHost?
     private var captureItem: NSStatusItem?
+    private var captureStarted = false
+
+    // The selector opens after the launcher is put away.
+    private func runCapture(_ id: String) {
+        panel.close(animated: false)
+        capture.run(id: id)
+    }
 
     private func startCapture() {
-        let capture = CaptureHost(directory: URL.applicationSupportDirectory.appending(path: "Islandcast", directoryHint: .isDirectory))
         capture.onSharing = { [weak self] share in self?.panel.setCaptureSharing(share) }
-        self.capture = capture
+        capture.onNotice = { [weak self] notice in
+            guard let self, !panel.showNotice(notice), notice.failure else { return }
+            // No pill on this display arrangement: a failure still has to reach the person.
+            let alert = NSAlert()
+            alert.messageText = notice.text
+            alert.addButton(withTitle: "OK")
+            if notice.action != nil { alert.addButton(withTitle: "Open Settings") }
+            if alert.runModal() == .alertSecondButtonReturn { notice.action?() }
+        }
+        capture.endProgress = { [weak self] in self?.panel.endProgress() }
+        capture.showSettings = { [weak self] in
+            self?.panel.close()
+            self?.settings.show(about: false, page: .capture)
+        }
+        capture.onState = { [weak self] state in
+            guard let self else { return }
+            // At start an older Capture-only opt-out wins; afterwards the store follows the one switch.
+            let first = !captureStarted
+            captureStarted = true
+            if first, preferences.showsInCaptures, !state.preferences.captureSharesHost {
+                preferences.save(["islandShowsInCaptures": false])
+            } else {
+                capture.setSharing(preferences.showsInCaptures)
+            }
+            launcher.refreshCapture()
+            capture.settings.rejected = captureShortcuts.register(state.commands)
+        }
+        capture.settings.decide = { [weak self] event in self?.hotKey.decide(event) }
+        launcher.runCapture = { [weak self] id in self?.runCapture(id) }
+        captureShortcuts.start()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "Capture"
         let menu = NSMenu()
@@ -74,7 +110,9 @@ final class Island: NSObject, NSApplicationDelegate {
         launcher.runWindowAction = { [weak self] id in self?.system.runWindow(id) }
         launcher.runNoiseControl = { [weak self] id in self?.system.runNoiseControl(id) }
         launcher.runVolume = { [weak self] id, finish in self?.system.runVolume(id, finish: finish) ?? false }
-        hotKey.onChange = { [weak self] chord, recording in self?.system.launcherShortcut(chord, recording: recording) }
+        captureShortcuts.follow(hotKey, capture.settings) { [weak self] chord, recording in
+            self?.system.launcherShortcut(chord, recording: recording)
+        }
         launcher.load()
         panel.connectPages()
         launcher.showSettings = { [weak self] about in
@@ -88,6 +126,7 @@ final class Island: NSObject, NSApplicationDelegate {
             self.pages.configure()
             self.panel.preferencesChanged()
             self.settings.update()
+            if self.captureStarted { self.capture.setSharing(self.preferences.showsInCaptures) }
         }
         panel.place()
         hotKey.start()
@@ -105,7 +144,7 @@ final class Island: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        capture?.terminationDecision(reply: { sender.reply(toApplicationShouldTerminate: true) }) ?? .terminateNow
+        capture.terminationDecision(reply: { sender.reply(toApplicationShouldTerminate: true) })
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -113,7 +152,8 @@ final class Island: NSObject, NSApplicationDelegate {
         text.stop()
         clipboardChanges = nil
         pages.stop()
-        capture?.shutdown()
+        capture.shutdown()
+        captureShortcuts.stop()
         pushes.stop()
         clipboard.stop()
         hotKey.stop()

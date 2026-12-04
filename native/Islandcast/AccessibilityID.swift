@@ -6,4 +6,5 @@ enum AccessibilityID {
     static func launcherRow(_ item: String) -> String { "launcher.row.\(item)" }
     static func settingsSidebar(_ page: SettingsPage) -> String { "settings.sidebar.\(page)" }
     static func settingsToggle(_ key: String) -> String { "settings.toggle.\(key)" }
+    static func captureControl(_ name: String) -> String { "settings.capture.\(name)" }
 }

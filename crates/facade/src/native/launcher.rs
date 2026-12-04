@@ -65,6 +65,7 @@ enum Change {
     ScriptCatalogue {
         commands: Vec<EntryInput>,
     },
+    CaptureCommands,
     Catalogue {
         bundles: Vec<Bundle>,
         reset: bool,
@@ -339,6 +340,13 @@ impl Launcher {
                     .map(|item| item.entry(Kind::Command, None));
                 palette.index.replace_commands(owns, scripts);
             }
+            Change::CaptureCommands => {
+                if let Some(store) =
+                    data.and_then(|path| core_rules::capture::Store::open(path).ok())
+                {
+                    crate::capture::populate(&store, palette);
+                }
+            }
             Change::PageCommands { pages } => {
                 self.pages = pages;
                 self.pages.install(&mut palette.index);
@@ -544,6 +552,9 @@ fn entry_value(entry: &Entry, palette: &Palette, env: Environment<'_>) -> Value 
         .map(SystemAction::sf_symbol)
         .or_else(|| Command::for_entry_id(&entry.id).map(Command::sf_symbol))
         .or_else(|| Builtin::for_entry(&entry.id).map(Builtin::symbol))
+        .or_else(|| {
+            core_rules::capture::Command::from_id(&entry.id).map(|command| command.icon().0)
+        })
         .or(entry.symbol.as_deref());
     json!({ "id": entry.id, "title": entry.name, "subtitle": entry.subtitle,
         "type": entry.kind_label(), "symbol": symbol, "path": (entry.kind == Kind::Application).then_some(&entry.id),

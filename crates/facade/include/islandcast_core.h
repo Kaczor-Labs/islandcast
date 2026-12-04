@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define IC_ABI_VERSION 13
+#define IC_ABI_VERSION 14
 #define IC_NATIVE_SCHEMA_VERSION 5
 #define IC_MAX_FRAME_BYTES 65536
 #define IC_MAX_PENDING_EFFECTS 32
@@ -140,6 +140,20 @@ int32_t ic_capture_edit(ic_capture_editor **editor, const uint8_t *json, uint32_
  * Pass -1 to read, 0 to disable or 1 to enable. Run off the UI thread.
  */
 int32_t ic_capture_settings(const uint8_t *path, uint32_t len, int8_t recording, ic_buf *out);
+
+/* Apply one JSON operation to the capture store in the data directory and read
+ * its preferences, commands and recent colors. "op" is read, preferences,
+ * alias, shown, shortcut or color. A color from a disabled picker comes back
+ * null and leaves history alone. Run off the UI thread.
+ */
+int32_t ic_capture_store(const uint8_t *path, uint32_t path_len, const uint8_t *json,
+    uint32_t len, ic_buf *out);
+
+/* Text capture rules. {"op":"languages"} keeps the supported language hints in
+ * preference order. {"op":"order"} joins observations, whose bounds have a
+ * top-left origin, in reading order. Input and output may reach 1 MiB.
+ */
+int32_t ic_capture_text(const uint8_t *json, uint32_t len, ic_buf *out);
 
 /* Read the export stem and orphan status for a pending recording. */
 int32_t ic_capture_recording_info(const uint8_t *json, uint32_t len, ic_buf *out);

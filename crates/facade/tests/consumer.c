@@ -91,6 +91,14 @@ int main(void) {
     assert(ic_native_update(core, (const uint8_t *)"[1]", 3, &native) == IC_INVALID_ENVELOPE);
     assert(ic_buf_free(native) == IC_OK);
 
+    const char *languages =
+        "{\"op\":\"languages\",\"preferred\":[\"en-GB\"],\"supported\":[\"en-US\"]}";
+    assert(ic_capture_text((const uint8_t *)languages, (uint32_t)strlen(languages), &native) ==
+           IC_OK);
+    assert(find_text(native, "en-US") != NULL);
+    assert(ic_buf_free(native) == IC_OK);
+    assert(ic_capture_store(NULL, 0, (const uint8_t *)"{}", 2, &native) == IC_INVALID_ARGUMENT);
+
     assert(ic_core_close(core) == IC_OK);
     assert(ic_buf_free(out) == IC_OK);
     return 0;

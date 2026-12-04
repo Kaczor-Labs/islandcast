@@ -188,6 +188,7 @@ impl Native {
                         }
                         stored.application_hotkeys.values().any(|other| *other == chord)
                             || stored.file_search_shortcut == Some(chord)
+                            || data.is_some_and(|data| crate::capture::owns_chord(data, chord))
                     }) })
             }
         })

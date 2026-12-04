@@ -975,3 +975,104 @@ fn native_calculator_records_only_accepted_results() {
         assert_eq!(history["rows"][0]["text"], "42");
     });
 }
+
+#[test]
+fn capture_commands_reach_the_launcher_with_alias_keycaps_and_switches() {
+    use core_rules::capture::{Command, CommandSettings, Hotkey, Preferences, Store};
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    store
+        .save_preferences(&Preferences {
+            color_picker: true,
+            ..Preferences::default()
+        })
+        .unwrap();
+    let hotkey = Some(Hotkey {
+        key_code: Some(8),
+        modifiers: (1 << 8) | (1 << 12),
+    });
+    for (command, alias, shown) in [
+        (Command::PickColor, Some("dropper"), true),
+        (Command::Text, None, false),
+    ] {
+        let settings = CommandSettings {
+            alias: alias.map(str::to_owned),
+            hotkey,
+            shown,
+        };
+        store.save_command(command, &settings).unwrap();
+    }
+    drop(store);
+    with_native(directory.path(), |update| {
+        let launcher = |mut values: Value| {
+            values["kind"] = json!("launcher");
+            values["now"] = json!(1);
+            update(values)
+        };
+        let ids = |reply: &Value| -> Vec<String> {
+            reply["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|row| row["id"].as_str().map(str::to_owned))
+                .filter(|id| id.starts_with("command:nc-"))
+                .collect()
+        };
+        assert!(ids(&launcher(json!({"event":"query","query":"capture"}))).is_empty());
+        launcher(json!({"event":"capture_commands"}));
+        // A hidden command and a command behind a disabled switch stay out of search.
+        assert_eq!(
+            ids(&launcher(json!({"event":"query","query":"capture"}))),
+            [
+                "command:nc-screenshot-area",
+                "command:nc-screenshot-display",
+                "command:nc-edit-last-screenshot"
+            ]
+        );
+        assert!(ids(&launcher(json!({"event":"query","query":"record area"}))).is_empty());
+        let found = launcher(json!({"event":"query","query":"dropper"}));
+        let row = found["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "command:nc-pick-color")
+            .unwrap();
+        assert_eq!(row["title"], "Pick Color");
+        assert_eq!(row["symbol"], "eyedropper");
+        assert_eq!(row["keycaps"], json!(["⌃", "⌘", "C"]));
+        let run = launcher(json!({"event":"row","row":row["row"]}));
+        assert!(
+            run["effects"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"kind":"command","value":"command:nc-pick-color"}))
+        );
+    });
+}
+
+#[test]
+fn a_launcher_shortcut_collides_with_a_capture_shortcut() {
+    use core_rules::capture::{Command, Hotkey, Store};
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let mut settings = store.command(Command::Text).unwrap();
+    settings.hotkey = Some(Hotkey {
+        key_code: Some(8),
+        modifiers: (1 << 8) | (1 << 12),
+    });
+    store.save_command(Command::Text, &settings).unwrap();
+    drop(store);
+    with_native(directory.path(), |update| {
+        let collision = |key_code: u16| {
+            update(json!({ "kind": "shortcut", "settings": {}, "proposed": {
+                "key_code": key_code, "modifiers": {
+                    "command": true, "option": false, "control": true, "shift": false, "function": false
+                } } }))["collision"]
+                .clone()
+        };
+        assert_eq!(collision(8), true);
+        assert_eq!(collision(9), false);
+    });
+}

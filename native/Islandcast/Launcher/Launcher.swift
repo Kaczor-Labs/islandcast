@@ -110,6 +110,7 @@ final class Launcher {
     var showScriptCard: (ScriptCommands.Presentation) -> Void = { _ in }
     var close: () -> Void = {}
     var runPageCommand: (String, String) -> Void = { _, _ in }
+    var runCapture: (String) -> Void = { _ in }
     var willOpen: () -> Void = {}
     var runWindowAction: (String) -> Void = { _ in }
     var runNoiseControl: (String) -> String? = { _ in nil }
@@ -132,8 +133,13 @@ final class Launcher {
             scopes = configuration.scopes
             if alreadyConfigured { refreshApplications() }
         }
-        _ = update("refresh")
+        refreshCapture()
         catalogueRevision &+= 1
+    }
+
+    // Reads the capture commands, their aliases and shortcuts from the capture store into the launcher.
+    func refreshCapture() {
+        _ = update("capture_commands")
     }
 
     func opened() {
@@ -397,6 +403,8 @@ final class Launcher {
         case ("command", let id?) where id.hasPrefix("window-command:") || id.hasPrefix("window-size:"):
             close()
             runWindowAction(id)
+        case ("command", let id?) where id.hasPrefix("command:nc-"):
+            runCapture(id)
         case ("command", let id?) where id.hasPrefix("command:noise-control-"):
             if let message = runNoiseControl(id) { error = message } else { close() }
         case ("command", let id?):

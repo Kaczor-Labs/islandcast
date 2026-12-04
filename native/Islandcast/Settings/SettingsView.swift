@@ -7,6 +7,7 @@ struct SettingsView: View {
     let pages: IslandPages
     let text: TextHost
     let backup: BackupPageState
+    var capture: CaptureSettings?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     @State private var login = SMAppService.mainApp.status == .enabled
@@ -36,6 +37,8 @@ struct SettingsView: View {
                             case .island: island
                             case .applications, .actions: catalogue
                             case .smallTools: smallTools
+                            case .capture:
+                                if let capture { CaptureSettingsView(model: capture, preferences: preferences, state: state) }
                             case .clipboard, .clipboardFiles, .quicklinks, .snippets: TextSettings(host: text, state: state)
                             case .backup: BackupPage(backup: backup, state: state)
                             case .about: about
@@ -93,6 +96,7 @@ struct SettingsView: View {
                         pageButton(.clipboard)
                         pageButton(.clipboardFiles)
                         pageButton(.snippets)
+                        if capture != nil { pageButton(.capture) }
                         pageButton(.smallTools)
                     }
                     Section("Advanced") {

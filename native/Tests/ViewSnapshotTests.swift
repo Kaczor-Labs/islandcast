@@ -9,21 +9,34 @@ import XCTest
 final class ViewSnapshotTests: XCTestCase {
     private typealias Surface = (name: String, size: CGSize, view: () throws -> AnyView)
 
+    // `settings-capture` and `pill-notice` are the states the capture work adds.
     // The pill and the launcher are the two states of the panel's one root view, taken from a panel that
     // is never ordered in, so the search editor is the one the app configures. Each render gets a panel of
     // its own: an editor that held text in an earlier host keeps that host's frame and draws higher.
     @MainActor
     private func surfaces(of live: LiveIsland) -> [Surface] {
-        func panel(launcher: Bool, roundness: CGFloat) throws -> AnyView {
+        func panel(launcher: Bool, roundness: CGFloat, notice: CaptureState.Color? = nil) throws -> AnyView {
             let host = live.controller.makePanel().contentView as? NSHostingView<IslandCanvas.Content>
             let content = try XCTUnwrap(host?.rootView, "The panel's root view is no longer IslandCanvas.Content")
             content.state.showsLauncher = launcher
             content.state.roundness = roundness
+            content.state.badge = notice?.text
+            content.state.symbol = notice.map { _ in "eyedropper" }
+            content.state.swatch = notice?.swatch
             return AnyView(content)
         }
         let state = SettingsState(core: live.core, launcher: live.launcher, hotKey: live.hotKey, page: .general)
         let settings = SettingsView(state: state, preferences: live.preferences, pages: live.pages, text: live.text,
                                     backup: BackupPageState(host: live.text))
+        // The Capture page with every switch on, one recent color and one shortcut.
+        let page = SettingsState(core: live.core, launcher: live.launcher, hotKey: live.hotKey, page: .capture)
+        let capture = SettingsView(state: page, preferences: live.preferences, pages: live.pages, text: live.text,
+                                   backup: BackupPageState(host: live.text), capture: live.capture)
+        live.capture.apply(["op": "preferences", "colorPicker": true, "recordingEnabled": true])
+        live.capture.apply(["op": "color", "rgb": [1.0, 0.5, 0.0], "record": true])
+        live.capture.apply(["op": "shortcut", "id": "command:nc-capture-text", "keyCode": 17, "modifiers": 768])
+        settle("The capture store did not load") { live.capture.state?.commands.contains { $0.keycaps != nil } == true }
+        let picked = live.capture.state?.recent.first
         // 96 by 24 points is the core's pill on a display without a notch; a resting pill is a capsule.
         let pill = CGSize(width: 96, height: 24)
         return [
@@ -34,6 +47,12 @@ final class ViewSnapshotTests: XCTestCase {
             }),
             // The content size `SettingsController` gives the Settings window.
             ("settings", CGSize(width: 900, height: 700), { AnyView(settings) }),
+            // Taller than the window, so the whole page shows without scrolling.
+            ("settings-capture", CGSize(width: 900, height: 1300), { AnyView(capture) }),
+            // The notice a color pick leaves on the pill, at the width the panel gives that label.
+            ("pill-notice", CGSize(width: 122, height: pill.height), {
+                try panel(launcher: false, roundness: pill.height / 2, notice: XCTUnwrap(picked))
+            }),
         ]
     }
 

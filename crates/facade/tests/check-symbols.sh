@@ -15,6 +15,8 @@ ic_capture_crop
 ic_capture_edit
 ic_capture_recording_info
 ic_capture_settings
+ic_capture_store
+ic_capture_text
 ic_chord_decide
 ic_core_close
 ic_core_open
