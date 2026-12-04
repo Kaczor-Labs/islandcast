@@ -173,12 +173,18 @@ struct MusicPageView: View {
     let page: MusicPage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        IslandCard {
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
             if let reply = page.reply, let title = reply.title, !title.isEmpty {
                 Text(title).font(.title2)
                 Text([reply.source, reply.artist, reply.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .foregroundStyle(.secondary)
-                if let progress = reply.progress { ProgressView(value: progress) }
+                if let progress = reply.progress { ProgressView(value: progress).tint(InterfaceDesign.progressFill) }
                 if let elapsed = reply.elapsed {
                     Text([elapsed, reply.duration].compactMap { $0 }.joined(separator: " / ")).monospacedDigit()
                 }
@@ -191,6 +197,7 @@ struct MusicPageView: View {
                        systemImage: page.reply?.playing == true ? "pause.fill" : "play.fill") { page.control("play_pause") }
                 Button("Next", systemImage: "forward.fill") { page.control("next") }
             }
+            .labelStyle(.iconOnly)
             ForEach(MusicPage.Source.allCases, id: \.self) { source in
                 if let error = page.errors[source] {
                     Text(message(error, source: source)).foregroundStyle(.secondary)

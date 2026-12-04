@@ -161,10 +161,10 @@ private struct CaptureTrimmerView: View {
             }
             if let error = trimmer.error { Text(error).font(.callout).foregroundStyle(.secondary) }
             HStack {
-                Button("Discard", role: .destructive) { trimmer.discard() }
+                Button("Discard", role: .destructive) { trimmer.discard() }.tint(InterfaceDesign.destructive)
                 Spacer()
                 Button("Copy") { trimmer.export(copy: true) }
-                Button("Save") { trimmer.export(copy: false) }.keyboardShortcut(.defaultAction)
+                Button("Save") { trimmer.export(copy: false) }.keyboardShortcut(.defaultAction).tint(InterfaceDesign.selection)
             }
         }
         .padding(CaptureTokens.padding)
