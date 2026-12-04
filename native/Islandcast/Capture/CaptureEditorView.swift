@@ -51,7 +51,7 @@ struct CaptureEditorView: View {
         .background {
             InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius)
         }
-        .clipShape(.rect(cornerRadius: CaptureTokens.editorRadius))
+        .clipShape(RoundedRectangle(cornerRadius: CaptureTokens.editorRadius, style: .continuous))
     }
 
     private func toolbar(_ viewport: CGSize) -> some View {
@@ -64,7 +64,12 @@ struct CaptureEditorView: View {
                 .help(tools[index].0)
                 .accessibilityAddTraits(editor.state.tool == index + 1 ? .isSelected : [])
                 .buttonStyle(.bordered)
-                .tint(editor.state.tool == index + 1 ? .accentColor : nil)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: RoleTokens.launcherRowRadius, style: .continuous)
+                    if editor.state.tool == index + 1 {
+                        shape.fill(InterfaceDesign.selection).overlay(shape.strokeBorder(InterfaceDesign.selectionOutline))
+                    }
+                }
             }
             Spacer()
             Menu("Style") {

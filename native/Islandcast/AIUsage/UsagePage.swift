@@ -136,7 +136,7 @@ struct UsagePageView: View {
     let page: UsagePage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
             if !page.cards.isEmpty { Button("Refresh") { page.refresh() } }
             if page.workerUnavailable { Text("Live usage checks are unavailable.").foregroundStyle(.secondary) }
             if page.loadError { Text("Islandcast set aside an unreadable AI Usage account list.") }
@@ -144,24 +144,26 @@ struct UsagePageView: View {
                 ContentUnavailableView("No accounts", systemImage: "chart.bar")
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .top), count: min(2, max(1, page.cards.count))),
-                      alignment: .leading, spacing: 12) {
+                      alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
                 ForEach(page.cards) { card in
-                    GroupBox(card.label.isEmpty ? card.provider : card.label) {
-                        VStack(alignment: .leading, spacing: 8) {
+                    IslandCard {
+                        VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
+                            Text(card.label.isEmpty ? card.provider : card.label).font(.headline)
                             if !card.label.isEmpty || card.plan != nil {
                                 Text([card.provider, card.plan].compactMap { $0 }.joined(separator: " · "))
                                     .foregroundStyle(.secondary)
                             }
                             ForEach(Array(card.windows.enumerated()), id: \.offset) { _, window in
                                 ProgressView(value: window.remaining_percent, total: 100) {
-                                    Text("\(window.label) · \(window.remaining_percent.formatted())% left")
+                                    Text("\(window.label) · \(window.remaining_percent.formatted())% left").monospacedDigit()
                                 }
+                                .tint(InterfaceDesign.progressFill)
                                 HStack {
                                     if let reset = window.reset { Text("Resets in \(reset)") }
                                     Spacer()
                                     if let pace = window.pace { Text(pace) }
                                 }
-                                .font(.caption)
+                                .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                             }
                             if let error = card.error { Text(error).foregroundStyle(.secondary) }

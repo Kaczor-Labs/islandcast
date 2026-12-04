@@ -73,7 +73,13 @@ struct TimerPageView: View {
     @State private var duration = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        IslandCard {
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
             if let badge = page.reply?.badge {
                 Text(badge).font(.largeTitle.monospacedDigit())
                     .foregroundStyle(page.reply?.state == "paused" ? .secondary : .primary)

@@ -68,29 +68,40 @@ struct AlarmPageView: View {
     @State private var time = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
             if let badge = page.reply?.badge {
-                Text(page.reply?.ringing_label.map { "\(badge) · \($0)" } ?? badge).font(.headline)
-                HStack {
-                    Button("Snooze 5 min") { page.update("snooze") }
-                    Button("Dismiss") { page.update("dismiss") }
+                IslandCard {
+                    VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
+                        Text(page.reply?.ringing_label.map { "\(badge) · \($0)" } ?? badge).font(.headline.monospacedDigit())
+                        HStack {
+                            Button("Snooze 5 min") { page.update("snooze") }
+                            Button("Dismiss") { page.update("dismiss") }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            HStack {
-                TextField("Time, repeat and label", text: $time).onSubmit(add)
-                Button("Add Alarm", action: add).disabled(time.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            if let error = page.reply?.error { Text(error).foregroundStyle(.secondary) }
-            ForEach(page.reply?.rows ?? []) { alarm in
-                HStack {
-                    Toggle(isOn: Binding(get: { alarm.enabled }, set: {
-                        page.update($0 ? "enable" : "disable", ["id": alarm.id])
-                    })) {
-                        Text([alarm.time, alarm.label, alarm.repeat_days.isEmpty ? nil : alarm.repeat_days]
-                            .compactMap { $0 }.joined(separator: " · "))
+            IslandCard {
+                VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
+                    HStack {
+                        TextField("Time, repeat and label", text: $time).onSubmit(add)
+                        Button("Add Alarm", action: add).disabled(time.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    Spacer()
-                    Button("Delete", role: .destructive) { page.update("delete", ["id": alarm.id]) }
+                    if let error = page.reply?.error { Text(error).foregroundStyle(.secondary) }
+                    ForEach(page.reply?.rows ?? []) { alarm in
+                        HStack {
+                            Toggle(isOn: Binding(get: { alarm.enabled }, set: {
+                                page.update($0 ? "enable" : "disable", ["id": alarm.id])
+                            })) {
+                                Text([alarm.time, alarm.label, alarm.repeat_days.isEmpty ? nil : alarm.repeat_days]
+                                    .compactMap { $0 }.joined(separator: " · ")).monospacedDigit()
+                            }
+                            .tint(InterfaceDesign.outline)
+                            Spacer()
+                            Button("Delete", role: .destructive) { page.update("delete", ["id": alarm.id]) }
+                                .tint(InterfaceDesign.destructive)
+                        }
+                    }
                 }
             }
         }

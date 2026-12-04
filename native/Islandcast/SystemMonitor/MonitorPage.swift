@@ -107,32 +107,43 @@ struct MonitorPageView: View {
     let page: MonitorPage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
             if let reading = page.reading {
-                Text(reading.line).font(.headline)
-                if let disk = reading.disk { Label(disk, systemImage: "internaldrive") }
-                if let network = reading.network { Label(network, systemImage: "network") }
+                IslandCard {
+                    VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
+                        Text(reading.line).font(.headline.monospacedDigit())
+                        if let disk = reading.disk { Label(disk, systemImage: "internaldrive").monospacedDigit() }
+                        if let network = reading.network { Label(network, systemImage: "network").monospacedDigit() }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let processes = reading.processes, !processes.isEmpty {
-                    GroupBox("Top Processes") {
-                        ForEach(processes) { process in
-                            HStack {
-                                Text(process.title)
-                                Spacer()
-                                if let detail = process.detail { Text(detail).foregroundStyle(.secondary) }
+                    IslandCard {
+                        VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
+                            Text("Top Processes").font(.headline)
+                            ForEach(processes) { process in
+                                HStack {
+                                    Text(process.title)
+                                    Spacer()
+                                    if let detail = process.detail { Text(detail).monospacedDigit().foregroundStyle(.secondary) }
+                                }
                             }
                         }
                     }
                 }
                 if let volumes = reading.volumes, !volumes.isEmpty {
-                    GroupBox("Disks") {
-                        ForEach(volumes) { volume in
-                            HStack {
-                                Text(volume.title)
-                                Spacer()
-                                if let detail = page.results[volume.id] ?? volume.detail {
-                                    Text(detail).foregroundStyle(.secondary)
+                    IslandCard {
+                        VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
+                            Text("Disks").font(.headline)
+                            ForEach(volumes) { volume in
+                                HStack {
+                                    Text(volume.title)
+                                    Spacer()
+                                    if let detail = page.results[volume.id] ?? volume.detail {
+                                        Text(detail).monospacedDigit().foregroundStyle(.secondary)
+                                    }
+                                    Button("Eject") { page.eject(volume.id) }.disabled(page.results[volume.id] == "Ejecting…")
                                 }
-                                Button("Eject") { page.eject(volume.id) }.disabled(page.results[volume.id] == "Ejecting…")
                             }
                         }
                     }

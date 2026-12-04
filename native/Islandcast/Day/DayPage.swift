@@ -259,19 +259,19 @@ struct DayPageView: View {
     let page: DayPage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
             Button("Refresh") { page.read(force: true) }.keyboardShortcut("r", modifiers: .command)
             if let reply = page.reply {
-                GroupBox(reply.city ?? "Weather") {
+                card(reply.city ?? "Weather") {
                     if let weather = reply.weather {
                         if reply.weather_stale { Text("Not current").foregroundStyle(.secondary) }
-                        HStack(spacing: 16) {
+                        HStack(spacing: RoleTokens.cardPadding) {
                             ForEach(Array(weather.enumerated()), id: \.offset) { _, hour in
                                 VStack {
-                                    Text(hour.title)
+                                    Text(hour.title).monospacedDigit()
                                     Image(systemName: hour.symbol ?? "cloud")
                                         .accessibilityLabel(hour.condition ?? "")
-                                    Text(hour.detail)
+                                    Text(hour.detail).monospacedDigit()
                                 }
                             }
                         }
@@ -280,13 +280,13 @@ struct DayPageView: View {
                              reply.city == nil ? "Choose a city in Settings." : "Loading weather…")
                     }
                 }
-                GroupBox(reply.calendar) {
+                card(reply.calendar) {
                     if reply.events.isEmpty && reply.calendar == "Calendar" { Text("No more events today") }
                     lines(reply.events)
                     if reply.more > 0 { Text("+\(reply.more) more") }
                 }
                 if !reply.symbols.isEmpty {
-                    GroupBox("Markets") {
+                    card("Markets") {
                         if reply.quotes_stale { Text("Not current").foregroundStyle(.secondary) }
                         lines(reply.quotes)
                         if reply.quotes.isEmpty && !reply.loading { Text("Quotes unavailable") }
@@ -296,12 +296,22 @@ struct DayPageView: View {
         }
     }
 
+    private func card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        IslandCard {
+            VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
+                Text(title).font(.headline)
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private func lines(_ rows: [DayPage.Line]) -> some View {
         ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
             HStack {
                 Text(row.title)
                 Spacer()
-                Text(row.detail).foregroundStyle(.secondary)
+                Text(row.detail).monospacedDigit().foregroundStyle(.secondary)
             }
         }
     }
