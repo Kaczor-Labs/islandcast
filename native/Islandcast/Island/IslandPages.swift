@@ -200,11 +200,8 @@ struct IslandPageHeader: View {
         HStack(spacing: InterfaceDesign.spaceSM) {
             Button(action: back) {
                 Image(systemName: "chevron.left")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
-            .buttonStyle(.borderless)
             .help("Back")
             .accessibilityLabel("Back")
             Text(title).font(.headline)
