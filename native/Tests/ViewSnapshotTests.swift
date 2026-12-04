@@ -37,14 +37,19 @@ final class ViewSnapshotTests: XCTestCase {
         ]
     }
 
-    // The folder the captures stay in, or a temporary one that is removed after `body`.
-    private func withFolder(_ body: (URL) throws -> Void) rethrows {
+    // The folder the captures stay in, or a temporary one the test removes.
+    private var destination: (url: URL, kept: Bool) {
         let kept = ProcessInfo.processInfo.environment["ISLANDCAST_SNAPSHOTS"].flatMap {
             $0.isEmpty ? nil : URL(fileURLWithPath: $0)
         }
-        let folder = kept ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { if kept == nil { try? FileManager.default.removeItem(at: folder) } }
-        try body(folder)
+        return (kept ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), kept != nil)
+    }
+
+    @MainActor
+    private func capture(_ name: String, _ view: AnyView, _ size: CGSize, in folder: URL) throws {
+        let file = try ViewSnapshot.write(view, size: size, named: name, in: folder)
+        XCTAssertNotEqual(try Data(contentsOf: file), try ViewSnapshot.png(of: Color.clear, size: size),
+                          "\(name) drew nothing")
     }
 
     // The states the three core captures leave out: every Settings page and every island page that has data.
@@ -67,30 +72,25 @@ final class ViewSnapshotTests: XCTestCase {
             (.day, { live.pages.day.reply?.calendar == "Calendar" }),
             (.timer, { true }), (.alarms, { true }), (.waiting, { true }),
         ]
-        try withFolder { folder in
-            func write(_ name: String, _ view: AnyView, _ size: CGSize) throws {
-                let file = try ViewSnapshot.write(view, size: size, named: name, in: folder)
-                XCTAssertNotEqual(try Data(contentsOf: file), try ViewSnapshot.png(of: Color.clear, size: size),
-                                  "\(name) drew nothing")
-            }
-            for page in SettingsPage.allCases {
-                let state = SettingsState(core: live.core, launcher: live.launcher, hotKey: live.hotKey, page: page)
-                let view = SettingsView(state: state, preferences: live.preferences, pages: live.pages, text: live.text,
-                                        backup: BackupPageState(host: live.text))
-                try write("settings-" + page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"),
-                          AnyView(view), CGSize(width: 900, height: 700))
-            }
-            for (page, ready) in pages {
-                live.pages.select(page)
-                settle("\(page.rawValue) has no data") { ready() }
-                let host = live.controller.makePanel().contentView as? NSHostingView<IslandCanvas.Content>
-                let content = try XCTUnwrap(host?.rootView, "The panel's root view is no longer IslandCanvas.Content")
-                content.state.showsLauncher = true
-                content.state.page = page
-                content.state.roundness = RoleTokens.launcherRadius
-                try write("page-" + page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"),
-                          AnyView(content), panel)
-            }
+        let (folder, kept) = destination
+        defer { if !kept { try? FileManager.default.removeItem(at: folder) } }
+        for page in SettingsPage.allCases {
+            let state = SettingsState(core: live.core, launcher: live.launcher, hotKey: live.hotKey, page: page)
+            let view = SettingsView(state: state, preferences: live.preferences, pages: live.pages, text: live.text,
+                                    backup: BackupPageState(host: live.text))
+            try capture("settings-" + page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"),
+                        AnyView(view), CGSize(width: 900, height: 700), in: folder)
+        }
+        for (page, ready) in pages {
+            live.pages.select(page)
+            settle("\(page.rawValue) has no data") { ready() }
+            let host = live.controller.makePanel().contentView as? NSHostingView<IslandCanvas.Content>
+            let content = try XCTUnwrap(host?.rootView, "The panel's root view is no longer IslandCanvas.Content")
+            content.state.showsLauncher = true
+            content.state.page = page
+            content.state.roundness = RoleTokens.launcherRadius
+            try capture("page-" + page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"),
+                        AnyView(content), panel, in: folder)
         }
     }
 
@@ -98,7 +98,9 @@ final class ViewSnapshotTests: XCTestCase {
     func testEachSurfaceWritesA2xPNGOfItsExactSize() throws {
         let live = LiveIsland()
         defer { live.stop() }
-        try withFolder { folder in try writeSurfaces(of: live, in: folder) }
+        let (folder, kept) = destination
+        defer { if !kept { try? FileManager.default.removeItem(at: folder) } }
+        try writeSurfaces(of: live, in: folder)
 
         // Half a point is a whole pixel at 2x.
         let half = try ViewSnapshot.png(of: Color.clear, size: CGSize(width: 10.5, height: 20.5))
@@ -108,7 +110,6 @@ final class ViewSnapshotTests: XCTestCase {
 
     @MainActor
     private func writeSurfaces(of live: LiveIsland, in folder: URL) throws {
-
         for surface in surfaces(of: live) {
             let file = try ViewSnapshot.write(try surface.view(), size: surface.size, named: surface.name, in: folder)
             XCTAssertEqual(file, folder.appendingPathComponent(surface.name + ".png"))
