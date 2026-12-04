@@ -1,5 +1,5 @@
-//! Static checks over the workspace that every pull request must keep: rule files, CI and the
-//! public source tree.
+//! Static checks over the workspace that every pull request must keep: CI and the public source
+//! tree.
 
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
@@ -9,37 +9,7 @@ use std::process::Command;
 use regex::Regex;
 use sha1::{Digest, Sha1};
 
-const AGENTS: &str = include_str!("../../../AGENTS.md");
-const NOT_PLANNED: &str = include_str!("../../../docs/not-planned.md");
 const CI: &str = include_str!("../../../.github/workflows/ci.yml");
-const CARGO_CONFIG: &str = include_str!("../../../.cargo/config.toml");
-
-/// Claims that held only while the whole app was a Cargo build on GPUI Kit, in lower case.
-const STALE: [&str; 10] = [
-    "commandlinetools",
-    "command line tools are enough",
-    "command line tools only",
-    "needs xcode to build",
-    "must not need xcode",
-    "rust with gpui kit",
-    "stock gpui kit",
-    "gpui kit's stock components",
-    "frosted blur",
-    "any view, window or component",
-];
-
-/// What each rule file has to say about the native app, in lower case.
-const REQUIRED: [(&str, &str); 9] = [
-    ("AGENTS.md", "xcode"),
-    ("AGENTS.md", "swiftui"),
-    ("AGENTS.md", "appkit"),
-    ("AGENTS.md", "c abi"),
-    ("AGENTS.md", "libislandcast_core.a"),
-    ("AGENTS.md", "worker"),
-    ("docs/not-planned.md", "xcode"),
-    ("docs/not-planned.md", "native glass"),
-    ("docs/not-planned.md", "solid"),
-];
 
 /// SHA-1 of private words, lowercase, so this public file does not name them.
 const PRIVATE_WORD_HASHES: [[u8; 20]; 3] = [
@@ -200,64 +170,6 @@ fn ci_jobs_have_timeouts() {
     );
 }
 
-fn rule_files() -> [(&'static str, String); 3] {
-    [
-        ("AGENTS.md", AGENTS),
-        ("docs/not-planned.md", NOT_PLANNED),
-        (".github/workflows/ci.yml", CI),
-    ]
-    .map(|(name, text)| (name, text.to_lowercase()))
-}
-
-fn minimum_macos() -> &'static str {
-    let line = CARGO_CONFIG
-        .lines()
-        .find(|line| line.starts_with("MACOSX_DEPLOYMENT_TARGET"))
-        .expect(".cargo/config.toml sets MACOSX_DEPLOYMENT_TARGET");
-    let version = line
-        .split('"')
-        .nth(1)
-        .expect("MACOSX_DEPLOYMENT_TARGET is a quoted version");
-    version
-        .split('.')
-        .next()
-        .expect("split yields at least one part")
-}
-
-#[test]
-fn rule_files_carry_no_cargo_only_guidance() {
-    let mut found: Vec<String> = Vec::new();
-    for (name, text) in rule_files() {
-        for phrase in STALE {
-            if text.contains(phrase) {
-                found.push(format!("{name}: {phrase:?}"));
-            }
-        }
-    }
-    assert!(found.is_empty(), "stale guidance:\n{}", found.join("\n"));
-}
-
-#[test]
-fn rule_files_state_the_native_app_boundaries() {
-    let files = rule_files();
-    let minimum = format!("macos {}", minimum_macos());
-    let required = REQUIRED.into_iter().chain([
-        ("AGENTS.md", minimum.as_str()),
-        ("docs/not-planned.md", minimum.as_str()),
-    ]);
-    let mut missing: Vec<String> = Vec::new();
-    for (file, phrase) in required {
-        let (_, text) = files
-            .iter()
-            .find(|(name, _)| *name == file)
-            .unwrap_or_else(|| panic!("{file} is not a rule file"));
-        if !text.contains(phrase) {
-            missing.push(format!("{file}: {phrase:?}"));
-        }
-    }
-    assert!(missing.is_empty(), "missing rules:\n{}", missing.join("\n"));
-}
-
 /// Lines of one job in ci.yml, after its header and up to the next job.
 fn ci_job(name: &str) -> impl Iterator<Item = &'static str> {
     let header = format!("  {name}:");
@@ -341,32 +253,50 @@ fn ci_docs_skip_preserves_files_included_by_tests() {
         docs_only(Path::new("example.md")),
         "Markdown should skip CI"
     );
-    let mut inputs = 0;
-    for invocation in include_str!("repo_invariants.rs")
-        .split(concat!("include_", "str!("))
-        .skip(1)
-    {
-        let input = invocation
-            .trim_start()
-            .strip_prefix('"')
-            .and_then(|path| path.split_once('"'))
-            .expect("include_str! must use a relative path literal")
-            .0;
-        let mut path = PathBuf::from("crates/core/tests");
-        for component in Path::new(input).components() {
-            match component {
-                Component::Normal(name) => path.push(name),
-                Component::ParentDir => assert!(path.pop(), "{input} leaves the repository"),
-                Component::CurDir => {}
-                _ => panic!("{input} must be a relative path"),
+    let mut checked = BTreeSet::new();
+    for (file, text) in files(&workspace(), "crates/core/tests") {
+        if !file.ends_with(".rs") {
+            continue;
+        }
+        let parent = Path::new(&file).parent().expect("test file has a folder");
+        for invocation in text.split(concat!("include_", "str!(")).skip(1) {
+            let input = invocation
+                .trim_start()
+                .strip_prefix('"')
+                .and_then(|path| path.split_once('"'))
+                .unwrap_or_else(|| {
+                    panic!("{file}: embedded files must use a relative path literal")
+                })
+                .0;
+            let mut path = parent.to_path_buf();
+            for component in Path::new(input).components() {
+                match component {
+                    Component::Normal(name) => path.push(name),
+                    Component::ParentDir => {
+                        assert!(path.pop(), "{file}: {input} leaves the repository")
+                    }
+                    Component::CurDir => {}
+                    _ => panic!("{file}: {input} must be a relative path"),
+                }
+            }
+            if checked.insert(path.clone()) {
+                assert!(
+                    !docs_only(&path),
+                    "{} is embedded by {file} and must trigger CI",
+                    path.display()
+                );
             }
         }
-        assert!(
-            !docs_only(&path),
-            "{} is a test input and must trigger CI",
-            path.display()
-        );
-        inputs += 1;
     }
-    assert!(inputs >= 4, "found only {inputs} include_str! inputs");
+    for required in ["AGENTS.md", "docs/not-planned.md"] {
+        assert!(
+            checked.contains(Path::new(required)),
+            "{required} was not checked as an embedded test input"
+        );
+    }
+    assert!(
+        checked.len() >= 7,
+        "found only {} embedded test inputs: {checked:?}",
+        checked.len()
+    );
 }
