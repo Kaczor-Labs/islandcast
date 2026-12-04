@@ -975,3 +975,58 @@ fn native_calculator_records_only_accepted_results() {
         assert_eq!(history["rows"][0]["text"], "42");
     });
 }
+
+#[test]
+fn capture_commands_follow_capture_state() {
+    use core_rules::launcher::index::Index;
+
+    fn install(index: &mut Index, state: Value) -> Vec<String> {
+        let commands: super::pages::commands::Commands = serde_json::from_value(state).unwrap();
+        commands.install(index);
+        let mut ids: Vec<String> = index
+            .entries()
+            .iter()
+            .map(|row| row.id.clone())
+            .filter(|id| id.starts_with("command:nc-"))
+            .collect();
+        ids.sort();
+        ids
+    }
+    let mut index = Index::new(Vec::new(), Vec::new());
+    let stills = [
+        "command:nc-edit-last-screenshot",
+        "command:nc-screenshot-area",
+        "command:nc-screenshot-display",
+    ];
+    assert_eq!(install(&mut index, json!({})), stills);
+    let recording = install(&mut index, json!({"capture_recording": true}));
+    assert_eq!(recording.len(), 6, "{recording:?}");
+    assert!(recording.contains(&"command:nc-record-window".to_owned()));
+    assert_eq!(
+        install(
+            &mut index,
+            json!({"capture_recording": true, "capture_recording_active": true})
+        ),
+        ["command:nc-stop-recording"]
+    );
+    assert_eq!(
+        install(
+            &mut index,
+            json!({"capture_recording_active": true, "capture_capturing": true})
+        ),
+        ["command:nc-cancel-capture"]
+    );
+    assert!(install(&mut index, json!({"capture": false})).is_empty());
+    let edit = index
+        .entries()
+        .iter()
+        .any(|row| row.id == "command:nc-edit-last-screenshot");
+    assert!(!edit);
+    assert_eq!(install(&mut index, json!({})), stills);
+    let edit = index
+        .entries()
+        .iter()
+        .find(|row| row.id == "command:nc-edit-last-screenshot")
+        .unwrap();
+    assert!(edit.keywords.iter().any(|term| term == "annotate"));
+}

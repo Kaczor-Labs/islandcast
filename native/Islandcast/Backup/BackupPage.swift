@@ -92,30 +92,36 @@ struct BackupPage: View {
     let state: SettingsState
 
     var body: some View {
-        GroupBox("Export") {
-            HStack {
-                Text("Export Backup").jump("Export Backup", state: state)
-                Spacer()
-                Button("Export…", action: backup.export).disabled(backup.busy)
+        Group {
+            Section("Export") {
+                LabeledContent("Export Backup") {
+                    Button("Export…", action: backup.export).disabled(backup.busy)
+                }
+                .jump("Export Backup", state: state)
             }
-        }
-        GroupBox("Restore") {
-            VStack(alignment: .leading) {
-                HStack {
-                    Text("Backup File").jump("Backup File", state: state)
-                    Spacer()
+            Section("Restore") {
+                LabeledContent("Backup File") {
                     Button("Choose…", action: backup.choose).disabled(backup.busy || backup.queued)
                 }
+                .jump("Backup File", state: state)
                 if let prepared = backup.prepared {
-                    Text("\(prepared.name) · \(prepared.count) files")
+                    LabeledContent(prepared.name) {
+                        Text("\(prepared.count) files").foregroundStyle(.secondary).monospacedDigit()
+                    }
                     HStack {
                         Button("Cancel", action: backup.cancel)
                         Spacer()
                         Button("Restore Backup") { backup.confirm = true }
+                            .foregroundStyle(InterfaceDesign.destructive)
                             .jump("Restore Backup", state: state)
-                    }.disabled(backup.busy)
+                    }
+                    .disabled(backup.busy)
                 }
-                if backup.queued { Button("Quit Islandcast") { NSApp.terminate(nil) } }
+                if backup.queued {
+                    LabeledContent("Restart required") {
+                        Button("Quit Islandcast") { NSApp.terminate(nil) }
+                    }
+                }
                 if backup.busy { ProgressView().controlSize(.small) }
                 if let notice = backup.notice { Text(notice).foregroundStyle(.secondary) }
             }

@@ -22,15 +22,20 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     private var clipboardFolder: URL?
     private var last: (source: URL, dimensions: CaptureDimensions)?
 
-    private(set) var preferences: CapturePreferences?
-    private(set) var capturing = false
-    private(set) var recordingActive = false
+    private(set) var preferences: CapturePreferences? { didSet { onStateChange?() } }
+    private(set) var capturing = false { didSet { onStateChange?() } }
+    private(set) var recordingActive = false { didSet { onStateChange?() } }
     private var reviewingRecording = false
     private var shuttingDown = false
     private var terminationReply: (() -> Void)?
     private var terminationDeadline: Timer?
 
     var onSharing: ((Bool) -> Void)?
+    var onStateChange: (() -> Void)?
+
+    var isCapturing: Bool { capturing }
+    var isRecordingEnabled: Bool { preferences?.recordingEnabled == true }
+    var isRecordingActive: Bool { recordingActive }
 
     init(directory: URL, editor: CaptureEditor? = nil, stop: (() -> Void)? = nil) {
         self.directory = directory
@@ -63,6 +68,22 @@ final class CaptureHost: NSObject, NSMenuDelegate {
                 _ = add("Record Window", action: #selector(recordWindow), enabled: !reviewingRecording)
                 _ = add("Record Screen", action: #selector(recordScreen), enabled: !reviewingRecording)
             }
+        }
+    }
+
+    func runCommand(_ id: String) {
+        let stills = preferences?.screenshots != false && !openingEditor && !capturing && !recordingActive
+        let records = isRecordingEnabled && !reviewingRecording && !capturing && !recordingActive
+        switch id {
+        case "command:nc-screenshot-area" where stills: run(.stillArea)
+        case "command:nc-screenshot-display" where stills: run(.stillScreen)
+        case "command:nc-edit-last-screenshot" where stills: editLast()
+        case "command:nc-record-area" where records: run(.recordArea)
+        case "command:nc-record-window" where records: run(.recordWindow)
+        case "command:nc-record-screen" where records: run(.recordScreen)
+        case "command:nc-stop-recording" where recordingActive: stop?()
+        case "command:nc-cancel-capture" where capturing: cancel()
+        default: break
         }
     }
 

@@ -18,6 +18,7 @@
 
 ## Clipboard & Files
 
+- The native Settings window has no Clipboard & Files page. Clean Copied Links sits on its Clipboard page under Links, and a search hit for the legacy page opens Clipboard.
 - The switches default off. Launcher visibility and assigned shortcuts are independent for enabled commands. Turning a switch off does not erase its command preferences.
 - Paste Plain Text preserves native paste for file promises, file URLs and incidental media text. It tries the matching native menu equivalent outside Finder. The fallback snapshots every flavor and borrows plain text only while it owns the pasteboard. A newer copy wins before delivery and during restoration. A timed-out native press does not cause a second paste.
 - Copy Path uses Finder selection order, the current browser address or the accessible document according to the foreground app. It accepts local file URLs and folds the home path. Browser links use the built-in tracking rules even with copied-link cleanup disabled. A replaced command cannot write its stale result.

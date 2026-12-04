@@ -14,69 +14,89 @@ struct SettingsView: View {
     @State private var confirmRankingReset = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar.frame(width: 232)
+        NavigationSplitView {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 220, ideal: 232, max: 280)
+                .background { InterfaceSurface(fill: RoleTokens.settingsSurface, roundness: 0) }
+        } detail: {
+            detail
+        }
+        .navigationSplitViewStyle(.balanced)
+        .toolbar(removing: .sidebarToggle)
+        .tint(InterfaceDesign.outline)
+        .onChange(of: state.focusRevision) { _, _ in searchFocused = true }
+    }
+
+    private var detail: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button(action: state.goBack) { Image(systemName: "chevron.left").accessibilityLabel("Back") }
+                    .help("Back").disabled(!state.canGoBack)
+                Button(action: state.goForward) { Image(systemName: "chevron.right").accessibilityLabel("Forward") }
+                    .help("Forward").disabled(!state.canGoForward)
+                Text(state.page.rawValue).font(.headline)
+                Spacer()
+            }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 20)
+            .padding(.vertical, RoleTokens.cardPadding)
             Divider()
-            VStack(spacing: 0) {
-                HStack {
-                    Button(action: state.goBack) { Image(systemName: "chevron.left") }
-                        .help("Back").disabled(!state.canGoBack)
-                    Button(action: state.goForward) { Image(systemName: "chevron.right") }
-                        .help("Forward").disabled(!state.canGoForward)
-                    Text(state.page.rawValue).font(.headline)
-                    Spacer()
+            ScrollViewReader { scroll in
+                Form {
+                    switch state.page {
+                    case .general: general
+                    case .island: island
+                    case .applications, .actions: catalogue
+                    case .smallTools: smallTools
+                    case .clipboard, .quicklinks, .snippets: TextSettings(host: text, state: state)
+                    case .backup: BackupPage(backup: backup, state: state)
+                    case .about: about
+                    }
+                    if let warning = preferences.warning {
+                        Section { Text(warning).font(.callout).foregroundStyle(InterfaceDesign.warn) }
+                    }
                 }
-                .padding()
-                Divider()
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            switch state.page {
-                            case .general: general
-                            case .island: island
-                            case .applications, .actions: catalogue
-                            case .smallTools: smallTools
-                            case .clipboard, .clipboardFiles, .quicklinks, .snippets: TextSettings(host: text, state: state)
-                            case .backup: BackupPage(backup: backup, state: state)
-                            case .about: about
-                            }
-                            if let warning = preferences.warning { Text(warning).font(.callout) }
-                        }
-                        .frame(maxWidth: 680)
-                        .padding(24)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .task(id: state.jump) {
-                        guard let jump = state.jump else { return }
-                        await Task.yield()
-                        guard !Task.isCancelled else { return }
-                        scroll.scrollTo(jump.target, anchor: .center)
-                        state.light(jump, fade: preferences.animations && !reduceMotion)
-                    }
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
+                .task(id: state.jump) {
+                    guard let jump = state.jump else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    scroll.scrollTo(jump.target, anchor: .center)
+                    state.light(jump, fade: preferences.animations && !reduceMotion)
                 }
             }
         }
-        .background {
-            InterfaceSurface(fill: RoleTokens.settingsSurface, roundness: 0)
-        }
-        .onChange(of: state.focusRevision) { _, _ in searchFocused = true }
+        .background(RoleTokens.settingsSurface)
     }
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            TextField("Search Settings", text: $state.query)
-                .textFieldStyle(.roundedBorder)
-                .focused($searchFocused)
-                .onSubmit {
-                    state.chooseSearchResult()
-                    searchFocused = false
-                }
-                .onMoveCommand { direction in
-                    if direction == .down { state.step(1) }
-                    if direction == .up { state.step(-1) }
-                }
-                .onExitCommand { state.query = "" }
-                .padding(12)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Search Settings", text: $state.query)
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .onSubmit {
+                        state.chooseSearchResult()
+                        searchFocused = false
+                    }
+                    .onMoveCommand { direction in
+                        if direction == .down { state.step(1) }
+                        if direction == .up { state.step(-1) }
+                    }
+                    .onExitCommand { state.query = "" }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: RoleTokens.launcherRowRadius, style: .continuous)
+                shape.fill(InterfaceDesign.cardFill)
+                    .overlay(shape.strokeBorder(searchFocused ? InterfaceDesign.outline : InterfaceDesign.cardOutline))
+            }
+            .padding(RoleTokens.cardPadding)
 
             if state.query.isEmpty {
                 List {
@@ -91,7 +111,6 @@ struct SettingsView: View {
                     }
                     Section("Features") {
                         pageButton(.clipboard)
-                        pageButton(.clipboardFiles)
                         pageButton(.snippets)
                         pageButton(.smallTools)
                     }
@@ -110,18 +129,21 @@ struct SettingsView: View {
                                 state.open(result)
                                 searchFocused = false
                             } label: {
-                                VStack(alignment: .leading) {
+                                VStack(alignment: .leading, spacing: 2) {
                                     Text(result.title)
                                     Text(result.breadcrumb).font(.caption).foregroundStyle(.secondary)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 4)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .listRowBackground(index == state.searchIndex ? InterfaceDesign.selection : .clear)
+                            .listRowBackground(SelectionFill(selected: index == state.searchIndex).padding(.horizontal, 8))
+                            .accessibilityAddTraits(index == state.searchIndex ? .isSelected : [])
                             .id(index)
                         }
                     }
+                    .listStyle(.sidebar)
                     .scrollContentBackground(.hidden)
                     .onChange(of: state.searchIndex) { _, index in scroll.scrollTo(index) }
                 }
@@ -136,22 +158,24 @@ struct SettingsView: View {
         } label: {
             Label(page.rawValue, systemImage: page.icon)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(AccessibilityID.settingsSidebar(page))
-        .listRowBackground(state.page == page ? InterfaceDesign.selection : .clear)
+        .accessibilityAddTraits(state.page == page ? .isSelected : [])
+        .listRowBackground(SelectionFill(selected: state.page == page).padding(.horizontal, 8))
     }
 
     private var general: some View {
         Group {
-            GroupBox("Global Shortcuts") {
+            Section("Global Shortcuts") {
                 row("Show Launcher") {
                     Button(state.hotKey.recording ? "Press shortcut" : shortcutTitle, action: state.hotKey.begin)
                 }
-                if let error = state.hotKey.error { Text(error).font(.callout) }
+                if let error = state.hotKey.error { Text(error).font(.callout).foregroundStyle(InterfaceDesign.warn) }
             }
-            GroupBox("General") {
+            Section("General") {
                 Toggle("Launch at login", isOn: Binding(get: { login }, set: setLogin)).jump("Launch at login", state: state)
                 if let loginError { Text(loginError).font(.callout) }
                 Picker("Pop to Root Search", selection: setting("popToRootTimeout", fallback: 0)) {
@@ -163,16 +187,16 @@ struct SettingsView: View {
                     Text("Close window and pop to root").tag("closeAndPopToRoot")
                 }.jump("Escape Key Behavior", state: state)
             }
-            GroupBox("Appearance") {
+            Section("Appearance") {
                 toggle("Show animations", "animationsEnabled", fallback: true).jump("Show animations", state: state)
             }
-            GroupBox("Calculator") {
+            Section("Calculator") {
                 Picker("Number format", selection: setting("calculatorNumberStyle", fallback: "system")) {
                     Text("System").tag("system")
                     Text("English").tag("english")
                 }.jump("Number format", state: state)
             }
-            GroupBox("Search") {
+            Section("Search") {
                 toggle("Show suggestions", "launcherShowsSuggestions", fallback: true).jump("Show suggestions", state: state)
                 Picker("Search sensitivity", selection: setting("rootSearchSensitivity", fallback: "medium")) {
                     Text("Low").tag("low")
@@ -180,11 +204,15 @@ struct SettingsView: View {
                     Text("High").tag("high")
                 }.jump("Search sensitivity", state: state)
             }
-            Button("Reset Ranking") { confirmRankingReset = true }
+            Section("Ranking") {
+                LabeledContent("Learned ranking") {
+                    Button("Reset Ranking") { confirmRankingReset = true }
+                }
                 .jump("Reset Ranking", state: state)
                 .confirmationDialog("Reset learned ranking?", isPresented: $confirmRankingReset) {
                     Button("Reset Ranking", role: .destructive) { state.resetRanking() }
                 }
+            }
         }
     }
 
@@ -194,10 +222,10 @@ struct SettingsView: View {
 
     private var island: some View {
         Group {
-            GroupBox("Island") {
+            Section("Island") {
                 toggle("Show in screenshots and videos", "islandShowsInCaptures", fallback: true).jump("Show in screenshots and videos", state: state)
             }
-            GroupBox("Appearance") {
+            Section("Appearance") {
                 Picker("Display placement", selection: appearance("displays", fallback: "externalOnly")) {
                     Text("External displays only").tag("externalOnly")
                     Text("External, else built-in").tag("externalElseBuiltIn")
@@ -213,15 +241,17 @@ struct SettingsView: View {
                     Text("Balanced").tag("balanced")
                     Text("Solid").tag("solid")
                 }.jump("Resting pill opacity", state: state)
-                Button("Reset to Defaults") { preferences.save(["islandAppearance": [:]]) }
-                    .jump("Reset to Defaults", state: state)
+                LabeledContent("Appearance") {
+                    Button("Reset to Defaults") { preferences.save(["islandAppearance": [:]]) }
+                }
+                .jump("Reset to Defaults", state: state)
             }
             IslandPagesSettings(pages: pages, preferences: preferences, state: state)
         }
     }
 
     private var smallTools: some View {
-        GroupBox("Timer") {
+        Section("Timer") {
             toggle("Island Timer", "islandTimerEnabled", fallback: true).jump("Island Timer", state: state)
         }
     }
@@ -231,24 +261,20 @@ struct SettingsView: View {
     }
 
     private var about: some View {
-        GroupBox("Links") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Islandcast").font(.title2)
-                if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String { Text(version) }
-                Link("Source code", destination: URL(string: "https://github.com/Kaczor-Labs/islandcast")!)
+        Section("Links") {
+            LabeledContent("Islandcast") {
+                if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+                    Text(version).monospacedDigit()
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Link("Source code", destination: URL(string: "https://github.com/Kaczor-Labs/islandcast")!)
+                .jump("Links", state: state)
         }
-        .jump("Links", state: state)
     }
 
     private func row<Control: View>(_ title: String, @ViewBuilder _ control: () -> Control) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            control()
-        }
-        .jump(title, state: state)
+        LabeledContent(title) { control() }
+            .jump(title, state: state)
     }
 
     private func setLogin(_ enabled: Bool) {
@@ -276,9 +302,10 @@ struct SettingsView: View {
 
 extension View {
     func jump(_ title: String, state: SettingsState) -> some View {
-        padding(6)
+        padding(.horizontal, 6)
+            .padding(.vertical, 2)
             .background(state.highlight == title ? InterfaceDesign.highlight : .clear,
-                        in: RoundedRectangle(cornerRadius: RoleTokens.settingsHighlightRadius))
+                        in: RoundedRectangle(cornerRadius: RoleTokens.settingsHighlightRadius, style: .continuous))
             .id(title)
     }
 }
@@ -292,7 +319,7 @@ struct IslandPagesSettings: View {
 
     var body: some View {
         Group {
-            GroupBox("Pages") {
+            Section("Pages") {
                 toggle("System Monitor", "systemMonitorEnabled", fallback: false).jump("System Monitor", state: state)
                 toggle("Music Player in Island", "musicPlayerEnabled", fallback: false).jump("Music Player in Island", state: state)
                 Toggle("Island Alarms", isOn: Binding(get: { pages.alarms.enabled }, set: {
@@ -304,7 +331,7 @@ struct IslandPagesSettings: View {
                 Toggle("Day in the Island", isOn: Binding(get: { pages.day.enabled }, set: pages.day.setEnabled))
                     .jump("Day in the Island", state: state)
             }
-            GroupBox("Day") {
+            Section("Day") {
                 HStack {
                     TextField("City", text: $city).onSubmit { pages.day.searchCity(city) }
                     Button("Find City") { pages.day.searchCity(city) }
@@ -314,14 +341,12 @@ struct IslandPagesSettings: View {
                     TextField("Market symbols", text: $symbols).onSubmit { pages.day.saveSymbols(symbols) }
                     Button("Save Symbols") { pages.day.saveSymbols(symbols) }
                 }.jump("Symbols", state: state)
-                Button("Grant Access…") { pages.day.grantCalendarAccess() }.jump("Calendar Access", state: state)
+                LabeledContent("Calendar Access") {
+                    Button("Grant Access…") { pages.day.grantCalendarAccess() }
+                }
+                .jump("Calendar Access", state: state)
             }
-            .onAppear {
-                city = pages.day.reply?.city ?? ""
-                symbols = pages.day.reply?.symbols ?? ""
-            }
-            .onChange(of: pages.day.reply?.city) { _, value in city = value ?? "" }
-            GroupBox("System Notices") {
+            Section("System Notices") {
                 Toggle("Low battery", isOn: notice("batteryEnabled", fallback: true)).jump("Low battery", state: state)
                 Picker("Battery threshold", selection: notice("batteryPercent", fallback: 15)) {
                     ForEach([5, 10, 15, 20, 25, 30], id: \.self) { Text("\($0)%").tag($0) }
@@ -332,6 +357,11 @@ struct IslandPagesSettings: View {
                 }
             }
         }
+        .onAppear {
+            city = pages.day.reply?.city ?? ""
+            symbols = pages.day.reply?.symbols ?? ""
+        }
+        .onChange(of: pages.day.reply?.city) { _, value in city = value ?? "" }
     }
 
     private func setting(_ key: String, fallback: Bool) -> Binding<Bool> {

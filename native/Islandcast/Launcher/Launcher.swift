@@ -112,6 +112,13 @@ final class Launcher {
     var runPageCommand: (String, String) -> Void = { _, _ in }
     var willOpen: () -> Void = {}
     var runWindowAction: (String) -> Void = { _ in }
+    var runCaptureCommand: (String) -> Void = { _ in }
+    // Taildrop also uses the `command:nc-` prefix, so Capture owns only these IDs.
+    static let captureCommands: Set<String> = [
+        "command:nc-screenshot-area", "command:nc-screenshot-display", "command:nc-edit-last-screenshot",
+        "command:nc-record-area", "command:nc-record-window", "command:nc-record-screen",
+        "command:nc-stop-recording", "command:nc-cancel-capture",
+    ]
     var runNoiseControl: (String) -> String? = { _ in nil }
     var runVolume: (String, @escaping @MainActor @Sendable (String?) -> Void) -> Bool = { _, _ in false }
     var showSettings: (Bool) -> Void = { _ in }
@@ -399,6 +406,9 @@ final class Launcher {
             runWindowAction(id)
         case ("command", let id?) where id.hasPrefix("command:noise-control-"):
             if let message = runNoiseControl(id) { error = message } else { close() }
+        case ("command", let id?) where Launcher.captureCommands.contains(id):
+            close()
+            runCaptureCommand(id)
         case ("command", let id?):
             if features?.command(id) != true { runPageCommand(id, screen.query) }
         case ("system", let id?):

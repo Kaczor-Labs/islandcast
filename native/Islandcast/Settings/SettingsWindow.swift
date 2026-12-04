@@ -61,6 +61,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
         window.contentMinSize = size
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = NSColor(RoleTokens.settingsSurface)
         window.sharingType = preferences.showsInCaptures ? .readOnly : .none
         window.delegate = self
         window.contentView = NSHostingView(rootView: SettingsView(state: state, preferences: preferences, pages: pages, text: text, backup: backup))

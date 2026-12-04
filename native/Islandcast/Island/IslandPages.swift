@@ -21,6 +21,9 @@ final class IslandPages {
         let day: Bool
         let system_monitor: Bool
         let music: Bool
+        let capture_recording: Bool
+        let capture_recording_active: Bool
+        let capture_capturing: Bool
     }
 
     let usage: UsagePage
@@ -38,6 +41,7 @@ final class IslandPages {
     private(set) var monitorEnabled = false
 
     var present: (IslandPage) -> Void = { _ in }
+    var captureFlags: () -> (recording: Bool, recordingActive: Bool, capturing: Bool) = { (false, false, false) }
 
     init(core: NativeCore, preferences: Preferences, launcher: Launcher, usage: UsagePage? = nil,
          monitor: MonitorPage? = nil, music: MusicPage? = nil, day: DayPage? = nil, timer: TimerPage? = nil,
@@ -122,9 +126,12 @@ final class IslandPages {
     }
 
     func updateCommands() {
+        let capture = captureFlags()
         let next = Commands(timer: timer.enabled, timer_active: timer.reply?.badge != nil,
                             alarm: alarms.enabled, alarm_full: alarms.reply?.full ?? false,
-                            day: day.enabled, system_monitor: monitorEnabled, music: music.enabled)
+                            day: day.enabled, system_monitor: monitorEnabled, music: music.enabled,
+                            capture_recording: capture.recording, capture_recording_active: capture.recordingActive,
+                            capture_capturing: capture.capturing)
         guard next != commands, let data = try? JSONEncoder().encode(next),
               let fields = try? JSONSerialization.jsonObject(with: data) else { return }
         commands = next

@@ -1,5 +1,5 @@
 use core_rules::{
-    alarm, day,
+    alarm, capture, day,
     downloads_extras::commands::Builtin,
     launcher::{
         command::{self, Command},
@@ -13,6 +13,20 @@ const TIMER_QUERY: &str = "timer:query";
 const ALARM_QUERY: &str = "alarm:query";
 const ALARMS: &str = "alarm:open";
 const WAITING: &str = "push:waiting";
+const STOP_RECORDING: &str = "command:nc-stop-recording";
+const CANCEL_CAPTURE: &str = "command:nc-cancel-capture";
+/// Still commands the launcher offers while Capture is idle, with their symbols.
+const STILLS: [(capture::Command, &str); 3] = [
+    (capture::Command::Area, "viewfinder"),
+    (capture::Command::Screen, "rectangle.dashed"),
+    (capture::Command::Edit, "pencil.and.outline"),
+];
+/// Recording commands the launcher offers while Screen Recording is on and idle.
+const RECORDINGS: [(capture::Command, &str); 3] = [
+    (capture::Command::RecordArea, "record.circle"),
+    (capture::Command::RecordWindow, "macwindow"),
+    (capture::Command::RecordScreen, "display"),
+];
 
 #[derive(Deserialize)]
 #[serde(default)]
@@ -24,6 +38,10 @@ pub(in crate::native) struct Commands {
     day: bool,
     system_monitor: bool,
     music: bool,
+    capture: bool,
+    capture_recording: bool,
+    capture_recording_active: bool,
+    capture_capturing: bool,
 }
 
 impl Default for Commands {
@@ -36,6 +54,10 @@ impl Default for Commands {
             day: false,
             system_monitor: false,
             music: false,
+            capture: true,
+            capture_recording: false,
+            capture_recording_active: false,
+            capture_capturing: false,
         }
     }
 }
@@ -59,6 +81,7 @@ impl Commands {
         if self.music {
             rows.extend(music::Command::ALL.map(music::Command::entry));
         }
+        rows.extend(self.capture_rows());
         if self.timer {
             rows.extend(
                 Builtin::TIMER
@@ -87,12 +110,47 @@ impl Commands {
                         Command::for_entry_id(id),
                         Some(Command::AiUsage | Command::SystemMonitor)
                     )
+                    || matches!(id, STOP_RECORDING | CANCEL_CAPTURE)
+                    || STILLS
+                        .iter()
+                        .chain(&RECORDINGS)
+                        .any(|(command, _)| command.id() == id)
                     || music::Command::from_id(id).is_some()
                     || Builtin::for_entry(id)
                         .is_some_and(|command| Builtin::TIMER.contains(&command))
             },
             rows,
         );
+    }
+
+    fn capture_rows(&self) -> Vec<Entry> {
+        if self.capture_capturing {
+            return vec![entry(CANCEL_CAPTURE, "Cancel Capture", "xmark.circle")];
+        }
+        if self.capture_recording_active {
+            return vec![entry(STOP_RECORDING, "Stop Recording", "stop.circle.fill")];
+        }
+        if !self.capture {
+            return Vec::new();
+        }
+        let recordings: &[_] = if self.capture_recording {
+            &RECORDINGS
+        } else {
+            &[]
+        };
+        STILLS
+            .iter()
+            .chain(recordings)
+            .map(|&(command, symbol)| {
+                let mut row = entry(command.id(), command.title(), symbol);
+                row.keywords = command
+                    .keywords()
+                    .iter()
+                    .map(|term| (*term).to_owned())
+                    .collect();
+                row
+            })
+            .collect()
     }
 
     pub(in crate::native) fn update_query(&self, index: &mut Index, query: &str) {
