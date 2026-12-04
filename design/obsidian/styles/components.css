@@ -1,0 +1,383 @@
+/* OBSIDIAN — component grammar (.o-*). Theme-aware: references semantic aliases
+ * only, so every control follows the theme. No raw color literals here.
+ */
+
+/* ============================== TYPOGRAPHY ============================== */
+.o-display-xl, .o-display-lg, .o-display-md, .o-display-sm {
+  color: var(--foreground-strong); font-family: var(--font-display);
+  font-weight: var(--fw-semibold); line-height: 1.1;
+  letter-spacing: var(--tracking-tighter); text-wrap: balance; overflow-wrap: anywhere; min-width: 0; margin: 0;
+}
+.o-display-xl { font-size: var(--display-xl); line-height: var(--lh-display); }
+.o-display-lg { font-size: var(--display-lg); }
+.o-display-md { font-size: var(--display-md); }
+.o-display-sm { font-size: var(--display-sm); }
+
+.o-h1 { color: var(--foreground-strong); font-size: var(--text-4xl); font-weight: var(--fw-semibold); line-height: var(--lh-title); letter-spacing: var(--tracking-tight); margin: 0; text-wrap: balance; }
+.o-h2 { color: var(--foreground-strong); font-size: var(--text-3xl); font-weight: var(--fw-semibold); line-height: var(--lh-snug); letter-spacing: var(--tracking-snug); margin: 0; }
+.o-h3 { color: var(--foreground-strong); font-size: var(--text-2xl); font-weight: var(--fw-semibold); line-height: var(--lh-heading); letter-spacing: var(--tracking-snug); margin: 0; }
+.o-title { color: var(--foreground-strong); font-size: var(--text-lg); font-weight: var(--fw-semibold); line-height: var(--lh-heading); margin: 0; }
+.o-body { color: var(--foreground); font-size: var(--text-base); line-height: var(--lh-normal); margin: 0; }
+.o-body-lg { color: var(--foreground); font-size: var(--text-lg); line-height: var(--lh-relaxed); margin: 0; }
+.o-caption { color: var(--muted-foreground); font-size: var(--text-sm); line-height: var(--lh-label); word-spacing: var(--word-spacing-label); margin: 0; }
+.o-label, .o-eyebrow { color: var(--muted-foreground); font-size: var(--text-xs); line-height: var(--lh-label); word-spacing: var(--word-spacing-label); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-wide); text-transform: uppercase; margin: 0; }
+.o-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-numeric); }
+.o-num { font-family: var(--font-sans); font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-numeric); }
+.o-tnum { font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-numeric); } /* aligned figures in the sans — times, prices, counters */
+.o-stat { margin: 0; color: var(--foreground-strong); font-family: var(--font-sans); font-feature-settings: var(--feature-numeric); font-size: var(--text-3xl); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; line-height: var(--lh-snug); }
+.o-hero-num { margin: 0; color: var(--accent); font-family: var(--font-sans); font-feature-settings: var(--feature-numeric); font-size: var(--text-5xl); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; line-height: var(--lh-tight); letter-spacing: var(--tracking-snug); }
+.o-link { color: var(--foreground-strong); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: var(--muted-foreground); text-underline-offset: var(--underline-offset); transition: text-decoration-color var(--transition-base) var(--ease-default); }
+/* A standalone link (not inside a sentence) takes .is-standalone: a 24px target with a mouse (WCAG 2.5.8); the touch block raises it to --tap-min. A link in a sentence stays inline wherever the sentence sits. */
+.o-link.is-standalone { display: inline-flex; align-items: center; min-height: var(--target-min); min-width: var(--target-min); } /* 24 × 24: a short link ("LH") still meets it */
+
+/* ================================ BUTTON =============================== */
+.o-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  min-height: var(--control-h); padding: 0 var(--space-3);
+  border: 1px solid transparent; border-radius: var(--radius);
+  font-size: var(--text-base); font-weight: var(--fw-semibold); white-space: nowrap;
+  transition: background var(--transition-base) var(--ease-default), border-color var(--transition-base) var(--ease-default),
+    color var(--transition-base) var(--ease-default), opacity var(--transition-base) var(--ease-default), transform var(--transition-fast) var(--ease-default);
+}
+.o-btn:active:not(:disabled, .is-disabled, [aria-disabled="true"]) { transform: translateY(1px); } /* its wash follows the hover block */
+.o-btn-sm { min-height: var(--control-h-sm); padding: 0 var(--space-2); font-size: var(--text-sm); border-radius: var(--radius-sm); }
+.o-btn-lg { min-height: var(--control-h-lg); padding: 0 var(--space-4); font-size: var(--text-md); }
+.o-btn-xl { min-height: var(--control-h-xl); padding: 0 var(--space-6); font-size: var(--text-lg); border-radius: var(--radius-lg); }
+.o-btn-block { width: 100%; }
+
+.o-btn-primary { background: var(--accent); color: var(--accent-foreground); box-shadow: var(--edge-light-strong); }
+.o-btn-secondary { border-color: var(--border-strong); background: var(--card-low); color: var(--foreground-strong); box-shadow: var(--edge-light); }
+.o-btn-ghost { background: transparent; color: var(--muted-foreground); }
+.o-btn-subtle { background: var(--accent-dim); color: var(--foreground-strong); }
+.o-btn-danger { background: var(--red-dim); border-color: var(--red-border); color: var(--red); }
+.o-btn:disabled { opacity: 0.45; cursor: not-allowed; } /* out of the tab order, so no ring to dim */
+.o-btn:is(.is-disabled, [aria-disabled="true"]) { color: var(--foreground-disabled); box-shadow: none; cursor: not-allowed; } /* still focusable (aria-disabled): dimmed by colour, since opacity would dim its focus ring under 3:1 */
+.o-btn:is(.is-disabled, [aria-disabled="true"]):not(.o-btn-ghost) { background: var(--muted); border-color: var(--border); }
+.o-btn[aria-busy="true"] { opacity: 1; cursor: progress; }
+.o-btn-icon { width: var(--control-h); min-width: var(--control-h); padding: 0; }
+.o-btn-icon.o-btn-sm { width: var(--control-h-sm); min-width: var(--control-h-sm); }
+.o-btn-icon.o-btn-lg { width: var(--control-h-lg); min-width: var(--control-h-lg); }
+.o-btn-icon.o-btn-xl { width: var(--control-h-xl); min-width: var(--control-h-xl); }
+.o-btn-icon-slot { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.o-btn-spinner { position: absolute; width: var(--space-3); height: var(--space-3); flex: none; border: 2px solid currentColor; border-block-start-color: transparent; border-radius: var(--radius-pill); animation: o-spin var(--transition-reveal) linear infinite; }
+/* No icon to stand in for: the spinner sits centred over the label, which turns transparent but stays the button's name and width.
+ * text-fill, not color: it hides a bare text label as well as a <span>, while the spinner keeps currentColor. */
+.o-btn-spinner-alone { inset: 0; margin: auto; }
+.o-btn:has(> .o-btn-spinner-alone) { -webkit-text-fill-color: transparent; }
+
+/* ================================ FIELDS ============================== */
+.o-field { display: grid; gap: var(--space-1); align-content: start; }
+.o-field-label, .o-fieldset > legend { color: var(--foreground-strong); font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+.o-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.o-fieldset > legend { padding: 0; margin-bottom: var(--space-1); } /* a rendered legend is never a grid item, so it carries the field's label gap itself */
+.o-field > .o-segmented { justify-self: start; } /* keeps its intrinsic width inside a field */
+.o-field-pair { display: grid; gap: var(--space-4); } /* one thing in two fields (first and last name): side by side from 768, the field gap between */
+@media (min-width: 768px) { .o-field-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.o-input, .o-textarea, .o-select {
+  width: 100%; min-height: var(--control-h); padding: 0 var(--space-3);
+  border: 1px solid var(--border-control); border-radius: var(--radius);
+  background: var(--input); color: var(--foreground-strong);
+  box-shadow: var(--edge-light); transition: border-color var(--transition-base) var(--ease-default);
+}
+.o-input::placeholder, .o-textarea::placeholder { color: var(--muted-foreground); }
+.o-textarea { min-height: var(--textarea-min); padding: var(--space-2) var(--space-3); resize: vertical; line-height: var(--lh-normal); }
+.o-textarea-grow { min-height: var(--control-h-lg); max-height: calc(4lh + 2 * var(--space-2) + 2px); field-sizing: content; resize: none; } /* a composer: one line growing to 4 (where field-sizing is unsupported it stays one line and scrolls) */
+.o-select { padding-right: var(--space-2); } /* native chevron kept — appearance:none left the select indistinguishable from an input */
+.o-input:focus-visible, .o-textarea:focus-visible, .o-select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } /* same instant ring as every control; the red error border stays underneath */
+.o-input:disabled, .o-textarea:disabled, .o-select:disabled { opacity: 0.45; cursor: not-allowed; }
+.o-field-helper { color: var(--muted-foreground); font-size: var(--text-sm); min-height: 1lh; margin: 0; } /* a <p> slot too */
+.o-field-error { color: var(--red); font-size: var(--text-sm); min-height: 1lh; margin: 0; } /* the same slot as the helper, a <p> too, so swapping them moves nothing (gate 30) */
+/* .has-error reds the field's control; when the field marks which control is wrong (aria-invalid), only that one turns red, so a kg/lb switch beside a bad weight stays neutral */
+:is(.o-field, .o-row.is-field).has-error:not(:has([aria-invalid="true"])) :is(.o-input, .o-textarea, .o-select, .o-segmented, .o-check-box, .o-radio-dot, .o-switch-track),
+:is(.o-input, .o-textarea, .o-select, .o-segmented)[aria-invalid="true"], .o-segmented:has([aria-invalid="true"]) { border-color: var(--red); }
+.o-input-sm { min-height: var(--control-h-sm); font-size: var(--text-sm); }
+.o-input-lg { min-height: var(--control-h-lg); }
+
+/* ============================ CHECK / RADIO / SWITCH ================== */
+.o-checkbox, .o-radio { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--target-min); min-width: var(--target-min); cursor: pointer; } /* the label is the target: 24px with a mouse (WCAG 2.5.8) */
+.o-checkbox input, .o-radio input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.o-checkbox, .o-radio { position: relative; }
+.o-check-box, .o-radio-dot { position: relative; flex: none; width: var(--control-icon); height: var(--control-icon); border: 1px solid var(--border-control); background: var(--input); box-shadow: var(--edge-light); transition: background var(--transition-base) var(--ease-default), border-color var(--transition-base) var(--ease-default); }
+.o-check-box { border-radius: var(--radius-sm); }
+.o-radio-dot { border-radius: var(--radius-pill); }
+/* glyph-internal drawing geometry (check mark, radio dot, indeterminate bar): drawing-geometry exception to token-only values */
+.o-check-box::after { content: ""; position: absolute; inset: 0; margin: auto; width: 5px; height: 9px; border: solid var(--accent-foreground); border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg) scale(0); transition: transform var(--transition-fast) var(--ease-default); }
+.o-radio-dot::after { content: ""; position: absolute; inset: 0; margin: auto; width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--accent-foreground); transform: scale(0); transition: transform var(--transition-fast) var(--ease-default); }
+.o-checkbox input:checked + .o-check-box, .o-radio input:checked + .o-radio-dot { background: var(--accent); border-color: var(--accent); }
+.o-checkbox input:checked + .o-check-box::after { transform: translateY(-1px) rotate(45deg) scale(1); }
+.o-radio input:checked + .o-radio-dot::after { transform: scale(1); }
+.o-checkbox input:indeterminate + .o-check-box { background: var(--accent); border-color: var(--accent); }
+.o-checkbox input:indeterminate + .o-check-box::after { width: 8px; height: 0; border-width: 0 0 2px 0; transform: none; }
+.o-checkbox input:focus-visible + .o-check-box, .o-radio input:focus-visible + .o-radio-dot { outline: 2px solid var(--ring); outline-offset: 2px; }
+.o-checkbox input[aria-invalid="true"] + .o-check-box, .o-radio input[aria-invalid="true"] + .o-radio-dot { border-color: var(--red); } /* after :checked, which sets the border too */
+.o-control-label { font-size: var(--text-base); color: var(--foreground); }
+.o-checkbox:has(input:disabled), .o-radio:has(input:disabled), .o-switch:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
+.o-switch { position: relative; display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; min-height: var(--control-h); }
+.o-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.o-switch-track { position: relative; width: var(--switch-w); height: var(--switch-h); flex: none; border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: var(--popover); box-shadow: var(--edge-light); transition: background var(--transition-base) var(--ease-default), border-color var(--transition-base) var(--ease-default); }
+.o-switch-track::after { content: ""; position: absolute; top: var(--space-half); left: var(--space-half); width: var(--switch-knob); height: var(--switch-knob); border-radius: var(--radius-pill); background: var(--muted-foreground); transition: transform var(--transition-base) var(--ease-spring), background var(--transition-base) var(--ease-default); }
+.o-switch input:checked + .o-switch-track { background: var(--accent); border-color: var(--accent); }
+.o-switch input:checked + .o-switch-track::after { background: var(--accent-foreground); transform: translateX(var(--switch-knob)); }
+.o-switch input:focus-visible + .o-switch-track { outline: 2px solid var(--ring); outline-offset: 2px; }
+.o-switch input[aria-invalid="true"] + .o-switch-track { border-color: var(--red); } /* after :checked, so a checked invalid switch keeps its red edge */
+
+/* ============================== CHIP / BADGE / DOT ==================== */
+.o-chip, .o-badge, .o-tag {
+  display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%;
+  padding: var(--space-half) var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-pill);
+  background: var(--card-low); color: var(--foreground); font-size: var(--text-xs); line-height: var(--lh-label); word-spacing: var(--word-spacing-label); white-space: nowrap;
+  letter-spacing: normal; text-transform: none; /* its own case inside an uppercase label or column heading ("Number to confirm") */
+}
+button.o-chip { min-height: var(--target-min); cursor: pointer; transition: background var(--transition-base) var(--ease-default), border-color var(--transition-base) var(--ease-default); }
+button.o-chip:disabled { opacity: 0.45; cursor: not-allowed; }
+.o-chip > i, .o-badge > i { width: var(--dot-size); height: var(--dot-size); flex: none; border-radius: var(--radius-pill); background: currentColor; }
+.o-chip .o-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.o-chip.is-active, .o-badge.is-active { border-color: var(--accent); background: var(--accent-dim); color: var(--foreground-strong); }
+.o-badge-success { border-color: var(--green-border); background: var(--green-dim); color: var(--green); }
+.o-badge-warn { border-color: var(--yellow-border); background: var(--yellow-dim); color: var(--yellow); }
+.o-badge-danger { border-color: var(--red-border); background: var(--red-dim); color: var(--red); }
+.o-badge-solid { border-color: transparent; background: var(--accent); color: var(--accent-foreground); }
+.o-dot { width: var(--dot-size); height: var(--dot-size); border-radius: var(--radius-pill); background: currentColor; flex: none; }
+.o-dot-success { color: var(--green); } .o-dot-warn { color: var(--yellow); } .o-dot-danger { color: var(--red); } .o-dot-muted { color: var(--foreground-faint); }
+.o-live { position: relative; display: inline-grid; width: var(--dot-size); height: var(--dot-size); place-items: center; }
+.o-live span { width: var(--dot-size); height: var(--dot-size); border-radius: var(--radius-pill); background: var(--foreground-faint); }
+.o-live.is-live span { background: var(--accent); animation: o-pulse var(--transition-loop) var(--ease-default) infinite; }
+
+/* ================================ CARD / PANEL ======================= */
+.o-card { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--edge-light), var(--shadow-sm); }
+.o-card-flat { box-shadow: var(--edge-light); }
+.o-card.is-interactive { transition: background var(--transition-base) var(--ease-default), border-color var(--transition-base) var(--ease-default); cursor: pointer; }
+.o-card.is-lit { box-shadow: var(--edge-light), var(--glow); }
+.o-panel { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card-low); box-shadow: var(--edge-light); padding: var(--space-4); }
+.o-divider { height: 1px; border: 0; background: var(--border); margin: 0; }
+.o-divider-v { width: 1px; align-self: stretch; background: var(--border); }
+
+/* ================================ ROW ================================ */
+.o-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); min-height: var(--row-min); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); box-shadow: var(--edge-light); transition: background var(--transition-base) var(--ease-default), border-color var(--transition-base) var(--ease-default); }
+/* The anatomy is lead · body · trail. Two children read as body · trail (no lead) unless the first is a lead (an avatar,
+ * a dot or live dot, a bare checkbox or radio, an svg or img icon), which keeps lead · body (a message, a to-do); a checkbox
+ * or radio with its .o-control-label is the body. One child is all body. */
+.o-row:has(> :nth-child(2):last-child):not(:has(> :first-child:is(.o-avatar, .o-dot, .o-live, .o-checkbox, .o-radio, svg, img))),
+.o-row:has(> :nth-child(2):last-child):has(> :first-child:is(.o-checkbox, .o-radio) > .o-control-label) { grid-template-columns: minmax(0, 1fr) auto; }
+.o-row:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+.o-row.is-interactive { cursor: pointer; }
+.o-row.is-selected, .o-table tbody tr.is-selected {
+  background: var(--row-selected);
+  --foreground: var(--foreground-strong);
+  --muted-foreground: var(--foreground-strong);
+}
+.o-row.is-done { color: var(--muted-foreground); } /* quieter by colour, not opacity: 0.6 put the caption at 2.5:1 */
+.o-row.is-top { align-items: start; } /* a message: the avatar and the time stay on the name line while the body runs on */
+.o-row.is-top > .o-avatar + div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); max-width: 60ch; } /* a message's body (after its avatar; a trailing cluster stays a row): name line, text, photo, a failed send's alert, at most 60ch */
+:where(.o-row.is-top > .o-avatar + div > *) { margin-block: 0; } /* gate 5: the body's gap owns the spacing, so a plain <p> drops its browser margins */
+.o-row.is-done .o-row-title { color: var(--muted-foreground); text-decoration: line-through; }
+.o-row-title { display: block; margin: 0; color: var(--foreground-strong); font-size: var(--text-base); font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* a block, so it truncates inside a two-line body (a <div> of the title and a p.o-caption) too */
+
+/* ============================ TABS / SEGMENTED ======================= */
+/* Tabs never wrap: the row scrolls (scrollbar hidden) and fades the edge that has more tabs behind it. The padding
+ * gives the focus ring room inside the scroller and the negative margin gives it back, so the layout box stays the
+ * tab height + 1px. The hairline is drawn by the tabs (a 1px shadow under each, a 1px bar across each gap), so it sits
+ * exactly where a bottom border would. */
+.o-tabs {
+  display: inline-flex; gap: var(--space-5); max-width: calc(100% + 2 * var(--space-1)); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+  padding: var(--space-1); margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(1px - var(--space-1));
+  scroll-padding-inline: var(--space-6);
+  mask-image: linear-gradient(to right, transparent, currentColor), linear-gradient(to left, transparent, currentColor), linear-gradient(currentColor, currentColor);
+  mask-repeat: no-repeat; mask-position: 0 0, 100% 0, 0 0; mask-size: 0 100%, 0 100%, 100% 100%; /* start fade · end fade · solid middle */
+}
+@supports (animation-timeline: scroll()) { .o-tabs { animation: o-edge-fade linear both; animation-timeline: scroll(self inline); } } /* no scroll timeline: no fade, never a stuck one */
+.o-tabs::-webkit-scrollbar { display: none; }
+.o-tab { position: relative; flex: none; white-space: nowrap; box-shadow: 0 1px 0 var(--border); }
+.o-tab + .o-tab::before { content: ""; position: absolute; top: calc(100% + 2px); right: 100%; width: var(--space-5); height: 1px; background: var(--border); }
+.o-tab { display: inline-flex; align-items: center; min-height: var(--control-h-lg); padding: 0; border-bottom: 2px solid transparent; color: var(--muted-foreground); font-size: var(--text-base); font-weight: var(--fw-medium); transition: color var(--transition-base) var(--ease-default), border-color var(--transition-base) var(--ease-default); }
+.o-tab:active { color: var(--foreground-strong); }
+.o-tab:disabled { opacity: 0.45; cursor: not-allowed; }
+.o-tab.is-active { color: var(--foreground-strong); border-bottom-color: var(--accent); }
+.o-segmented { display: inline-flex; gap: var(--space-half); padding: var(--space-half); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card-low); box-shadow: var(--edge-light); }
+.o-segment { min-height: var(--segment-h); padding: 0 var(--space-3); border-radius: var(--radius-sm); background: transparent; color: var(--muted-foreground); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+.o-segment.is-active { background: var(--accent); color: var(--accent-foreground); box-shadow: var(--shadow-sm); }
+.o-segment:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ============================ POPOVER / MENU ========================= */
+.o-popover, .o-menu { border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--popover); box-shadow: var(--shadow-popover), var(--edge-light-strong); animation: o-in var(--transition-spring) var(--ease-out); }
+.o-popover { padding: var(--space-3); }
+.o-menu { padding: var(--space-1); min-width: var(--float-min); }
+.o-popover { min-width: var(--float-min); }
+.o-menu-item { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--control-h); padding: 0 var(--space-2); border-radius: var(--radius-sm); color: var(--foreground); font-size: var(--text-base); text-align: left; }
+.o-menu-item.is-danger { color: var(--red); }
+.o-menu-item:is(:disabled, [aria-disabled="true"]) { color: var(--foreground-disabled); cursor: not-allowed; } /* Menu keeps a disabled item focusable (APG): aria-disabled, not disabled; dimmed by colour, since opacity would dim its focus ring under 3:1 */
+.o-menu-item .o-kbd { margin-left: auto; }
+.o-menu-sep { height: 1px; background: var(--border); margin: var(--space-1) 0; }
+
+/* ================================ MODAL ============================== */
+.o-modal-overlay { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; place-items: center; padding: var(--space-6); background: var(--overlay-backdrop); backdrop-filter: blur(var(--blur-backdrop)); }
+.o-modal { animation: o-in var(--transition-spring) var(--ease-out); width: min(var(--modal-md), 100%); max-height: calc(100dvh - var(--space-8)); overflow: auto; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--shadow-modal), var(--edge-light-modal); }
+.o-modal:focus { outline: 2px solid var(--ring); outline-offset: 2px; }
+.o-modal-sm { width: min(var(--modal-sm), 100%); } .o-modal-lg { width: min(var(--modal-lg), 100%); }
+.o-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--border); }
+.o-modal-body { padding: var(--space-5); }
+.o-modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); padding: var(--space-4) var(--space-5); border-top: 1px solid var(--border); }
+
+/* ================================ TOAST ============================== */
+.o-toast { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--popover); color: var(--foreground-strong); box-shadow: var(--shadow-popover), var(--edge-light-strong); }
+.o-toast .o-dot { flex: none; }
+.o-toast-success { border-color: var(--green-border); } .o-toast-success .o-dot { color: var(--green); }
+.o-toast-warn { border-color: var(--yellow-border); } .o-toast-warn .o-dot { color: var(--yellow); }
+.o-toast-danger { border-color: var(--red-border); } .o-toast-danger .o-dot { color: var(--red); }
+.o-toast-body { display: grid; gap: var(--space-half); flex: 1; min-width: 0; }
+.o-toast-host { position: fixed; right: var(--space-4); bottom: var(--space-4); z-index: var(--z-toast); display: grid; gap: var(--space-2); width: min(var(--toast-w), calc(100vw - 2 * var(--space-4))); }
+[data-frame] .o-toast-host { position: static; width: min(var(--toast-w), 100%); } /* a mockup frame draws its toasts in place (SKILL.md, Mockups) */
+.o-toast-body > strong { color: var(--foreground-strong); font-size: var(--text-base); font-weight: var(--fw-semibold); }
+.o-toast-body > span { color: var(--foreground); font-size: var(--text-base); } /* the message is UI body, 13px (gate 3) */
+/* State: the tone sits on the title too; body stays foreground */
+.o-toast-success .o-toast-body > strong { color: var(--green); }
+.o-toast-warn .o-toast-body > strong { color: var(--yellow); }
+.o-toast-danger .o-toast-body > strong { color: var(--red); }
+.o-toast-icon { display: grid; place-items: center; }
+
+/* ================================ SPINNER =========================== */
+.o-spinner { display: inline-block; width: var(--spinner-size); height: var(--spinner-size); border-radius: var(--radius-pill); border: 2px solid var(--border-strong); border-top-color: var(--accent); animation: o-spin var(--transition-reveal) linear infinite; }
+
+/* ================================ TOOLTIP ============================ */
+.o-tooltip { max-width: var(--tooltip-max); animation: o-in var(--transition-fast) var(--ease-out); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: var(--accent); color: var(--accent-foreground); font-size: var(--text-sm); box-shadow: var(--shadow-sm); }
+
+/* ================================ ALERT ============================== */
+.o-alert { display: flex; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--foreground); font-size: var(--text-base); box-shadow: var(--edge-light); }
+.o-alert .o-dot { flex: none; margin-top: calc((1lh - var(--dot-size)) / 2); }
+.o-alert-success { border-color: var(--green-border); } .o-alert-success .o-dot, .o-alert-success .o-alert-icon { color: var(--green); }
+.o-alert-warn { border-color: var(--yellow-border); } .o-alert-warn .o-dot, .o-alert-warn .o-alert-icon { color: var(--yellow); }
+.o-alert-danger { border-color: var(--red-border); } .o-alert-danger .o-dot, .o-alert-danger .o-alert-icon { color: var(--red); }
+.o-alert-body { display: grid; gap: var(--space-half); flex: 1; min-width: 0; }
+.o-alert-body > strong { color: var(--foreground-strong); font-size: var(--text-base); font-weight: var(--fw-semibold); }
+/* State: the tone sits on the title (the body's direct <strong>) too, never on a <strong> inside the body text; these follow the neutral default so it never wins */
+.o-alert-success .o-alert-body > strong { color: var(--green); }
+.o-alert-warn .o-alert-body > strong { color: var(--yellow); }
+.o-alert-danger .o-alert-body > strong { color: var(--red); }
+.o-alert-icon { display: grid; place-items: center; flex: none; }
+.o-alert-action { display: flex; align-items: center; gap: var(--space-2); flex: none; }
+.o-alert > :is(.o-alert-action, .o-btn) { align-self: flex-start; } /* an action or dismiss button keeps its own height instead of stretching to the alert's */
+
+/* ================================ TABLE ============================== */
+.o-table { width: 100%; border-collapse: collapse; font-size: var(--text-base); }
+.o-table th, .o-table td { padding: var(--space-2) var(--space-3); text-align: left; border-bottom: 1px solid var(--border); }
+.o-table thead th { color: var(--muted-foreground); font-size: var(--text-xs); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-wide); text-transform: uppercase; } /* column headers are labels (uppercase labels) */
+.o-table tbody th { color: var(--foreground-strong); font-weight: var(--fw-medium); } /* a row header is data: it keeps its case (mmol/L) */
+.o-table th[scope="rowgroup"] { padding-top: var(--space-5); color: var(--muted-foreground); font-size: var(--text-xs); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-wide); text-transform: uppercase; } /* a group's heading row (a bloodwork panel): set like a .o-joined-group heading */
+.o-unit, abbr { text-transform: none; } /* a unit or an acronym in <abbr> keeps its case inside any uppercase label: LOAD, kg; <abbr>PEDs</abbr> (a column label, a list group heading) */
+.o-table td { color: var(--foreground); }
+.o-table tbody tr { transition: background var(--transition-base) var(--ease-default); }
+/* A sortable header holds a real button (keyboard reachable, focus ring from base.css); the th keeps aria-sort and the arrow. */
+.o-table-sort { display: inline-flex; align-items: center; min-height: var(--target-min); min-width: var(--target-min); padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: inherit; cursor: pointer; } /* 24px with a mouse (WCAG 2.5.8) */
+.o-table th[aria-sort="ascending"]::after { content: " ↑"; } .o-table th[aria-sort="descending"]::after { content: " ↓"; }
+.o-table td.o-num, .o-table th.o-num, .o-table td.o-mono { text-align: right; }
+.o-table th.o-num .o-table-sort { justify-content: flex-end; } /* the label keeps the column's right edge when the button is wider than it */ /* gate 36: a numeric column's header aligns with its cells */
+
+/* ============================ METER / PROGRESS ======================= */
+.o-meter { display: grid; gap: var(--space-1); }
+.o-meter-line { display: flex; justify-content: space-between; gap: var(--space-2); color: var(--muted-foreground); font-size: var(--text-xs); }
+.o-meter-line .o-meter-val { color: var(--foreground-strong); font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-numeric); }
+.o-meter-track, .o-progress { height: var(--meter-h); overflow: hidden; border-radius: var(--radius-pill); background: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
+.o-meter-fill, .o-progress-fill { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--accent); transform: scaleX(var(--pct, 0)); transform-origin: left; transition: transform var(--transition-base) var(--ease-default); }
+.o-meter-fill.is-warn { background: var(--yellow); }
+.o-meter-fill.is-danger { background: var(--red); }
+.o-meter-track.is-indeterminate .o-meter-fill { transform: none; width: 40%; animation: o-slide var(--transition-loop) var(--ease-default) infinite; }
+
+/* ================================ AVATAR ============================= */
+.o-avatar { display: inline-grid; place-items: center; width: var(--avatar-size); height: var(--avatar-size); flex: none; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--card-low); color: var(--foreground-strong); box-shadow: var(--edge-light); font-size: var(--text-xs); font-weight: var(--fw-semibold); overflow: hidden; }
+.o-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+/* ================================ MEDIA ============================== */
+/* A photo or video slot: it holds its ratio before anything loads, on --muted, its state as one centred
+ * .o-caption; a received photo is an a.o-media opening it full size. .is-video is 16:9; .is-thumb caps it at space-16 (a thread's photo). */
+.o-media { position: relative; display: grid; place-items: center; aspect-ratio: 1; width: 100%; overflow: hidden; border-radius: var(--radius); background: var(--muted); }
+.o-media.is-video { aspect-ratio: 16 / 9; }
+.o-media.is-thumb { max-width: var(--space-16); }
+.o-media > :is(img, video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } /* out of the flow, so a portrait photo cannot stretch the square; cover crops it */
+
+/* ================================ KBD =============================== */
+.o-kbd { display: inline-flex; align-items: center; justify-content: center; min-width: var(--space-5); min-height: var(--space-5); padding: 0 var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card-low); color: var(--muted-foreground); font-family: var(--font-mono); font-size: var(--text-xs); box-shadow: var(--edge-light); }
+
+/* ============================ SKELETON / STATES ====================== */
+.o-skeleton { position: relative; display: inline-block; overflow: hidden; }
+:where(.o-skeleton) { border-radius: var(--radius-sm); } /* zero specificity: a placeholder that takes its element's class (o-avatar o-skeleton) keeps that shape */
+.o-skeleton::after { content: ""; position: absolute; inset-block: 0; left: 0; width: 220%; background: linear-gradient(90deg, var(--muted), var(--accent-dim), var(--muted)); animation: o-skeleton var(--transition-loop) var(--ease-default) infinite; } /* the shimmer band travels by transform (motion rule) */
+/* Plain-HTML sizes (Skeleton.jsx takes w/h): a text line at the text's height, width set by the line it stands in for;
+ * a row at the height of the .o-joined row it replaces (gate 16). */
+.o-skeleton-line { display: block; width: 100%; height: 1lh; clip-path: inset(calc((1lh - 1em) / 2) 0 round var(--skeleton-radius, var(--radius-sm))); } /* takes the text's whole line, so nothing reflows; draws a bar 1em tall */
+.o-skeleton-row { display: block; width: 100%; height: var(--row-min-dense); clip-path: inset(var(--space-1) 0 round var(--skeleton-radius, var(--radius-sm))); } /* the row's height, a bar inset like the row's padding, so stacked rows read as rows, not one block */
+@media (pointer: coarse) { .o-skeleton-row { height: var(--row-min); } }
+.o-skeleton-btn { display: block; height: var(--control-h); } /* a button's placeholder: the default size's height (another size sets its token inline), width set inline; tap-min on touch, as the button */
+@media (pointer: coarse) { .o-skeleton-btn { min-height: var(--tap-min); } }
+.o-empty, .o-error-state { display: grid; place-items: center; gap: var(--space-2); min-height: var(--space-14); padding: var(--space-6); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--card-low); color: var(--muted-foreground); text-align: center; }
+.o-empty-title { margin: 0; color: var(--foreground-strong); font-size: var(--text-md); font-weight: var(--fw-semibold); } /* often an h2: no UA margin */
+.o-empty-inline { display: flex; align-items: center; gap: var(--space-2); min-height: var(--row-min); padding: 0 var(--space-3); border: 0; background: transparent; color: var(--muted-foreground); text-align: left; }
+.o-error-state { border-color: var(--red-border); color: var(--foreground); } /* State: tone on the border, dot and title; no tinted fill, body text stays foreground */
+.o-error-state .o-dot, .o-error-state .o-empty-title { color: var(--red); }
+.o-error-state .o-caption { color: var(--foreground); font-size: var(--text-base); line-height: var(--lh-normal); word-spacing: normal; } /* EmptyState renders its description as .o-caption: in an error it is body text */
+
+/* ============================ LAYOUT HELPERS ========================= */
+.o-container { width: 100%; max-width: var(--container-xl); margin-inline: auto; padding-inline: var(--page-pad); }
+.o-container-sm { max-width: var(--container-sm); } /* splash, single-column forms, a message thread's measure */
+.o-container-md { max-width: var(--container-md); }
+.o-container-lg { max-width: var(--container-lg); }
+.o-stack { display: grid; gap: var(--space-4); }
+.o-stack > .o-btn:not(.o-btn-block) { justify-self: start; } /* a button in a stack keeps its label's width */
+.o-stack.is-groups { gap: var(--space-7); } /* stacked groups in the app, where no split stacks them: a Workbench screen in an edge column */
+:where(.o-stack > *) { margin-block: 0; } /* gate 5: the gap owns the spacing, so a plain <p> or <h2> drops its browser margins; any class still sets its own */
+.o-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.o-input-unit { display: inline-flex; align-items: center; gap: var(--space-1); } /* an entry input and its visible unit (82.5 kg), held together and closer than the cluster's gap */
+.o-visually-hidden { position: absolute; left: 0; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* a label or legend for assistive tech only, e.g. the row label already shown beside an .o-segmented; left: 0 keeps one in a scrolled-away band cell from widening the page */
+.o-stat-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+.o-stat-label { margin-top: var(--space-1); }
+
+/* ============================ TOUCH TARGETS ========================== */
+/* Gate: tap targets ≥44px on touch. Pointer-coarse devices grow every interactive kit control to --tap-min × --tap-min
+ * (.o-btn-xl keeps its 48; .o-btn-icon.o-btn-xl is 48 × 48). */
+@media (pointer: coarse) {
+  .o-btn, .o-btn-sm, .o-tab, .o-menu-item, .o-input, .o-select, .o-textarea-grow, .o-checkbox, .o-radio, .o-switch, button.o-chip { min-height: var(--tap-min); }
+  .o-table-sort { min-height: var(--tap-min); min-width: var(--tap-min); }
+  .o-btn, .o-tab, button.o-chip { min-width: var(--tap-min); justify-content: center; }
+  .o-input, .o-select { min-width: var(--tap-min); } /* a one-digit input (RIR, size="1") is still a 44 target */
+  .o-checkbox, .o-radio, .o-switch { min-width: var(--tap-min); } /* start-aligned: a label stretched across its line keeps box and text at the start */
+  .o-btn-xl { min-height: var(--control-h-xl); } /* restated after the 44px floor above, so XL keeps its 48 on touch */
+  /* A standalone link (.is-standalone) grows too; a link inside a sentence stays inline (WCAG 2.5.8 inline exception). */
+  .o-link.is-standalone { display: inline-flex; align-items: center; min-height: var(--tap-min); min-width: var(--tap-min); }
+  .o-input, .o-textarea, .o-select { font-size: var(--text-lg); } /* gate 28: 16px keeps iOS Safari from zooming the viewport on focus; wins over .o-input-sm's 12px by order */
+  .o-btn-icon, .o-btn-icon.o-btn-sm, .o-btn-icon.o-btn-lg { width: var(--tap-min); min-width: var(--tap-min); }
+  /* Segmented keeps the toolbar height (outer = --tap-min) while each segment's hit box is a full --tap-min:
+     a transparent block border as tall as the container's padding + frame grows the box, background-clip keeps the
+     visible fill inside the frame, and an equal negative block margin keeps the layout height. */
+  .o-segment { min-height: var(--tap-min); min-width: var(--tap-min); margin-block: calc(-1 * (var(--space-half) + 1px)); border-block: calc(var(--space-half) + 1px) solid transparent; background-clip: padding-box; border-radius: var(--radius-sm) / calc(var(--radius-sm) + var(--space-half) + 1px); }
+  .o-segment.is-active { box-shadow: none; background-clip: padding-box; } /* a box-shadow follows the hit box, below the container frame; the accent fill alone marks it. The clip is restated: the base rule's background shorthand resets it */
+}
+
+/* ============================ HOVER (pointer devices only) ============ */
+/* Pressed: every control with a hover wash takes the active wash while pressed, touch included (gate 15); .o-btn and .o-tab have their own */
+:is(button.o-chip, .o-card.is-interactive, .o-row.is-interactive, a.o-row, .o-segment, .o-menu-item, .o-table-sort):active:not(:disabled, [aria-disabled="true"]) { background-image: linear-gradient(var(--active-wash), var(--active-wash)); }
+
+/* Every :hover rule in this file lives here so touch devices never get a sticky hover (each stylesheet has its own guard block). */
+@media (hover: hover) {
+  :is(.o-joined > details, .o-joined > li > details) > summary:hover::after { border-color: var(--foreground-strong); } /* the FAQ row's chevron (composition.css draws it) */
+  .o-link:hover { text-decoration-color: var(--accent); }
+  button.o-chip:hover:not(:disabled) { color: var(--foreground-strong); }
+  button.o-chip:hover:not(.is-active, :disabled) { border-color: var(--border-strong); } /* a selected chip keeps its accent border */
+  .o-btn-primary:hover:not(:disabled, .is-disabled, [aria-disabled="true"]) { background: var(--accent-emphasis); box-shadow: var(--edge-light-modal), var(--shadow-sm); }
+  .o-btn-secondary:hover:not(:disabled, .is-disabled, [aria-disabled="true"]) { background-image: linear-gradient(var(--hover-wash), var(--hover-wash)); }
+  .o-btn-ghost:hover:not(:disabled, .is-disabled, [aria-disabled="true"]) { background: var(--hover-wash); color: var(--foreground-strong); }
+  .o-btn-subtle:hover:not(:disabled, .is-disabled, [aria-disabled="true"]) { background-image: linear-gradient(var(--hover-wash), var(--hover-wash)); }
+  .o-btn-danger:hover:not(:disabled, .is-disabled, [aria-disabled="true"]) { background: var(--red); border-color: var(--red); color: var(--destructive-foreground); }
+  .o-card.is-interactive:hover { border-color: var(--border-strong); background-image: linear-gradient(var(--hover-wash), var(--hover-wash)); }
+  :is(.o-row.is-interactive, a.o-row):hover:not(.is-selected) { border-color: var(--border-strong); background-image: linear-gradient(var(--hover-wash), var(--hover-wash)); }
+  .o-tab:hover:not(.is-active, :active, :disabled) { color: var(--foreground); } /* never dims the selected tab or the pressed one; a disabled control never brightens */
+  .o-segment:hover:not(.is-active, :disabled) { background: var(--hover-wash); color: var(--foreground-strong); }
+  .o-menu-item:hover:not(:disabled, [aria-disabled="true"]), .o-menu-item:focus-visible { background: var(--hover-wash); } /* keyboard focus still shows on a disabled item */
+  .o-menu-item:is(:hover, :focus-visible):not(.is-danger, :disabled, [aria-disabled="true"]) { color: var(--foreground-strong); } /* a danger item stays red under the wash, a disabled one dimmed */
+  .o-table tbody tr:hover:not(.is-selected) { background: var(--hover-wash); }
+}
+/* Pressed buttons: after the hover block, so a mouse press (hover still on) shows the wash over every variant's hover fill */
+.o-btn:active:not(:disabled, .is-disabled, [aria-disabled="true"]) { background-image: linear-gradient(var(--active-wash), var(--active-wash)); }
+
+/* Icon (plain HTML): a Lucide <svg> at the kit's sizes, 14 inline with 13px text, 16 in an icon-only control, 28 for an empty or error state's one icon. */
+.o-icon { width: var(--icon-size); height: var(--icon-size); flex: none; }
+.o-icon.is-lg { width: var(--icon-size-lg); height: var(--icon-size-lg); }
+.o-icon.is-xl { width: var(--icon-size-xl); height: var(--icon-size-xl); }

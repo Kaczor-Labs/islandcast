@@ -1,0 +1,341 @@
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * Compatibility entry point for the OBSIDIAN shadcn adapter.
+ */
+/* OBSIDIAN shadcn and Tailwind v4 adapter.
+ * Import dist/obsidian-tokens.css, Tailwind v4, then this adapter.
+ * Font files are loaded by the consumer.
+ */
+
+@custom-variant dark (&);
+
+@theme {
+  --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --blur-*: initial;
+  --container-*: initial;
+  --breakpoint-*: initial;
+  --ease-*: initial;
+  --spacing: 4px;
+}
+
+@theme inline reference {
+  /* Surfaces and text */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-foreground-strong: var(--foreground-strong);
+  --color-foreground-faint: var(--foreground-faint);
+  --color-card: var(--card);
+  --color-card-low: var(--card-low);
+  --color-card-foreground: var(--foreground-strong);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--foreground-strong);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--foreground-strong);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-field-placeholder: var(--field-placeholder);
+
+  /* Action and interaction */
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent-dim);
+  --color-accent-foreground: var(--foreground-strong);
+  --color-ring: var(--foreground-strong);
+  --color-hover-wash: var(--hover-wash);
+  --color-active-wash: var(--active-wash);
+
+  /* Lines */
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-border-subtle: var(--border-subtle);
+  --color-input: var(--border-control);
+  --color-field: var(--input);
+
+  /* State only (policy C) */
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--green);
+  --color-success-dim: var(--green-dim);
+  --color-success-border: var(--green-border);
+  --color-warning: var(--yellow);
+  --color-warning-dim: var(--yellow-dim);
+  --color-warning-border: var(--yellow-border);
+  --color-danger-dim: var(--red-dim);
+  --color-danger-border: var(--red-border);
+  --color-overlay: var(--overlay-backdrop);
+
+  /* Neutral stroke and data series */
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  /* Type: OBSIDIAN sizes on Tailwind's standard size keys only, so class merging
+     (cn) classifies them as font sizes. */
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --text-xs: var(--text-sm); /* 12 caption */
+  --text-xs--line-height: var(--lh-label);
+  --text-sm: var(--text-base); /* 13 UI body (shadcn controls) */
+  --text-sm--line-height: var(--lh-normal);
+  --text-md: var(--text-md); /* 14 type title */
+  --text-md--line-height: var(--lh-small-heading);
+  --text-base: var(--text-lg); /* 16 reading body, touch inputs */
+  --text-base--line-height: var(--lh-reading);
+  --text-lg: var(--text-xl); /* 18 */
+  --text-lg--line-height: var(--lh-heading);
+  --text-xl: var(--text-2xl); /* 20 h3 */
+  --text-xl--line-height: var(--lh-heading);
+  --text-2xl: var(--text-3xl); /* 24 h2 */
+  --text-2xl--line-height: var(--lh-snug);
+  --text-3xl: var(--text-4xl); /* 32 h1 */
+  --text-3xl--line-height: var(--lh-title);
+  --text-4xl: var(--text-5xl); /* 40 hero number */
+  --text-4xl--line-height: var(--lh-tight);
+  --font-weight-normal: var(--fw-regular);
+  --font-weight-medium: var(--fw-medium);
+  --font-weight-semibold: var(--fw-semibold);
+  --font-weight-bold: var(--fw-bold);
+  --tracking-tight: var(--tracking-tight);
+  --tracking-normal: var(--tracking-normal);
+  --tracking-wide: var(--tracking-wide);
+
+  /* Radius: shadcn uses rounded-lg for controls and rounded-xl for dialogs. */
+  --radius-sm: var(--radius-sm); /* 4 */
+  --radius-md: var(--radius); /* 8 */
+  --radius-lg: var(--radius); /* 8 default control radius */
+  --radius-xl: var(--radius-card); /* 12 card */
+  --radius-2xl: var(--radius-dialog); /* 16 dialog */
+  --radius-island: var(--radius-island); /* 26: the corners of a bar hanging from a screen edge */
+  --radius-4xl: var(--radius-pill); /* badges */
+  --radius-full: var(--radius-pill);
+
+  /* Depth: overlays only */
+  --shadow-xs: var(--shadow-sm);
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-popover);
+  --shadow-lg: var(--shadow-popover);
+  --shadow-xl: var(--shadow-modal);
+
+  /* Layout */
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1440px;
+  /* Tailwind needs literal sizes for @container queries. These match the floating
+     width and modal size tokens. */
+  --container-xs: 180px;
+  --container-sm: 420px;
+  --container-md: 560px;
+  --container-lg: 880px;
+  --container-page-sm: var(--container-sm);
+  --container-page-md: var(--container-md);
+  --container-page-lg: var(--container-lg);
+  --container-page-xl: var(--container-xl);
+
+  /* Motion */
+  --ease-default: var(--ease-default);
+  --ease-out: var(--ease-out);
+  --ease-spring: var(--ease-spring);
+  --ease-shape: var(--shape-ease);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-feature-settings: var(--feature-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  *,
+  ::after,
+  ::before {
+    border-color: var(--border);
+  }
+
+  /* The page ground and its one ambient lamp. */
+  body {
+    margin: 0;
+    background: var(--glow-top), var(--background);
+    color: var(--foreground);
+    min-height: 100dvh;
+    font-size: var(--text-base);
+    line-height: var(--lh-normal);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    color: var(--foreground-strong);
+    font-weight: var(--fw-semibold);
+    text-wrap: balance;
+  }
+
+  ::selection {
+    background: var(--selection);
+  }
+
+  /* Touch targets grow to --tap-min on coarse pointers. min-height/min-width win over
+     the primitives' fixed h-* and size-* utilities. Button size/variant attributes
+     survive Radix asChild replacing data-slot. */
+  @media (pointer: coarse) {
+    :where(
+        button[data-variant][data-size],
+        a[data-variant][data-size],
+        [data-slot="button"],
+        [data-slot="toggle"],
+        [data-slot="toggle-group-item"],
+        [data-slot="input"],
+        [data-slot="input-group"],
+        [data-slot="input-group-control"],
+        [data-slot="select-trigger"],
+        [data-slot="native-select"],
+        [data-slot="command-input"],
+        [data-slot="command-item"],
+        [data-slot="dropdown-menu-trigger"],
+        [data-slot="dropdown-menu-item"],
+        [data-slot="dropdown-menu-radio-item"],
+        [data-slot="dropdown-menu-checkbox-item"]
+      ) {
+      min-height: var(--tap-min);
+    }
+    :where(
+        button[data-variant][data-size^="icon"],
+        a[data-variant][data-size^="icon"]
+      ) {
+      min-width: var(--tap-min);
+    }
+  }
+
+  :where(.text-xs) {
+    word-spacing: var(--word-spacing-label);
+  }
+
+  :where([data-slot="table-header"]) {
+    background: var(--surface-2);
+  }
+
+  :where([data-slot="table-head"]) {
+    line-height: var(--lh-label);
+    word-spacing: var(--word-spacing-label);
+  }
+
+  :where([data-density="compact"] [data-slot="table-row"]) {
+    height: var(--row-min-dense);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::after,
+    ::before {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      /* A positive duration creates fades even on elements whose default
+         transition-property is all, including inherited theme text. */
+      transition-duration: 0s !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Touch inputs stay at 16px at every viewport width (no iOS focus zoom). Outside the
+   base layer so responsive utilities such as md:text-sm cannot shrink them. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: var(--text-lg);
+  }
+}
+
+@utility tabular {
+  font-feature-settings: var(--feature-numeric);
+}
+
+/*
+ * The floating layer (bars, menus, popovers, toasts, dialogs, sheets). Content surfaces (card,
+ * table, field) are never glass. Rules and the per-component table: references/glass.md.
+ *
+ *   .glass-bar     nav bar, tab bar                     glass
+ *   .glass-pane    menu, popover, command, toast        glass
+ *   .sheet-solid   dialog, sheet                        solid on the web: a dimmed backdrop leaves
+ *                                                       glass nothing to show, so no blur layer
+ *
+ * One recipe: edge, lift and token scope are shared; the classes differ in fill and lift.
+ * Scope: inside the floating layer the semantic names resolve to their glass values, so a
+ * primitive placed there sets only the three legal inks (--foreground-strong,
+ * --glass-muted-foreground, --glass-destructive) and the glass washes without knowing where it sits.
+ * Fallback: where blur is unavailable or unwanted the thickness's solid colour replaces tint and
+ * blur together, never a tint without blur. Triggers: Reduce Transparency, Increase Contrast, no
+ * backdrop-filter, <html data-transparency="reduced"> (the product's own switch: the system
+ * setting does not reach every browser), and .glass-solid for a pane that opens from another
+ * floating surface.
+ */
+@layer components {
+  .glass-bar {
+    --glass-tint: var(--glass-bar);
+    --glass-solid: var(--glass-bar-solid);
+    --glass-lift: var(--glass-lift-rest);
+  }
+  .glass-pane {
+    --glass-tint: var(--glass-pane);
+    --glass-solid: var(--glass-pane-solid);
+    --glass-lift: var(--glass-lift-rest);
+  }
+  .sheet-solid {
+    --glass-fill: var(--glass-sheet-solid);
+    --glass-filter: none;
+    --glass-lift: var(--glass-lift-open);
+    --input: var(--surface-2);
+  }
+
+  .glass-bar,
+  .glass-pane,
+  .sheet-solid {
+    background-color: var(--glass-fill, var(--glass-tint));
+    -webkit-backdrop-filter: var(--glass-filter, var(--glass-backdrop));
+    backdrop-filter: var(--glass-filter, var(--glass-backdrop));
+    border: 1px solid var(--glass-edge);
+    box-shadow: var(--glass-lift);
+    color: var(--foreground-strong);
+
+    --foreground: var(--foreground-strong);
+    --muted-foreground: var(--glass-muted-foreground);
+    --destructive: var(--glass-destructive);
+    --red-dim: var(--glass-destructive-wash);
+    --border: var(--glass-rule);
+    --border-strong: var(--glass-rule);
+    --border-subtle: var(--glass-rule);
+    --hover-wash: var(--glass-hover);
+    --active-wash: var(--glass-pressed);
+    --accent-dim: var(--glass-cursor);
+    /* Raised controls use a wash inside a floating layer. */
+    --card-low: var(--glass-hover);
+  }
+
+  .glass-bar,
+  .glass-pane {
+    &.glass-solid,
+    :root[data-transparency="reduced"] & {
+      --glass-fill: var(--glass-solid);
+      --glass-filter: none;
+    }
+    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+      --glass-fill: var(--glass-solid);
+      --glass-filter: none;
+    }
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      --glass-fill: var(--glass-solid);
+      --glass-filter: none;
+    }
+  }
+}

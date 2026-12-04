@@ -1,0 +1,22 @@
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN — layout: z-index order + responsive breakpoints.
+ */
+
+:root {
+  /* z-index — never cover each other incorrectly */
+  --z-base: 0; /* @kind other */
+  --z-sticky: 10; /* @kind other */
+  --z-nav: 20; /* @kind other */
+  --z-dock: 30; /* @kind other */
+  --z-popover: 100; /* @kind other */
+  --z-modal: 200; /* @kind other */
+  --z-toast: 300; /* @kind other */
+  --z-tooltip: 400; /* @kind other */
+
+  /* Breakpoints (reference values; use in @media queries) */
+  --bp-sm: 380px; /* @kind other */
+  --bp-md: 768px; /* @kind other */
+  --bp-lg: 1024px; /* @kind other */
+  --bp-xl: 1440px; /* @kind other */
+}

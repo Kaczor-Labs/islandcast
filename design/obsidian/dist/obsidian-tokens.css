@@ -1,0 +1,352 @@
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * Neutral and state primitives.
+ */
+
+:root {
+  /* Cool neutral ramp: ink to paper (internal — chrome reads themed names) */
+  --gray-0: #ffffff;
+  --gray-50: #f4f5f7;
+  --gray-100: #eceef1;
+  --gray-150: #dfe1e5;
+  --gray-200: #cfd2d8;
+  --gray-250: #c2c5cb;
+  --gray-300: #aab0b9;
+  --gray-400: #888e99;
+  --gray-450: #8e929a;
+  --gray-500: #5f636a;
+  --gray-600: #474b51;
+  --gray-700: #2a2e35;
+  --gray-800: #16171b;
+  --gray-850: #131417;
+  --gray-900: #101113;
+  --gray-925: #0b0c0e;
+  --gray-950: #08090b;
+  --gray-975: #060709;
+
+  /* State-hue primitives (theme.css maps them to --green / --yellow / --red) */
+  --green-bright: #86d39b;
+  --amber-bright: #e8c66a;
+  --red-bright: #ff827a;
+}
+
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * Semantic roles for the dark web profiles.
+ */
+
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces — black ladder lit from above */
+  --background: var(--gray-975);
+  --card-low: var(--surface-2);
+  --card: var(--surface-1);
+  --popover: var(--surface-3);
+  --secondary: var(--surface-2);
+  --muted: var(--surface-4);
+  --input: var(--well);
+  --well: var(--ground);
+  --ground: var(--background);
+  --surface-1: #0d0e11;
+  --surface-2: #141519;
+  --surface-3: #1b1d22;
+  --surface-4: #24262c;
+
+  /* Text — white with distance, never gray-mud */
+  --foreground-strong: var(--gray-50);
+  --foreground: var(--gray-250);
+  --muted-foreground: var(--gray-450);
+  --foreground-faint: var(--muted-foreground);
+  --foreground-disabled: var(--gray-600);
+  --field-placeholder: var(--muted-foreground); /* a field's placeholder: the page's muted ink on every ground, glass included (references/component-states.md section 5) */
+  --foreground-large: var(--foreground-strong);
+
+  /* Lines — light edges, not drawn borders */
+  --border: rgb(255 255 255 / 0.08);
+  --border-strong: rgb(255 255 255 / 0.14);
+  --border-subtle: rgb(255 255 255 / 0.05);
+  --border-control: rgb(255 255 255 / 0.46); /* 3:1 boundary on --input (WCAG 1.4.11) */
+  --diagram-edge: var(--gray-600); /* the edge of a node in a pre-rendered diagram (an SVG needs an opaque colour) */
+  --diagram-edge-group: var(--gray-700); /* the edge of a group box in a pre-rendered diagram */
+
+  /* Accent = light (Halo) */
+  --accent: var(--gray-50);
+  --accent-emphasis: var(--gray-0);
+  --accent-foreground: var(--ground);
+  --accent-dim: rgb(255 255 255 / 0.08);
+  --row-selected: rgb(255 255 255 / 0.39); /* the fill of a selected row on a solid page or card */
+  --accent-muted: var(--gray-200);
+  --primary: var(--accent);
+  --primary-foreground: var(--ground);
+  --ring: rgb(244 245 247 / 0.55);
+  --selection: rgb(255 255 255 / 0.22);
+  --primary-pressed: #dcdcde;
+
+  /* Elevation — depth from caught light + ink shadow for overlays */
+  --edge-light: inset 0 1px 0 rgb(255 255 255 / 0.06); /* @kind shadow */
+  --edge-light-strong: inset 0 1px 0 rgb(255 255 255 / 0.09); /* @kind shadow */
+  --edge-light-modal: inset 0 1px 0 rgb(255 255 255 / 0.13); /* @kind shadow */
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.40);
+  --shadow-popover: 0 16px 48px rgb(0 0 0 / 0.60);
+  --shadow-modal: 0 28px 90px rgb(0 0 0 / 0.72);
+  --glow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 0 24px rgb(255 255 255 / 0.06);
+  --glow-top: radial-gradient(60% 40% at 50% 0%, rgb(120 150 210 / 0.06), transparent); /* @kind other */
+
+  /* Washes */
+  --hover-wash: rgb(255 255 255 / 0.04);
+  --active-wash: rgb(255 255 255 / 0.06);
+  --overlay-backdrop: rgb(0 0 0 / 0.72);
+  --scrollbar-thumb: rgb(255 255 255 / 0.28);
+  --opacity-disabled: 0.45; /* @kind other — a disabled control: its resting look at this opacity, fill, edge and ink together */
+
+  /* State inks and translucent badges and borders. */
+  --green: var(--green-bright);
+  --green-dim: rgb(134 211 155 / 0.13);
+  --green-border: rgb(134 211 155 / 0.46);
+  --yellow: var(--amber-bright);
+  --yellow-dim: rgb(232 198 106 / 0.13);
+  --yellow-border: rgb(232 198 106 / 0.46);
+  --red: var(--red-bright);
+  --red-dim: rgb(255 130 122 / 0.13);
+  --red-border: rgb(255 130 122 / 0.46);
+  --destructive: var(--red);
+  --destructive-foreground: var(--gray-975);
+
+  /* Neutral chart stroke and four data series. */
+  --chart-1: var(--accent);
+  --chart-2: #8794a3;
+  --chart-3: #b3a6c0;
+  --chart-4: #9fad95;
+  --chart-5: #c8b48c;
+}
+
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * Web typography. Instrument Sans for UI and reading. JetBrains Mono for code.
+ */
+
+:root {
+  /* Families (match the app's bundled families) */
+  --font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Roboto Mono", monospace;
+
+  /* Web font sizes in pixels. */
+  --text-xs: 11px; /* @kind font */
+  --text-sm: 12px; /* @kind font */
+  --text-base: 13px; /* @kind font */
+  --text-md: 14px; /* @kind font */
+  --text-lg: 16px; /* @kind font */
+  --text-xl: 18px; /* @kind font */
+  --text-2xl: 20px; /* @kind font */
+  --text-3xl: 24px; /* @kind font */
+  --text-4xl: 32px; /* @kind font */
+  --text-5xl: 40px; /* @kind font */
+
+  /* Display roles — web / marketing headlines (extends the product scale) */
+  --display-sm: 48px; /* @kind font */
+  --display-md: 60px; /* @kind font */
+  --display-lg: 72px; /* @kind font */
+  --display-xl: 96px; /* @kind font */
+
+  /* Weights */
+  --fw-regular: 400; /* @kind other */
+  --fw-medium: 500; /* @kind other */
+  --fw-semibold: 600; /* @kind other */
+  --fw-bold: 700; /* @kind other */
+
+  /* Line heights */
+  --lh-tight: 44px; /* @kind other */
+  --lh-snug: 28px; /* @kind other */
+  --lh-heading: 24px; /* @kind other */
+  --lh-normal: 20px; /* @kind other */
+  --lh-relaxed: var(--lh-heading); /* @kind other */
+  --lh-label: 16px; /* @kind other */
+  --lh-reading: var(--lh-heading); /* @kind other */
+  --lh-title: 40px; /* @kind other */
+  --lh-small-heading: var(--lh-normal); /* @kind other */
+  --lh-display: 104px; /* @kind other */
+
+  /* Tracking */
+  --tracking-tighter: -0.03em; /* @kind other */
+  --tracking-tight: -0.018em; /* @kind other */
+  --tracking-snug: -0.008em; /* @kind other */
+  --tracking-normal: 0; /* @kind other */
+  --tracking-wide: 0.06em; /* @kind other */
+  --tracking-wider: 0.10em; /* @kind other */
+  --word-spacing-label: 0.04em; /* @kind other */
+
+  /* Numerics — tabular everywhere a number must align */
+  --feature-numeric: "tnum" 1; /* @kind other — numerals: .o-stat, .o-hero-num, .o-tnum, .o-mono */
+  --feature-text: normal; /* @kind other — body: proportional figures */
+}
+
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN — space, radii, containers, sizing. 4px base, no off-scale literals.
+ */
+
+:root {
+  /* Spacing scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 48px;
+  --space-9: 64px;
+  --space-10: 80px;
+
+  /* Section rhythm — web / marketing */
+  --space-12: 96px;
+  --space-14: 120px;
+  --space-16: 160px;
+  --page-pad: 24px;
+  --space-half: 2px; /* the one half step: pill and inline-code padding, the segmented control's inset and gap, the switch knob inset, the title-to-body gap in alerts and toasts */
+
+  /* Chips, controls, cards and dialogs use the radii in ascending order. */
+  --radius-sm: 4px; /* small: chips, small buttons; macOS keycaps */
+  --radius: 8px; /* default: controls and rows */
+  --radius-md: var(--radius);
+  --radius-lg: 12px; /* large: cards, panes, sheets; macOS panels */
+  --radius-xl: 16px;
+  --radius-2xl: 24px;
+  --radius-pill: 9999px;
+  --radius-chip: var(--radius-sm);
+  --radius-control: var(--radius);
+  --radius-card: var(--radius-lg);
+  --radius-dialog: var(--radius-xl);
+
+  /* Container max-widths — web layout */
+  --container-sm: 640px;
+  --container-md: 820px;
+  --container-lg: 1080px;
+  --container-xl: 1240px;
+  --container-2xl: 1440px;
+
+  /* Control sizing */
+  --control-h-sm: 28px;
+  --control-h: 32px;
+  --control-h-lg: 40px;
+  --control-h-xl: 48px;
+  --tap-min: 44px;
+  --target-min: 24px; /* WCAG 2.5.8 minimum target with a mouse (.o-link.is-standalone, nav links) */
+  --row-min: 52px;
+  --row-min-dense: 36px; /* Compact table row. */
+
+  /* Component geometry — the literals the grammar needs, named once */
+  --dot-size: 7px;
+  --control-icon: 16px; /* checkbox / radio box */
+  --icon-size: 14px; /* Lucide icon inline with 13px text */
+  --icon-size-lg: 16px; /* Lucide icon in an icon-only control */
+  --icon-size-xl: 28px; /* the one icon of an empty or error state */
+  --switch-w: 38px;
+  --switch-h: 22px;
+  --switch-knob: 16px;
+  --segment-h: 26px; /* 26 + 2·space-half inset + 2 border = --control-h */
+  --meter-h: 6px;
+  --avatar-size: 28px;
+  --float-min: 180px; /* menu / popover minimum width */
+  --tooltip-max: 240px;
+  --toast-w: 360px; /* .o-toast-host width, capped by the viewport */
+  --feature-min: 240px; /* .o-feature-grid cell minimum */
+  --blur-navbar: 12px; /* .o-navbar backdrop blur */
+  --blur-backdrop: 2px; /* .o-modal-overlay backdrop blur */
+  --band-min: 240px; /* .o-band cell minimum at ≥768 */
+  --row-label-min: 120px; /* a row field's label width before its control wraps under it */
+  --modal-sm: 420px;
+  --modal-md: 560px;
+  --modal-lg: 880px;
+  --navbar-h: 60px;
+  --underline-offset: 3px;
+  --textarea-min: 96px;
+  --spinner-size: 16px;
+  --tooltip-delay: 700ms; /* hover delay; focus shows instantly */
+}
+
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN — layout: z-index order + responsive breakpoints.
+ */
+
+:root {
+  /* z-index — never cover each other incorrectly */
+  --z-base: 0; /* @kind other */
+  --z-sticky: 10; /* @kind other */
+  --z-nav: 20; /* @kind other */
+  --z-dock: 30; /* @kind other */
+  --z-popover: 100; /* @kind other */
+  --z-modal: 200; /* @kind other */
+  --z-toast: 300; /* @kind other */
+  --z-tooltip: 400; /* @kind other */
+
+  /* Breakpoints (reference values; use in @media queries) */
+  --bp-sm: 380px; /* @kind other */
+  --bp-md: 768px; /* @kind other */
+  --bp-lg: 1024px; /* @kind other */
+  --bp-xl: 1440px; /* @kind other */
+}
+
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * Web interaction motion and shared spring parameters.
+ */
+
+:root {
+  --transition-fast: 0.10s; /* @kind other — a pane or a dim fades in or out: menu, popover, tooltip, dialog, backdrop */
+  --transition-base: 0.15s; /* @kind other — a control changes state: hover, press, checked */
+  --transition-spring: 0.25s; /* @kind other — a surface that travels arrives: sheet, toast, the island's panels */
+  --transition-slow: 0.40s; /* @kind other — layout moves: a section reveals, a card glides */
+  --transition-reveal: 0.60s; /* @kind other — staged-reveal ceiling; one spinner turn */
+  --transition-stagger: 0.05s; /* @kind other — the step between items of a staged reveal */
+  --transition-loop: 1.2s; /* @kind other — skeleton shimmer, live-dot pulse */
+
+  --ease-default: cubic-bezier(0.2, 0, 0, 1); /* @kind other */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); /* @kind other */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1); /* @kind other */
+
+  --spring-response: 0.44; /* @kind other */
+  --spring-damping-fraction: 0.86; /* @kind other */
+
+  --shape-duration: 0.430s;
+  --shape-ease: linear(0, 0.05904, 0.18969, 0.34346, 0.49282, 0.62401, 0.73184, 0.81612, 0.87926, 0.92475, 0.95628, 0.97723, 0.99048, 0.99835, 1.00259, 1.00451, 1);
+}
+
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * Floating bars and panes use glass when available. Sheets and dialogs use solid surfaces.
+ */
+
+:root {
+  /* Tints — the fill over --glass-backdrop */
+  --glass-bar: rgb(24 25 28 / 0.82);
+  --glass-pane: rgb(32 33 37 / 0.86);
+  --glass-sheet: rgb(40 42 46 / 0.92); /* Tint used by the legacy contrast audit. Web sheets and dialogs use the solid role. */
+
+  /* No-blur solids — used alone where backdrop-filter is unavailable, reduced transparency or increased contrast is on, or the product's own less-transparency switch is set; --glass-sheet-solid is also every web dialog and sheet */
+  --glass-bar-solid: var(--surface-2);
+  --glass-pane-solid: var(--surface-3);
+  --glass-sheet-solid: var(--surface-3);
+
+  /* Backdrop, edge and lift */
+  --glass-backdrop: blur(36px) brightness(1.3) saturate(1.5); /* the backdrop-filter value */
+  --glass-edge: rgb(255 255 255 / 0.12); /* 1px border of every glass surface */
+  --glass-rule: rgb(255 255 255 / 0.16); /* divider inside glass */
+  --glass-lift-rest: 0 6px 18px -6px rgb(0 0 0 / 0.55);
+  --glass-lift-open: 0 30px 70px -26px rgb(0 0 0 / 0.75);
+
+  /* Text inks for floating layers. */
+  --glass-muted-foreground: var(--foreground);
+  --glass-destructive: #ffb3b3;
+
+  /* Row and control states on glass. Text on a pressed or cursor row is --foreground-strong: muted and destructive text sit on --glass-hover at most */
+  --glass-hover: rgb(255 255 255 / 0.08);
+  --glass-pressed: rgb(255 255 255 / 0.14);
+  --glass-cursor: rgb(255 255 255 / 0.16); /* the keyboard-selected row */
+  --glass-destructive-wash: rgb(255 130 122 / 0.16); /* an active destructive row and a destructive button at rest; carries --glass-destructive */
+
+  --radius-island: 26px; /* the island (notch) corner */
+}

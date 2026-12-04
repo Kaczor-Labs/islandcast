@@ -1,0 +1,26 @@
+/* OBSIDIAN design system — global entry point. Consumers link THIS one file.
+ * Dark only, monochrome, light-as-depth. @import lines only — no rules here.
+ */
+
+/* Webfonts */
+@import url("tokens/fonts.css");
+
+/* Raw palette → theme mapping (theme.css must follow palette.css) */
+@import url("tokens/palette.css");
+@import url("tokens/theme.css");
+@import url("tokens/glass.css");
+
+/* Scales */
+@import url("tokens/typography.css");
+@import url("tokens/spacing.css");
+@import url("tokens/motion.css");
+@import url("tokens/layout.css");
+
+/* Component grammar (.o-* contracts) */
+@import url("styles/components.css");
+@import url("styles/prose.css");
+@import url("styles/marketing.css");
+@import url("styles/composition.css");
+
+/* Base layer (resets + ambient lamp + focus) */
+@import url("styles/base.css");

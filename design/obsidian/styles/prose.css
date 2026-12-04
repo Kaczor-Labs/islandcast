@@ -1,0 +1,57 @@
+/* OBSIDIAN - prose: long-form / editorial typography. Wrap content in .o-prose.
+ * Readable measure, theme-aware, mono code. For docs, articles, marketing body.
+ */
+
+.o-prose { color: var(--foreground); font-size: var(--text-lg); line-height: var(--lh-relaxed); max-width: 68ch; }
+.o-prose-narrow { max-width: 50ch; } /* a letter or a quote: one person speaking */
+/* The gap above each block is the rhythm: browser margins are dropped (zero specificity, so a kit class keeps its own),
+ * the first block starts flush and nothing collapses into the gap below. */
+:where(.o-prose) :where(p, h1, h2, h3, h4, ul, ol, blockquote, figure, pre) { margin-block: 0; }
+.o-prose > * + * { margin-top: var(--space-4); }
+
+/* A bare heading's type at zero specificity, so a heading set with a kit class (`h2.o-title`) keeps that class's size. */
+:where(.o-prose) :is(h1, h2, h3, h4) { color: var(--foreground-strong); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-tight); }
+:where(.o-prose) h1 { font-size: var(--text-4xl); line-height: var(--lh-title); }
+:where(.o-prose) h2 { font-size: var(--text-3xl); line-height: var(--lh-snug); }
+:where(.o-prose) h3 { font-size: var(--text-2xl); line-height: var(--lh-heading); }
+:where(.o-prose) h4 { font-size: var(--text-xl); line-height: var(--lh-heading); }
+.o-prose h1 { margin-top: var(--space-8); }
+.o-prose h2 { margin-top: var(--space-7); }
+.o-prose h3 { margin-top: var(--space-6); }
+.o-prose h4 { margin-top: var(--space-5); }
+.o-prose :is(h1, h2, h3, h4):first-child { margin-top: 0; }
+/* A section that opens with its heading takes that heading's space above it (the heading itself sits flush in the section). */
+.o-prose :where(*) + :is(section, article):where(:has(> h1:first-child)) { margin-top: var(--space-8); }
+.o-prose :where(*) + :is(section, article):where(:has(> h2:first-child)) { margin-top: var(--space-7); }
+.o-prose :where(*) + :is(section, article):where(:has(> h3:first-child)) { margin-top: var(--space-6); }
+.o-prose :where(*) + :is(section, article):where(:has(> h4:first-child)) { margin-top: var(--space-5); }
+
+.o-prose :where(:not(:is(.o-band, .o-band-tight, .o-band-joined) > *)) > * + p { margin-top: var(--space-4); } /* paragraphs inside a list item, a quote or a section as well; a band cell's lines stay together. The parent test is :where() so the heading rule below still wins. */
+.o-prose :is(h1, h2, h3, h4):where(:not(:is(.o-band, .o-band-tight, .o-band-joined) > * > *)) + :not(h1, h2, h3, h4, hr):where(:not(:is(section, article):has(> :is(h1, h2, h3, h4):first-child))) { margin-top: var(--space-3); } /* a heading binds to its body: tighter below than between paragraphs; a band cell's lines stay together; a section that opens with its own heading keeps that heading's space (above) */
+/* A link is a prose link unless a kit class gives it its own look (an .o-btn, an .o-row); a page's own class does not.
+ * A kit class is any "o-" token: first, or after a space, tab, line feed, form feed or carriage return. */
+.o-prose a:not([class^="o-"], [class*=" o-"], [class*="\9 o-"], [class*="\a o-"], [class*="\c o-"], [class*="\d o-"]) { color: var(--foreground-strong); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: var(--muted-foreground); text-underline-offset: var(--underline-offset); }
+.o-prose strong { color: var(--foreground-strong); font-weight: var(--fw-semibold); }
+
+/* Bare lists only: a kit list inside an article (ul.o-joined, ul.o-band) keeps its own spacing. */
+.o-prose :is(ul, ol):not([class]) { padding-left: var(--space-5); }
+.o-prose :is(ul, ol):not([class]) > li { margin-top: var(--space-2); }
+.o-prose li::marker { color: var(--muted-foreground); }
+
+/* An aside in an article is a neutral .o-alert (role="note"): reading text, so prose size (gate 3), not UI size. */
+.o-prose .o-alert, .o-prose .o-alert-body > strong { font-size: inherit; }
+
+.o-prose blockquote { margin-inline: 0; padding-left: var(--space-4); border-left: 2px solid var(--border-strong); color: var(--muted-foreground); font-style: italic; }
+
+.o-prose code { font-family: var(--font-mono); font-size: var(--text-md); padding: var(--space-half) var(--space-1); border-radius: var(--radius-sm); background: var(--popover); color: var(--foreground-strong); }
+.o-prose pre { padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card-low); overflow-x: auto; box-shadow: var(--edge-light); }
+.o-prose pre code { background: none; padding: 0; font-size: var(--text-base); }
+
+.o-prose hr { height: 1px; border: 0; background: var(--border); margin: var(--space-7) 0; }
+.o-prose figure { margin-inline: 0; }
+.o-prose img { max-width: 100%; border-radius: var(--radius-lg); border: 1px solid var(--border); }
+.o-prose figcaption { color: var(--muted-foreground); font-size: var(--text-sm); margin-top: var(--space-2); }
+
+@media (hover: hover) {
+  .o-prose a:not([class^="o-"], [class*=" o-"], [class*="\9 o-"], [class*="\a o-"], [class*="\c o-"], [class*="\d o-"]):hover { text-decoration-color: var(--accent); }
+}

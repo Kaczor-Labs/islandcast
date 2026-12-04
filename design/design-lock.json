@@ -1,0 +1,28 @@
+{
+  "files": {
+    "design/obsidian/dist/manifest.json": "68188e1fb76e705be2d846968223329b39a89f5fe6b12102ec74ea0ae3fd88b8",
+    "design/obsidian/dist/obsidian-thin.css": "94532101d154c30c29da19fd445865c5e11cb5267a42d0fee916a6871495855c",
+    "design/obsidian/dist/obsidian-tokens.css": "ffe3afd8806825e3ac3b1a0c902c531b9ce7070c9ea1110325ce34b801f89316",
+    "design/obsidian/styles.css": "dde76a4e48def9a7f0c1b679e7796a2bad15c0c93cd4bab8a31c7abb0f540930",
+    "design/obsidian/styles/base.css": "310e32fcdf3048d7e2e35ccc6852ab2cf44e99760d867c506e67211c5baad552",
+    "design/obsidian/styles/components.css": "1b21ea2be64f2ff117170b9dd7d3fc0019351647d1a744a43bf160d895dbac29",
+    "design/obsidian/styles/composition.css": "9a5119ae73e291d2a6f66b501772b19796904868dc61caf7bd9cb7a1c70db1f8",
+    "design/obsidian/styles/marketing.css": "a4335745bc3ad68d4b3dc4d1d2b3c363f0e338fbf2c16904651b4513f890d686",
+    "design/obsidian/styles/prose.css": "ca27e14bea4c7cb9b1177cee1f5a99b587915f7fbfde626fac7d0ebd0e8f8650",
+    "design/obsidian/swift/ObsidianTokens.swift": "3db0340b83ff51146f057105f5a237947d2f46620168bae86280333338b01041",
+    "design/obsidian/tokens/fonts.css": "9ff02c4624699e56c0e04b7796a1e9cf7c836d099e38eb759a484096ffd2f0a7",
+    "design/obsidian/tokens/glass.css": "ca67c38ffc2c3d9181d284eece1fdc2ff0728726be72b8b27fb59ff9535ce6ce",
+    "design/obsidian/tokens/layout.css": "6b69d97948814aae4bce4cdb23151acec8a5620933bc76ebbc7123a97f98d371",
+    "design/obsidian/tokens/motion.css": "5c22daafe778bca9ff328575f64f0b95c2e7f8fbc086506c17e48bd86885862b",
+    "design/obsidian/tokens/obsidian-shadcn.css": "9aef46a5e53219217b56fcfe24ee626a0f8097587d8f7eb5b122e1faba3f73bf",
+    "design/obsidian/tokens/palette.css": "1a7ea65c0f6382367308e9b1e2597605f66c2e0b7f2073e8be82b8df6ac1c199",
+    "design/obsidian/tokens/shadcn.css": "1934f924592af87943306eefd7e0cc0cb85df896a6bc189226b60ac7383923a2",
+    "design/obsidian/tokens/spacing.css": "5ae647844d3782f5ec28459863e4a31f0102a0e54d988cc96fc766492d2b4bde",
+    "design/obsidian/tokens/theme.css": "97a410c3d0edd53dbdad6639b4f5d9d3d05dd49e44c612cf6dfb39d24e7a64cf",
+    "design/obsidian/tokens/typography.css": "e26db1e161fa2c212fdee4a0c6b8ebbb6b032b0d5d0b69b6727c87eaf46503e4",
+    "design/obsidian/tokens/web.css": "a4ac76787ddaef15037f1f047a289fd98bb34e08cf1d738fb63fccab4f47e928"
+  },
+  "profile": "public",
+  "theme": "obsidian",
+  "version": "2.2.1"
+}
