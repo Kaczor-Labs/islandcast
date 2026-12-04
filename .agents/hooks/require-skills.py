@@ -2,8 +2,8 @@
 """Refuse a step until this session has loaded the skill AGENTS.md names for it.
 
 Claude Code and Codex both run this before a tool call. It notes each skill the session loads, then
-refuses a Rust edit, a Swift edit under `native/` or `gh pr create` while the skill for that work has
-not been loaded.
+refuses a legacy GPUI crate Rust edit (`crates/ui/` or `crates/app/`), a Swift edit under `native/`
+or `gh pr create` while the skill for that work has not been loaded.
 """
 import json
 import os
@@ -44,10 +44,8 @@ else:
 rust = [file for file in edited if file.endswith(".rs")]
 
 needed = []
-if rust:
-    needed.append("rust-best-practices")
-    if any("crates/ui/" in file or "crates/app/" in file for file in rust):
-        needed.append("gpui-kit")
+if any("crates/ui/" in file or "crates/app/" in file for file in rust):
+    needed.append("gpui-kit")
 elif tool == "Bash" and "gh pr create" in command:
     needed.append("rust-review")
 # `native/` is a whole path component, so `alternative/` needs nothing.

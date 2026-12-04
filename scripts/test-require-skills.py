@@ -67,21 +67,25 @@ class RequireSkillsTest(unittest.TestCase):
                 self.assert_allowed(self.hook(tool, **tool_input))
 
     def test_rust_edit_and_pull_request_rules_remain(self):
-        for tool, tool_input in self.edits("crates/core/src/lib.rs"):
+        for tool, tool_input in self.edits("crates/core/src/lib.rs", "crates/facade/src/lib.rs"):
             with self.subTest(tool=tool):
-                self.assert_refused(self.hook(tool, **tool_input), "rust-best-practices")
-        for tool, tool_input in self.edits("crates/ui/src/theme.rs"):
+                self.assert_allowed(self.hook(tool, **tool_input))
+        for tool, tool_input in self.edits("crates/ui/src/theme.rs", "crates/app/src/main.rs"):
             with self.subTest(tool=tool):
-                self.assert_refused(self.hook(tool, **tool_input), "rust-best-practices and gpui-kit")
+                self.assert_refused(self.hook(tool, **tool_input), "gpui-kit")
         self.assert_refused(
             self.hook("apply_patch", command=f"*** Update File: crates/core/src/lib.rs\n*** Update File: {RELATIVE}\n"),
-            "rust-best-practices and ui-verification",
+            "ui-verification",
+        )
+        self.assert_refused(
+            self.hook("apply_patch", command=f"*** Update File: crates/ui/src/theme.rs\n*** Update File: {RELATIVE}\n"),
+            "gpui-kit and ui-verification",
         )
         self.assert_refused(self.hook("Bash", command="gh pr create --draft"), "rust-review")
         self.assert_allowed(self.hook("Bash", command="gh pr view"))
-        for skill in ("rust-best-practices", "gpui-kit", "rust-review"):
+        for skill in ("gpui-kit", "rust-review"):
             self.assert_allowed(self.hook("Skill", skill=skill))
-        for tool, tool_input in self.edits("crates/core/src/lib.rs", "crates/ui/src/theme.rs"):
+        for tool, tool_input in self.edits("crates/core/src/lib.rs", "crates/ui/src/theme.rs", "crates/app/src/main.rs"):
             with self.subTest(tool=tool, loaded=True):
                 self.assert_allowed(self.hook(tool, **tool_input))
         self.assert_allowed(self.hook("Bash", command="gh pr create --draft"))
