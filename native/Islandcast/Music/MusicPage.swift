@@ -172,6 +172,16 @@ final class MusicPage {
 struct MusicPageView: View {
     let page: MusicPage
 
+    // Every transport button has one width, whatever its glyph.
+    private func transport(_ title: String, _ symbol: String, _ command: String) -> some View {
+        Button {
+            page.control(command)
+        } label: {
+            Image(systemName: symbol).frame(width: InterfaceDesign.rowIcon).accessibilityLabel(title)
+        }
+        .help(title)
+    }
+
     var body: some View {
         let playing = page.reply?.playing == true
         VStack(alignment: .leading, spacing: InterfaceDesign.spacing) {
@@ -193,15 +203,13 @@ struct MusicPageView: View {
                     Text("Nothing playing").foregroundStyle(.secondary)
                 }
                 HStack(spacing: InterfaceDesign.spacing) {
-                    Button("Previous", systemImage: "backward.fill") { page.control("previous") }
-                    Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
-                        page.control("play_pause")
-                    }
-                    .buttonStyle(.islandProminent)
-                    .accessibilityIdentifier(AccessibilityID.control("music.play"))
-                    Button("Next", systemImage: "forward.fill") { page.control("next") }
+                    transport("Previous", "backward.fill", "previous")
+                    transport(playing ? "Pause" : "Play", playing ? "pause.fill" : "play.fill", "play_pause")
+                        .buttonStyle(.islandProminent)
+                        .accessibilityIdentifier(AccessibilityID.control("music.play"))
+                    transport("Next", "forward.fill", "next")
                 }
-                .labelStyle(.iconOnly)
+                .controlSize(.large)
             }
             ForEach(MusicPage.Source.allCases, id: \.self) { source in
                 if let error = page.errors[source] {

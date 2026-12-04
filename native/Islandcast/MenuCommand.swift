@@ -5,5 +5,7 @@ struct MenuCommand: Identifiable {
     let enabled: Bool
     let checked: Bool
     let separated: Bool
+    // Ends something that is running, so it is offered wherever the launcher is open.
+    let urgent: Bool
     let run: () -> Void
 }

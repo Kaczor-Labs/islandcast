@@ -17,7 +17,7 @@
 
 ## Native cutover
 
-- The Capture menu in the launcher's footer opens Capture Area, Capture Screen and Edit Last Screenshot. The app adds no menu bar item. The Screen Recording switch enables Record Area, Record Window and Record Screen. During a recording the same menu offers Stop Recording. The idle resting pill stays click-through. The launcher shortcut opens the interactive panel.
+- The Capture menu in the launcher's footer opens Capture Area, Capture Screen and Edit Last Screenshot. The app adds no menu bar item. While a selection or a recording runs, the launcher's search bar also shows Cancel Capture or Stop Recording, so the compact launcher, which has no footer, can end it. The Screen Recording switch enables Record Area, Record Window and Record Screen. During a recording the same menu offers Stop Recording. The idle resting pill stays click-through. The launcher shortcut opens the interactive panel.
 - The host reads existing capture preferences and honors either stored sharing opt-out. Selection, editor and trimmer windows have sharing off and their IDs are excluded from ScreenCaptureKit requests.
 - Selection finishes once. Task cancellation closes its panels and returns no selection.
 - Cancelling recording startup stops the stream, removes the pending movie even if the output finishes late, and keeps the trimmer closed. When quitting during active recording, the host requests a stop and waits until recording finishes or three seconds pass. Shutdown closes the editor and trimmer and cancels their exports. Unexported movies remain available for recovery.

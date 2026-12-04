@@ -69,6 +69,10 @@ struct LauncherView: View {
                 EditorView(editor: editor, query: query)
                     .frame(height: InterfaceDesign.editorLineHeight)
             }
+            // The compact launcher has no footer, so what ends a capture or a recording stays in reach here.
+            if page == nil, let command = launcher.captureCommands.first(where: \.urgent) {
+                Button(command.title, systemImage: "stop.circle") { launcher.runCapture(command) }
+            }
         }
         .padding(.horizontal, InterfaceDesign.spacing * 2)
         .frame(height: PanelLayout.searchHeight)
@@ -134,8 +138,7 @@ struct LauncherView: View {
                                 }
                             } else {
                                 SectionLabel(row.title)
-                                    .padding(.horizontal, InterfaceDesign.spacing)
-                                    .padding(.top, InterfaceDesign.spacing)
+                                    .padding(InterfaceDesign.spacing)
                             }
                         }
                     }

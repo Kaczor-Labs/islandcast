@@ -5,6 +5,15 @@ import SwiftUI
 final class SettingsWindow: NSWindow {
     var capture: ((NSEvent) -> Bool)?
     var search: () -> Void = {}
+    private lazy var monochromeEditor = MonochromeFieldEditor.make()
+
+    // A secure field keeps the system's own editor.
+    override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
+        guard object is NSTextField, !(object is NSSecureTextField) else {
+            return super.fieldEditor(createFlag, for: object)
+        }
+        return monochromeEditor
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if capture?(event) == true { return }

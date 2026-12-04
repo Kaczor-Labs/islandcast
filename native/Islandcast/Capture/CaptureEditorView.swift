@@ -53,8 +53,7 @@ struct CaptureEditorView: View {
                              tint: InterfaceDesign.panelTint)
         }
         .clipShape(.rect(cornerRadius: CaptureTokens.editorRadius))
-        .buttonStyle(.island)
-        .tint(InterfaceDesign.accent)
+        .monochromeControls()
     }
 
     private func toolbar(_ viewport: CGSize) -> some View {

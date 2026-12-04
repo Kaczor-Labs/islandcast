@@ -63,7 +63,30 @@ enum PanelMotion {
     }
 }
 
-// Glass is the island's outline only. Without glass the surface is solid and a hairline marks its edge.
+// The editor a window lends its text fields. A field sets the system accent on its caret and selection
+// each time it takes the editor, so the editor keeps its own white ones whatever it is handed.
+final class MonochromeFieldEditor: NSTextView {
+    static func make() -> MonochromeFieldEditor {
+        let editor = MonochromeFieldEditor(frame: .zero)
+        editor.isFieldEditor = true
+        editor.insertionPointColor = InterfaceDesign.editorCaret
+        editor.selectedTextAttributes = [:]
+        return editor
+    }
+
+    override var insertionPointColor: NSColor {
+        get { super.insertionPointColor }
+        set { super.insertionPointColor = newValue == InterfaceDesign.editorCaret ? newValue : InterfaceDesign.editorCaret }
+    }
+
+    override var selectedTextAttributes: [NSAttributedString.Key: Any] {
+        get { super.selectedTextAttributes }
+        set { super.selectedTextAttributes = newValue.merging([.backgroundColor: InterfaceDesign.editorSelection]) { $1 } }
+    }
+}
+
+// Glass is a window's own surface only: the island's outline, and the capture editor and trimmer windows.
+// Nothing inside a surface is glass. Without glass the surface is solid and a hairline marks its edge.
 struct InterfaceSurface: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast

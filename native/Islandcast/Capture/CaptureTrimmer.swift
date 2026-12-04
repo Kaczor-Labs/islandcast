@@ -174,7 +174,6 @@ private struct CaptureTrimmerView: View {
             InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius,
                              tint: InterfaceDesign.panelTint)
         }
-        .buttonStyle(.island)
-        .tint(InterfaceDesign.accent)
+        .monochromeControls()
     }
 }

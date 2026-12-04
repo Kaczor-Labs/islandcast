@@ -42,14 +42,14 @@ final class CaptureHost: NSObject {
     var commands: [MenuCommand] {
         var list: [MenuCommand] = []
         func add(_ title: String, enabled: Bool = true, checked: Bool = false, separated: Bool = false,
-                 _ run: @escaping () -> Void) {
+                 urgent: Bool = false, _ run: @escaping () -> Void) {
             list.append(MenuCommand(id: list.count, title: title, enabled: enabled, checked: checked,
-                                    separated: separated, run: run))
+                                    separated: separated, urgent: urgent, run: run))
         }
         if capturing {
-            add("Cancel Capture") { [weak self] in self?.cancel() }
+            add("Cancel Capture", urgent: true) { [weak self] in self?.cancel() }
         } else if recordingActive {
-            add("Stop Recording") { [weak self] in self?.stop?() }
+            add("Stop Recording", urgent: true) { [weak self] in self?.stop?() }
         } else {
             let screenshots = preferences?.screenshots != false && !openingEditor
             add("Capture Area", enabled: screenshots) { [weak self] in self?.run(.stillArea) }

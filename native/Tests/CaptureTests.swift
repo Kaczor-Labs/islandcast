@@ -14,6 +14,7 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(commands.map(\.enabled), [true, true, false, true])
         XCTAssertEqual(commands.map(\.checked), [false, false, false, false])
         XCTAssertEqual(commands.map(\.separated), [false, false, false, true])
+        XCTAssertEqual(commands.map(\.urgent), [false, false, false, false])
         XCTAssertEqual(commands.map(\.id), [0, 1, 2, 3])
     }
 

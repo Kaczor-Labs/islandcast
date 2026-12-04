@@ -66,9 +66,7 @@ struct SettingsView: View {
             }
         }
         .background(RoleTokens.settingsSurface)
-        .buttonStyle(.island)
-        .toggleStyle(.island)
-        .tint(InterfaceDesign.accent)
+        .monochromeControls()
         .onChange(of: state.focusRevision) { _, _ in searchFocused = true }
     }
 
@@ -76,7 +74,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             HStack(spacing: InterfaceDesign.spacing) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("Search Settings", text: $state.query)
+                TextField("Search Settings", text: $state.query, prompt: .placeholder("Search Settings"))
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
                     .onSubmit {
@@ -90,27 +88,36 @@ struct SettingsView: View {
                     .onExitCommand { state.query = "" }
             }
             .inputSurface(focused: searchFocused)
-            .padding(InterfaceDesign.spacing)
+            .padding(.horizontal, InterfaceDesign.spacing)
+            .frame(height: PanelLayout.searchHeight)
 
             if state.query.isEmpty {
                 List {
-                    Section("General") {
+                    Section {
                         pageButton(.general)
                         pageButton(.island)
+                    } header: {
+                        SectionLabel("General")
                     }
-                    Section("Launcher") {
+                    Section {
                         pageButton(.applications)
                         pageButton(.actions)
                         pageButton(.quicklinks)
+                    } header: {
+                        SectionLabel("Launcher")
                     }
-                    Section("Features") {
+                    Section {
                         pageButton(.clipboard)
                         pageButton(.snippets)
                         pageButton(.smallTools)
+                    } header: {
+                        SectionLabel("Features")
                     }
-                    Section("Advanced") {
+                    Section {
                         pageButton(.backup)
                         pageButton(.about)
+                    } header: {
+                        SectionLabel("Advanced")
                     }
                 }
                 .listStyle(.sidebar)
@@ -135,6 +142,7 @@ struct SettingsView: View {
                             .id(index)
                         }
                     }
+                    .listStyle(.sidebar)
                     .scrollContentBackground(.hidden)
                     .onChange(of: state.searchIndex) { _, index in scroll.scrollTo(index) }
                 }
@@ -371,12 +379,12 @@ struct IslandPagesSettings: View {
             ModuleCard("Day", padded: false) {
                 HStack(spacing: InterfaceDesign.spacing) {
                     InputField("City", text: $city).onSubmit { pages.day.searchCity(city) }
-                    Button("Find City") { pages.day.searchCity(city) }
+                    Button("Find City") { pages.day.searchCity(city) }.controlSize(.large)
                 }.jump("City", state: state)
                 if let error = pages.day.cityError { StatusNote(text: error).settingsRow() }
                 HStack(spacing: InterfaceDesign.spacing) {
                     InputField("Market symbols", text: $symbols).onSubmit { pages.day.saveSymbols(symbols) }
-                    Button("Save Symbols") { pages.day.saveSymbols(symbols) }
+                    Button("Save Symbols") { pages.day.saveSymbols(symbols) }.controlSize(.large)
                 }.jump("Symbols", state: state)
                 HStack(spacing: InterfaceDesign.spacing) {
                     Text("Calendar Access")

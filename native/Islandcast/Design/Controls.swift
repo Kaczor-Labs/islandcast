@@ -117,14 +117,17 @@ struct IslandButtonStyle: ButtonStyle {
     private struct Face: View {
         @Environment(\.isEnabled) private var enabled
         @Environment(\.controlSize) private var size
+        @Environment(\.isFocused) private var focused
         let prominent: Bool
         let configuration: Configuration
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: InterfaceDesign.radius)
-            let rest = prominent ? InterfaceDesign.accent : InterfaceDesign.control
-            let down = prominent ? InterfaceDesign.accent.opacity(0.8) : InterfaceDesign.pressed
-            let ink = prominent ? InterfaceDesign.accentInk
+            // A disabled prominent button gives up its white fill: a grey slab reads as neither state.
+            let filled = prominent && enabled
+            let rest = filled ? InterfaceDesign.accent : InterfaceDesign.control
+            let down = filled ? InterfaceDesign.accent.opacity(0.8) : InterfaceDesign.pressed
+            let ink = !enabled ? Color.secondary : prominent ? InterfaceDesign.accentInk
                 : configuration.role == .destructive ? StatusTone.danger.color : Color.primary
             // A large button stands beside a field and takes its height.
             let height = size == .large ? InterfaceDesign.fieldHeight : InterfaceDesign.controlHeight
@@ -136,12 +139,12 @@ struct IslandButtonStyle: ButtonStyle {
                 .frame(minWidth: height, minHeight: height)
                 .background(configuration.isPressed ? down : rest, in: shape)
                 .overlay {
-                    if !prominent {
+                    if !filled {
                         shape.strokeBorder(InterfaceDesign.hairline, lineWidth: InterfaceDesign.hairlineWidth)
                     }
                 }
+                .focusEdge(focused)
                 .contentShape(shape)
-                .opacity(enabled ? 1 : 0.4)
         }
     }
 }
@@ -245,6 +248,7 @@ struct OptionMenu<Value: Hashable>: View {
             .buttonStyle(.bordered)
             .fixedSize()
             .accessibilityLabel(title)
+            .accessibilityValue(options.first { $0.value == selection }?.title ?? "")
         }
     }
 }
@@ -281,7 +285,27 @@ struct SegmentedTabs<Value: Hashable>: View {
     }
 }
 
+extension Text {
+    // A field's placeholder: secondary, so an empty field never reads as one that holds text.
+    static func placeholder(_ title: String) -> Text { Text(title).foregroundStyle(Color.secondary) }
+}
+
 extension View {
+    // What every root view sets: monochrome controls, the white accent, and the styles' own focus edge
+    // in place of the system ring, which takes the system accent colour.
+    func monochromeControls() -> some View {
+        buttonStyle(.island).toggleStyle(.island).tint(InterfaceDesign.accent).focusEffectDisabled()
+    }
+
+    func focusEdge(_ focused: Bool, radius: CGFloat = InterfaceDesign.radius) -> some View {
+        overlay {
+            if focused {
+                RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(InterfaceDesign.focus, lineWidth: InterfaceDesign.hairlineWidth)
+            }
+        }
+    }
+
     // The flat field every text input sits in; its hairline brightens while the field has the keyboard.
     func inputSurface(focused: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: InterfaceDesign.radius)
@@ -306,7 +330,7 @@ struct InputField: View {
     }
 
     var body: some View {
-        TextField(title, text: $text)
+        TextField(title, text: $text, prompt: .placeholder(title))
             .textFieldStyle(.plain)
             .focused($focused)
             .inputSurface(focused: focused)

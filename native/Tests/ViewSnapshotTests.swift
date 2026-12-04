@@ -81,6 +81,12 @@ final class ViewSnapshotTests: XCTestCase {
             try capture("settings-" + page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"),
                         AnyView(view), CGSize(width: 900, height: 700), in: folder)
         }
+        let found = SettingsState(core: live.core, launcher: live.launcher, hotKey: live.hotKey, page: .general)
+        found.query = "pill"
+        XCTAssertFalse(found.results.isEmpty)
+        try capture("settings-search", AnyView(SettingsView(
+            state: found, preferences: live.preferences, pages: live.pages, text: live.text,
+            backup: BackupPageState(host: live.text))), CGSize(width: 900, height: 700), in: folder)
         for (page, ready) in pages {
             live.pages.select(page)
             settle("\(page.rawValue) has no data") { ready() }

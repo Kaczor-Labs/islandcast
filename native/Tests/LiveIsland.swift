@@ -268,7 +268,9 @@ func focusSearch(in window: NSWindow, file: StaticString = #filePath, line: UInt
 
 @MainActor
 func field(_ placeholder: String, in window: NSWindow?) -> NSTextField? {
-    all(NSTextField.self, in: window?.contentView).first { $0.isEditable && $0.placeholderString == placeholder }
+    all(NSTextField.self, in: window?.contentView).first {
+        $0.isEditable && ($0.placeholderString == placeholder || $0.placeholderAttributedString?.string == placeholder)
+    }
 }
 
 private let enhancedInterface = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")

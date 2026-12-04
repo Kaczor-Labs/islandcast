@@ -50,7 +50,7 @@ struct TextItemsView: View {
                         .padding(.vertical, InterfaceDesign.spacing)
                         .inputSurface(focused: fieldFocus == field.name)
                 } else if field.options.isEmpty {
-                    TextField(field.name, text: value)
+                    TextField(field.name, text: value, prompt: .placeholder(field.name))
                         .textFieldStyle(.plain)
                         .focused($fieldFocus, equals: field.name)
                         .inputSurface(focused: fieldFocus == field.name)

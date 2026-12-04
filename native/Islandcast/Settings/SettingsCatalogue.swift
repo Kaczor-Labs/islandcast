@@ -73,7 +73,7 @@ private struct SettingsItem: View {
     var body: some View {
         HStack(spacing: InterfaceDesign.spacing) {
             LauncherRowView(row: row, inset: false)
-            TextField("Alias", text: $alias)
+            TextField("Alias", text: $alias, prompt: .placeholder("Alias"))
                 .textFieldStyle(.plain)
                 .frame(maxWidth: 120)
                 .focused($focused)
@@ -85,6 +85,7 @@ private struct SettingsItem: View {
                 launcher.update("visible", ["id": row.id, "visible": $0])
             }))
             .toggleStyle(.islandCheckbox)
+            .help("Show in launcher")
             .accessibilityLabel("Show \(row.title) in launcher")
         }
         .onAppear {
