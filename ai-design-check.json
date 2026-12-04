@@ -14,7 +14,8 @@
     "Finder",
     "Quicklinks",
     "Quicklink",
-    "System Monitor"
+    "System Monitor",
+    "Color()"
   ],
   "componentDirs": [],
   "rules": {},
