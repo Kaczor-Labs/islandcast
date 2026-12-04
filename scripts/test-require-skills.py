@@ -67,30 +67,19 @@ class RequireSkillsTest(unittest.TestCase):
                 self.assert_allowed(self.hook(tool, **tool_input))
 
     def test_rust_edit_and_pull_request_rules_remain(self):
-        for tool, tool_input in self.edits("crates/core/src/lib.rs", "crates/facade/src/lib.rs"):
+        for tool, tool_input in self.edits("crates/core/src/lib.rs", "crates/facade/src/lib.rs",
+                                           "crates/ui/src/theme.rs", "crates/app/src/main.rs"):
             with self.subTest(tool=tool):
                 self.assert_allowed(self.hook(tool, **tool_input))
-        for tool, tool_input in self.edits("crates/ui/src/theme.rs", "crates/app/src/main.rs"):
-            with self.subTest(tool=tool):
-                self.assert_refused(self.hook(tool, **tool_input), "gpui-kit")
         self.assert_refused(
             self.hook("apply_patch", command=f"*** Update File: crates/core/src/lib.rs\n*** Update File: {RELATIVE}\n"),
             "ui-verification",
         )
-        self.assert_refused(
-            self.hook("apply_patch", command=f"*** Update File: crates/ui/src/theme.rs\n*** Update File: {RELATIVE}\n"),
-            "gpui-kit and ui-verification",
-        )
         self.assert_refused(self.hook("Bash", command="gh pr create --draft"), "rust-review")
         self.assert_allowed(self.hook("Bash", command="gh pr view"))
-        for skill in ("gpui-kit", "rust-review"):
-            self.assert_allowed(self.hook("Skill", skill=skill))
-        for tool, tool_input in self.edits("crates/core/src/lib.rs", "crates/ui/src/theme.rs", "crates/app/src/main.rs"):
-            with self.subTest(tool=tool, loaded=True):
-                self.assert_allowed(self.hook(tool, **tool_input))
+        self.assert_allowed(self.hook("Skill", skill="rust-review"))
         self.assert_allowed(self.hook("Bash", command="gh pr create --draft"))
         self.assert_refused(self.hook("Edit", file_path=RELATIVE), "ui-verification")
-
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -156,20 +145,6 @@ class SkillsDocsContractTest(unittest.TestCase):
         ):
             self.assertIn(token, verif)
         self.assertRegex(verif.lower(), r"numeric scores[^.\n]*forbidden")
-
-    def test_promotion_retires_gpui_kit_skills(self):
-        promo = self.read("docs/cutover/promotion.md")
-        for expected in (
-            ".agents/skills/gpui-kit",
-            ".agents/skills/gpui-kit-design-guides",
-            ".agents/skills/README.md",
-            "AGENTS.md",
-            ".claude/rules/ui.md",
-            ".agents/hooks/require-skills.py",
-            "scripts/test-require-skills.py",
-        ):
-            self.assertIn(expected, promo)
-
 
 if __name__ == "__main__":
     unittest.main()

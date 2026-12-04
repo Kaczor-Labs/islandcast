@@ -17,7 +17,7 @@ The GPUI baseline is `c151138e8432464b9c5f979a3456a5cd6083857f`, the merge of ma
 11. [Qualify the signed release candidate](https://github.com/Kaczor-Labs/islandcast/issues/209)
 12. [Rehearse rollback and promote the native release](https://github.com/Kaczor-Labs/islandcast/issues/210)
 
-The first eleven positions target `native-cutover`. Position 12 adds the [rollback rehearsal](rollback-rehearsal.md) there and uses a separate [promotion pull request](promotion.md) to `main` after approval. The launcher occupies one ledger row. Position 6 owns its shell, input and effects and position 7 owns its calculator, history and ranking.
+The first eleven positions targeted `native-cutover`. Position 12 promoted the native release to `main`. The GPUI rollback path was retired with the GPUI crates. The launcher occupies one ledger row. Position 6 owns its shell, input and effects and position 7 owns its calculator, history and ranking.
 
 ## Feature contract ledger
 
@@ -102,6 +102,6 @@ export ISLANDCAST_FIXTURE_OUTPUT="$PWD/target/generated-cutover-fixtures"
 cargo test --locked -p islandcast-core --test cutover_fixtures generate_baseline_fixtures -- --ignored
 ```
 
-Preserve the macOS 14.0 deployment floor in Cargo and the shipping app. When position 4 replaces the GPUI bundle, move the bundle assertion to the native Xcode target.
+Preserve the macOS 14.0 deployment floor in Cargo and the native app. `native/check-bundle.py` asserts it on the native bundle.
 
-The [command ID snapshot](../../crates/core/tests/fixtures/cutover/command-ids.txt) freezes baseline IDs. Keep saved aliases, bindings and commands on those IDs throughout the cutover. The GPUI app tests also pin its alarm and timer command IDs and the archive journal filename.
+The [command ID snapshot](../../crates/core/tests/fixtures/cutover/command-ids.txt) freezes baseline IDs. Keep saved aliases, bindings and commands on those IDs throughout the cutover. Alarm and timer command IDs and the archive journal filename also stay as the baseline set them.

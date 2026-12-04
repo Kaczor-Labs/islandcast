@@ -2,7 +2,7 @@
 
 A countdown that lives on the island. Start it from the launcher, watch it on the resting pill, and control it from the Timer page.
 
-Code: `crates/core/src/timer` (what a typed timer means and how the countdown moves), `crates/ui/src/timer` (the Timer page and the pill's countdown), `crates/mac/src/timer.rs` (the clock and the finish sound), `crates/app/src/timer.rs` (the wiring). The switch and the launcher commands sit with the other Small Tools commands in `crates/core/src/downloads_extras/commands.rs`.
+Code: `crates/core/src/timer` (what a typed timer means and how the countdown moves), `crates/mac/src/timer.rs` (the clock and the finish sound), `native/Islandcast/Timer` (the Timer page). The switch and the launcher commands sit with the other Small Tools commands in `crates/core/src/downloads_extras/commands.rs`.
 
 The native host uses a sleep-inclusive monotonic clock and one cancelable wake. The returned delay follows the displayed second while the countdown or Timer page is visible and the finish deadline otherwise. The host also checks the countdown on an AppKit wake event.
 

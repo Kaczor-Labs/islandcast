@@ -19,7 +19,7 @@ The Not Included rows separate external files, rebuildable caches and macOS perm
 - Transcription sharing preferences and its Keychain token stay on this Mac. The archive allowlist excludes the preference file. Restoring a backup keeps existing local sharing preferences and cannot grant consent to open the port.
 - Backups are manual. There is no scheduled export, cloud sync, third-party import or migration from another app's payload.
 
-The backup rules live in `crates/core/src/backup` under the `storage` feature. Core exposes `queue_restore` and `install_pending` for the native host, which supplies the data lock and atomic directory swap. The AppleArchive adapter and swap live in `crates/mac/backup/src`. The GPUI app coordinates its file panels, staging and restart in `crates/app/src/backup.rs`.
+The backup rules live in `crates/core/src/backup` under the `storage` feature. Core exposes `queue_restore` and `install_pending` for the native host, which supplies the data lock and atomic directory swap. The AppleArchive adapter and swap live in `crates/mac/backup/src`.
 
 ## Native host
 

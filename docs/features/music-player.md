@@ -4,7 +4,7 @@ Shows what Music or Spotify is playing. While a track plays, the closed island s
 
 It is off by default. Turn it on with **Settings → Island → Music Player in Island** (`musicPlayerEnabled` in `settings.json`).
 
-Code: `crates/core/src/music` (the model, the scripts and what the pill shows), `crates/mac/src/music` (announcements and `osascript`), `crates/ui/src/music` (the page and the pill line), `crates/app/src/music.rs` (wiring).
+Code: `crates/core/src/music` (the model, the scripts and what the pill shows), `crates/mac/src/music` (announcements and `osascript`), `native/Islandcast/Music` (the page).
 
 The native host registers distributed notifications only while Music Player is enabled. Its page runs the two snapshots independently and keeps the permission and timeout result for each player. Closing the page cancels active snapshot processes and the visible redraw. A late snapshot cannot replace playback after reopening.
 

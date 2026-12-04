@@ -2,7 +2,7 @@
 
 The resting pill warns when the startup disk runs low on free space or the battery runs low while the Mac runs on it. Each notice is one line with a symbol, in the pill's own dark tint. A click on the notice dismisses it. The Island settings page turns each notice on or off and sets its threshold.
 
-Code: `crates/core/src/system_notices` (thresholds, hysteresis, dismissal), `crates/mac/src/system_notices` (battery and disk readings, power and wake events), `crates/ui/src/system_notices` (the pill's row and the Notices section), `crates/app/src/system_notices.rs` (wiring).
+Code: `crates/core/src/system_notices` (thresholds, hysteresis, dismissal), `crates/mac/src/system_notices` (battery and disk readings, power and wake events), `native/Islandcast/SystemNotices` (the pill's notices).
 
 The native host also samples on volume mount, unmount and rename notifications. It passes power and disk readings to core and checks dismissed notices again on the next event. It owns no deadline.
 

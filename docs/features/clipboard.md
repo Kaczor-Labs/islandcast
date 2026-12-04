@@ -1,6 +1,6 @@
 # Clipboard history and files
 
-`crates/core/src/clipboard` owns the history, saved preferences and command policies. `crates/mac/src/clipboard` supplies the native clipboard, keyboard, Finder, document, preview and recognition operations. `crates/ui/src/clipboard` draws the History screen and the notice, `crates/ui/src/settings/clipboard.rs` the two Settings pages, and `crates/app/src/clipboard.rs` owns the history in the running app and carries out what they ask.
+`crates/core/src/clipboard` owns the history, saved preferences and command policies. `crates/mac/src/clipboard` supplies the native clipboard, keyboard, Finder, document, preview and recognition operations. `native/Islandcast/Clipboard` owns the history in the running app and carries out what the History screen and Settings ask.
 
 ## History
 
@@ -29,7 +29,7 @@
 
 ## In the app
 
-- One owner in `crates/app/src/clipboard.rs` holds the history. The History screen and the Settings pages hold none of it: the app pushes what they show and they report requests and changes.
+- One owner in `native/Islandcast/Clipboard` holds the history. The History screen and the Settings pages hold none of it: the app pushes what they show and they report requests and changes.
 - The History screen is a page inside the launcher's window. While it shows, the launcher's own keys do nothing; when the launcher is summoned again or the page is closed, the screen stops taking keys. Escape closes a menu, then clears the query, then leaves: back to the launcher's list from a launcher row, away with the launcher when the screen was summoned by its shortcut.
 - The History header shares the launcher's back chevron and search field metrics. Preview text can be selected and copied. The preview formats character and word counts with the macOS region's separators.
 - The target of a paste is the application in front when the screen opens. A paste that activates the target puts the launcher away at once, without its shrink, so the posted keys reach the target; a paste that keeps the window open leaves the launcher where it is.

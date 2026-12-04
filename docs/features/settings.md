@@ -16,28 +16,27 @@ Pages:
 - **AI Usage**: the accounts the island's Agents page shows. See [AI Usage](ai-usage.md).
 - **About**: the application name, version and links to the source and to Tinycast.
 
-Code: `crates/core/src/settings` (pages, groups, back and forward, the window's frame, and what the search finds: `search.rs` and `anchor.rs`), `crates/core/src/chord.rs` (what a recorder takes), `crates/ui/src/settings` (the window, General and About), `crates/ui/src/launcher/settings.rs` (the two item pages, which belong to the launcher), `crates/ui/src/form.rs` (the grouped form every page is built from), `crates/mac/src/shortcut.rs` (the hot key and the recorder's key monitor), `crates/app` (the Settings window, the wiring and what is stored).
+Code: `crates/core/src/settings` (pages, groups, back and forward, the window's frame, and what the search finds: `search.rs` and `anchor.rs`), `crates/core/src/chord.rs` (what a recorder takes), `native/Islandcast/Settings` (the window, its pages, search and the launcher shortcut), `crates/mac/src/shortcut.rs` (the hot key and the recorder's key monitor).
 
 The native Settings window is created on demand and released on close. It exposes General, Island, Applications, System Actions, Quicklinks, Clipboard, Clipboard & Files, Snippets, Small Tools, Backup and About. Island includes System Monitor, Music Player, Day, Alarms and System Notices. Small Tools contains the Timer switch. Search uses the core catalog and shows entries that have a page or row in the native window. A result opens its page, scrolls to the matching row and highlights it. The launcher shortcut is unregistered during recording. A rejected chord keeps the previous shortcut. The other feature pages and per-item recorders remain part of the cutover.
 
 ## Invariants
 
 - The rules are ports. Each file names its Tinycast source and what the port changed.
-- A page holds no setting. General shows the values the app hands it and reports a `Change`; the app applies it, stores it and hands the new values back. The item pages change the launcher's own `Palette` and emit its `Effect::Save`. So every page is tested in a headless window and nothing is stored by a test.
-- A new page is one variant of `Tab` in `crates/core/src/settings/tab.rs`, placed in the `Section` whose pages are of the same kind, and one `(Tab, AnyView)` the app hands to `Settings::new`. The page's view lives in its own feature's folder in `ui`; `ui/src/settings` holds only the window and the pages no feature owns.
-- Every page is built from `crates/ui/src/form.rs`: `page`, `section`, `Row`, `switch`, `checkbox`, `field_well`. A new control goes there once, not into a page.
-- A switch that is off leaves every control it governs on the page, dimmed and taking no click, as Tinycast's `settingsEnabled` does: `form::gated`. Only the switch itself stays live. Dependent switches use GPUI Kit’s disabled appearance at full opacity. Its "Show in launcher" switch, options, commands, lists and folders count as governed. A notice that reports the feature's state while it runs (a missing permission, a failure) shows only while the switch is on, and a control that exists only for one choice of a picker (Quick Press for Caps Lock) stays hidden for the others. `settings::switches_off` walks every feature switch.
+- A new page is one variant of `Tab` in `crates/core/src/settings/tab.rs`, placed in the `Section` whose pages are of the same kind, and one case of `SettingsPage` in the native window.
+- Pages use stock SwiftUI controls in `GroupBox` sections.
+- A switch that is off leaves every control it governs on the page, dimmed and taking no click, as Tinycast's `settingsEnabled` does. Only the switch itself stays live. Its "Show in launcher" switch, options, commands, lists and folders count as governed. A notice that reports the feature's state while it runs (a missing permission, a failure) shows only while the switch is on, and a control that exists only for one choice of a picker (Quick Press for Caps Lock) stays hidden for the others.
 - Only the launcher morphs out of the pill. Settings opens as an ordinary titled, resizable, minimizable window at the normal level. macOS remembers its frame.
 - Interactive changes to the Settings window follow the end-to-end test rule in the [launcher](launcher.md) document.
 - A sidebar item carries the accessibility identifier `settings.sidebar.<page>`, and a toggle that stores one top-level setting carries `settings.toggle.<key>`. The [launcher](launcher.md) document holds the identifier rule.
 - Settings activates Islandcast while it has keyboard focus. The launcher retains its non-activating panel.
 - Settings stays open when the user clicks another application, and Escape does not close it. Only the close button and Command–W do.
 - While the recorder records, the launcher's hot key is unregistered, so the chord in force can be recorded again, and every key pressed in the window goes to the recorder. Bare Escape keeps the binding, bare Delete removes it, and a chord needs Command, Option or Control unless it is a function key. A click elsewhere, a change of page or the window losing the keyboard ends every recording on every page.
-- Launch at login uses the signed application bundle's macOS login item. The row reads macOS's registration state and reports when registration failed. A bare Cargo executable has no login item. To package a debug build without launching it, run `sh crates/app/bundle-debug.sh target/debug/islandcast target/debug/Islandcast.app`. The script signs with Hardened Runtime and `crates/app/entitlements.plist`, which grants only Automation, microphone input and calendars. The native app signs with `native/Islandcast/Islandcast.entitlements`, which grants the same three. Set `ISLANDCAST_SIGN_IDENTITY` to sign with a certificate instead of ad hoc.
+- Launch at login uses the signed application bundle's macOS login item. The row reads macOS's registration state and reports when registration failed. The native app signs with `native/Islandcast/Islandcast.entitlements`, which grants only Automation, microphone input and calendars. Set `ISLANDCAST_SIGN_IDENTITY` to sign with a certificate instead of ad hoc.
 - Save only JSON files whose contents changed. When replacing damaged settings or ranking JSON, keep the original bytes next to the file with a `.corrupt` suffix. Keep an earlier copy if the file is damaged again.
 - The recorded chord is kept in `settings.json` under Tinycast's key, `hotkey.togglePalette`. A missing key means the default chord; a stored empty one means the user removed it.
 - The sidebar scrolls: the pages no longer fit the window's height. Opening a page brings its sidebar row into view once, so a later scroll by hand is left alone.
-- A setting is searchable only once `ENTRIES` in `crates/core/src/settings/search.rs` lists it, under an `Anchor` whose title is the header its page draws. A row entry's title is the title the page gives `Row::new` (or `form::row_title`); a section entry lights the header. A page names nothing itself: `form` finds the header or title in the one mark the window shows. Add or rename a row and its entry in the same change.
+- A setting is searchable only once `ENTRIES` in `crates/core/src/settings/search.rs` lists it, under an `Anchor` whose title is the header its page draws. A row entry's title is the title the page passes to `jump`; a section entry lights the header. Add or rename a row and its entry in the same change.
 - In Display & Sound, the dependent play-key resume switch contributes its terms to the Apple Music launch blocker's search result. That result opens the page and highlights the parent control.
 - Search results are ranked as in Tinycast: every word of the query must match the title, a keyword or the breadcrumb; a title match outranks the others; a page outranks its own rows; equal scores keep the catalog's order.
 - List only searchable rows Islandcast draws and point each moved row at its current page.
@@ -50,18 +49,18 @@ The native Settings window is created on demand and released on close. It expose
 - Changing Include Shift of the Hyper Key moves the launcher's and applications' Hyper hot keys to the new chord when it is available.
 - An alias is stored on Return, on Tab (which goes on to the item below) and on a click anywhere else. Escape puts the stored one back. A blank alias removes it.
 - The Settings window has no idle animation or timer. A hidden Settings window draws nothing. Closing it asks malloc to return the freed pages (`islandcast_mac::release_memory`).
-- The capture setting applies the same AppKit sharing type to the pill, launcher and Settings windows. macOS and capture tools may ignore the legacy exclusion flag.
-- After a visible change, render the pages offscreen and look at them: `cargo run -p islandcast --example shots -- <folder>`.
+- The capture setting applies the same AppKit sharing type to the pill, launcher and Settings windows.
+- After a visible change, render the pages offscreen and look at them with `ViewSnapshotTests`, as the [README](../../README.md#develop) shows.
 
 ## Differences from Tinycast
 
-- AppKit supplies the three traffic lights. GPUI draws the navigation capsule and title and retains the page entities when the window closes.
+- AppKit supplies the three traffic lights.
 - The recorder has no callout. Its field's edge brightens while it waits, and a chord macOS refuses is explained under the row's title.
 - The Globe key is not recorded as a modifier, and a key is named by the ANSI layout, not the current one.
 - A category switched off shows no list.
-- Switches, checkboxes, the picker and buttons are GPUI Kit's, in its dark theme, where Tinycast's are the system's. General has no Window mode row and no Compact Shortcuts section, which Tinycast 0.17.0 has; see [Not planned](../not-planned.md).
+- General has no Window mode row and no Compact Shortcuts section, which Tinycast 0.17.0 has; see [Not planned](../not-planned.md).
 - General includes the Islandcast launcher and calculator preferences. Language selection, menu bar visibility, input-source switching, updates, the welcome guide and allowed deep links fall outside the current app scope.
-- The search field is GPUI Kit's and always shown, where Tinycast's is the system's. The jump to a result is made in one frame, not animated. A breadcrumb too long for its row is cut at its end, not in its middle. The pill is the theme's primary colour, where Tinycast's is the system accent.
+- The search field is always shown. The jump to a result is made in one frame, not animated. A breadcrumb too long for its row is cut at its end, not in its middle.
 - Each feature registers its own hot keys, where Tinycast has one manager. So a recorder names the holder of a taken chord only for the launcher, the window commands and the applications, and the other features' recorders say only that macOS refused it.
 - A hot key is a chord. Tinycast's double-tapped and single-modifier hot keys are not ported.
 - iCloud sync is outside the release scope. Search Scopes uses a native file picker and shows the resulting applications list after the scan.

@@ -6,7 +6,7 @@ When CPU, memory pressure or the startup disk crosses its warning line, the page
 
 The launcher's Eject All Disks system action ejects every disk the page lists, with the same rule.
 
-Code: `crates/core/src/system_monitor` (rates, warning lines, process ranking, which volumes eject, eject state, labels and units), `crates/mac/src/system_monitor.rs` (the reads and one-volume eject), `crates/ui/src/system_monitor` (the page and the pill's warning), `crates/app/src/system_monitor.rs` (the command, the page's life and the switch).
+Code: `crates/core/src/system_monitor` (rates, warning lines, process ranking, which volumes eject, eject state, labels and units), `crates/mac/src/system_monitor.rs` (the reads and one-volume eject), `native/Islandcast/SystemMonitor` (the page).
 
 The native host schedules one visible read at a time, starting with a baseline, then a 0.5-second wake and 2-second wakes. It cancels the next wake and resets the core baseline at the start of closing. A read that was already running cannot update the page or pill after close.
 
