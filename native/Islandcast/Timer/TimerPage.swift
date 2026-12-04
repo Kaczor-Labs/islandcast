@@ -96,6 +96,7 @@ struct TimerPageView: View {
                     InputField("Duration and label", text: $duration).onSubmit(start)
                     Button("Start", action: start)
                         .buttonStyle(.islandProminent)
+                        .controlSize(.large)
                         .disabled(duration.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 HStack(spacing: InterfaceDesign.spacing) {

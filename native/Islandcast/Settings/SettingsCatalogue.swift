@@ -42,7 +42,7 @@ struct SettingsCatalogue: View {
                 }
                 .settingsRow()
             }
-            .jump("Search Scopes", state: state)
+            .jumpCard("Search Scopes", state: state)
             .disabled(!items.enabled)
         }
     }

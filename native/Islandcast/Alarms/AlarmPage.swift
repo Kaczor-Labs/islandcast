@@ -82,6 +82,7 @@ struct AlarmPageView: View {
                 InputField("Time, repeat and label", text: $time).onSubmit(add)
                 Button("Add Alarm", action: add)
                     .buttonStyle(.islandProminent)
+                    .controlSize(.large)
                     .disabled(time.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             if let error = page.reply?.error { StatusNote(text: error) }

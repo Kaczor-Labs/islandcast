@@ -110,7 +110,19 @@ struct MonitorPageView: View {
         VStack(alignment: .leading, spacing: InterfaceDesign.spacing) {
             if let reading = page.reading {
                 ModuleCard("Overview") {
-                    Text(reading.line).font(.title3.weight(.medium)).monospacedDigit()
+                    // The core joins its readings with a middle dot; each is a tile, named by its leading word.
+                    HStack(alignment: .bottom, spacing: InterfaceDesign.spacing * 4) {
+                        ForEach(Array(reading.line.components(separatedBy: " · ").enumerated()), id: \.offset) { _, part in
+                            let words = part.split(separator: " ", maxSplits: 1).map(String.init)
+                            let named = words.count == 2 && words[0].allSatisfy(\.isLetter)
+                            VStack(alignment: .leading, spacing: 0) {
+                                if named { Text(words[0]).font(.caption).foregroundStyle(.secondary) }
+                                Text(named ? words[1] : part).font(.title3.weight(.medium)).monospacedDigit().lineLimit(1)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(reading.line)
                     if let disk = reading.disk { Label(disk, systemImage: "internaldrive").foregroundStyle(.secondary) }
                     if let network = reading.network { Label(network, systemImage: "network").foregroundStyle(.secondary) }
                 }

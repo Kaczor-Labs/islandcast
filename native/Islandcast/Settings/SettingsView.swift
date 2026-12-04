@@ -145,6 +145,7 @@ struct SettingsView: View {
     private func rowBackground(_ selected: Bool) -> some View {
         RoundedRectangle(cornerRadius: InterfaceDesign.radius)
             .fill(selected ? InterfaceDesign.selection : Color.clear)
+            .padding(.horizontal, InterfaceDesign.spacing)
     }
 
     private func pageButton(_ page: SettingsPage) -> some View {
@@ -260,16 +261,32 @@ struct SettingsView: View {
     }
 
     private var about: some View {
-        ModuleCard("Links") {
-            Text("Islandcast").font(.title2.weight(.semibold))
-            if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-                Text(version).foregroundStyle(.secondary)
+        Group {
+            ModuleCard {
+                HStack(spacing: InterfaceDesign.spacing * 2) {
+                    Image(nsImage: NSApplication.shared.applicationIconImage).resizable()
+                        .frame(width: InterfaceDesign.rowIcon * 2, height: InterfaceDesign.rowIcon * 2)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Islandcast").font(.title2.weight(.semibold))
+                        if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+                            Text("Version \(version)").foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
-            if let source = URL(string: "https://github.com/Kaczor-Labs/islandcast") {
-                Button("Source code", systemImage: "arrow.up.right") { openURL(source) }
+            ModuleCard("Links", padded: false) {
+                HStack(spacing: InterfaceDesign.spacing) {
+                    Text("Source code")
+                    Spacer(minLength: InterfaceDesign.spacing)
+                    if let source = URL(string: "https://github.com/Kaczor-Labs/islandcast") {
+                        Button("Open", systemImage: "arrow.up.right") { openURL(source) }
+                    }
+                }
+                .settingsRow()
             }
+            .jumpCard("Links", state: state)
         }
-        .jump("Links", state: state)
     }
 
     private func row<Control: View>(_ title: String, @ViewBuilder _ control: () -> Control) -> some View {
@@ -316,6 +333,17 @@ extension View {
             .background(state.highlight == title ? InterfaceDesign.highlight : Color.clear,
                         in: RoundedRectangle(cornerRadius: RoleTokens.settingsHighlightRadius))
             .id(title)
+    }
+
+    // A whole card as a search target: its edge lights up, and it keeps the place of every other card.
+    func jumpCard(_ title: String, state: SettingsState) -> some View {
+        overlay {
+            if state.highlight == title {
+                RoundedRectangle(cornerRadius: InterfaceDesign.radius)
+                    .strokeBorder(InterfaceDesign.focus, lineWidth: InterfaceDesign.hairlineWidth)
+            }
+        }
+        .id(title)
     }
 }
 

@@ -64,7 +64,6 @@ struct LauncherView: View {
                     Text(page.map { "Search \($0.rawValue)" } ?? (launcher.screen.menu == nil ? "Search" : "Search actions"))
                         .font(.title3)
                         .foregroundStyle(.secondary)
-                        .padding(.leading, 5)
                         .allowsHitTesting(false)
                 }
                 EditorView(editor: editor, query: query)

@@ -116,6 +116,7 @@ struct IslandButtonStyle: ButtonStyle {
 
     private struct Face: View {
         @Environment(\.isEnabled) private var enabled
+        @Environment(\.controlSize) private var size
         let prominent: Bool
         let configuration: Configuration
 
@@ -125,12 +126,14 @@ struct IslandButtonStyle: ButtonStyle {
             let down = prominent ? InterfaceDesign.accent.opacity(0.8) : InterfaceDesign.pressed
             let ink = prominent ? InterfaceDesign.accentInk
                 : configuration.role == .destructive ? StatusTone.danger.color : Color.primary
+            // A large button stands beside a field and takes its height.
+            let height = size == .large ? InterfaceDesign.fieldHeight : InterfaceDesign.controlHeight
             configuration.label
                 .font(.callout.weight(.medium))
                 .lineLimit(1)
                 .foregroundStyle(ink)
-                .padding(.horizontal, InterfaceDesign.spacing)
-                .frame(minWidth: InterfaceDesign.controlHeight, minHeight: InterfaceDesign.controlHeight)
+                .padding(.horizontal, InterfaceDesign.spacing * (size == .large ? 2 : 1))
+                .frame(minWidth: height, minHeight: height)
                 .background(configuration.isPressed ? down : rest, in: shape)
                 .overlay {
                     if !prominent {

@@ -498,6 +498,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         editor.setAccessibilityIdentifier(AccessibilityID.search)
         editor.textContainer?.maximumNumberOfLines = 1
         editor.textContainer?.lineBreakMode = .byClipping
+        editor.textContainer?.lineFragmentPadding = 0
         editor.onQuery = { [weak self] query in
             guard let self else { return }
             self.launcher.query(query)
