@@ -85,7 +85,7 @@ final class CaptureSettings {
         let task = Task { [directory] () -> CaptureState? in
             _ = await previous?.value
             guard let next = try? await CaptureState.load(from: directory, request) else {
-                error = "Could not save the capture settings."
+                error = "Could not reach the capture settings."
                 return nil
             }
             error = nil

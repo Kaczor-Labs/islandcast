@@ -31,12 +31,17 @@ final class CaptureHost: NSObject, NSMenuDelegate {
             }
         }
 
+        // The same symbols as the Rust catalogue gives the launcher and Settings.
         var symbol: String {
             switch self {
+            case .stillArea: "camera.viewfinder"
+            case .stillScreen: "camera"
+            case .edit: "pencil.tip.crop.circle"
             case .text: "text.viewfinder"
+            case .recordArea: "rectangle.dashed.badge.record"
+            case .recordWindow: "macwindow"
+            case .recordScreen: "record.circle"
             case .pickColor: "eyedropper"
-            case .recordArea, .recordWindow, .recordScreen: "record.circle"
-            default: "camera"
             }
         }
     }
@@ -111,7 +116,9 @@ final class CaptureHost: NSObject, NSMenuDelegate {
             _ = add("Edit Last Screenshot", action: #selector(edit), enabled: screenshots && last != nil)
             _ = add("Capture Text", action: #selector(captureText), enabled: screenshots)
             menu.addItem(.separator())
-            _ = add("Pick Color", action: #selector(pickColor), enabled: preferences?.colorPicker == true && sampling == nil)
+            let picker = preferences?.colorPicker == true
+            add("Color Picker", action: #selector(toggleColorPicker)).state = picker ? .on : .off
+            if picker { _ = add("Pick Color", action: #selector(pickColor), enabled: sampling == nil) }
             menu.addItem(.separator())
             let recording = preferences?.recordingEnabled == true
             add("Screen Recording", action: #selector(toggleRecording)).state = recording ? .on : .off
@@ -128,6 +135,7 @@ final class CaptureHost: NSObject, NSMenuDelegate {
     @objc private func edit() { editLast() }
     @objc private func captureText() { run(.text) }
     @objc private func pickColor() { run(.pickColor) }
+    @objc private func toggleColorPicker() { settings.set("colorPicker", preferences?.colorPicker != true) }
     @objc private func cancelCapture() { cancel() }
     @objc private func stopRecording() { stop?() }
     @objc private func toggleRecording() { setRecording(preferences?.recordingEnabled != true) }

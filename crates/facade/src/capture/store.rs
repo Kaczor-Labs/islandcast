@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use core_rules::Rect;
 use core_rules::capture::{
-    Cancellation, Capture, Codec, Color, ColorFormat, Command, Container, Destination, Error,
-    Feature, Frozen, Hotkey, Image, Notice, Observation, Output, Preferences, Start, Store, System,
-    WindowSharing, order_text, preferred_languages,
+    Cancellation, Capture, Codec, Color, ColorFormat, Command, CommandSettings, Container,
+    Destination, Error, Feature, Frozen, Hotkey, Image, Notice, Observation, Output, Preferences,
+    Start, Store, System, WindowSharing, order_text, preferred_languages,
 };
 use core_rules::chord::{Chord, Modifiers};
 use core_rules::launcher::palette::Palette;
@@ -200,8 +200,19 @@ fn folder(path: PathBuf) -> Result<PathBuf, Status> {
     }
 }
 
+fn edit(
+    session: &Capture,
+    id: &str,
+    change: impl FnOnce(&mut CommandSettings),
+) -> Result<(), Status> {
+    let command = Command::from_id(id).ok_or(INVALID_ARGUMENT)?;
+    let store = session.store();
+    let mut settings = store.command(command).map_err(|_| INTERNAL)?;
+    change(&mut settings);
+    store.save_command(command, &settings).map_err(|_| INTERNAL)
+}
+
 fn apply(session: &mut Capture, request: Request) -> Result<Option<Color>, Status> {
-    let command = |id: &str| Command::from_id(id).ok_or(INVALID_ARGUMENT);
     match request {
         Request::Read => {}
         Request::Preferences {
@@ -268,29 +279,14 @@ fn apply(session: &mut Capture, request: Request) -> Result<Option<Color>, Statu
             session.update_preferences(next).map_err(|_| INTERNAL)?;
         }
         Request::Alias { id, alias } => {
-            let command = command(&id)?;
-            let mut settings = session.store().command(command).map_err(|_| INTERNAL)?;
-            settings.alias = Some(alias);
-            session
-                .store()
-                .save_command(command, &settings)
-                .map_err(|_| INTERNAL)?;
+            edit(session, &id, |settings| settings.alias = Some(alias))?;
         }
-        Request::Shown { id, shown } => {
-            let command = command(&id)?;
-            let mut settings = session.store().command(command).map_err(|_| INTERNAL)?;
-            settings.shown = shown;
-            session
-                .store()
-                .save_command(command, &settings)
-                .map_err(|_| INTERNAL)?;
-        }
+        Request::Shown { id, shown } => edit(session, &id, |settings| settings.shown = shown)?,
         Request::Shortcut {
             id,
             key_code,
             modifiers,
         } => {
-            let command = command(&id)?;
             let hotkey = key_code.map(|code| Hotkey {
                 key_code: Some(code),
                 modifiers,
@@ -300,12 +296,7 @@ fn apply(session: &mut Capture, request: Request) -> Result<Option<Color>, Statu
             {
                 return Err(INVALID_ARGUMENT);
             }
-            let mut settings = session.store().command(command).map_err(|_| INTERNAL)?;
-            settings.hotkey = hotkey;
-            session
-                .store()
-                .save_command(command, &settings)
-                .map_err(|_| INTERNAL)?;
+            edit(session, &id, |settings| settings.hotkey = hotkey)?;
         }
         Request::Color { hex, rgb, record } => {
             let color = match (hex, rgb) {

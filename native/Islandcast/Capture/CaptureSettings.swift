@@ -9,17 +9,19 @@ struct CaptureSettingsView: View {
     let preferences: Preferences
     let state: SettingsState
 
-    static func toggleID(_ key: String) -> String { AccessibilityID.settingsToggle("capture.\(key)") }
+    // A switch is named by its key in the capture store, a recorder by its command.
+    static func toggleID(_ key: String) -> String { AccessibilityID.captureControl(key) }
+    static func recorderID(_ command: String) -> String { AccessibilityID.captureControl("shortcut.\(command)") }
     private static let swatch: CGFloat = 14
     static let inset: CGFloat = 6
     static let icon: CGFloat = 20
-    static let recorder: CGFloat = 132
-    static func recorderID(_ command: String) -> String { "settings.capture.shortcut.\(command)" }
+    static let recorder: CGFloat = 164
 
     var body: some View {
+        if let error = model.error { Text(error).font(.callout) }
         if let capture = model.state {
             let values = capture.preferences
-            group("Capture") {
+            group {
                 toggle("Screenshots", "screenshots", values.screenshots,
                        "Capture an area, window or display, or copy its text.").jump("Screenshots", state: state)
                 toggle("Screen Recording", "recordingEnabled", values.recordingEnabled,
@@ -27,10 +29,13 @@ struct CaptureSettingsView: View {
                 toggle("Color Picker", "colorPicker", values.colorPicker,
                        "Copy a color from anywhere on the screen.").jump("Color Picker", state: state)
                 // One setting with the Island page: it lives in settings.json and the capture store follows.
-                Toggle("Show in screenshots and videos", isOn: Binding(get: { preferences.showsInCaptures }, set: {
+                Toggle(isOn: Binding(get: { preferences.showsInCaptures }, set: {
                     preferences.save(["islandShowsInCaptures": $0])
-                }))
-                .accessibilityIdentifier(Self.toggleID("sharing"))
+                })) {
+                    Text("Show in screenshots and videos")
+                    Text("Islandcast's own windows appear in captures.")
+                }
+                .accessibilityIdentifier(AccessibilityID.settingsToggle("islandShowsInCaptures"))
                 .padding(Self.inset)
             }
             group("Screenshots") {
@@ -83,6 +88,7 @@ struct CaptureSettingsView: View {
                 ForEach(capture.recent, id: \.hex) { color in
                     HStack {
                         Circle().fill(color.swatch)
+                            .overlay { Circle().strokeBorder(.tertiary) }
                             .frame(width: Self.swatch, height: Self.swatch)
                             .accessibilityHidden(true)
                         Text(color.text).monospacedDigit()
@@ -93,23 +99,17 @@ struct CaptureSettingsView: View {
                 }
             }
             .disabled(!values.colorPicker)
-            let commands = capture.commands.filter(\.enabled)
-            if !commands.isEmpty {
-                group("Commands") {
-                    ForEach(commands) { CaptureCommandRow(command: $0, model: model) }
-                }
+            group("Commands") {
+                ForEach(capture.commands) { CaptureCommandRow(command: $0, model: model).disabled(!$0.enabled) }
             }
-            if let error = model.error { Text(error).font(.callout) }
-        } else if let error = model.error {
-            Text(error).font(.callout)
         }
     }
 
-    private func group<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-        GroupBox(title) {
-            VStack(alignment: .leading, spacing: 0) { content() }
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
+    @ViewBuilder
+    private func group<Content: View>(_ title: String? = nil, @ViewBuilder _ content: () -> Content) -> some View {
+        let rows = VStack(alignment: .leading, spacing: 0) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        if let title { GroupBox(title) { rows } } else { GroupBox { rows } }
     }
 
     private func toggle(_ title: String, _ key: String, _ value: Bool, _ detail: String) -> some View {
@@ -130,7 +130,7 @@ struct CaptureSettingsView: View {
             VStack(alignment: .leading) {
                 Text(title)
                 if let detail {
-                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
             }
             Spacer()
@@ -141,7 +141,7 @@ struct CaptureSettingsView: View {
 
     private func folder(_ title: String, _ key: String, _ path: String?, fallback: String) -> some View {
         row(title, path.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? fallback) {
-            Button("Choose…") { model.chooseFolder(key, current: path) }
+            Button("Choose…") { model.chooseFolder(key, current: path) }.accessibilityLabel("Choose \(title)")
         }
     }
 }
@@ -174,6 +174,7 @@ private struct CaptureCommandRow: View {
                         model.record(listening ? nil : command.id)
                     }
                     .accessibilityLabel("Shortcut for \(command.title)")
+                    .accessibilityValue(listening ? "Press shortcut" : command.keycaps?.joined(separator: " ") ?? "None")
                     .accessibilityIdentifier(CaptureSettingsView.recorderID(command.id))
                     if command.keycaps != nil, !listening {
                         Button {
@@ -200,7 +201,10 @@ private struct CaptureCommandRow: View {
             alias = command.alias ?? ""
             lastSave = alias
         }
-        .onDisappear { if listening { model.record(nil) } }
+        .onDisappear {
+            save()
+            if listening { model.record(nil) }
+        }
     }
 
     private func save() {

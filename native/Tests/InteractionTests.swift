@@ -392,6 +392,8 @@ final class InteractionTests: XCTestCase {
         settle("The Capture page did not load") { island.capture.state != nil }
         XCTAssertEqual(command()?.enabled, false)
         XCTAssertNil(listed(), "A command behind a disabled switch is in the launcher")
+        XCTAssertNotNil(element(CaptureSettingsView.recorderID(pick), in: window),
+                        "A command behind a disabled switch left the page")
 
         press(CaptureSettingsView.toggleID("colorPicker"), in: window)
         settle("The switch did not save") { command()?.enabled == true }
@@ -422,6 +424,16 @@ final class InteractionTests: XCTestCase {
         island.controller.showNotice(IslandNotice(text: "Recognizing text…", symbol: "text.viewfinder", progress: true))
         XCTAssertGreaterThan(panel.frame.width, island.resting.width)
         XCTAssertTrue(panel.ignoresMouseEvents, "A notice without an action must stay click-through")
+
+        // Without a pill the caller has to find another way to reach the person.
+        island.preferences.save(["islandAppearance": ["displays": "externalOnly"]], notify: false)
+        let hidden = NSScreen.screens.allSatisfy { screen in
+            (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+                .map { CGDisplayIsBuiltin($0.uint32Value) != 0 } ?? false
+        }
+        XCTAssertEqual(island.controller.showNotice(IslandNotice(text: "No text found", symbol: "text.viewfinder", failure: true)), !hidden)
+        island.preferences.save(["islandAppearance": ["displays": "primaryDisplay"]], notify: false)
+        island.controller.showNotice(nil)
 
         island.controller.showNotice(IslandNotice(text: String(repeating: "A long first line ", count: 20), symbol: "text.viewfinder"))
         island.controller.endProgress()

@@ -85,8 +85,8 @@ final class IslandCanvas {
                                         HStack(spacing: 5) {
                                             if let symbol = state.symbol { Image(systemName: symbol) }
                                             if let swatch = state.swatch {
-                                                Circle().fill(swatch).frame(width: IslandCanvas.swatchSize,
-                                                                            height: IslandCanvas.swatchSize)
+                                                Circle().fill(swatch).overlay { Circle().strokeBorder(.tertiary) }
+                                                    .frame(width: IslandCanvas.swatchSize, height: IslandCanvas.swatchSize)
                                             }
                                             Text(badge).lineLimit(1).truncationMode(.tail)
                                             if state.progress { ProgressView().controlSize(.mini) }
@@ -360,13 +360,23 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var restsClickThrough: Bool { notice.map { $0.action == nil } ?? (activity == nil) }
 
     // Shows a notice until it is replaced; one that is not progress leaves after three seconds.
-    func showNotice(_ next: IslandNotice?) {
+    // Returns false when the display arrangement has no pill to show it on. VoiceOver hears it either way,
+    // except a failure without a pill, which the caller shows as an alert.
+    @discardableResult
+    func showNotice(_ next: IslandNotice?) -> Bool {
         noticeExpiry.cancel()
         notice = next
         if let next, !next.progress {
             noticeExpiry.schedule(after: 3) { [weak self] in self?.showNotice(nil) }
         }
         place()
+        guard let next else { return true }
+        if resting != nil || !next.failure {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+                .announcement: next.text, .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ])
+        }
+        return resting != nil
     }
 
     // Ends a progress notice and leaves a later notice in place.

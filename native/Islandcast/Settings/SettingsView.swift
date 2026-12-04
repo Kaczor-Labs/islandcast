@@ -96,8 +96,8 @@ struct SettingsView: View {
                         pageButton(.clipboard)
                         pageButton(.clipboardFiles)
                         pageButton(.snippets)
-                        pageButton(.smallTools)
                         if capture != nil { pageButton(.capture) }
+                        pageButton(.smallTools)
                     }
                     Section("Advanced") {
                         pageButton(.backup)

@@ -32,7 +32,15 @@ final class Island: NSObject, NSApplicationDelegate {
 
     private func startCapture() {
         capture.onSharing = { [weak self] share in self?.panel.setCaptureSharing(share) }
-        capture.onNotice = { [weak self] notice in self?.panel.showNotice(notice) }
+        capture.onNotice = { [weak self] notice in
+            guard let self, !panel.showNotice(notice), notice.failure else { return }
+            // No pill on this display arrangement: a failure still has to reach the person.
+            let alert = NSAlert()
+            alert.messageText = notice.text
+            alert.addButton(withTitle: "OK")
+            if notice.action != nil { alert.addButton(withTitle: "Open Settings") }
+            if alert.runModal() == .alertSecondButtonReturn { notice.action?() }
+        }
         capture.endProgress = { [weak self] in self?.panel.endProgress() }
         capture.showSettings = { [weak self] in
             self?.panel.close()
