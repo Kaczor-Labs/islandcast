@@ -13,12 +13,18 @@ with `defaults` and put back afterwards.
 
 A result is marked invalid when the Mac was not quiet: input arrived after launch, another
 copy of the app was running, or the CPU was less than QUIET_IDLE_PCT idle before or after a run.
+
+--enforce-budgets adds a "budgets" object to each line and exits 1 when a config is invalid or
+breaks a budget: footprint under --footprint-limit-mb, mean CPU and idle wake-ups at or under
+their limits. --trace-hitches records an Instruments Animation Hitches trace of a running process
+instead of measuring.
 """
 
 import argparse
 import ctypes
 import datetime
 import json
+import operator
 import os
 import platform
 import resource
@@ -41,9 +47,17 @@ CONFIGS = {
     "history-on-index": ({"index_text": True}, None),
 }
 
+FOOTPRINT_LIMIT_MB = 100.0
+IDLE_CPU_LIMIT_PCT = 0.1
+IDLE_WAKEUPS_LIMIT_PER_MIN = 1.0
+
 TINYCAST = "/Applications/Tinycast.app"
 
-_libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+if sys.platform == "darwin":
+    _libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+else:
+    # Non-Darwin hosts cannot measure macOS processes; pure helpers remain importable for unit tests.
+    _libc = None
 
 
 class _Timebase(ctypes.Structure):
@@ -51,11 +65,14 @@ class _Timebase(ctypes.Structure):
 
 
 _timebase = _Timebase()
-_libc.mach_timebase_info(ctypes.byref(_timebase))
+if _libc is not None:
+    _libc.mach_timebase_info(ctypes.byref(_timebase))
 
 
 def rusage(pid):
     """CPU ns, idle wake-ups, interrupt wake-ups and footprint bytes of `pid` (RUSAGE_INFO_V4)."""
+    if _libc is None:
+        raise RuntimeError("macOS libSystem is required for idle measurement")
     buffer = (ctypes.c_uint64 * 64)()
     if _libc.proc_pid_rusage(pid, 4, ctypes.byref(buffer)) != 0:
         return None
@@ -196,6 +213,8 @@ def measure_run(pid, duration):
 
 
 def measure(args, config, machine):
+    if _libc is None:
+        raise RuntimeError("macOS libSystem is required for idle measurement")
     name = "Tinycast" if args.app == "tinycast" else os.path.basename(args.binary)
     problems, idle_seen = [], []
     others = running(name)
@@ -254,7 +273,38 @@ def measure(args, config, machine):
     }
 
 
-def main():
+def evaluate_budgets(report, footprint_limit_mb=FOOTPRINT_LIMIT_MB, idle_cpu_limit_pct=IDLE_CPU_LIMIT_PCT,
+                     idle_wakeups_limit_per_min=IDLE_WAKEUPS_LIMIT_PER_MIN):
+    """Checks one report line against the idle budgets; a missing figure fails."""
+    failures = []
+    if not report.get("valid"):
+        failures.append("invalid: " + ("; ".join(report.get("problems") or []) or "not valid"))
+    for key, limit, ok, sign in (
+        ("memory_mb", footprint_limit_mb, operator.lt, "<"),
+        ("cpu_mean_pct", idle_cpu_limit_pct, operator.le, "<="),
+        ("idle_wakeups_per_min", idle_wakeups_limit_per_min, operator.le, "<="),
+    ):
+        value = report.get(key)
+        if value is None:
+            failures.append(f"{key} missing")
+        elif not ok(value, limit):
+            failures.append(f"{key} {value} not {sign} {limit}")
+    return {"passed": not failures, "failures": failures}
+
+
+def xctrace_command(pid, output, seconds=10):
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        raise ValueError("pid must be a positive integer")
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds <= 0:
+        raise ValueError("seconds must be a positive integer")
+    out = str(output).strip()
+    if not out:
+        raise ValueError("output path must not be empty")
+    return ["xcrun", "xctrace", "record", "--template", "Animation Hitches", "--attach", str(pid),
+            "--time-limit", f"{seconds}s", "--output", out]
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app", choices=["islandcast", "tinycast"], default="islandcast")
     parser.add_argument("--binary", help="Islandcast executable, or the Tinycast .app (default /Applications/Tinycast.app)")
@@ -263,19 +313,43 @@ def main():
     parser.add_argument("--duration", type=int, default=60, help="seconds per run (default 60)")
     parser.add_argument("--runs", type=int, default=3, help="runs per config (default 3)")
     parser.add_argument("--settle", type=int, default=60, help="seconds between launch and the first run (default 60)")
-    args = parser.parse_args()
+    parser.add_argument("--enforce-budgets", action="store_true", help="add a budgets object to each line; exit 1 when a config fails")
+    parser.add_argument("--footprint-limit-mb", type=float, default=FOOTPRINT_LIMIT_MB, help=f"phys_footprint must stay under this (default {FOOTPRINT_LIMIT_MB})")
+    parser.add_argument("--idle-cpu-limit-pct", type=float, default=IDLE_CPU_LIMIT_PCT, help=f"mean CPU at most (default {IDLE_CPU_LIMIT_PCT})")
+    parser.add_argument("--idle-wakeups-limit-per-min", type=float, default=IDLE_WAKEUPS_LIMIT_PER_MIN, help=f"idle wake-ups per minute at most (default {IDLE_WAKEUPS_LIMIT_PER_MIN})")
+    parser.add_argument("--trace-hitches", metavar="OUT.trace", help="record an Animation Hitches trace of --trace-pid instead of measuring")
+    parser.add_argument("--trace-pid", type=int, help="process to attach the trace to")
+    parser.add_argument("--trace-seconds", type=int, default=10, help="trace length in seconds (default 10)")
+    args = parser.parse_args(argv)
+    if args.trace_hitches is not None:
+        if not args.trace_hitches.strip():
+            parser.error("--trace-hitches requires a non-empty output path")
+        if args.trace_pid is None or args.trace_pid <= 0:
+            parser.error("--trace-hitches needs --trace-pid")
+        if args.trace_seconds <= 0:
+            parser.error("--trace-seconds must be positive")
+        subprocess.run(xctrace_command(args.trace_pid, args.trace_hitches.strip(), args.trace_seconds), check=True)
+        return 0
+    if args.trace_pid is not None:
+        parser.error("--trace-pid requires --trace-hitches")
     if args.app == "tinycast":
         args.binary = args.binary or TINYCAST
     elif not args.binary:
         parser.error("--binary is required for Islandcast")
     machine = hardware()
     start = resource.getrusage(resource.RUSAGE_SELF)
+    failed = False
     for config in args.config or ["history-off", "history-on"]:
-        print(json.dumps(measure(args, config, machine)), flush=True)
+        report = measure(args, config, machine)
+        if args.enforce_budgets:
+            report["budgets"] = evaluate_budgets(report, args.footprint_limit_mb, args.idle_cpu_limit_pct, args.idle_wakeups_limit_per_min)
+            failed = failed or not report["budgets"]["passed"]
+        print(json.dumps(report), flush=True)
     end = resource.getrusage(resource.RUSAGE_SELF)
     cpu = end.ru_utime + end.ru_stime - start.ru_utime - start.ru_stime
     log(f"sampler: {cpu:.2f} s CPU, peak RSS {end.ru_maxrss / 2**20:.0f} MB")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
