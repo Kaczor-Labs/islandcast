@@ -20,19 +20,11 @@ final class Island: NSObject, NSApplicationDelegate {
     private lazy var settings = SettingsController(core: core, preferences: preferences, launcher: launcher, hotKey: hotKey, pages: pages, text: text, backup: backup)
 
     private var capture: CaptureHost?
-    private var captureItem: NSStatusItem?
 
     private func startCapture() {
         let capture = CaptureHost(directory: URL.applicationSupportDirectory.appending(path: "Islandcast", directoryHint: .isDirectory))
         capture.onSharing = { [weak self] share in self?.panel.setCaptureSharing(share) }
         self.capture = capture
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "Capture"
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.delegate = capture
-        item.menu = menu
-        captureItem = item
         capture.prepare()
     }
 

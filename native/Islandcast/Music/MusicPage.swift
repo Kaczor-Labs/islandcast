@@ -173,27 +173,62 @@ struct MusicPageView: View {
     let page: MusicPage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let reply = page.reply, let title = reply.title, !title.isEmpty {
-                Text(title).font(.title2)
-                Text([reply.source, reply.artist, reply.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .foregroundStyle(.secondary)
-                if let progress = reply.progress { ProgressView(value: progress) }
-                if let elapsed = reply.elapsed {
-                    Text([elapsed, reply.duration].compactMap { $0 }.joined(separator: " / ")).monospacedDigit()
+        VStack(alignment: .leading, spacing: InterfaceDesign.spaceMD) {
+            ModuleCard {
+                if let reply = page.reply, let title = reply.title, !title.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: InterfaceDesign.spaceSM) {
+                        Text(title)
+                            .font(.title2.weight(.semibold))
+                            .lineLimit(2)
+                        Spacer()
+                        if let source = reply.source, !source.isEmpty {
+                            StatusChip(text: source, symbol: reply.playing ? "waveform" : "pause")
+                        }
+                    }
+                    let subtitle = [reply.artist, reply.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    if let progress = reply.progress {
+                        ProgressMeter(value: progress, label: "Playback position")
+                            .padding(.top, InterfaceDesign.spaceXS)
+                    }
+                    if let elapsed = reply.elapsed {
+                        HStack {
+                            Text(elapsed)
+                            Spacer()
+                            if let duration = reply.duration { Text(duration) }
+                        }
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("Nothing playing")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
                 }
-            } else {
-                Text("Nothing playing").foregroundStyle(.secondary)
-            }
-            HStack {
-                Button("Previous", systemImage: "backward.fill") { page.control("previous") }
-                Button(page.reply?.playing == true ? "Pause" : "Play",
-                       systemImage: page.reply?.playing == true ? "pause.fill" : "play.fill") { page.control("play_pause") }
-                Button("Next", systemImage: "forward.fill") { page.control("next") }
+                HairlineDivider()
+                HStack(spacing: InterfaceDesign.spaceSM) {
+                    Button("Previous", systemImage: "backward.fill") { page.control("previous") }
+                    Button(page.reply?.playing == true ? "Pause" : "Play",
+                           systemImage: page.reply?.playing == true ? "pause.fill" : "play.fill") { page.control("play_pause") }
+                    Button("Next", systemImage: "forward.fill") { page.control("next") }
+                }
             }
             ForEach(MusicPage.Source.allCases, id: \.self) { source in
                 if let error = page.errors[source] {
-                    Text(message(error, source: source)).foregroundStyle(.secondary)
+                    HStack(spacing: InterfaceDesign.spaceXS) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(InterfaceDesign.statusWarning)
+                            .accessibilityHidden(true)
+                        Text(message(error, source: source))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }

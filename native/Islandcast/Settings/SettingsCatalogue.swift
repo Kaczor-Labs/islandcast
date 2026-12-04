@@ -8,14 +8,16 @@ struct SettingsCatalogue: View {
         let category = state.page.category
         let title = "Enable \(state.page.rawValue)"
         let items = state.launcher.items(category, query: state.filter)
-        GroupBox(state.page.rawValue) {
-            VStack(alignment: .leading) {
+        ModuleCard(state.page.rawValue) {
+            VStack(alignment: .leading, spacing: InterfaceDesign.spaceSM) {
                 Toggle(title, isOn: Binding(get: { items.enabled }, set: {
                     state.launcher.update("category", ["category": category, "enabled": $0])
                 })).jump(title, state: state)
-                TextField("Filter", text: $state.filter).disabled(!items.enabled)
+                HairlineDivider()
+                TextField("Filter", text: $state.filter)
+                    .disabled(!items.enabled)
                     .textFieldStyle(.roundedBorder)
-                LazyVStack(alignment: .leading) {
+                LazyVStack(alignment: .leading, spacing: InterfaceDesign.spaceSM) {
                     ForEach(items.items) { row in
                         SettingsItem(row: row, launcher: state.launcher)
                             .jump(row.title, state: state)
@@ -25,21 +27,28 @@ struct SettingsCatalogue: View {
             }
         }
         if state.page == .applications {
-            GroupBox("Search Scopes") {
-                VStack(alignment: .leading) {
-                    ForEach(state.launcher.scopes, id: \.self) { path in
-                        HStack {
+            ModuleCard("Search scopes") {
+                VStack(alignment: .leading, spacing: InterfaceDesign.spaceSM) {
+                    ForEach(Array(state.launcher.scopes.enumerated()), id: \.element) { index, path in
+                        if index > 0 { HairlineDivider() }
+                        HStack(spacing: InterfaceDesign.spaceSM) {
                             Text(path).lineLimit(1).truncationMode(.middle)
                             Spacer()
                             Button {
                                 preferences.save(["launcherSearchScopes": state.launcher.scopes.filter { $0 != path }])
-                            } label: { Image(systemName: "minus.circle") }
+                            } label: {
+                                Image(systemName: "minus.circle")
+                                    .accessibilityHidden(true)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove search scope")
                             .help("Remove search scope")
                         }
                     }
-                    HStack {
-                        Button("Add Scope…", action: addScope)
-                        Button("Restore Defaults") { preferences.save(["launcherSearchScopes": NSNull()]) }
+                    HairlineDivider()
+                    HStack(spacing: InterfaceDesign.spaceSM) {
+                        Button("Add scope…", action: addScope)
+                        Button("Restore defaults") { preferences.save(["launcherSearchScopes": NSNull()]) }
                     }
                 }
             }
@@ -72,9 +81,10 @@ private struct SettingsItem: View {
     @State private var lastSave = ""
 
     var body: some View {
-        HStack {
+        HStack(spacing: InterfaceDesign.spaceSM) {
             LauncherRowView(row: row)
             TextField("Alias", text: $alias)
+                .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 120)
                 .focused($focused)
                 .onSubmit(save)

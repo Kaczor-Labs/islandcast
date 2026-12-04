@@ -14,26 +14,43 @@ final class ViewSnapshotTests: XCTestCase {
     // its own: an editor that held text in an earlier host keeps that host's frame and draws higher.
     @MainActor
     private func surfaces(of live: LiveIsland) -> [Surface] {
-        func panel(launcher: Bool, roundness: CGFloat) throws -> AnyView {
+        func panel(launcher: Bool, roundness: CGFloat, height: CGFloat = PanelLayout.height,
+                   badge: String? = nil, symbol: String? = nil) throws -> AnyView {
             let host = live.controller.makePanel().contentView as? NSHostingView<IslandCanvas.Content>
             let content = try XCTUnwrap(host?.rootView, "The panel's root view is no longer IslandCanvas.Content")
             content.state.showsLauncher = launcher
+            content.state.isShrinking = false
             content.state.roundness = roundness
+            content.state.height = height
+            content.state.badge = badge
+            content.state.symbol = symbol
             return AnyView(content)
         }
-        let state = SettingsState(core: live.core, launcher: live.launcher, hotKey: live.hotKey, page: .general)
-        let settings = SettingsView(state: state, preferences: live.preferences, pages: live.pages, text: live.text,
-                                    backup: BackupPageState(host: live.text))
+        func settings(_ page: SettingsPage) -> AnyView {
+            let state = SettingsState(core: live.core, launcher: live.launcher, hotKey: live.hotKey, page: page)
+            return AnyView(SettingsView(state: state, preferences: live.preferences, pages: live.pages,
+                                        text: live.text, backup: BackupPageState(host: live.text)))
+        }
         // 96 by 24 points is the core's pill on a display without a notch; a resting pill is a capsule.
         let pill = CGSize(width: 96, height: 24)
+        let activePill = CGSize(width: 120, height: 24)
         return [
             ("pill", pill, { try panel(launcher: false, roundness: pill.height / 2) }),
+            ("pill-activity", activePill, {
+                try panel(launcher: false, roundness: activePill.height / 2, badge: "05:00", symbol: "timer")
+            }),
+            ("launcher-compact", CGSize(width: PanelLayout.width, height: PanelLayout.searchHeight), {
+                live.launcher.closed()
+                live.launcher.opened()
+                return try panel(launcher: true, roundness: RoleTokens.launcherRadius, height: PanelLayout.searchHeight)
+            }),
             ("launcher", CGSize(width: PanelLayout.width, height: PanelLayout.height), {
                 live.launcher.query("island")
-                return try panel(launcher: true, roundness: RoleTokens.launcherRadius)
+                return try panel(launcher: true, roundness: RoleTokens.launcherRadius, height: PanelLayout.height)
             }),
             // The content size `SettingsController` gives the Settings window.
-            ("settings", CGSize(width: 900, height: 700), { AnyView(settings) }),
+            ("settings", CGSize(width: 900, height: 700), { settings(.general) }),
+            ("settings-island", CGSize(width: 900, height: 700), { settings(.island) }),
         ]
     }
 

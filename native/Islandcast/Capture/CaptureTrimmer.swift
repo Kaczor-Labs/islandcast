@@ -169,6 +169,7 @@ private struct CaptureTrimmerView: View {
         }
         .padding(CaptureTokens.padding)
         .disabled(trimmer.busy)
-        .background { InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius) }
+        .background { InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius, glass: false) }
+        .tint(InterfaceDesign.accent)
     }
 }

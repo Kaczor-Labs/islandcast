@@ -35,11 +35,12 @@ class UIStyleLintTest(unittest.TestCase):
 
     def test_tokens_include_grow_shrink_and_exclude_surface_timing_duplicates(self):
         tokens = json.loads((DESIGN / "tokens.json").read_text(encoding="utf-8"))
-        self.assertEqual(tokens["islandGrow"], 0.18)
-        self.assertEqual(tokens["islandShrink"], 0.12)
+        self.assertEqual(tokens["islandGrow"], 0.14)
+        self.assertEqual(tokens["islandShrink"], 0.10)
+        self.assertLess(tokens["islandGrow"], 0.18)
         role_tokens = (DESIGN / "RoleTokens.swift").read_text(encoding="utf-8")
-        self.assertIn("static let islandGrow: TimeInterval = 0.18", role_tokens)
-        self.assertIn("static let islandShrink: TimeInterval = 0.12", role_tokens)
+        self.assertIn("static let islandGrow: TimeInterval = 0.14", role_tokens)
+        self.assertIn("static let islandShrink: TimeInterval = 0.1", role_tokens)
         surface = (DESIGN / "Surface.swift").read_text(encoding="utf-8")
         self.assertNotIn("static let grow", surface)
         self.assertNotIn("static let shrink", surface)

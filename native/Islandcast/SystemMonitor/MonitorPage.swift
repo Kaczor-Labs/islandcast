@@ -107,38 +107,66 @@ struct MonitorPageView: View {
     let page: MonitorPage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: InterfaceDesign.spaceMD) {
             if let reading = page.reading {
-                Text(reading.line).font(.headline)
-                if let disk = reading.disk { Label(disk, systemImage: "internaldrive") }
-                if let network = reading.network { Label(network, systemImage: "network") }
+                ModuleCard("Overview") {
+                    Text(reading.line)
+                        .font(.title3.weight(.semibold).monospacedDigit())
+                    if reading.disk != nil || reading.network != nil {
+                        HairlineDivider()
+                        HStack(spacing: InterfaceDesign.spaceLG) {
+                            if let disk = reading.disk {
+                                Label(disk, systemImage: "internaldrive")
+                                    .font(.callout.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let network = reading.network {
+                                Label(network, systemImage: "network")
+                                    .font(.callout.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
                 if let processes = reading.processes, !processes.isEmpty {
-                    GroupBox("Top Processes") {
-                        ForEach(processes) { process in
-                            HStack {
-                                Text(process.title)
+                    ModuleCard("Top processes") {
+                        ForEach(Array(processes.enumerated()), id: \.element.id) { index, process in
+                            if index > 0 { HairlineDivider() }
+                            HStack(spacing: InterfaceDesign.spaceSM) {
+                                Text(process.title).lineLimit(1)
                                 Spacer()
-                                if let detail = process.detail { Text(detail).foregroundStyle(.secondary) }
+                                if let detail = process.detail {
+                                    Text(detail)
+                                        .font(.callout.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
                 }
                 if let volumes = reading.volumes, !volumes.isEmpty {
-                    GroupBox("Disks") {
-                        ForEach(volumes) { volume in
-                            HStack {
-                                Text(volume.title)
+                    ModuleCard("Disks") {
+                        ForEach(Array(volumes.enumerated()), id: \.element.id) { index, volume in
+                            if index > 0 { HairlineDivider() }
+                            HStack(spacing: InterfaceDesign.spaceSM) {
+                                Label(volume.title, systemImage: "externaldrive")
+                                    .lineLimit(1)
                                 Spacer()
                                 if let detail = page.results[volume.id] ?? volume.detail {
-                                    Text(detail).foregroundStyle(.secondary)
+                                    Text(detail)
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
                                 }
-                                Button("Eject") { page.eject(volume.id) }.disabled(page.results[volume.id] == "Ejecting…")
+                                Button("Eject") { page.eject(volume.id) }
+                                    .disabled(page.results[volume.id] == "Ejecting…")
                             }
                         }
                     }
                 }
             } else {
                 ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, InterfaceDesign.spaceXL)
             }
         }
     }

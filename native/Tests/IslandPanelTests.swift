@@ -217,8 +217,9 @@ extension IslandPanelTests {
                                               animated: true, showsAnimations: true, reduceMotion: false)
         let close = PanelTransition.forMovement(from: launcher, to: pill, at: 0, expanded: false,
                                                animated: true, showsAnimations: true, reduceMotion: false)
-        XCTAssertEqual(open?.duration, 0.18)
-        XCTAssertEqual(close?.duration, 0.12)
+        XCTAssertEqual(open?.duration, 0.14)
+        XCTAssertEqual(close?.duration, 0.10)
+        XCTAssertLessThan(open?.duration ?? 1, 0.18)
         for expanded in [false, true] {
             let from = expanded ? pill : launcher
             let to = expanded ? launcher : pill
@@ -227,6 +228,39 @@ extension IslandPanelTests {
             XCTAssertNil(PanelTransition.forMovement(from: from, to: to, at: 0, expanded: expanded,
                                                      animated: true, showsAnimations: false, reduceMotion: false))
         }
+    }
+
+    func testZeroBounceSpringCurveIsMonotonicAndFastWithoutOvershoot() {
+        XCTAssertEqual(PanelTransition.progress(for: 0), 0)
+        XCTAssertEqual(PanelTransition.progress(for: 1), 1)
+        var previous = 0.0
+        for step in 1...100 {
+            let fraction = Double(step) / 100.0
+            let value = PanelTransition.progress(for: fraction)
+            XCTAssertGreaterThanOrEqual(value, previous, "Curve went backward at \(fraction)")
+            XCTAssertLessThanOrEqual(value, 1.0, "Curve overshot at \(fraction)")
+            previous = value
+        }
+        XCTAssertGreaterThan(PanelTransition.progress(for: 0.5), 0.70, "Spring should feel snappier than linear")
+    }
+
+    @MainActor
+    func testSettingsConsolidatesCleanCopiedLinksInsideClipboard() throws {
+        XCTAssertEqual(SettingsPage.allCases.count, 10)
+        let core = NativeCore()
+        XCTAssertTrue(core.open(dataRoot: []))
+        defer { core.close() }
+        let preferences = Preferences(file: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathComponent("settings.json"))
+        let launcher = Launcher(core: core, preferences: preferences)
+        let hotKey = LauncherHotKey(core: core, preferences: preferences, toggle: {})
+        let settings = SettingsState(core: core, launcher: launcher, hotKey: hotKey, page: .general)
+        settings.query = "Clean Copied Links"
+        let hit = try XCTUnwrap(settings.results.first { $0.target == "Clean Copied Links" })
+        XCTAssertEqual(hit.displayBreadcrumb, "Clipboard")
+        settings.open(hit)
+        XCTAssertEqual(settings.page, .clipboard)
+        XCTAssertEqual(settings.jump?.target, "Clean Copied Links")
     }
 
     @MainActor

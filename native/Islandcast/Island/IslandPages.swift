@@ -170,6 +170,7 @@ struct IslandPageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             IslandPageHeader(title: page.rawValue, back: back)
+            HairlineDivider()
             ScrollView {
                 Group {
                     switch page {
@@ -183,10 +184,10 @@ struct IslandPageView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 12)
+                .padding(.vertical, InterfaceDesign.spaceMD)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, InterfaceDesign.spaceMD)
         .onExitCommand(perform: back)
     }
 }
@@ -196,11 +197,19 @@ struct IslandPageHeader: View {
     let back: () -> Void
 
     var body: some View {
-        HStack {
-            Button(action: back) { Image(systemName: "chevron.left") }
-                .help("Back")
-                .accessibilityLabel("Back")
+        HStack(spacing: InterfaceDesign.spaceSM) {
+            Button(action: back) {
+                Image(systemName: "chevron.left")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .buttonStyle(.borderless)
+            .help("Back")
+            .accessibilityLabel("Back")
             Text(title).font(.headline)
+            Spacer()
+            KeycapBadge(title: "ESC")
         }
         .frame(height: PanelLayout.searchHeight)
     }

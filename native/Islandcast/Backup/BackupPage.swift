@@ -92,32 +92,38 @@ struct BackupPage: View {
     let state: SettingsState
 
     var body: some View {
-        GroupBox("Export") {
-            HStack {
+        ModuleCard("Export") {
+            HStack(spacing: InterfaceDesign.spaceSM) {
                 Text("Export Backup").jump("Export Backup", state: state)
                 Spacer()
                 Button("Export…", action: backup.export).disabled(backup.busy)
             }
         }
-        GroupBox("Restore") {
-            VStack(alignment: .leading) {
-                HStack {
+        ModuleCard("Restore") {
+            VStack(alignment: .leading, spacing: InterfaceDesign.spaceSM) {
+                HStack(spacing: InterfaceDesign.spaceSM) {
                     Text("Backup File").jump("Backup File", state: state)
                     Spacer()
                     Button("Choose…", action: backup.choose).disabled(backup.busy || backup.queued)
                 }
                 if let prepared = backup.prepared {
+                    HairlineDivider()
                     Text("\(prepared.name) · \(prepared.count) files")
-                    HStack {
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: InterfaceDesign.spaceSM) {
                         Button("Cancel", action: backup.cancel)
                         Spacer()
                         Button("Restore Backup") { backup.confirm = true }
                             .jump("Restore Backup", state: state)
                     }.disabled(backup.busy)
                 }
-                if backup.queued { Button("Quit Islandcast") { NSApp.terminate(nil) } }
+                if backup.queued {
+                    HairlineDivider()
+                    Button("Quit Islandcast") { NSApp.terminate(nil) }
+                }
                 if backup.busy { ProgressView().controlSize(.small) }
-                if let notice = backup.notice { Text(notice).foregroundStyle(.secondary) }
+                if let notice = backup.notice { Text(notice).font(.callout).foregroundStyle(.secondary) }
             }
         }
         .confirmationDialog("Restore this backup?", isPresented: $backup.confirm, titleVisibility: .visible) {

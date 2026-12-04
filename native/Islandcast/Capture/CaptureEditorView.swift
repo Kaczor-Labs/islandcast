@@ -22,10 +22,12 @@ struct CaptureEditorView: View {
             let viewport = canvas(geometry.size)
             VStack(spacing: CaptureTokens.spacing) {
                 toolbar(viewport)
+                HairlineDivider()
                 image(viewport)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let error = editor.error { Text(error).font(.callout).foregroundStyle(.secondary) }
-                HStack {
+                HairlineDivider()
+                HStack(spacing: CaptureTokens.spacing) {
                     Button("Undo", systemImage: "arrow.uturn.backward") { editor.change("undo", viewport: viewport) }
                         .disabled(!editor.state.undo)
                     Button("Redo", systemImage: "arrow.uturn.forward") { editor.change("redo", viewport: viewport) }
@@ -49,9 +51,10 @@ struct CaptureEditorView: View {
 
         }
         .background {
-            InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius)
+            InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius, glass: false)
         }
         .clipShape(.rect(cornerRadius: CaptureTokens.editorRadius))
+        .tint(InterfaceDesign.accent)
     }
 
     private func toolbar(_ viewport: CGSize) -> some View {
@@ -64,7 +67,7 @@ struct CaptureEditorView: View {
                 .help(tools[index].0)
                 .accessibilityAddTraits(editor.state.tool == index + 1 ? .isSelected : [])
                 .buttonStyle(.bordered)
-                .tint(editor.state.tool == index + 1 ? .accentColor : nil)
+                .tint(editor.state.tool == index + 1 ? InterfaceDesign.accent : nil)
             }
             Spacer()
             Menu("Style") {

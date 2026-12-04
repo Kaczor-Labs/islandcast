@@ -10,32 +10,42 @@ struct TextSettings: View {
     @State private var folder: String?
 
     var body: some View {
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: InterfaceDesign.spaceLG) {
             switch state.page {
             case .clipboard:
-                toggle("Enable Clipboard History", value: enabled, key: "enabled")
-                toggle("Search text in images and PDFs", value: indexed, key: "indexed").disabled(!enabled)
-            case .clipboardFiles:
-                toggle("Clean Copied Links", value: cleanLinks, key: "clean_links")
+                ModuleCard("Clipboard history") {
+                    toggle("Enable Clipboard History", value: enabled, key: "enabled")
+                    HairlineDivider()
+                    toggle("Search text in images and PDFs", value: indexed, key: "indexed").disabled(!enabled)
+                }
+                ModuleCard("Links") {
+                    toggle("Clean Copied Links", value: cleanLinks, key: "clean_links")
+                }
             case .quicklinks:
-                toggle("Enable Quicklinks", value: enabled, key: "enabled")
-                HStack {
-                    Button("Import Quicklinks…") { host.transferQuicklinks(importing: true) { message = $0 } }
-                        .jump("Import quicklinks", state: state)
-                    Button("Export Quicklinks…") { host.transferQuicklinks(importing: false) { message = $0 } }
-                        .jump("Export quicklinks", state: state)
+                ModuleCard("Quicklinks") {
+                    toggle("Enable Quicklinks", value: enabled, key: "enabled")
+                    HairlineDivider()
+                    HStack(spacing: InterfaceDesign.spaceSM) {
+                        Button("Import quicklinks…") { host.transferQuicklinks(importing: true) { message = $0 } }
+                            .jump("Import quicklinks", state: state)
+                        Button("Export quicklinks…") { host.transferQuicklinks(importing: false) { message = $0 } }
+                            .jump("Export quicklinks", state: state)
+                    }
                 }
             case .snippets:
-                toggle("Enable Snippet Expansion", value: enabled, key: "enabled")
-                HStack {
-                    Text(folder ?? "Snippets Folder").lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button("Choose Folder…", action: chooseFolder)
-                }.jump("Snippets Folder", state: state)
+                ModuleCard("Snippets") {
+                    toggle("Enable Snippet Expansion", value: enabled, key: "enabled")
+                    HairlineDivider()
+                    HStack(spacing: InterfaceDesign.spaceSM) {
+                        Text(folder ?? "Snippets folder").lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("Choose folder…", action: chooseFolder)
+                    }.jump("Snippets Folder", state: state)
+                }
             default:
                 EmptyView()
             }
-            if let message { Text(message).foregroundStyle(.secondary) }
+            if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
         }
         .task(id: state.page) { await update([:]) }
     }

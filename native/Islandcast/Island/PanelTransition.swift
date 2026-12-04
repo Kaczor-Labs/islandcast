@@ -1,6 +1,10 @@
 import Foundation
 
 struct PanelTransition {
+    // Critically damped zero-bounce spring normalized to [0, 1] over the contract duration.
+    private static let damping = 6.0
+    private static let normalization = 1.0 - (1.0 + damping) * exp(-damping)
+
     let source: CGRect
     let destination: CGRect
     let start: TimeInterval
@@ -15,10 +19,17 @@ struct PanelTransition {
         return Self(source: source, destination: destination, start: start, duration: duration)
     }
 
+    static func progress(for fraction: Double) -> Double {
+        let clamped = min(1, max(0, fraction))
+        guard clamped > 0 else { return 0 }
+        guard clamped < 1 else { return 1 }
+        let raw = 1.0 - (1.0 + damping * clamped) * exp(-damping * clamped)
+        return min(1, max(0, raw / normalization))
+    }
+
     func frame(at time: TimeInterval) -> CGRect {
         guard duration > 0 else { return destination }
-        let fraction = min(1, max(0, (time - start) / duration))
-        let step = fraction * fraction * (3 - 2 * fraction)
+        let step = Self.progress(for: (time - start) / duration)
         func mix(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * step }
         return CGRect(x: mix(source.minX, destination.minX), y: mix(source.minY, destination.minY),
                       width: mix(source.width, destination.width), height: mix(source.height, destination.height))

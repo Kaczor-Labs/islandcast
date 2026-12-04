@@ -8,7 +8,6 @@ enum SettingsPage: String, CaseIterable {
     case actions = "System Actions"
     case smallTools = "Small Tools"
     case clipboard = "Clipboard"
-    case clipboardFiles = "Clipboard & Files"
     case quicklinks = "Quicklinks"
     case snippets = "Snippets"
     case backup = "Backup"
@@ -22,7 +21,6 @@ enum SettingsPage: String, CaseIterable {
         case .actions: "bolt"
         case .smallTools: "wrench.and.screwdriver"
         case .clipboard: "list.clipboard"
-        case .clipboardFiles: "doc.on.clipboard"
         case .quicklinks: "link"
         case .snippets: "curlybraces"
         case .backup: "externaldrive"
@@ -42,13 +40,19 @@ enum SettingsPage: String, CaseIterable {
         case .applications: ["Enable Applications", "Search Scopes"]
         case .actions: ["Enable System Actions"]
         case .smallTools: ["Island Timer"]
-        case .clipboard: ["Enable Clipboard History", "Search text in images and PDFs"]
-        case .clipboardFiles: ["Clean Copied Links"]
+        case .clipboard: ["Enable Clipboard History", "Search text in images and PDFs", "Clean Copied Links"]
         case .quicklinks: ["Enable Quicklinks", "Import quicklinks", "Export quicklinks"]
         case .snippets: ["Enable Snippet Expansion", "Snippets Folder"]
         case .backup: ["Export Backup", "Backup File", "Restore Backup"]
         case .about: ["Links"]
         }
+    }
+
+    static func resolve(pageName: String, target: String?) -> SettingsPage? {
+        if pageName == "Clipboard & Files" {
+            return target == "Clean Copied Links" ? .clipboard : nil
+        }
+        return SettingsPage(rawValue: pageName)
     }
 }
 
@@ -61,6 +65,10 @@ final class SettingsState {
         let title: String
         let breadcrumb: String
         let target: String?
+
+        var displayBreadcrumb: String {
+            page == "Clipboard & Files" ? SettingsPage.clipboard.rawValue : breadcrumb
+        }
     }
 
     struct Jump: Equatable {
@@ -88,7 +96,7 @@ final class SettingsState {
             let hits: [Result]? = core.update(["kind": "settings_search", "query": query])
             let availableActions = Set(launcher.items(SettingsPage.actions.category, query: "").items.map(\.title))
             results = (hits ?? []).filter { hit in
-                guard let page = SettingsPage(rawValue: hit.page) else { return false }
+                guard let page = SettingsPage.resolve(pageName: hit.page, target: hit.target) else { return false }
                 guard let target = hit.target else { return true }
                 return page.targets.contains(target)
                     || (page == .actions && availableActions.contains(target))
@@ -121,7 +129,7 @@ final class SettingsState {
     }
 
     func open(_ result: Result) {
-        guard let page = SettingsPage(rawValue: result.page) else { return }
+        guard let page = SettingsPage.resolve(pageName: result.page, target: result.target) else { return }
         open(page)
         if let target = result.target {
             revision += 1

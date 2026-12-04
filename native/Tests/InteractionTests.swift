@@ -364,6 +364,23 @@ final class InteractionTests: XCTestCase {
     }
 
     @MainActor
+    func testSettingsSearchOpensCleanCopiedLinksInsideClipboard() throws {
+        let island = LiveIsland()
+        defer { island.stop() }
+        island.settings.show(about: false)
+        let window = try XCTUnwrap(island.settingsWindow, "Settings did not open")
+        _ = focusSearch(in: window)
+        type("clean copied", in: window)
+        settle("No search results for Clean Copied Links") {
+            all(NSTableView.self, in: window.contentView).first?.numberOfRows ?? 0 > 0
+        }
+        key(.return, in: window)
+        settle("Search did not navigate back to the sidebar list") {
+            field("Search Settings", in: window)?.stringValue.isEmpty == true
+        }
+    }
+
+    @MainActor
     func testSettingsToggleIdentifierSavesItsKey() throws {
         let island = LiveIsland()
         defer { island.stop() }
