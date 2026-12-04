@@ -1050,3 +1050,29 @@ fn capture_commands_reach_the_launcher_with_alias_keycaps_and_switches() {
         );
     });
 }
+
+#[test]
+fn a_launcher_shortcut_collides_with_a_capture_shortcut() {
+    use core_rules::capture::{Command, Hotkey, Store};
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let mut settings = store.command(Command::Text).unwrap();
+    settings.hotkey = Some(Hotkey {
+        key_code: Some(8),
+        modifiers: (1 << 8) | (1 << 12),
+    });
+    store.save_command(Command::Text, &settings).unwrap();
+    drop(store);
+    with_native(directory.path(), |update| {
+        let collision = |key_code: u16| {
+            update(json!({ "kind": "shortcut", "settings": {}, "proposed": {
+                "key_code": key_code, "modifiers": {
+                    "command": true, "option": false, "control": true, "shift": false, "function": false
+                } } }))["collision"]
+                .clone()
+        };
+        assert_eq!(collision(8), true);
+        assert_eq!(collision(9), false);
+    });
+}

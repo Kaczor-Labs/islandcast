@@ -60,11 +60,6 @@ final class Island: NSObject, NSApplicationDelegate {
             capture.settings.rejected = captureShortcuts.register(state.commands)
         }
         capture.settings.decide = { [weak self] event in self?.hotKey.decide(event) }
-        capture.settings.onRecording = { [weak self] listening in
-            guard let self else { return }
-            captureShortcuts.suspend(listening)
-            if listening { hotKey.suspend() } else { hotKey.resume() }
-        }
         launcher.runCapture = { [weak self] id in self?.runCapture(id) }
         captureShortcuts.start()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -115,7 +110,9 @@ final class Island: NSObject, NSApplicationDelegate {
         launcher.runWindowAction = { [weak self] id in self?.system.runWindow(id) }
         launcher.runNoiseControl = { [weak self] id in self?.system.runNoiseControl(id) }
         launcher.runVolume = { [weak self] id, finish in self?.system.runVolume(id, finish: finish) ?? false }
-        hotKey.onChange = { [weak self] chord, recording in self?.system.launcherShortcut(chord, recording: recording) }
+        captureShortcuts.follow(hotKey, capture.settings) { [weak self] chord, recording in
+            self?.system.launcherShortcut(chord, recording: recording)
+        }
         launcher.load()
         panel.connectPages()
         launcher.showSettings = { [weak self] about in

@@ -432,7 +432,7 @@ fn rect(rect: Rect) -> [f64; 4] {
 }
 
 mod store;
-pub(crate) use store::populate;
+pub(crate) use store::{owns_chord, populate};
 #[cfg(test)]
 mod tests;
 

@@ -153,6 +153,22 @@ pub(crate) fn populate(store: &Store, palette: &mut Palette) {
     palette.replace_hotkey_caps(|id| Command::from_id(id).is_some(), hotkeys);
 }
 
+/// Whether a capture command's shortcut already uses this chord. A folder that never held capture
+/// settings owns none, and the check leaves it untouched.
+pub(crate) fn owns_chord(data: &Path, proposed: Chord) -> bool {
+    data.join("capture.sqlite3").is_file()
+        && Store::open(data).is_ok_and(|store| {
+            Command::ALL.into_iter().any(|command| {
+                store
+                    .command(command)
+                    .ok()
+                    .and_then(|settings| settings.hotkey)
+                    .and_then(chord)
+                    == Some(proposed)
+            })
+        })
+}
+
 pub(super) fn preferences_value(preferences: &Preferences, data: &Path) -> Value {
     let island_shares = std::fs::read_to_string(data.join(FILE_NAME))
         .ok()

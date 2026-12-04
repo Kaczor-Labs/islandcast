@@ -12,6 +12,7 @@ struct CaptureSettingsView: View {
     // A switch is named by its key in the capture store, a recorder by its command.
     static func toggleID(_ key: String) -> String { AccessibilityID.captureControl(key) }
     static func recorderID(_ command: String) -> String { AccessibilityID.captureControl("shortcut.\(command)") }
+    static func clearID(_ command: String) -> String { AccessibilityID.captureControl("clear.\(command)") }
     private static let swatch: CGFloat = 14
     static let inset: CGFloat = 6
     static let icon: CGFloat = 20
@@ -183,6 +184,7 @@ private struct CaptureCommandRow: View {
                         .buttonStyle(.plain)
                         .help("Clear shortcut")
                         .accessibilityLabel("Clear shortcut for \(command.title)")
+                        .accessibilityIdentifier(CaptureSettingsView.clearID(command.id))
                     }
                 }
                 .frame(width: CaptureSettingsView.recorder, alignment: .leading)

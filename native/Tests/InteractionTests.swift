@@ -413,6 +413,81 @@ final class InteractionTests: XCTestCase {
         XCTAssertNil(island.capture.recording)
         XCTAssertEqual(command()?.keycaps, ["⌃", "⌘", "C"])
         XCTAssertTrue(window.isVisible)
+
+        press(CaptureSettingsView.clearID(pick), in: window)
+        settle("The shortcut was not cleared") { command().map { $0.keycaps == nil } == true }
+        XCTAssertNil(listed()?.keycaps)
+    }
+
+    // Capture commands are found by typing in the launcher, and Escape puts the launcher away.
+    @MainActor
+    func testTypingFindsCaptureCommandsAndEscapeFoldsTheLauncher() {
+        let island = LiveIsland(files: ["capture-fixture": ""])
+        defer { island.stop() }
+        island.capture.apply(["op": "preferences", "colorPicker": true])
+        settle("The switch did not save") { island.capture.state?.preferences.colorPicker == true }
+        let panel = island.place()
+        island.controller.toggle()
+        settle { panel.frame == island.searchFrame }
+
+        type("pick color", in: panel)
+        settle("Typing did not open the list") { panel.frame.height == island.fullHeight }
+        XCTAssertEqual(island.launcher.screen.rows.compactMap(\.item).first, "command:nc-pick-color")
+        key(.escape, in: panel)
+        XCTAssertEqual(island.editor?.string, "", "Escape did not clear the query")
+        type("capture text", in: panel)
+        XCTAssertEqual(island.launcher.screen.rows.compactMap(\.item).first, "command:nc-capture-text")
+        for _ in 0..<3 { key(.escape, in: panel) }
+        settle("Escape did not fold the launcher into the pill") { panel.frame == island.resting }
+    }
+
+    // Every hot key steps aside while either recorder listens, and a capture chord macOS refuses on the
+    // way back is marked on the page. The facade's test covers Show Launcher refusing a capture chord.
+    @MainActor
+    func testCaptureHotKeysStepAsideForBothRecordersAndReportARefusal() throws {
+        let island = LiveIsland(files: ["capture-fixture": ""])
+        defer { island.stop() }
+        island.settings.show(about: false)
+        let window = try XCTUnwrap(island.settingsWindow, "Settings did not open")
+        let pick = "command:nc-pick-color"
+        island.capture.apply(["op": "shortcut", "id": pick, "keyCode": 8, "modifiers": 256 | 4096])
+        settle("The shortcut was not stored") { island.capture.state?.commands.contains { $0.keyCode == 8 } == true }
+        let commands = try XCTUnwrap(island.capture.state).commands
+        let id = try XCTUnwrap(CaptureShortcuts.bindings(commands).first).id
+        var ran = 0
+        var held = 0
+        var refuse = false
+        let shortcuts = CaptureShortcuts { _ in ran += 1 }
+        shortcuts.start { _ in
+            guard !refuse else { return nil }
+            held += 1
+            return { held -= 1 }
+        }
+        shortcuts.follow(island.hotKey, island.capture) { _, _ in }
+        XCTAssertEqual(shortcuts.register(commands), [])
+        XCTAssertEqual(held, 1)
+
+        // The Record shortcut button's action; SwiftUI buttons have no AppKit view to click in-process.
+        island.hotKey.begin()
+        shortcuts.pressed(id)
+        XCTAssertEqual([ran, held], [0, 0], "A capture hot key stayed live while Show Launcher recorded")
+        key(8, "c", [.command, .control], in: window)
+        XCTAssertFalse(island.hotKey.recording)
+        XCTAssertEqual(held, 1, "The capture hot keys did not return when the recorder finished")
+
+        island.hotKey.begin()
+        refuse = true
+        key(.escape, in: window)
+        XCTAssertEqual(island.capture.rejected, [pick], "A refusal on the way back did not reach the page")
+
+        refuse = false
+        island.capture.record(pick)
+        XCTAssertEqual(held, 0)
+        key(.escape, in: window)
+        XCTAssertNil(island.capture.recording)
+        XCTAssertEqual(island.capture.rejected, [])
+        shortcuts.pressed(id)
+        XCTAssertEqual([ran, held], [1, 1])
     }
 
     // A notice outranks the pill's activities. It takes clicks only when it has somewhere to go.
