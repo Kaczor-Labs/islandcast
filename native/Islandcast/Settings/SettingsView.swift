@@ -74,7 +74,7 @@ struct SettingsView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: RoleTokens.rowVerticalPadding) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("Search Settings", text: $state.query)
                     .textFieldStyle(.plain)
@@ -90,7 +90,7 @@ struct SettingsView: View {
                     .onExitCommand { state.query = "" }
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, RoleTokens.rowVerticalPadding)
             .background {
                 let shape = RoundedRectangle(cornerRadius: RoleTokens.launcherRowRadius, style: .continuous)
                 shape.fill(InterfaceDesign.cardFill)
@@ -169,7 +169,7 @@ struct SettingsView: View {
 
     private var general: some View {
         Group {
-            Section("Global Shortcuts") {
+            Section("Global shortcuts") {
                 row("Show Launcher") {
                     Button(state.hotKey.recording ? "Press shortcut" : shortcutTitle, action: state.hotKey.begin)
                 }
@@ -346,7 +346,7 @@ struct IslandPagesSettings: View {
                 }
                 .jump("Calendar Access", state: state)
             }
-            Section("System Notices") {
+            Section("System notices") {
                 Toggle("Low battery", isOn: notice("batteryEnabled", fallback: true)).jump("Low battery", state: state)
                 Picker("Battery threshold", selection: notice("batteryPercent", fallback: 15)) {
                     ForEach([5, 10, 15, 20, 25, 30], id: \.self) { Text("\($0)%").tag($0) }

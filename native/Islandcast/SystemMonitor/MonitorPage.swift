@@ -120,7 +120,7 @@ struct MonitorPageView: View {
                 if let processes = reading.processes, !processes.isEmpty {
                     IslandCard {
                         VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
-                            Text("Top Processes").font(.headline)
+                            Text("Top processes").font(.headline)
                             ForEach(processes) { process in
                                 HStack {
                                     Text(process.title)

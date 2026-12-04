@@ -48,7 +48,7 @@ struct SettingsCatalogue: View {
                     Button("Restore Defaults") { preferences.save(["launcherSearchScopes": NSNull()]) }
                 }
             } header: {
-                Text("Search Scopes").jump("Search Scopes", state: state)
+                Text("Search scopes").jump("Search Scopes", state: state)
             }
             .disabled(!items.enabled)
         }

@@ -229,6 +229,7 @@ extension IslandPanelTests {
 }
 
 extension IslandPanelTests {
+    @MainActor
     func testNotchedGeometryTucksIdleAndClampsActiveAndOpenFrames() {
         let screenFrame = CGRect(x: 0, y: 0, width: 1024, height: 665)
         let visibleFrame = CGRect(x: 0, y: 0, width: 1024, height: 633)

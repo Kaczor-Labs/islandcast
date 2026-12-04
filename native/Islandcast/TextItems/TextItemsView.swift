@@ -148,7 +148,7 @@ struct TextItemsView: View {
                 HStack(spacing: 8) {
                     if let badge = badge(page, row) {
                         Text(badge).font(.caption.weight(.semibold))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .padding(.horizontal, 8).padding(.vertical, 2)
                             .background(InterfaceDesign.keycap,
                                         in: RoundedRectangle(cornerRadius: RoleTokens.launcherKeycapRadius, style: .continuous))
                     }
@@ -170,12 +170,12 @@ struct TextItemsView: View {
                     }
                     Spacer()
                     if page == .quicklinks {
-                        Button("Copy Link") { host.run(row, action: "copy") }
+                        Button("Copy link") { host.run(row, action: "copy") }
                     } else {
                         Button("Copy") { host.run(row, action: "copy") }
                     }
                     Button { host.run(row) } label: {
-                        HStack(spacing: 6) { Text(page == .quicklinks ? "Open" : "Paste"); Keycap(title: "↵") }
+                        HStack(spacing: 8) { Text(page == .quicklinks ? "Open" : "Paste"); Keycap(title: "↵") }
                     }
                 }
                 .font(.callout)
@@ -202,13 +202,13 @@ struct TextItemsView: View {
     // MARK: Emoji
 
     private var emoji: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: TextHost.emojiColumns)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: TextHost.emojiColumns)
         return ScrollViewReader { scroll in
             ScrollView {
                 if host.rows.isEmpty {
                     Text("No results").foregroundStyle(.secondary).padding(RoleTokens.cardPadding)
                 }
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
                     ForEach(Array(host.rows.enumerated()), id: \.offset) { index, row in
                         let selected = index == host.selection
                         Button {
