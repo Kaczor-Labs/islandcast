@@ -8,49 +8,46 @@ struct SettingsCatalogue: View {
         let category = state.page.category
         let title = "Enable \(state.page.rawValue)"
         let items = state.launcher.items(category, query: state.filter)
-        Section {
-            Toggle(title, isOn: Binding(get: { items.enabled }, set: {
-                state.launcher.update("category", ["category": category, "enabled": $0])
-            })).jump(title, state: state)
-            TextField("Filter", text: $state.filter).disabled(!items.enabled)
-        } header: {
-            Text(state.page.rawValue)
-        }
-        Section {
-            ForEach(items.items) { row in
-                SettingsItem(row: row, launcher: state.launcher)
-                    .jump(row.title, state: state)
+        VStack(alignment: .leading, spacing: 16) {
+            SettingsSection(state.page.rawValue) {
+                Toggle(title, isOn: Binding(get: { items.enabled }, set: {
+                    state.launcher.update("category", ["category": category, "enabled": $0])
+                })).jump(title, state: state)
+                TextField("Filter", text: $state.filter)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(!items.enabled)
             }
-            .disabled(!items.enabled)
-        } header: {
-            Text("Items").monospacedDigit()
-        } footer: {
-            Text("\(items.items.count) items").monospacedDigit()
-        }
-        if state.page == .applications {
-            Section {
-                ForEach(state.launcher.scopes, id: \.self) { path in
-                    HStack {
-                        Text(path).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Button {
-                            preferences.save(["launcherSearchScopes": state.launcher.scopes.filter { $0 != path }])
-                        } label: {
-                            Image(systemName: "minus.circle").accessibilityLabel("Remove \(path)")
+            SettingsSection("Items", footer: "\(items.items.count) items") {
+                ForEach(items.items) { row in
+                    SettingsItem(row: row, launcher: state.launcher)
+                        .jump(row.title, state: state)
+                }
+                .disabled(!items.enabled)
+            }
+            if state.page == .applications {
+                SettingsSection("Search scopes") {
+                    ForEach(state.launcher.scopes, id: \.self) { path in
+                        HStack {
+                            Text(path).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Button {
+                                preferences.save(["launcherSearchScopes": state.launcher.scopes.filter { $0 != path }])
+                            } label: {
+                                Image(systemName: "minus.circle").accessibilityLabel("Remove \(path)")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Remove search scope")
                         }
-                        .buttonStyle(.borderless)
-                        .help("Remove search scope")
+                    }
+                    HStack {
+                        Spacer()
+                        Button("Add Scope…", action: addScope)
+                        Button("Restore Defaults") { preferences.save(["launcherSearchScopes": NSNull()]) }
                     }
                 }
-                HStack {
-                    Spacer()
-                    Button("Add Scope…", action: addScope)
-                    Button("Restore Defaults") { preferences.save(["launcherSearchScopes": NSNull()]) }
-                }
-            } header: {
-                Text("Search scopes").jump("Search Scopes", state: state)
+                .disabled(!items.enabled)
+                .jump("Search Scopes", state: state)
             }
-            .disabled(!items.enabled)
         }
     }
 

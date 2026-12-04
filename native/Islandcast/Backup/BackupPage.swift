@@ -92,20 +92,26 @@ struct BackupPage: View {
     let state: SettingsState
 
     var body: some View {
-        Group {
-            Section("Export") {
-                LabeledContent("Export Backup") {
+        VStack(alignment: .leading, spacing: 16) {
+            SettingsSection("Export") {
+                HStack {
+                    Text("Export Backup")
+                    Spacer()
                     Button("Export…", action: backup.export).disabled(backup.busy)
                 }
                 .jump("Export Backup", state: state)
             }
-            Section("Restore") {
-                LabeledContent("Backup File") {
+            SettingsSection("Restore") {
+                HStack {
+                    Text("Backup File")
+                    Spacer()
                     Button("Choose…", action: backup.choose).disabled(backup.busy || backup.queued)
                 }
                 .jump("Backup File", state: state)
                 if let prepared = backup.prepared {
-                    LabeledContent(prepared.name) {
+                    HStack {
+                        Text(prepared.name)
+                        Spacer()
                         Text("\(prepared.count) files").foregroundStyle(.secondary).monospacedDigit()
                     }
                     HStack {
@@ -118,7 +124,9 @@ struct BackupPage: View {
                     .disabled(backup.busy)
                 }
                 if backup.queued {
-                    LabeledContent("Restart required") {
+                    HStack {
+                        Text("Restart required")
+                        Spacer()
                         Button("Quit Islandcast") { NSApp.terminate(nil) }
                     }
                 }

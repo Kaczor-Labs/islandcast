@@ -531,8 +531,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         return window
     }
 
-    static func restingFrame(base: CGRect, screenFrame: CGRect, visibleWidth: CGFloat,
-                             notch: CGFloat, housingWidth: CGFloat?, hasActivity: Bool) -> CGRect {
+    nonisolated static func restingFrame(base: CGRect, screenFrame: CGRect, visibleWidth: CGFloat,
+                                         notch: CGFloat, housingWidth: CGFloat?, hasActivity: Bool) -> CGRect {
         guard notch > 0 else { return base }
         let housing = housingWidth.flatMap { $0 > 0 ? $0 : nil } ?? base.width
         let chin = hasActivity ? base.height : 0
@@ -543,8 +543,8 @@ final class PanelController: NSObject, NSWindowDelegate {
                       width: width, height: notch + chin)
     }
 
-    static func openFrame(resting: CGRect, visibleFrame: CGRect, notch: CGFloat,
-                          full: Bool) -> (frame: CGRect, contentSize: CGSize) {
+    nonisolated static func openFrame(resting: CGRect, visibleFrame: CGRect, notch: CGFloat,
+                                      full: Bool) -> (frame: CGRect, contentSize: CGSize) {
         let ears = notch > 0 ? 2 * NotchShape.earRadius : 0
         let maxSize = CGSize(width: min(PanelLayout.width, visibleFrame.width - ears),
                              height: min(PanelLayout.height, resting.maxY - notch - visibleFrame.minY))

@@ -279,6 +279,41 @@ extension IslandPanelTests {
         XCTAssertEqual(notchless, wideBase)
     }
 
+    @MainActor
+    func testLegacyClipboardFilesHitsRedirectToClipboardWithoutDuplicatingPage() {
+        let legacyPage = SettingsState.Result(id: "legacy-page", page: "Clipboard & Files",
+                                              title: "Clipboard & Files", breadcrumb: "Clipboard & Files",
+                                              target: nil)
+        let clipboardPage = SettingsState.Result(id: "clipboard-page", page: "Clipboard",
+                                                 title: "Clipboard", breadcrumb: "Clipboard",
+                                                 target: nil)
+        let settingHit = SettingsState.Result(id: "clean-links", page: "Clipboard & Files",
+                                              title: "Clean Copied Links", breadcrumb: "Clipboard & Files · Links",
+                                              target: "Clean Copied Links")
+        let normalized = SettingsState.normalizeResults([legacyPage, clipboardPage, settingHit], availableActions: [])
+        XCTAssertEqual(normalized.map(\.id), ["clipboard-page", "clean-links"])
+        XCTAssertEqual(normalized.last?.page, SettingsPage.clipboard.rawValue)
+        XCTAssertEqual(normalized.last?.breadcrumb, "Clipboard · Links")
+        XCTAssertEqual(SettingsPage(searchPage: "Clipboard"), .clipboard)
+        XCTAssertEqual(SettingsPage(searchPage: "Clipboard & Files"), .clipboard)
+    }
+
+    @MainActor
+    func testLauncherCaptureCommandsExcludeTaildropPrefix() {
+        let expected: Set<String> = [
+            "command:nc-screenshot-area",
+            "command:nc-screenshot-display",
+            "command:nc-edit-last-screenshot",
+            "command:nc-record-area",
+            "command:nc-record-window",
+            "command:nc-record-screen",
+            "command:nc-stop-recording",
+            "command:nc-cancel-capture",
+        ]
+        XCTAssertEqual(Launcher.captureCommands, expected)
+        XCTAssertFalse(Launcher.captureCommands.contains("command:nc-taildrop-send"))
+    }
+
     func testOpeningAndClosingUseTheContractDurations() {
         let pill = CGRect(x: 350, y: 680, width: 100, height: 24)
         let launcher = CGRect(x: 25, y: 229, width: 750, height: 475)

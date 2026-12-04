@@ -164,11 +164,12 @@ private struct CaptureTrimmerView: View {
                 Button("Discard", role: .destructive) { trimmer.discard() }.tint(InterfaceDesign.destructive)
                 Spacer()
                 Button("Copy") { trimmer.export(copy: true) }
-                Button("Save") { trimmer.export(copy: false) }.keyboardShortcut(.defaultAction).tint(InterfaceDesign.selection)
+                Button("Save") { trimmer.export(copy: false) }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(CaptureTokens.padding)
         .disabled(trimmer.busy)
+        .tint(InterfaceDesign.outline)
         .background { InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius) }
     }
 }

@@ -99,14 +99,20 @@ final class SettingsState {
         didSet {
             let hits: [Result]? = core.update(["kind": "settings_search", "query": query])
             let availableActions = Set(launcher.items(SettingsPage.actions.category, query: "").items.map(\.title))
-            results = (hits ?? []).map(\.native).filter { hit in
+            results = Self.normalizeResults(hits ?? [], availableActions: availableActions)
+            searchIndex = 0
+        }
+    }
+
+    static func normalizeResults(_ hits: [Result], availableActions: Set<String>) -> [Result] {
+        hits.filter { !($0.page == SettingsPage.legacyClipboardFiles && $0.target == nil) }
+            .map(\.native)
+            .filter { hit in
                 guard let page = SettingsPage(rawValue: hit.page) else { return false }
                 guard let target = hit.target else { return true }
                 return page.targets.contains(target)
                     || (page == .actions && availableActions.contains(target))
             }
-            searchIndex = 0
-        }
     }
 
     init(core: NativeCore, launcher: Launcher, hotKey: LauncherHotKey, page: SettingsPage) {

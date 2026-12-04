@@ -50,7 +50,7 @@ struct InterfaceSurface: View {
 
 /// Hardware-notch silhouette: concave top ears flare into the menu bar, convex bottom corners hang below.
 struct NotchShape: Shape {
-    static let earRadius: CGFloat = 6
+    nonisolated static let earRadius: CGFloat = 6
     var topCornerRadius: CGFloat = NotchShape.earRadius
     var bottomCornerRadius: CGFloat = RoleTokens.islandOuterRadius
 

@@ -14,15 +14,12 @@ struct SettingsView: View {
     @State private var confirmRankingReset = false
 
     var body: some View {
-        NavigationSplitView {
-            sidebar
-                .navigationSplitViewColumnWidth(min: 220, ideal: 232, max: 280)
+        HStack(spacing: 0) {
+            sidebar.frame(width: 232)
                 .background { InterfaceSurface(fill: RoleTokens.settingsSurface, roundness: 0) }
-        } detail: {
+            Divider()
             detail
         }
-        .navigationSplitViewStyle(.balanced)
-        .toolbar(removing: .sidebarToggle)
         .tint(InterfaceDesign.outline)
         .onChange(of: state.focusRevision) { _, _ in searchFocused = true }
     }
@@ -42,24 +39,25 @@ struct SettingsView: View {
             .padding(.vertical, RoleTokens.cardPadding)
             Divider()
             ScrollViewReader { scroll in
-                Form {
-                    switch state.page {
-                    case .general: general
-                    case .island: island
-                    case .applications, .actions: catalogue
-                    case .smallTools: smallTools
-                    case .clipboard, .quicklinks, .snippets: TextSettings(host: text, state: state)
-                    case .backup: BackupPage(backup: backup, state: state)
-                    case .about: about
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        switch state.page {
+                        case .general: general
+                        case .island: island
+                        case .applications, .actions: catalogue
+                        case .smallTools: smallTools
+                        case .clipboard, .quicklinks, .snippets: TextSettings(host: text, state: state)
+                        case .backup: BackupPage(backup: backup, state: state)
+                        case .about: about
+                        }
+                        if let warning = preferences.warning {
+                            SettingsSection { Text(warning).font(.callout).foregroundStyle(InterfaceDesign.warn) }
+                        }
                     }
-                    if let warning = preferences.warning {
-                        Section { Text(warning).font(.callout).foregroundStyle(InterfaceDesign.warn) }
-                    }
+                    .frame(maxWidth: 680)
+                    .padding(24)
+                    .frame(maxWidth: .infinity)
                 }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
-                .frame(maxWidth: 720)
-                .frame(maxWidth: .infinity)
                 .task(id: state.jump) {
                     guard let jump = state.jump else { return }
                     await Task.yield()
@@ -169,13 +167,13 @@ struct SettingsView: View {
 
     private var general: some View {
         Group {
-            Section("Global shortcuts") {
+            SettingsSection("Global shortcuts") {
                 row("Show Launcher") {
                     Button(state.hotKey.recording ? "Press shortcut" : shortcutTitle, action: state.hotKey.begin)
                 }
                 if let error = state.hotKey.error { Text(error).font(.callout).foregroundStyle(InterfaceDesign.warn) }
             }
-            Section("General") {
+            SettingsSection("General") {
                 Toggle("Launch at login", isOn: Binding(get: { login }, set: setLogin)).jump("Launch at login", state: state)
                 if let loginError { Text(loginError).font(.callout) }
                 Picker("Pop to Root Search", selection: setting("popToRootTimeout", fallback: 0)) {
@@ -187,16 +185,16 @@ struct SettingsView: View {
                     Text("Close window and pop to root").tag("closeAndPopToRoot")
                 }.jump("Escape Key Behavior", state: state)
             }
-            Section("Appearance") {
+            SettingsSection("Appearance") {
                 toggle("Show animations", "animationsEnabled", fallback: true).jump("Show animations", state: state)
             }
-            Section("Calculator") {
+            SettingsSection("Calculator") {
                 Picker("Number format", selection: setting("calculatorNumberStyle", fallback: "system")) {
                     Text("System").tag("system")
                     Text("English").tag("english")
                 }.jump("Number format", state: state)
             }
-            Section("Search") {
+            SettingsSection("Search") {
                 toggle("Show suggestions", "launcherShowsSuggestions", fallback: true).jump("Show suggestions", state: state)
                 Picker("Search sensitivity", selection: setting("rootSearchSensitivity", fallback: "medium")) {
                     Text("Low").tag("low")
@@ -204,8 +202,10 @@ struct SettingsView: View {
                     Text("High").tag("high")
                 }.jump("Search sensitivity", state: state)
             }
-            Section("Ranking") {
-                LabeledContent("Learned ranking") {
+            SettingsSection("Ranking") {
+                HStack {
+                    Text("Learned ranking")
+                    Spacer()
                     Button("Reset Ranking") { confirmRankingReset = true }
                 }
                 .jump("Reset Ranking", state: state)
@@ -222,10 +222,10 @@ struct SettingsView: View {
 
     private var island: some View {
         Group {
-            Section("Island") {
+            SettingsSection("Island") {
                 toggle("Show in screenshots and videos", "islandShowsInCaptures", fallback: true).jump("Show in screenshots and videos", state: state)
             }
-            Section("Appearance") {
+            SettingsSection("Appearance") {
                 Picker("Display placement", selection: appearance("displays", fallback: "externalOnly")) {
                     Text("External displays only").tag("externalOnly")
                     Text("External, else built-in").tag("externalElseBuiltIn")
@@ -241,7 +241,9 @@ struct SettingsView: View {
                     Text("Balanced").tag("balanced")
                     Text("Solid").tag("solid")
                 }.jump("Resting pill opacity", state: state)
-                LabeledContent("Appearance") {
+                HStack {
+                    Text("Appearance")
+                    Spacer()
                     Button("Reset to Defaults") { preferences.save(["islandAppearance": [:]]) }
                 }
                 .jump("Reset to Defaults", state: state)
@@ -251,7 +253,7 @@ struct SettingsView: View {
     }
 
     private var smallTools: some View {
-        Section("Timer") {
+        SettingsSection("Timer") {
             toggle("Island Timer", "islandTimerEnabled", fallback: true).jump("Island Timer", state: state)
         }
     }
@@ -261,20 +263,26 @@ struct SettingsView: View {
     }
 
     private var about: some View {
-        Section("Links") {
-            LabeledContent("Islandcast") {
+        SettingsSection("Links") {
+            HStack {
+                Text("Islandcast").font(.title2)
+                Spacer()
                 if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
                     Text(version).monospacedDigit()
                 }
             }
             Link("Source code", destination: URL(string: "https://github.com/Kaczor-Labs/islandcast")!)
-                .jump("Links", state: state)
         }
+        .jump("Links", state: state)
     }
 
     private func row<Control: View>(_ title: String, @ViewBuilder _ control: () -> Control) -> some View {
-        LabeledContent(title) { control() }
-            .jump(title, state: state)
+        HStack {
+            Text(title)
+            Spacer()
+            control()
+        }
+        .jump(title, state: state)
     }
 
     private func setLogin(_ enabled: Bool) {
@@ -300,10 +308,42 @@ struct SettingsView: View {
     }
 }
 
+struct SettingsSection<Content: View>: View {
+    private let title: String?
+    private let footer: String?
+    private let content: Content
+
+    init(_ title: String? = nil, footer: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.footer = footer
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RoleTokens.rowVerticalPadding) {
+            if let title {
+                Text(title).font(.headline)
+            }
+            IslandCard {
+                VStack(alignment: .leading, spacing: RoleTokens.cardPadding) {
+                    content
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let footer {
+                Text(footer)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+    }
+}
+
 extension View {
     func jump(_ title: String, state: SettingsState) -> some View {
-        padding(.horizontal, 6)
-            .padding(.vertical, 2)
+        padding(.horizontal, 8)
+            .padding(.vertical, 4)
             .background(state.highlight == title ? InterfaceDesign.highlight : .clear,
                         in: RoundedRectangle(cornerRadius: RoleTokens.settingsHighlightRadius, style: .continuous))
             .id(title)
@@ -319,7 +359,7 @@ struct IslandPagesSettings: View {
 
     var body: some View {
         Group {
-            Section("Pages") {
+            SettingsSection("Pages") {
                 toggle("System Monitor", "systemMonitorEnabled", fallback: false).jump("System Monitor", state: state)
                 toggle("Music Player in Island", "musicPlayerEnabled", fallback: false).jump("Music Player in Island", state: state)
                 Toggle("Island Alarms", isOn: Binding(get: { pages.alarms.enabled }, set: {
@@ -331,7 +371,7 @@ struct IslandPagesSettings: View {
                 Toggle("Day in the Island", isOn: Binding(get: { pages.day.enabled }, set: pages.day.setEnabled))
                     .jump("Day in the Island", state: state)
             }
-            Section("Day") {
+            SettingsSection("Day") {
                 HStack {
                     TextField("City", text: $city).onSubmit { pages.day.searchCity(city) }
                     Button("Find City") { pages.day.searchCity(city) }
@@ -341,12 +381,14 @@ struct IslandPagesSettings: View {
                     TextField("Market symbols", text: $symbols).onSubmit { pages.day.saveSymbols(symbols) }
                     Button("Save Symbols") { pages.day.saveSymbols(symbols) }
                 }.jump("Symbols", state: state)
-                LabeledContent("Calendar Access") {
+                HStack {
+                    Text("Calendar access")
+                    Spacer()
                     Button("Grant Access…") { pages.day.grantCalendarAccess() }
                 }
                 .jump("Calendar Access", state: state)
             }
-            Section("System notices") {
+            SettingsSection("System notices") {
                 Toggle("Low battery", isOn: notice("batteryEnabled", fallback: true)).jump("Low battery", state: state)
                 Picker("Battery threshold", selection: notice("batteryPercent", fallback: 15)) {
                     ForEach([5, 10, 15, 20, 25, 30], id: \.self) { Text("\($0)%").tag($0) }

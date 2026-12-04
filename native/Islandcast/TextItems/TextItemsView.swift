@@ -186,7 +186,6 @@ struct TextItemsView: View {
         }
         .padding(RoleTokens.cardPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoleTokens.launcherSurface)
     }
 
     private func badge(_ page: TextHost.Page, _ row: TextHost.Row) -> String? {
