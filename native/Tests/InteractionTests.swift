@@ -255,6 +255,10 @@ final class InteractionTests: XCTestCase {
         island.settings.show(about: false)
         let window = try XCTUnwrap(island.settingsWindow, "Settings did not open")
         XCTAssertNotNil(focusSearch(in: window))
+        let search = try XCTUnwrap(field("Search Settings", in: window))
+        let attributed = search.placeholderAttributedString
+        let ink = attributed.flatMap { $0.length > 0 ? $0.attributes(at: 0, effectiveRange: nil) : nil }
+        print("PLACEHOLDER-DIAG plain=\(String(describing: search.placeholderString)) attributed=\(attributed != nil) ink=\(String(describing: ink)) text=\(String(describing: search.textColor)) class=\(type(of: search)) cell=\(String(describing: search.cell.map { type(of: $0) }))")
         let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "The search has no field editor")
         XCTAssertEqual(editor.insertionPointColor, InterfaceDesign.editorCaret)
         XCTAssertEqual(editor.selectedTextAttributes[.backgroundColor] as? NSColor, InterfaceDesign.editorSelection)
