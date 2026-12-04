@@ -119,3 +119,40 @@ fn crates_name_no_private_machine_person_or_project() {
         Vec::from_iter(leaks).join("\n")
     );
 }
+
+#[test]
+fn ci_jobs_have_timeouts() {
+    let ci = include_str!("../../../.github/workflows/ci.yml");
+    let jobs = ci
+        .split_once("\njobs:\n")
+        .expect("ci.yml has a jobs section")
+        .1;
+    let mut missing = Vec::new();
+    let mut current: Option<(&str, bool)> = None;
+    for line in jobs.lines() {
+        if let Some(name) = line
+            .strip_prefix("  ")
+            .and_then(|rest| rest.strip_suffix(':'))
+            .filter(|name| !name.starts_with([' ', '#']))
+        {
+            if let Some((job, false)) = current {
+                missing.push(job);
+            }
+            current = Some((name, false));
+            continue;
+        }
+        if let (Some((_, found)), Some(value)) =
+            (current.as_mut(), line.strip_prefix("    timeout-minutes: "))
+        {
+            *found = value.parse::<u16>().is_ok_and(|minutes| minutes > 0);
+        }
+    }
+    if let Some((job, false)) = current {
+        missing.push(job);
+    }
+    assert!(current.is_some(), "ci.yml defines no jobs");
+    assert!(
+        missing.is_empty(),
+        "CI jobs without a positive timeout: {missing:?}"
+    );
+}

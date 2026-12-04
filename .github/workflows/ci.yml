@@ -60,6 +60,7 @@ jobs:
           if [[ "$native_changed" == true ]]; then echo "native_changed=true" >> "$GITHUB_OUTPUT"; fi
 
   linux:
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -135,6 +136,7 @@ jobs:
   facade-address-sanitizer:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    timeout-minutes: 20
     runs-on: ubuntu-24.04
     env:
       CARGO_TARGET_DIR: target/asan
@@ -275,6 +277,7 @@ jobs:
         run: find "$ISLANDCAST_NATIVE_BUILD_ROOT" -depth -delete
 
   cargo-deny:
+    timeout-minutes: 10
     runs-on: ubuntu-24.04
     env:
       CARGO_DENY_VERSION: 0.22.3
@@ -305,6 +308,7 @@ jobs:
       - run: cargo deny --offline check advisories licenses
 
   gitleaks:
+    timeout-minutes: 5
     runs-on: ubuntu-24.04
     env:
       GITLEAKS_VERSION: 8.30.1
