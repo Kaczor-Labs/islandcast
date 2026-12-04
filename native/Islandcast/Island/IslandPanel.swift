@@ -14,14 +14,11 @@ enum PanelLayout {
 final class IslandPanel: NSPanel {
     var acceptsKeys = false
     var backFromPage: () -> Bool = { false }
-    private lazy var monochromeEditor = MonochromeFieldEditor.make()
 
-    // A secure field keeps the system's own editor.
-    override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
-        guard object is NSTextField, !(object is NSSecureTextField) else {
-            return super.fieldEditor(createFlag, for: object)
-        }
-        return monochromeEditor
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let made = super.makeFirstResponder(responder)
+        whitenFieldEditor()
+        return made
     }
 
     override func sendEvent(_ event: NSEvent) {

@@ -63,25 +63,14 @@ enum PanelMotion {
     }
 }
 
-// The editor a window lends its text fields. A field sets the system accent on its caret and selection
-// each time it takes the editor, so the editor keeps its own white ones whatever it is handed.
-final class MonochromeFieldEditor: NSTextView {
-    static func make() -> MonochromeFieldEditor {
-        let editor = MonochromeFieldEditor(frame: .zero)
-        editor.isFieldEditor = true
+extension NSWindow {
+    // A text field hands the system accent to the editor it borrows, for the caret and the selection.
+    // Called once a responder has the keyboard, this gives that editor the white ones.
+    func whitenFieldEditor() {
+        guard let editor = firstResponder as? NSTextView, editor.isFieldEditor else { return }
         editor.insertionPointColor = InterfaceDesign.editorCaret
-        editor.selectedTextAttributes = [:]
-        return editor
-    }
-
-    override var insertionPointColor: NSColor? {
-        get { super.insertionPointColor }
-        set { super.insertionPointColor = newValue == InterfaceDesign.editorCaret ? newValue : InterfaceDesign.editorCaret }
-    }
-
-    override var selectedTextAttributes: [NSAttributedString.Key: Any] {
-        get { super.selectedTextAttributes }
-        set { super.selectedTextAttributes = newValue.merging([.backgroundColor: InterfaceDesign.editorSelection]) { $1 } }
+        editor.selectedTextAttributes = editor.selectedTextAttributes
+            .merging([.backgroundColor: InterfaceDesign.editorSelection]) { $1 }
     }
 }
 

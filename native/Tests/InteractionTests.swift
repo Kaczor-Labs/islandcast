@@ -247,6 +247,19 @@ final class InteractionTests: XCTestCase {
         settle("The result did not open its page") { field("City", in: window) != nil }
     }
 
+    // No system accent in a focused field: the editor it borrows has the white caret and selection.
+    @MainActor
+    func testFocusedSettingsFieldHasAWhiteCaretAndSelection() throws {
+        let island = LiveIsland()
+        defer { island.stop() }
+        island.settings.show(about: false)
+        let window = try XCTUnwrap(island.settingsWindow, "Settings did not open")
+        XCTAssertNotNil(focusSearch(in: window))
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "The search has no field editor")
+        XCTAssertEqual(editor.insertionPointColor, InterfaceDesign.editorCaret)
+        XCTAssertEqual(editor.selectedTextAttributes[.backgroundColor] as? NSColor, InterfaceDesign.editorSelection)
+    }
+
     @MainActor
     func testSettingsSidebarSwitchesPages() throws {
         let island = LiveIsland()
