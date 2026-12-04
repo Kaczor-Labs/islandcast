@@ -22,6 +22,8 @@ final class TextHost {
         let glyph: String?
         let section: String?
         let text: String?
+        let category: String?
+        let symbol: String?
         let storedID: Any
 
         init?(_ value: [String: Any]) {
@@ -33,6 +35,8 @@ final class TextHost {
             glyph = value["glyph"] as? String
             section = value["section"] as? String
             text = value["text"] as? String
+            category = value["category"] as? String
+            symbol = value["symbol"] as? String
         }
     }
 
@@ -242,8 +246,10 @@ final class TextHost {
         switch key {
         case "escape":
             if notice != nil { notice = nil } else if query.isEmpty { back() } else { search("") }
-        case "up": selection = max(0, selection - 1)
-        case "down": selection = min(max(0, rows.count - 1), selection + 1)
+        case "up": move(page == .emoji ? -Self.emojiColumns : -1)
+        case "down": move(page == .emoji ? Self.emojiColumns : 1)
+        case "left" where page == .emoji: move(-1)
+        case "right" where page == .emoji: move(1)
         case "return":
             if rows.indices.contains(selection) {
                 run(rows[selection], action: Self.returnAction(for: page, flags: flags))
@@ -251,6 +257,12 @@ final class TextHost {
         default: return false
         }
         return true
+    }
+
+    static let emojiColumns = 6
+
+    private func move(_ delta: Int) {
+        selection = min(max(0, rows.count - 1), max(0, selection + delta))
     }
 
     nonisolated static func returnAction(for page: Page, flags: NSEvent.ModifierFlags) -> String? {

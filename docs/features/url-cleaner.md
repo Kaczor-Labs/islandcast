@@ -17,7 +17,7 @@ The rules live in `crates/core/src/url_cleaner`. They are the one tracking rule 
 
 ## Cleaning on copy
 
-Settings → Clipboard & Files already has **Clean Copied Links**, which rewrites a copied address while clipboard history records it. It rides the existing capture, so it adds no timer. `Clean URL` does not add a second switch for the same job.
+Settings → Clipboard already has **Clean Copied Links** (the legacy app keeps it on Clipboard & Files), which rewrites a copied address while clipboard history records it. It rides the existing capture, so it adds no timer. `Clean URL` does not add a second switch for the same job.
 
 `Clean URL` reads the same keep, extra and per-site fields, even while Clean Copied Links is off. A kept key stays, an extra or per-site key goes, and keeping `ref` also keeps Amazon's `/ref=` path segments. Because both use one rule set and cleaning is idempotent, the address `Clean URL` writes is already clean for Clean Copied Links, so the capture never rewrites it a second time.
 

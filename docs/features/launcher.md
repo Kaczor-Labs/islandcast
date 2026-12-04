@@ -65,3 +65,8 @@ Scheduler delays make wall-clock p99 unsuitable for the shared CI gate.
 ## Native host
 
 The native launcher sends accepted calculator results to the core history store and shows them in Calculator History. Chaining updates the query without copying. Reset Ranking clears learned entries through core and persists the resulting ranking file. Native clipboard, emoji and text item views share the launcher editor and keep the original paste target while they are open.
+
+- Clipboard History, File History, Quicklinks and Snippets show a list beside a detail pane with the selected item's full text, its kind (OCR Text for an image) and Copy and Paste or Open. Emoji & Symbols is a six-column grid: Left and Right move one glyph, Up and Down one row. Calculator History aligns digits.
+- The four inline forms (arguments, quicklink, snippet, password) sit in one framed card with Cancel on Escape and Save or Continue on Return.
+- Selection is a white fill with a hairline outline. The launcher and Settings never use the system accent colour; colour marks only status icons and destructive buttons.
+- Capture commands appear as launcher rows while Capture is available; see [Capture](capture.md).

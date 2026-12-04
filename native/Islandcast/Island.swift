@@ -25,7 +25,12 @@ final class Island: NSObject, NSApplicationDelegate {
         let capture = CaptureHost(directory: URL.applicationSupportDirectory.appending(path: "Islandcast", directoryHint: .isDirectory))
         capture.onSharing = { [weak self] share in self?.panel.setCaptureSharing(share) }
         self.capture = capture
+        launcher.runCaptureCommand = { [weak capture] id in capture?.runCommand(id) }
+        pages.captureFlags = { [weak capture] in
+            (capture?.isRecordingEnabled ?? false, capture?.isRecordingActive ?? false, capture?.isCapturing ?? false)
+        }
         capture.prepare()
+        capture.onStateChange = { [weak self] in self?.pages.updateCommands() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

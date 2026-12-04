@@ -8,42 +8,48 @@ struct SettingsCatalogue: View {
         let category = state.page.category
         let title = "Enable \(state.page.rawValue)"
         let items = state.launcher.items(category, query: state.filter)
-        GroupBox(state.page.rawValue) {
-            VStack(alignment: .leading) {
-                Toggle(title, isOn: Binding(get: { items.enabled }, set: {
-                    state.launcher.update("category", ["category": category, "enabled": $0])
-                })).jump(title, state: state)
-                TextField("Filter", text: $state.filter).disabled(!items.enabled)
-                    .textFieldStyle(.roundedBorder)
-                LazyVStack(alignment: .leading) {
-                    ForEach(items.items) { row in
-                        SettingsItem(row: row, launcher: state.launcher)
-                            .jump(row.title, state: state)
-                    }
-                }
-                .disabled(!items.enabled)
+        Section {
+            Toggle(title, isOn: Binding(get: { items.enabled }, set: {
+                state.launcher.update("category", ["category": category, "enabled": $0])
+            })).jump(title, state: state)
+            TextField("Filter", text: $state.filter).disabled(!items.enabled)
+        } header: {
+            Text(state.page.rawValue)
+        }
+        Section {
+            ForEach(items.items) { row in
+                SettingsItem(row: row, launcher: state.launcher)
+                    .jump(row.title, state: state)
             }
+            .disabled(!items.enabled)
+        } header: {
+            Text("Items").monospacedDigit()
+        } footer: {
+            Text("\(items.items.count) items").monospacedDigit()
         }
         if state.page == .applications {
-            GroupBox("Search Scopes") {
-                VStack(alignment: .leading) {
-                    ForEach(state.launcher.scopes, id: \.self) { path in
-                        HStack {
-                            Text(path).lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            Button {
-                                preferences.save(["launcherSearchScopes": state.launcher.scopes.filter { $0 != path }])
-                            } label: { Image(systemName: "minus.circle") }
-                            .help("Remove search scope")
-                        }
-                    }
+            Section {
+                ForEach(state.launcher.scopes, id: \.self) { path in
                     HStack {
-                        Button("Add Scope…", action: addScope)
-                        Button("Restore Defaults") { preferences.save(["launcherSearchScopes": NSNull()]) }
+                        Text(path).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button {
+                            preferences.save(["launcherSearchScopes": state.launcher.scopes.filter { $0 != path }])
+                        } label: {
+                            Image(systemName: "minus.circle").accessibilityLabel("Remove \(path)")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Remove search scope")
                     }
                 }
+                HStack {
+                    Spacer()
+                    Button("Add Scope…", action: addScope)
+                    Button("Restore Defaults") { preferences.save(["launcherSearchScopes": NSNull()]) }
+                }
+            } header: {
+                Text("Search Scopes").jump("Search Scopes", state: state)
             }
-            .jump("Search Scopes", state: state)
             .disabled(!items.enabled)
         }
     }
@@ -75,6 +81,8 @@ private struct SettingsItem: View {
         HStack {
             LauncherRowView(row: row)
             TextField("Alias", text: $alias)
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 120)
                 .focused($focused)
                 .onSubmit(save)

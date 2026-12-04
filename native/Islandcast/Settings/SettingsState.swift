@@ -8,7 +8,6 @@ enum SettingsPage: String, CaseIterable {
     case actions = "System Actions"
     case smallTools = "Small Tools"
     case clipboard = "Clipboard"
-    case clipboardFiles = "Clipboard & Files"
     case quicklinks = "Quicklinks"
     case snippets = "Snippets"
     case backup = "Backup"
@@ -22,12 +21,18 @@ enum SettingsPage: String, CaseIterable {
         case .actions: "bolt"
         case .smallTools: "wrench.and.screwdriver"
         case .clipboard: "list.clipboard"
-        case .clipboardFiles: "doc.on.clipboard"
         case .quicklinks: "link"
         case .snippets: "curlybraces"
         case .backup: "externaldrive"
         case .about: "info.circle"
         }
+    }
+
+    /// The core search index still names the legacy GPUI tab; native Settings folds it into Clipboard.
+    static let legacyClipboardFiles = "Clipboard & Files"
+
+    init?(searchPage: String) {
+        self.init(rawValue: searchPage == Self.legacyClipboardFiles ? Self.clipboard.rawValue : searchPage)
     }
 
     var category: String { self == .applications ? "applications" : "system_actions" }
@@ -42,8 +47,7 @@ enum SettingsPage: String, CaseIterable {
         case .applications: ["Enable Applications", "Search Scopes"]
         case .actions: ["Enable System Actions"]
         case .smallTools: ["Island Timer"]
-        case .clipboard: ["Enable Clipboard History", "Search text in images and PDFs"]
-        case .clipboardFiles: ["Clean Copied Links"]
+        case .clipboard: ["Enable Clipboard History", "Search text in images and PDFs", "Clean Copied Links"]
         case .quicklinks: ["Enable Quicklinks", "Import quicklinks", "Export quicklinks"]
         case .snippets: ["Enable Snippet Expansion", "Snippets Folder"]
         case .backup: ["Export Backup", "Backup File", "Restore Backup"]
@@ -61,6 +65,14 @@ final class SettingsState {
         let title: String
         let breadcrumb: String
         let target: String?
+
+        var native: Result {
+            guard page == SettingsPage.legacyClipboardFiles else { return self }
+            return Result(id: id, page: SettingsPage.clipboard.rawValue, title: title,
+                          breadcrumb: breadcrumb.replacingOccurrences(of: SettingsPage.legacyClipboardFiles,
+                                                                      with: SettingsPage.clipboard.rawValue),
+                          target: target)
+        }
     }
 
     struct Jump: Equatable {
@@ -87,7 +99,7 @@ final class SettingsState {
         didSet {
             let hits: [Result]? = core.update(["kind": "settings_search", "query": query])
             let availableActions = Set(launcher.items(SettingsPage.actions.category, query: "").items.map(\.title))
-            results = (hits ?? []).filter { hit in
+            results = (hits ?? []).map(\.native).filter { hit in
                 guard let page = SettingsPage(rawValue: hit.page) else { return false }
                 guard let target = hit.target else { return true }
                 return page.targets.contains(target)
@@ -121,7 +133,7 @@ final class SettingsState {
     }
 
     func open(_ result: Result) {
-        guard let page = SettingsPage(rawValue: result.page) else { return }
+        guard let page = SettingsPage(searchPage: result.page) else { return }
         open(page)
         if let target = result.target {
             revision += 1
