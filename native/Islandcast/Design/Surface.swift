@@ -74,7 +74,7 @@ final class MonochromeFieldEditor: NSTextView {
         return editor
     }
 
-    override var insertionPointColor: NSColor {
+    override var insertionPointColor: NSColor? {
         get { super.insertionPointColor }
         set { super.insertionPointColor = newValue == InterfaceDesign.editorCaret ? newValue : InterfaceDesign.editorCaret }
     }
