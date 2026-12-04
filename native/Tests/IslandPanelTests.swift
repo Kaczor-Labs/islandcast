@@ -229,6 +229,55 @@ extension IslandPanelTests {
 }
 
 extension IslandPanelTests {
+    func testNotchedGeometryTucksIdleAndClampsActiveAndOpenFrames() {
+        let screenFrame = CGRect(x: 0, y: 0, width: 1024, height: 665)
+        let visibleFrame = CGRect(x: 0, y: 0, width: 1024, height: 633)
+        let notch: CGFloat = 32
+
+        let wideBase = CGRect(x: 442, y: 639, width: 140, height: 26)
+        let narrowTuck = PanelController.restingFrame(base: wideBase, screenFrame: screenFrame,
+                                                      visibleWidth: visibleFrame.width, notch: notch,
+                                                      housingWidth: 126, hasActivity: false)
+        XCTAssertEqual(narrowTuck.width, 126)
+        XCTAssertEqual(narrowTuck.height, notch)
+        XCTAssertEqual(narrowTuck.maxY, screenFrame.maxY)
+
+        let compactBase = CGRect(x: 462, y: 639, width: 100, height: 26)
+        let wideTuck = PanelController.restingFrame(base: compactBase, screenFrame: screenFrame,
+                                                    visibleWidth: visibleFrame.width, notch: notch,
+                                                    housingWidth: 180, hasActivity: false)
+        XCTAssertEqual(wideTuck.width, 180)
+        XCTAssertEqual(wideTuck.height, notch)
+        XCTAssertEqual(wideTuck.maxY, screenFrame.maxY)
+
+        let chin = PanelController.restingFrame(base: compactBase, screenFrame: screenFrame,
+                                                visibleWidth: visibleFrame.width, notch: notch,
+                                                housingWidth: 180, hasActivity: true)
+        XCTAssertEqual(chin.width, 180 + 2 * NotchShape.earRadius)
+        XCTAssertEqual(chin.height, notch + compactBase.height)
+        XCTAssertEqual(chin.maxY, screenFrame.maxY)
+
+        let overflowBase = CGRect(x: 0, y: 639, width: visibleFrame.width, height: 26)
+        let clampedChin = PanelController.restingFrame(base: overflowBase, screenFrame: screenFrame,
+                                                       visibleWidth: visibleFrame.width, notch: notch,
+                                                       housingWidth: 126, hasActivity: true)
+        XCTAssertEqual(clampedChin.width, visibleFrame.width)
+
+        let oddResting = PanelController.restingFrame(base: compactBase, screenFrame: screenFrame,
+                                                      visibleWidth: visibleFrame.width, notch: notch,
+                                                      housingWidth: 127, hasActivity: false)
+        let open = PanelController.openFrame(resting: oddResting, visibleFrame: visibleFrame,
+                                             notch: notch, full: true)
+        XCTAssertEqual(open.frame.maxY, oddResting.maxY)
+        XCTAssertEqual(open.frame.origin.x, floor(open.frame.origin.x))
+        XCTAssertLessThanOrEqual(open.frame.width, visibleFrame.width)
+
+        let notchless = PanelController.restingFrame(base: wideBase, screenFrame: screenFrame,
+                                                     visibleWidth: visibleFrame.width, notch: 0,
+                                                     housingWidth: 126, hasActivity: false)
+        XCTAssertEqual(notchless, wideBase)
+    }
+
     func testOpeningAndClosingUseTheContractDurations() {
         let pill = CGRect(x: 350, y: 680, width: 100, height: 24)
         let launcher = CGRect(x: 25, y: 229, width: 750, height: 475)

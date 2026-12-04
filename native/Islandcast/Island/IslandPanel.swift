@@ -45,17 +45,25 @@ final class IslandCanvas {
         let editor: SearchEditor
         let pushes: PushBoard
         let pages: IslandPages
+        @Environment(\.colorSchemeContrast) private var contrast
 
         var body: some View {
             GeometryReader { available in
                 let notched = state.notch > 0
-                let shape = notched ? AnyShape(NotchShape(bottomCornerRadius: state.roundness))
+                let notchedShape = NotchShape(bottomCornerRadius: state.roundness)
+                let shape = notched ? AnyShape(notchedShape)
                     : AnyShape(RoundedRectangle(cornerRadius: state.roundness, style: .continuous))
+                let showsIslandPage = state.page != nil && state.page != .waiting
                 Group {
                     if notched {
-                        shape.fill(RoleTokens.islandSurface)
+                        notchedShape.fill(RoleTokens.islandSurface)
+                            .overlay {
+                                if contrast == .increased && (state.showsLauncher || state.badge != nil) {
+                                    notchedShape.stroke(InterfaceDesign.outline, lineWidth: 1)
+                                }
+                            }
                     } else {
-                        InterfaceSurface(fill: state.showsLauncher ? RoleTokens.launcherSurface : RoleTokens.islandSurface,
+                        InterfaceSurface(fill: state.showsLauncher && !showsIslandPage ? RoleTokens.launcherSurface : RoleTokens.islandSurface,
                                          roundness: state.roundness, tint: state.showsLauncher ? 1 : state.alpha,
                                          interactive: !state.showsLauncher)
                     }
@@ -323,16 +331,12 @@ final class PanelController: NSObject, NSWindowDelegate {
         // A display with a camera housing tucks the idle island behind it and hangs activity below it, top edge flush.
         let notch = screen.safeAreaInsets.top
         canvas.notch = notch
-        if notch > 0 {
-            var housing = frame.width
-            if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
-                housing = screen.frame.width - left.width - right.width
-            }
-            let chin = activity == nil ? 0 : frame.height
-            let width = max(housing, frame.width) + (activity == nil ? 0 : 2 * NotchShape.earRadius)
-            frame = CGRect(x: floor(screen.frame.midX - width / 2), y: screen.frame.maxY - notch - chin,
-                           width: width, height: notch + chin)
-        }
+        let housingWidth: CGFloat? = {
+            guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else { return nil }
+            return screen.frame.width - left.width - right.width
+        }()
+        frame = Self.restingFrame(base: frame, screenFrame: screen.frame, visibleWidth: screen.visibleFrame.width,
+                                  notch: notch, housingWidth: housingWidth, hasActivity: activity != nil)
         resting = frame
         let panel = surface ?? makePanel()
         applySharing(to: panel)
@@ -527,21 +531,42 @@ final class PanelController: NSObject, NSWindowDelegate {
         return window
     }
 
+    static func restingFrame(base: CGRect, screenFrame: CGRect, visibleWidth: CGFloat,
+                             notch: CGFloat, housingWidth: CGFloat?, hasActivity: Bool) -> CGRect {
+        guard notch > 0 else { return base }
+        let housing = housingWidth.flatMap { $0 > 0 ? $0 : nil } ?? base.width
+        let chin = hasActivity ? base.height : 0
+        let width = hasActivity
+            ? min(visibleWidth, max(housing, base.width) + 2 * NotchShape.earRadius)
+            : housing
+        return CGRect(x: floor(screenFrame.midX - width / 2), y: screenFrame.maxY - notch - chin,
+                      width: width, height: notch + chin)
+    }
+
+    static func openFrame(resting: CGRect, visibleFrame: CGRect, notch: CGFloat,
+                          full: Bool) -> (frame: CGRect, contentSize: CGSize) {
+        let ears = notch > 0 ? 2 * NotchShape.earRadius : 0
+        let maxSize = CGSize(width: min(PanelLayout.width, visibleFrame.width - ears),
+                             height: min(PanelLayout.height, resting.maxY - notch - visibleFrame.minY))
+        let height = full ? maxSize.height : PanelLayout.searchHeight
+        let contentSize = CGSize(width: maxSize.width, height: height)
+        let frame = CGRect(x: floor(resting.midX - (contentSize.width + ears) / 2),
+                           y: resting.maxY - notch - height,
+                           width: contentSize.width + ears,
+                           height: height + notch)
+        return (frame, contentSize)
+    }
+
     private func move(animated: Bool) {
         guard let resting, let display, let surface else { return }
         let notch = canvas.notch
-        let ears = notch > 0 ? 2 * NotchShape.earRadius : 0
-        let size = CGSize(width: min(PanelLayout.width, display.visibleFrame.width - ears),
-                          height: min(PanelLayout.height, resting.maxY - notch - display.visibleFrame.minY))
         let full = launcher.features?.active == true || launcher.scriptOutput != nil || canvas.page != nil || !launcher.screen.compact || launcher.prompt != nil || launcher.error != nil
-        let height = full ? size.height : PanelLayout.searchHeight
+        let target = Self.openFrame(resting: resting, visibleFrame: display.visibleFrame, notch: notch, full: full)
         if expanded {
-            canvas.width = size.width
-            canvas.height = height
+            canvas.width = target.contentSize.width
+            canvas.height = target.contentSize.height
         }
-        let open = CGRect(x: resting.midX - (size.width + ears) / 2, y: resting.maxY - notch - height,
-                          width: size.width + ears, height: height + notch)
-        let destination = expanded ? open : resting
+        let destination = expanded ? target.frame : resting
         let time = CACurrentMediaTime()
         let current = transition?.frame(at: time) ?? surface.frame
         let movement = PanelTransition.forMovement(
