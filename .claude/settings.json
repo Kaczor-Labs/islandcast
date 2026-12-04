@@ -1,4 +1,18 @@
 {
+  "permissions": {
+    "deny": [
+      "Edit(/design/obsidian/**)",
+      "Write(/design/obsidian/**)",
+      "Edit(/design/design-lock.json)",
+      "Write(/design/design-lock.json)",
+      "Read(/**/target/**)",
+      "Edit(/**/target/**)",
+      "Write(/**/target/**)",
+      "Read(/**/.build/**)",
+      "Edit(/**/.build/**)",
+      "Write(/**/.build/**)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {
