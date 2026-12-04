@@ -65,10 +65,10 @@ Load the skill in `.agents/skills` that matches the work.
 | Editing Swift under `native/` or verifying native UI   | `ui-verification`                                                                       |
 | The island pill or panel geometry in the native app    | `macos-notch-ui`                                                                        |
 | A view in the legacy GPUI crates `ui` and `app`        | `gpui-kit`, plus `gpui-kit-design-guides` when visible (retire both in the cutover PR)  |
-| Writing or changing Rust, the C ABI included           | `rust-best-practices`                                                                   |
+| Writing or changing Rust, the C ABI included           | `rust-best-practices` (optional reference; not enforced by the hook)                    |
 | Before opening a pull request                          | `rust-review` on your own diff; fix what it finds                                       |
 
-A hook refuses a Rust edit, a Swift edit under `native/` or `gh pr create` until the session has loaded the skill. Codex runs it only once it is trusted in that checkout (`/hooks`).
+A hook refuses a Rust edit in the legacy GPUI crates (`crates/ui/` or `crates/app/`), a Swift edit under `native/` or `gh pr create` until the session has loaded the skill. Codex runs it only once it is trusted in that checkout (`/hooks`).
 
 ## Changing these rules
 
