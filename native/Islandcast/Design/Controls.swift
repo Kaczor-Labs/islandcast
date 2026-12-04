@@ -291,6 +291,12 @@ extension Text {
 }
 
 extension View {
+    // The system draws a plain field's placeholder in the field's own ink, so an empty field takes the
+    // secondary ink and a field that holds text the primary one.
+    func fieldInk(empty: Bool) -> some View { foregroundStyle(empty ? Color.secondary : Color.primary) }
+}
+
+extension View {
     // What every root view sets: monochrome controls, the white accent, and the styles' own focus edge
     // in place of the system ring, which takes the system accent colour.
     func monochromeControls() -> some View {
@@ -332,6 +338,7 @@ struct InputField: View {
     var body: some View {
         TextField(title, text: $text, prompt: .placeholder(title))
             .textFieldStyle(.plain)
+            .fieldInk(empty: text.isEmpty)
             .focused($focused)
             .inputSurface(focused: focused)
     }
