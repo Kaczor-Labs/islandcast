@@ -76,6 +76,11 @@ impl Image {
         &self.rgba
     }
 
+    #[cfg(test)]
+    pub(super) fn weak_pixels(&self) -> std::sync::Weak<Vec<u8>> {
+        Arc::downgrade(&self.rgba)
+    }
+
     /// Copy the requested native pixel rectangle.
     ///
     /// # Errors
@@ -107,14 +112,46 @@ impl Image {
         Self::new(width, height, self.scale, rgba)
     }
 
+    pub(super) fn sample_region(&self, rect: Pixels, size: (u32, u32)) -> Result<Self, Error> {
+        let (width, height) = size;
+        if size == (rect.width, rect.height) {
+            return if size == self.size() {
+                Ok(self.clone())
+            } else {
+                self.crop(rect)
+            };
+        }
+        let mut rgba = Vec::with_capacity(byte_len(width, height).ok_or(Error::Capture)?);
+        for y in 0..u64::from(height) {
+            let source_y = u64::from(rect.y)
+                + (y * u64::from(rect.height) + u64::from(rect.height) / 2) / u64::from(height);
+            for x in 0..u64::from(width) {
+                let source_x = u64::from(rect.x)
+                    + (x * u64::from(rect.width) + u64::from(rect.width) / 2) / u64::from(width);
+                let offset = (source_y as usize * self.width as usize + source_x as usize) * 4;
+                rgba.extend_from_slice(&self.rgba[offset..offset + 4]);
+            }
+        }
+        Self::new(width, height, self.scale, rgba)
+    }
+
     /// Encode full-resolution PNG with density equal to 72 DPI per pixel per point.
     ///
     /// # Errors
     /// Returns an error if PNG encoding fails.
     pub fn png(&self) -> Result<Vec<u8>, Error> {
-        const INCHES_PER_METRE: f64 = 1.0 / 0.0254;
         let mut bytes = Vec::new();
-        let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);
+        self.write_png(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Encode directly to a writer, preserving the capture's pixel density.
+    ///
+    /// # Errors
+    /// Returns an error if encoding or writing fails.
+    pub fn write_png(&self, output: impl std::io::Write) -> Result<(), Error> {
+        const INCHES_PER_METRE: f64 = 1.0 / 0.0254;
+        let mut encoder = png::Encoder::new(output, self.width, self.height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_source_srgb(png::SrgbRenderingIntent::RelativeColorimetric);
@@ -128,8 +165,7 @@ impl Image {
         writer
             .write_image_data(&self.rgba)
             .map_err(|_| Error::Capture)?;
-        writer.finish().map_err(|_| Error::Capture)?;
-        Ok(bytes)
+        writer.finish().map_err(|_| Error::Capture)
     }
 
     #[cfg(feature = "storage")]
@@ -214,30 +250,54 @@ pub struct DisplayStill {
 
 impl DisplayStill {
     fn pixels(&self, rect: Rect) -> Result<Pixels, Error> {
-        let scale_x = f64::from(self.image.width) / self.frame.width;
-        let scale_y = f64::from(self.image.height) / self.frame.height;
-        let (width, height) = self.image.size();
-        let left = ((rect.x - self.frame.x) * scale_x)
-            .floor()
-            .clamp(0.0, f64::from(width)) as u32;
-        let top = ((rect.y - self.frame.y) * scale_y)
-            .floor()
-            .clamp(0.0, f64::from(height)) as u32;
-        let right = ((right(rect) - self.frame.x) * scale_x)
-            .ceil()
-            .clamp(0.0, f64::from(width)) as u32;
-        let bottom = ((bottom(rect) - self.frame.y) * scale_y)
-            .ceil()
-            .clamp(0.0, f64::from(height)) as u32;
-        if !valid(rect) || !valid(self.frame) || right <= left || bottom <= top {
-            return Err(Error::Unavailable);
-        }
-        Ok(Pixels {
-            x: left,
-            y: top,
-            width: right - left,
-            height: bottom - top,
-        })
+        display_pixels(self.frame, self.image.size(), rect)
+    }
+}
+
+fn display_pixels(frame: Rect, (width, height): (u32, u32), rect: Rect) -> Result<Pixels, Error> {
+    let scale_x = f64::from(width) / frame.width;
+    let scale_y = f64::from(height) / frame.height;
+    let left = ((rect.x - frame.x) * scale_x)
+        .floor()
+        .clamp(0.0, f64::from(width)) as u32;
+    let top = ((rect.y - frame.y) * scale_y)
+        .floor()
+        .clamp(0.0, f64::from(height)) as u32;
+    let right = ((right(rect) - frame.x) * scale_x)
+        .ceil()
+        .clamp(0.0, f64::from(width)) as u32;
+    let bottom = ((bottom(rect) - frame.y) * scale_y)
+        .ceil()
+        .clamp(0.0, f64::from(height)) as u32;
+    if !valid(rect) || !valid(frame) || right <= left || bottom <= top {
+        return Err(Error::Unavailable);
+    }
+    Ok(Pixels {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+    })
+}
+
+/// Map a drag to native pixels on the starting display. A tap has no crop.
+///
+/// # Errors
+/// Returns an error if the drag's display or location is invalid.
+pub fn gesture_pixels(
+    frame: Rect,
+    size: (u32, u32),
+    start: Point,
+    end: Point,
+) -> Result<Option<Pixels>, Error> {
+    if !valid(frame) || !valid_point(start) || !valid_point(end) || !contains(frame, start) {
+        return Err(Error::Unavailable);
+    }
+    let rect = between(start, end);
+    if rect.width >= DRAG_THRESHOLD || rect.height >= DRAG_THRESHOLD {
+        display_pixels(frame, size, rect).map(Some)
+    } else {
+        Ok(None)
     }
 }
 
@@ -463,12 +523,10 @@ impl Frozen {
                     .iter()
                     .find(|still| still.id == display)
                     .ok_or(Error::Unavailable)?;
-                if !valid_point(start) || !valid_point(end) || !contains(display.frame, start) {
-                    return Err(Error::Unavailable);
-                }
-                let rect = between(start, end);
-                if rect.width >= DRAG_THRESHOLD || rect.height >= DRAG_THRESHOLD {
-                    return display.image.crop(display.pixels(rect)?).map(Some);
+                if let Some(pixels) =
+                    gesture_pixels(display.frame, display.image.size(), start, end)?
+                {
+                    return display.image.crop(pixels).map(Some);
                 }
                 if let Some((_, image)) = self.target(end) {
                     return image.clone().map(Some).ok_or(Error::WindowUnavailable);

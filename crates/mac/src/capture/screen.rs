@@ -228,7 +228,7 @@ fn check_active(cancellation: &Cancellation) -> Result<(), Error> {
     }
 }
 
-fn shareable() -> Result<Retained<SCShareableContent>, Error> {
+pub(super) fn shareable() -> Result<Retained<SCShareableContent>, Error> {
     // Only immutable ScreenCaptureKit snapshot objects cross from the completion callback.
     struct Snapshot(Retained<SCShareableContent>);
     // SAFETY: The OS snapshot has no mutable API and does not have thread affinity. The receiver
@@ -383,7 +383,7 @@ fn shot(filter: &SCContentFilter, frame: Rect, kind: ShotKind) -> Result<Image, 
     receiver.recv().map_err(|_| Error::Capture)?
 }
 
-fn rgba_image(image: &CGImage, scale: f64) -> Result<Image, Error> {
+pub(super) fn rgba_image(image: &CGImage, scale: f64) -> Result<Image, Error> {
     let width = CGImage::width(Some(image));
     let height = CGImage::height(Some(image));
     let bitmap = Bitmap::new(width, height).ok_or(Error::Capture)?;
@@ -452,7 +452,7 @@ impl Bitmap {
     }
 }
 
-fn rect(value: CGRect) -> Rect {
+pub(super) fn rect(value: CGRect) -> Rect {
     Rect {
         x: value.origin.x,
         y: value.origin.y,
@@ -461,13 +461,13 @@ fn rect(value: CGRect) -> Rect {
     }
 }
 
-struct ListedWindow {
-    window: Window,
-    owner: u32,
-    shared: bool,
+pub(super) struct ListedWindow {
+    pub(super) window: Window,
+    pub(super) owner: u32,
+    pub(super) shared: bool,
 }
 
-fn front_to_back() -> Vec<ListedWindow> {
+pub(super) fn front_to_back() -> Vec<ListedWindow> {
     let Some(windows) = CGWindowListCopyWindowInfo(
         CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
         0,

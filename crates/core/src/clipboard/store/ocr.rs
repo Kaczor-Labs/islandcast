@@ -16,13 +16,23 @@ const IDLE_BEFORE_WORK: Duration = Duration::from_secs(2);
 const RETRY_DELAY: i64 = 30_000;
 const MAX_ATTEMPTS: u8 = 3;
 
+#[derive(Debug)]
+struct Pending {
+    entry: EntryId,
+    deadline: i64,
+    capture_ticket: u64,
+}
+
 /// Schedules a single recognition job at a time using caller-provided idle time and clock.
 #[derive(Debug, Default)]
 pub struct OcrQueue {
     generation: u64,
-    in_flight: Option<(EntryId, i64)>,
+    in_flight: Option<Pending>,
     retry: HashMap<EntryId, (u8, i64)>,
     earliest: Option<i64>,
+    /// The history's change count when a scan last found nothing to read. Until it moves, the
+    /// queue stays quiet, as the source's indexer sleeps until items change.
+    quiet: Option<u64>,
 }
 
 impl OcrQueue {
@@ -31,7 +41,45 @@ impl OcrQueue {
         self.generation = self.generation.wrapping_add(1);
         self.in_flight = None;
         self.earliest = None;
+        self.quiet = None;
         self.retry.clear();
+    }
+
+    /// Whether recognition may still have something to read, so History's timer keeps ticking.
+    pub fn has_work(&self, history: &History) -> bool {
+        if !history.settings.index_text
+            || !history.settings.history_enabled
+            || history.capture.secret_prompt_is_open()
+        {
+            return false;
+        }
+        if self.in_flight.is_some() {
+            return true;
+        }
+        history
+            .store_ref()
+            .is_ok_and(|store| self.quiet != Some(store.db.total_changes()))
+    }
+
+    /// Next one-shot wake when recognition has work left.
+    pub fn next_deadline(&self, history: &History, now: i64) -> Option<i64> {
+        if !self.has_work(history) {
+            return None;
+        }
+        if let Some(pending) = &self.in_flight {
+            return Some(pending.deadline);
+        }
+        self.earliest
+            .filter(|due| *due > now)
+            .or_else(|| {
+                self.retry
+                    .values()
+                    .filter_map(|(attempts, due)| {
+                        (*attempts < MAX_ATTEMPTS && *due > now).then_some(*due)
+                    })
+                    .min()
+            })
+            .or(Some(now))
     }
 
     /// Claims the newest eligible job if the system has been idle for two seconds.
@@ -46,12 +94,18 @@ impl OcrQueue {
             self.cancel();
             return Ok(None);
         }
-        if let Some((id, due)) = self.in_flight {
-            if now < due {
+        if history.capture.secret_prompt_is_open() {
+            return Ok(None);
+        }
+        let capture_ticket = history.capture.image_ticket();
+        if let Some(pending) = &self.in_flight {
+            if now < pending.deadline {
                 return Ok(None);
             }
+            if pending.capture_ticket == capture_ticket {
+                self.failed(pending.entry, now);
+            }
             self.in_flight = None;
-            self.failed(id, now);
         }
         if self.earliest.is_some_and(|due| now < due) {
             return Ok(None);
@@ -61,24 +115,36 @@ impl OcrQueue {
             return Ok(None);
         }
         let store = history.store_ref()?;
+        let changes = store.db.total_changes();
+        if self.quiet == Some(changes) {
+            return Ok(None);
+        }
         let mut statement = store.db.prepare(&format!(
             "SELECT {COLUMNS} FROM items i JOIN recency r USING(id) LEFT JOIN text_extractions t USING(id)
              WHERE i.kind IN (1, 2) AND t.id IS NULL ORDER BY r.rank DESC"
         ))?;
         let mut rows = statement.query([])?;
+        // Only rows still in history and waiting out their retry delay keep the queue awake.
+        let mut retrying = false;
         while let Some(row) = rows.next()? {
             let entry = super::read_entry(row, &store.images)?;
-            if self
-                .retry
-                .get(&entry.id)
-                .is_some_and(|(attempts, due)| *attempts >= MAX_ATTEMPTS || now < *due)
-            {
-                continue;
+            if let Some((attempts, due)) = self.retry.get(&entry.id) {
+                if *attempts >= MAX_ATTEMPTS {
+                    continue;
+                }
+                if now < *due {
+                    retrying = true;
+                    continue;
+                }
             }
             if let Some(source) = OcrSource::from_entry(&entry, &kind) {
                 self.generation = self.generation.wrapping_add(1);
                 let deadline = now.saturating_add(OCR_TIMEOUT_MS);
-                self.in_flight = Some((entry.id, deadline));
+                self.in_flight = Some(Pending {
+                    entry: entry.id,
+                    deadline,
+                    capture_ticket,
+                });
                 return Ok(Some(OcrJob {
                     entry: entry.id,
                     source,
@@ -87,6 +153,7 @@ impl OcrQueue {
                 }));
             }
         }
+        self.quiet = (!retrying).then_some(changes);
         Ok(None)
     }
 
@@ -98,10 +165,20 @@ impl OcrQueue {
         result: OcrResult,
         now: i64,
     ) -> Result<(), HistoryError> {
-        if job.generation != self.generation || self.in_flight != Some((job.entry, job.deadline)) {
+        let Some(pending) = &self.in_flight else {
+            return Ok(());
+        };
+        if job.generation != self.generation
+            || pending.entry != job.entry
+            || pending.deadline != job.deadline
+        {
             return Ok(());
         }
+        let capture_ticket = pending.capture_ticket;
         self.in_flight = None;
+        if capture_ticket != history.capture.image_ticket() {
+            return Ok(());
+        }
         self.earliest = Some(now.saturating_add(BACKGROUND_INTERVAL));
         if !history.settings.index_text || !history.settings.history_enabled {
             self.cancel();

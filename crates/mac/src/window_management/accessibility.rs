@@ -65,7 +65,6 @@ impl ExternalWindow {
                     .filter_map(|window| window.downcast::<AXUIElement>().ok())
                     .find(|window| eligible(window))
             })?;
-        set_timeout(&element, NORMAL_TIMEOUT);
         Some(Self { app, element })
     }
 
@@ -96,9 +95,9 @@ impl ExternalWindow {
         state
     }
 
-    pub(super) fn exit_fullscreen(&self) -> ExitFullscreen {
+    pub(super) fn request_fullscreen(&self, wanted: bool) -> ExitFullscreen {
         if settable(&self.element, FULLSCREEN) {
-            return if write_bool(&self.element, FULLSCREEN, false) {
+            return if write_bool(&self.element, FULLSCREEN, wanted) {
                 ExitFullscreen::Accepted
             } else {
                 ExitFullscreen::Unconfirmed
@@ -210,6 +209,8 @@ fn write(element: &AXUIElement, name: &str, value: &CFType) -> bool {
 }
 
 fn eligible(element: &AXUIElement) -> bool {
+    // A window does not inherit its application's timeout, so set it before the first request.
+    set_timeout(element, NORMAL_TIMEOUT);
     let role = attribute(element, "AXRole");
     role.as_deref()
         .and_then(CFType::downcast_ref::<CFString>)

@@ -12,8 +12,9 @@ use std::time::Duration;
 
 use islandcast_core::downloads_extras::Cancellation;
 use islandcast_core::downloads_extras::speech::{
-    COMPONENTS, DIRECTORY, Manifest, ManifestError, ModelFile, ModelProgress,
+    COMPONENTS, DIRECTORY, Manifest, ManifestError, ModelDigest, ModelFile, ModelProgress,
 };
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -79,25 +80,7 @@ impl Transfer for Network {
         let url = file.url();
         let size = file.size.to_string();
         let result = process::run(
-            Command::new("/usr/bin/curl")
-                .args([
-                    "--disable",
-                    "--noproxy",
-                    "*",
-                    "--proto",
-                    "=https",
-                    "--proto-redir",
-                    "=https",
-                    "--location",
-                    "--fail",
-                    "--progress-bar",
-                    "--show-error",
-                    "--max-filesize",
-                    &size,
-                    "--output",
-                ])
-                .arg(target)
-                .args(["--write-out", "\nHTTP %{http_code}\n", "--", &url]),
+            &mut file_request(&url, &size, target),
             Duration::MAX,
             cancellation,
             process::Capture::CombinedTail(8192),
@@ -120,6 +103,36 @@ impl Transfer for Network {
             Err(Error::Network)
         }
     }
+}
+
+fn file_request(url: &str, size: &str, target: &Path) -> Command {
+    let mut command = Command::new("/usr/bin/curl");
+    command
+        .args([
+            "--disable",
+            "--noproxy",
+            "*",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--location",
+            "--fail",
+            "--progress-bar",
+            "--show-error",
+            "--connect-timeout",
+            "15",
+            "--speed-time",
+            "60",
+            "--speed-limit",
+            "1",
+            "--max-filesize",
+            size,
+            "--output",
+        ])
+        .arg(target)
+        .args(["--write-out", "\nHTTP %{http_code}\n", "--", url]);
+    command
 }
 
 #[derive(Clone, Copy)]
@@ -332,31 +345,70 @@ fn verify(
     cancellation: &Cancellation,
 ) -> Result<(), Error> {
     check(cancellation)?;
-    let mut file = File::open(target)?;
+    let file = File::open(target)?;
     if file.metadata()?.len() != description.size {
         return Err(Error::Verification(description.path.clone()));
     }
-    if let Some(expected) = &description.sha256 {
-        let mut bytes = vec![0; 1024 * 1024];
-        let mut digest = Sha256::new();
-        loop {
-            check(cancellation)?;
-            let count = file.read(&mut bytes)?;
-            if count == 0 {
-                break;
-            }
-            digest.update(&bytes[..count]);
+    let (actual, expected) = match &description.digest {
+        ModelDigest::LfsSha256(expected) => {
+            let actual = hash_file(file, Sha256::new(), cancellation)?;
+            (lower_hex(&actual), expected)
         }
-        if !format!("{:x}", digest.finalize()).eq_ignore_ascii_case(expected) {
-            return Err(Error::Verification(description.path.clone()));
+        ModelDigest::GitBlob(expected) => {
+            let mut digest = Sha1::new();
+            digest.update(format!("blob {}\0", description.size));
+            let actual = hash_file(file, digest, cancellation)?;
+            (lower_hex(&actual), expected)
         }
+    };
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(Error::Verification(description.path.clone()));
     }
     Ok(())
+}
+
+fn lower_hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut hex, byte| {
+            hex.push(char::from(b"0123456789abcdef"[usize::from(byte >> 4)]));
+            hex.push(char::from(b"0123456789abcdef"[usize::from(byte & 15)]));
+            hex
+        })
+}
+
+fn hash_file<D: Digest>(
+    mut file: File,
+    mut digest: D,
+    cancellation: &Cancellation,
+) -> Result<sha2::digest::Output<D>, Error> {
+    let mut bytes = vec![0; 1024 * 1024];
+    loop {
+        check(cancellation)?;
+        let count = file.read(&mut bytes)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&bytes[..count]);
+    }
+    Ok(digest.finalize())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_file_transfer_bounds_connection_and_inactivity() {
+        let request = file_request("https://example.com/model", "1024", Path::new("model"));
+        let args: Vec<_> = request.get_args().collect();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--connect-timeout", "15"])
+        );
+        assert!(args.windows(2).any(|pair| pair == ["--speed-time", "60"]));
+        assert!(args.windows(2).any(|pair| pair == ["--speed-limit", "1"]));
+    }
 
     struct Fixture {
         mismatch: bool,
@@ -374,8 +426,13 @@ mod tests {
                 } else {
                     (*component).into()
                 };
-                serde_json::json!({"path": path, "type": "file", "size": 3,
-                    "lfs": {"oid": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}})
+                if path.ends_with(".json") {
+                    serde_json::json!({"path": path, "type": "file", "size": 3,
+                        "oid": "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f"})
+                } else {
+                    serde_json::json!({"path": path, "type": "file", "size": 3,
+                        "lfs": {"oid": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}})
+                }
             }).collect();
             Ok(serde_json::to_vec(&entries).unwrap())
         }
@@ -422,6 +479,24 @@ mod tests {
             Some(1.0)
         );
         assert_eq!(fixture.calls, COMPONENTS.len());
+    }
+
+    #[test]
+    fn rejects_a_corrupt_git_blob_with_the_expected_size() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("parakeet_vocab.json");
+        let description = ModelFile {
+            path: "parakeet_vocab.json".into(),
+            size: 3,
+            digest: ModelDigest::GitBlob("f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f".into()),
+        };
+        fs::write(&target, b"abc").unwrap();
+        verify(&target, &description, &Cancellation::default()).unwrap();
+        fs::write(&target, b"bad").unwrap();
+        assert!(matches!(
+            verify(&target, &description, &Cancellation::default()),
+            Err(Error::Verification(_))
+        ));
     }
 
     #[test]

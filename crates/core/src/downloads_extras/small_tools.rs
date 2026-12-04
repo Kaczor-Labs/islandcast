@@ -7,24 +7,25 @@ use url::Host;
 
 use super::queue::{http_url, links};
 use super::{Cancellation, Notice};
+use crate::clipboard::LinkRules;
+use crate::url_cleaner::{self, Outcome};
 
 const LETTERS: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ";
 const DIGITS: &[u8] = b"23456789";
 const SIGNS: &[u8] = b"!@#$*^&%";
 const LENGTH: usize = 24;
-const TRACKING: &[&str] = &[
-    "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "twclid", "ttclid",
-    "igshid", "igsh", "mc_cid", "mc_eid", "_ga", "_gl", "_hsenc", "_hsmi", "mkt_tok", "vero_id",
-    "ref_src", "ref_url", "spm",
-];
 
 /// A Small Tools failure the launcher can present independently from other errors.
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 pub enum Error {
     #[error("No link in the clipboard or the browser.")]
     NoLink,
+    #[error("No link in the clipboard.")]
+    NoClipboardLink,
     #[error("TinyURL did not return a short link.")]
     InvalidReply,
+    #[error("Could not shorten the link with TinyURL.")]
+    ShortenFailed,
     #[error("Could not copy to the clipboard.")]
     Clipboard,
     #[error("Allow Automation access to read the browser's address.")]
@@ -89,35 +90,7 @@ pub fn clean_link(link: &str) -> Option<String> {
     if !allowed {
         return None;
     }
-    let (before_fragment, fragment) = link
-        .split_once('#')
-        .map_or((link, None), |(url, frag)| (url, Some(frag)));
-    let Some((base, query)) = before_fragment.split_once('?') else {
-        return Some(link.to_owned());
-    };
-    let kept: Vec<_> = query
-        .split('&')
-        .filter(|part| {
-            let key = part.split('=').next().unwrap_or("");
-            let key = url::form_urlencoded::parse(key.as_bytes())
-                .next()
-                .map(|(key, _)| key.to_ascii_lowercase());
-            !key.is_some_and(|key| key.starts_with("utm_") || TRACKING.contains(&key.as_str()))
-        })
-        .collect();
-    if kept.len() == query.split('&').count() {
-        return Some(link.to_owned());
-    }
-    let mut clean = base.to_owned();
-    if !kept.is_empty() {
-        clean.push('?');
-        clean.push_str(&kept.join("&"));
-    }
-    if let Some(fragment) = fragment {
-        clean.push('#');
-        clean.push_str(fragment);
-    }
-    Some(clean)
+    Some(crate::clipboard::clean_web_link(link).unwrap_or_else(|| link.to_owned()))
 }
 
 /// Forms a TinyURL request for an eligible link.
@@ -183,28 +156,76 @@ pub struct Operation {
 }
 
 /// A single current Small Tools operation and its result ownership.
-#[derive(Debug, Default)]
-pub struct Operations(Operation);
+#[derive(Debug)]
+pub struct Operations<T = ()> {
+    current: Operation,
+    attachment: Option<T>,
+}
 
-impl Operations {
+impl<T> Default for Operations<T> {
+    fn default() -> Self {
+        Self {
+            current: Operation::default(),
+            attachment: None,
+        }
+    }
+}
+
+impl<T> Operations<T> {
+    /// Keeps a platform resource with its current operation.
+    pub fn attach(&mut self, operation: &Operation, resource: T) {
+        if self.is_current(operation) {
+            self.attachment = Some(resource);
+        }
+    }
+
+    /// Releases the native resource after the current operation completes.
+    pub fn detach(&mut self, operation: &Operation) {
+        if self.is_current(operation) {
+            self.attachment = None;
+        }
+    }
+
     /// Cancels the previous operation and reserves the current worker token.
     pub fn start(&mut self) -> Operation {
         self.stop();
-        self.0 = Operation {
-            generation: self.0.generation.wrapping_add(1),
+        self.current = Operation {
+            generation: self.current.generation.wrapping_add(1),
             cancellation: Cancellation::default(),
         };
-        self.0.clone()
+        self.current.clone()
     }
 
     /// Cancels the operation and invalidates its eventual result.
     pub fn stop(&mut self) {
-        self.0.cancellation.cancel();
+        self.current.cancellation.cancel();
+        self.attachment = None;
+    }
+
+    /// Copies the vetted link only while this operation still owns the foreground result.
+    pub fn complete_short_link(
+        &self,
+        operation: &Operation,
+        result: Result<String, Error>,
+        system: &mut impl System,
+    ) -> Option<Notice> {
+        if !self.is_current(operation) {
+            return None;
+        }
+        let result = result.and_then(|link| {
+            system.copy(&link, ClipboardVisibility::Ordinary)?;
+            Ok("Short Link Copied".into())
+        });
+        self.complete(operation, result)
+    }
+
+    fn is_current(&self, operation: &Operation) -> bool {
+        self.current.generation == operation.generation && !operation.cancellation.is_cancelled()
     }
 
     /// Returns the notice only while the result still belongs to the current operation.
     pub fn complete(&self, operation: &Operation, result: Result<String, Error>) -> Option<Notice> {
-        if self.0.generation != operation.generation || operation.cancellation.is_cancelled() {
+        if !self.is_current(operation) {
             return None;
         }
         Some(match result {
@@ -220,7 +241,7 @@ impl Operations {
     }
 }
 
-impl Drop for Operations {
+impl<T> Drop for Operations<T> {
     fn drop(&mut self) {
         self.stop();
     }
@@ -243,7 +264,20 @@ impl Operation {
         Ok("Password Copied".into())
     }
 
-    /// Finds, cleans, shortens and copies the first eligible link.
+    /// Cleans the clipboard's address and writes it back only when something was removed.
+    pub fn clean_url(&self, system: &mut impl System, rules: &LinkRules) -> Result<String, Error> {
+        match url_cleaner::clean_with(&system.clipboard().unwrap_or_default(), rules) {
+            Outcome::Cleaned(url) => {
+                self.check()?;
+                system.copy(&url, ClipboardVisibility::Ordinary)?;
+                Ok("Clean URL Copied".into())
+            }
+            Outcome::AlreadyClean => Ok("URL Already Clean".into()),
+            Outcome::NotUrl => Err(Error::NoClipboardLink),
+        }
+    }
+
+    /// Finds, cleans and shortens the first eligible link for foreground completion.
     pub fn shorten_link(&self, system: &mut impl System) -> Result<String, Error> {
         self.check()?;
         let link = match system.clipboard().as_deref().and_then(first_link) {
@@ -256,11 +290,14 @@ impl Operation {
         .ok_or(Error::NoLink)?;
         let request = tinyurl_request(&link).ok_or(Error::NoLink)?;
         self.check()?;
-        let (status, body) = system.shorten(&request, &self.cancellation)?;
-        let value = tinyurl_reply(status, &body)?;
+        let (status, body) = system
+            .shorten(&request, &self.cancellation)
+            .map_err(|error| match error {
+                Error::Cancelled | Error::NoLink => error,
+                _ => Error::ShortenFailed,
+            })?;
         self.check()?;
-        system.copy(value, ClipboardVisibility::Ordinary)?;
-        Ok("Short Link Copied".into())
+        tinyurl_reply(status, &body).map(str::to_owned)
     }
 }
 
@@ -304,6 +341,10 @@ mod tests {
             clean_link("https://example.com/a?%75TM_source=x&q=two%20words#top").as_deref(),
             Some("https://example.com/a?q=two%20words#top")
         );
+        assert_eq!(
+            clean_link("https://x.com/a/status/1?s=20&q=1").as_deref(),
+            Some("https://x.com/a/status/1?q=1")
+        );
         for link in [
             "http://localhost:3000",
             "http://%31%32%37.0.0.1/a",
@@ -334,9 +375,164 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct Board {
+        text: Option<String>,
+        written: Option<String>,
+        broken: bool,
+    }
+
+    impl System for Board {
+        fn clipboard(&mut self) -> Option<String> {
+            self.text.clone()
+        }
+        fn copy(&mut self, value: &str, _: ClipboardVisibility) -> Result<(), Error> {
+            if self.broken {
+                return Err(Error::Clipboard);
+            }
+            self.written = Some(value.to_owned());
+            Ok(())
+        }
+        fn browser_url(&mut self, _: &Cancellation) -> Result<Option<String>, Error> {
+            unreachable!()
+        }
+        fn shorten(&mut self, _: &str, _: &Cancellation) -> Result<(u16, Vec<u8>), Error> {
+            unreachable!()
+        }
+    }
+
+    #[derive(Default)]
+    struct Shortener {
+        error: Option<Error>,
+        copied: Vec<String>,
+    }
+
+    impl System for Shortener {
+        fn clipboard(&mut self) -> Option<String> {
+            Some("https://example.com".into())
+        }
+        fn copy(&mut self, value: &str, _visibility: ClipboardVisibility) -> Result<(), Error> {
+            self.copied.push(value.into());
+            Ok(())
+        }
+        fn browser_url(&mut self, _cancellation: &Cancellation) -> Result<Option<String>, Error> {
+            panic!("the clipboard contains a link")
+        }
+        fn shorten(
+            &mut self,
+            _request: &str,
+            _cancellation: &Cancellation,
+        ) -> Result<(u16, Vec<u8>), Error> {
+            self.error
+                .map_or_else(|| Ok((200, b"https://tinyurl.com/example".to_vec())), Err)
+        }
+    }
+
+    #[test]
+    fn clean_url_writes_only_a_changed_address() {
+        let operation = Operation::default();
+        let rules = LinkRules::default();
+        let mut board = Board {
+            text: Some("https://example.com/?q=1&utm_source=x".into()),
+            ..Board::default()
+        };
+        assert_eq!(
+            operation.clean_url(&mut board, &rules).as_deref(),
+            Ok("Clean URL Copied")
+        );
+        assert_eq!(board.written.as_deref(), Some("https://example.com/?q=1"));
+        let keep = LinkRules {
+            keep: "fbclid".into(),
+            ..LinkRules::default()
+        };
+        for (text, rules, result) in [
+            (
+                Some("https://example.com/"),
+                &rules,
+                Ok("URL Already Clean"),
+            ),
+            (
+                Some("https://example.com/?fbclid=1"),
+                &keep,
+                Ok("URL Already Clean"),
+            ),
+            (Some("hello"), &rules, Err(&Error::NoClipboardLink)),
+            (None, &rules, Err(&Error::NoClipboardLink)),
+        ] {
+            let mut board = Board {
+                text: text.map(Into::into),
+                ..Board::default()
+            };
+            assert_eq!(operation.clean_url(&mut board, rules).as_deref(), result);
+            assert_eq!(board.written, None);
+        }
+        let mut board = Board {
+            text: Some("https://example.com/?fbclid=1".into()),
+            broken: true,
+            ..Board::default()
+        };
+        assert_eq!(
+            operation.clean_url(&mut board, &rules),
+            Err(Error::Clipboard)
+        );
+    }
+
+    #[test]
+    fn stopping_small_tools_releases_the_attached_resource() {
+        let mut operations = Operations::default();
+        let retained = std::rc::Rc::new(());
+        let live = std::rc::Rc::downgrade(&retained);
+        let operation = operations.start();
+        operations.attach(&operation, retained);
+        assert!(live.upgrade().is_some());
+        operations.stop();
+        assert!(operation.cancellation.is_cancelled());
+        assert!(live.upgrade().is_none());
+    }
+
+    #[test]
+    fn shortening_leaves_clipboard_writes_to_the_current_operation() {
+        let mut operations = Operations::<()>::default();
+        let mut system = Shortener::default();
+        let old = operations.start();
+        let result = old.shorten_link(&mut system).unwrap();
+        assert!(system.copied.is_empty());
+        let current = operations.start();
+        assert!(
+            operations
+                .complete_short_link(&old, Ok(result), &mut system)
+                .is_none()
+        );
+        assert!(system.copied.is_empty());
+
+        let result = current.shorten_link(&mut system);
+        let notice = operations
+            .complete_short_link(&current, result, &mut system)
+            .unwrap();
+        assert_eq!(notice.text, "Short Link Copied");
+        assert_eq!(system.copied, ["https://tinyurl.com/example"]);
+    }
+
+    #[test]
+    fn tinyurl_network_errors_name_the_service_and_preserve_cancellation() {
+        let operation = Operation::default();
+        for error in [Error::Timeout, Error::Unavailable, Error::Cancelled] {
+            let mut system = Shortener {
+                error: Some(error),
+                ..Shortener::default()
+            };
+            let result = operation.shorten_link(&mut system).unwrap_err();
+            if error == Error::Cancelled {
+                assert_eq!(result, Error::Cancelled);
+            } else {
+                assert!(result.to_string().contains("TinyURL"), "{result}");
+            }
+        }
+    }
+
     #[test]
     fn superseded_and_cancelled_workers_do_not_post() {
-        let mut operations = Operations::default();
+        let mut operations = Operations::<()>::default();
         let old = operations.start();
         let new = operations.start();
         assert!(old.cancellation.is_cancelled());

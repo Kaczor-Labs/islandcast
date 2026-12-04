@@ -4,22 +4,30 @@
 // Tinycast/Features/WindowManagement/Service/WindowTarget.swift @ 788237c12519a29b27635d2c1b8e18a4b7cdcbec
 // Tinycast/Platform/FrontmostApp.swift @ 788237c12519a29b27635d2c1b8e18a4b7cdcbec
 
+// Tinycast/Palette/PaletteWindowController.swift @ ea30b309809b1337a7716c4239a28a119d831fc5
+
 //! Main-thread AppKit and Accessibility operations for window placement.
 
 mod accessibility;
 pub mod shortcuts;
 
+mod recorder;
+mod space;
+pub use crate::deadline::MainWake;
+pub use recorder::{Recorder, RecorderEvent};
+
 use std::ptr;
 
 use islandcast_core::Rect;
 use islandcast_core::window_management::{
-    ExitFullscreen, Screen, WindowBackend, WindowState, appkit_to_global, display_top,
+    ExitFullscreen, Screen, SpaceDirection, WindowBackend, WindowState, appkit_to_global,
+    display_top,
 };
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSApplication, NSRunningApplication, NSScreen, NSWindow, NSWindowCollectionBehavior,
-    NSWindowStyleMask, NSWorkspace,
+    NSApplication, NSApplicationActivationOptions, NSRunningApplication, NSScreen, NSWindow,
+    NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
@@ -49,8 +57,9 @@ impl RunningApp {
     }
 
     fn is_running(self) -> bool {
-        NSRunningApplication::runningApplicationWithProcessIdentifier(self.pid)
-            .is_some_and(|app| !app.isTerminated() && Self::capture(&app) == self)
+        self.launched_at.is_some()
+            && NSRunningApplication::runningApplicationWithProcessIdentifier(self.pid)
+                .is_some_and(|app| !app.isTerminated() && Self::capture(&app) == self)
     }
 }
 
@@ -121,6 +130,22 @@ impl MacWindowBackend {
         }
     }
 
+    /// Gives focus back to the window or application remembered before the launcher opened.
+    pub fn restore_focus(&self, focus: FocusSnapshot) {
+        let own = focus.own.and_then(|number| {
+            NSApplication::sharedApplication(self.main).windowWithWindowNumber(number)
+        });
+        if let Some(window) = own.filter(|window| window.isVisible()) {
+            window.makeKeyAndOrderFront(None);
+        } else if let Some(app) = focus
+            .external
+            .filter(|app| app.is_running())
+            .and_then(|app| NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid))
+        {
+            app.activateWithOptions(NSApplicationActivationOptions::empty());
+        }
+    }
+
     /// Returns the main screen's usable dimensions for a custom size editor snapshot.
     pub fn editor_reference_size(&self) -> Option<(f64, f64)> {
         let size = NSScreen::mainScreen(self.main)?.visibleFrame().size;
@@ -151,7 +176,7 @@ impl WindowBackend for MacWindowBackend {
             return Some(SelectedWindow(Surface::Own(window)));
         }
         let app = focus.external?;
-        if !request_accessibility() || !app.is_running() {
+        if !app.is_running() || !request_accessibility() || !app.is_running() {
             return None;
         }
         ExternalWindow::focused(app.pid).map(|window| SelectedWindow(Surface::External(window)))
@@ -186,16 +211,21 @@ impl WindowBackend for MacWindowBackend {
                 Some(WindowState {
                     frame,
                     can_move: window.isMovable(),
-                    can_resize: style.contains(NSWindowStyleMask::Resizable),
                     fullscreen: Some(style.contains(NSWindowStyleMask::FullScreen)),
                 })
             }
             Surface::External(window) => Some(WindowState {
                 frame,
                 can_move: window.can_move(),
-                can_resize: window.can_resize(),
                 fullscreen: window.fullscreen(),
             }),
+        }
+    }
+
+    fn can_resize(&mut self, window: &SelectedWindow) -> bool {
+        match &window.0 {
+            Surface::Own(window) => window.styleMask().contains(NSWindowStyleMask::Resizable),
+            Surface::External(window) => window.can_resize(),
         }
     }
 
@@ -219,24 +249,25 @@ impl WindowBackend for MacWindowBackend {
         }
     }
 
-    fn exit_fullscreen(&mut self, window: &SelectedWindow) -> ExitFullscreen {
+    fn fullscreen(&mut self, window: &SelectedWindow) -> Option<bool> {
         match &window.0 {
             Surface::Own(window) => {
-                let style = window.styleMask();
-                let blocked = NSWindowCollectionBehavior::FullScreenAuxiliary
-                    | NSWindowCollectionBehavior::FullScreenNone;
-                if !style.contains(NSWindowStyleMask::Resizable)
-                    || window.collectionBehavior().intersects(blocked)
-                {
-                    return ExitFullscreen::Unavailable;
-                }
-                if style.contains(NSWindowStyleMask::FullScreen) {
-                    window.toggleFullScreen(None);
-                }
-                ExitFullscreen::Accepted
+                Some(window.styleMask().contains(NSWindowStyleMask::FullScreen))
             }
-            Surface::External(window) => window.exit_fullscreen(),
+            Surface::External(window) => window.fullscreen(),
         }
+    }
+
+    fn exit_fullscreen(&mut self, window: &SelectedWindow) -> ExitFullscreen {
+        request_fullscreen(window, false)
+    }
+
+    fn enter_fullscreen(&mut self, window: &SelectedWindow) -> ExitFullscreen {
+        request_fullscreen(window, true)
+    }
+
+    fn switch_space(&mut self, direction: SpaceDirection) -> bool {
+        space::switch_space(direction)
     }
 
     fn prepare_resize(&mut self, window: &SelectedWindow) -> ResizeGuard {
@@ -292,5 +323,25 @@ fn from_native(rect: NSRect) -> Rect {
         y: rect.origin.y,
         width: rect.size.width,
         height: rect.size.height,
+    }
+}
+
+fn request_fullscreen(window: &SelectedWindow, wanted: bool) -> ExitFullscreen {
+    match &window.0 {
+        Surface::Own(window) => {
+            let style = window.styleMask();
+            let blocked = NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::FullScreenNone;
+            if !style.contains(NSWindowStyleMask::Resizable)
+                || window.collectionBehavior().intersects(blocked)
+            {
+                return ExitFullscreen::Unavailable;
+            }
+            if style.contains(NSWindowStyleMask::FullScreen) != wanted {
+                window.toggleFullScreen(None);
+            }
+            ExitFullscreen::Accepted
+        }
+        Surface::External(window) => window.request_fullscreen(wanted),
     }
 }

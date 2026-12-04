@@ -1,0 +1,26 @@
+# Backup
+
+Open **Settings → Backup** to export settings and local feature data as one `.islandcast` file. Choose that file to validate it and see what will be restored. **Restore and Restart** replaces the current settings and covered feature data.
+
+The Not Included rows separate external files, rebuildable caches and macOS permissions, with an explanation on each row’s info button.
+
+## Invariants
+
+- The [storage and backup matrix](core-facade.md#storage-and-backup-matrix) checks the format 2 payload and WAL snapshots on the pinned bundled SQLite engine.
+- The file is an AppleArchive with LZFSE compression. `manifest.json` names the Islandcast payload, format version, app version, creation date and file counts. The reader accepts exactly format 2 and checks the manifest against the staged files. App version is informational.
+- The backup owns `settings.json`, `launcher-ranking.json`, `hyper-key.json`, `archive-settings.json`, `bluetooth-settings.json` and the SQLite stores for Capture, Clipboard, Display & Sound, Downloads & Extras, Emoji, Keyboard & Mouse, Quicklinks and Window Management. It also carries local snippet Markdown and clipboard image blobs. When adding a store, update the backup inventory and round-trip test.
+- Each database is copied through SQLite's online backup API. Committed WAL data is included in the standalone snapshot. WAL, shared memory and rollback journals stay out of the archive and are cleared from the paths being replaced. The stores are snapshotted independently.
+- Clipboard image paths are relative to the store. Export leaves out a clip whose image is missing, removes its row from the staged history and reports the count; the rest of the backup goes out. A backup with a missing referenced image fails validation. Files linked from clipboard history, downloads, snippets in a custom folder outside the app's data folder, thumbnail and download caches, the boot-local Hyper Key recovery journal, the Mac Tools undo journal (`mac-tools-journal.json`), the chosen Script Commands folder (`script-commands-folder`) and macOS permissions stay on the original Mac.
+- Extraction writes only recognized relative paths in a private staging directory. Links and special entries are refused before extraction. Ownership, modes and extended attributes from the archive are never applied. Files keep their modification times.
+- Verify the manifest, settings, launcher ranking, database integrity, Quicklinks schema and records, all three Window Management tables, and clipboard image references before offering restore. Opening, cancelling and failed validation leave the live stores alone. The pending restore owns the staged contents after confirmation, so changing the chosen file cannot change what gets restored.
+- Clipboard history lives in `Clipboard`, the only place the app opens it. An archive whose history and images sit at the top level, the older layout, restores them into `Clipboard`; when an archive carries both layouts, the `Clipboard` copy wins.
+- Apply at startup under the data lock, before any store opens. Lay out image and snippet files, then database snapshots, then settings and launcher learning. Import the Window Management records into a fresh store. Install the complete directory in one swap. A failed install leaves the current directory in place and discards the queued copy. Cleanup errors after a successful install are logged. After a successful swap, the previous data directory stays beside the new one under a unique `.islandcast-before-restore-*` name for manual recovery. A restore receipt travels with the replacement directory. Startup uses it to finish cleanup without applying the same restore again. Startup also removes any `.islandcast-restore-*` stage a killed run left behind, and any `.islandcast-before-restore-*` replacement that was never swapped in.
+- This is a full snapshot of Islandcast's covered data. An absent covered item restores to the empty or default state. Unrelated entries already in the app data folder are preserved, including snippet symlinks unless the archive supplies a replacement at the same path.
+- Transcription sharing preferences and its Keychain token stay on this Mac. The archive allowlist excludes the preference file. Restoring a backup keeps existing local sharing preferences and cannot grant consent to open the port.
+- Backups are manual. There is no scheduled export, cloud sync, third-party import or migration from another app's payload.
+
+The backup rules live in `crates/core/src/backup` under the `storage` feature. Core exposes `queue_restore` and `install_pending` for the native host, which supplies the data lock and atomic directory swap. The AppleArchive adapter and swap live in `crates/mac/backup/src`. The GPUI app coordinates its file panels, staging and restart in `crates/app/src/backup.rs`.
+
+## Native host
+
+The native Backup Settings page validates and exports format 2 through a headless worker. Confirmation queues the staged payload, and the next app start applies it under the data lock before Settings or feature stores open. Closing the instance unlocks the data lock before its file closes, so a worker forked at that moment cannot keep it held. The restore status appears on the Backup page. The core receipt and stage sweep recover interruptions on either side of the swap.

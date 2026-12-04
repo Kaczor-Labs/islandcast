@@ -10,7 +10,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use csscolorparser_new::Color;
+use csscolorparser::Color;
 
 #[cfg(feature = "storage")]
 use super::{Store, StoreError};
@@ -126,8 +126,8 @@ pub fn calculate(query: &str, env: &Environment, rates: Option<&Rates>) -> Optio
     if query.is_empty() || query.graphemes(true).count() > 256 || Swatch::parse(query).is_some() {
         return None;
     }
-    if let Some((value, target)) = text_transform(query) {
-        return Some(super::calculator::card(query, "Text", target, value));
+    if let Some(card) = text_card(query) {
+        return Some(card);
     }
     let canonical = env.numbers.canonical(query)?;
     let canonical_env = Environment {
@@ -193,6 +193,12 @@ pub(super) fn numeric_display(number: &str, format: NumberFormat) -> String {
     format.localized(&result)
 }
 
+/// The card for a transform of quoted text, such as `length of "abc"`.
+pub(super) fn text_card(query: &str) -> Option<Calculation> {
+    let (value, target) = text_transform(query)?;
+    Some(super::calculator::card(query, "Text", target, value))
+}
+
 fn text_transform(query: &str) -> Option<(Value, &'static str)> {
     use unicode_segmentation::UnicodeSegmentation;
 
@@ -246,18 +252,22 @@ fn text_transform(query: &str) -> Option<(Value, &'static str)> {
         "lowercase" | "lower case" | "lower" => value.to_lowercase(),
         "reverse" | "reversed" => value.graphemes(true).rev().collect(),
         "trim" | "trimmed" => value.trim().into(),
-        "capitalize" | "capitalized" | "title case" => value
-            .split_whitespace()
-            .map(|word| {
-                let lower = word.to_lowercase();
-                let mut letters = lower.chars();
-                letters
-                    .next()
-                    .map(|first| format!("{}{}", first.to_uppercase(), letters.as_str()))
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
+        // Each word's first letter up and the rest down, keeping the text's own spacing, as
+        // Foundation's `capitalized` does (Tinycast/Features/Calculator/Model/CalcText.swift:54).
+        "capitalize" | "capitalized" | "title case" => {
+            let mut starts_word = true;
+            value
+                .chars()
+                .flat_map(|ch| {
+                    let first = std::mem::replace(&mut starts_word, ch.is_whitespace());
+                    if first {
+                        ch.to_uppercase().collect::<Vec<_>>()
+                    } else {
+                        ch.to_lowercase().collect()
+                    }
+                })
+                .collect()
+        }
         _ => {
             let words: Vec<_> = words.split_whitespace().collect();
             let [side @ ("first" | "last"), count, kind] = words.as_slice() else {
@@ -403,7 +413,10 @@ impl Rates {
             && crypto.target == fiat.source
         {
             for (code, price) in crypto.rates {
-                if usable(price) && usable(1.0 / price) {
+                if Self::crypto_codes().contains(&code.as_str())
+                    && usable(price)
+                    && usable(1.0 / price)
+                {
                     per_base.insert(code, 1.0 / price);
                     complete = true;
                 }
@@ -446,6 +459,53 @@ pub struct HistoryEntry {
     pub result: String,
 }
 
+impl HistoryEntry {
+    /// The answer without grouping commas, the form a copy pastes
+    /// (Tinycast/Features/Calculator/Service/CalculatorHistoryStore.swift:10).
+    pub fn copy_text(&self) -> String {
+        self.result.replace(',', "")
+    }
+
+    /// Whether a history search typed in `format` finds this row. History is stored canonical,
+    /// so the query is read in the same spelling and also meets the ungrouped answer
+    /// (Tinycast/Features/Calculator/UI/CalculatorHistoryScreen.swift:25 and
+    /// CalculatorHistoryStore.swift:82).
+    pub fn matches(&self, query: &str, format: NumberFormat) -> bool {
+        let query = query.trim();
+        if query.is_empty() {
+            return true;
+        }
+        let query = format
+            .canonical(query)
+            .unwrap_or_else(|| query.to_owned())
+            .to_lowercase();
+        [&self.expression, &self.result, &self.copy_text()]
+            .iter()
+            .any(|field| field.to_lowercase().contains(&query))
+    }
+}
+
+impl Calculation {
+    /// Returns localized copy text or a new query for the requested action.
+    pub fn action_text(&self, action: Action, format: NumberFormat) -> Option<String> {
+        let Value::Answer {
+            copy, chainable, ..
+        } = &self.value
+        else {
+            return None;
+        };
+        if action == Action::Chain && !chainable {
+            return None;
+        }
+        let copy = format.localized(copy);
+        Some(if action == Action::CopyExpression {
+            format!("{} = {copy}", format.localized_expression(&self.expression))
+        } else {
+            copy
+        })
+    }
+}
+
 #[cfg(feature = "storage")]
 impl Calculation {
     /// Records a copy or chain with English clipboard wording.
@@ -460,33 +520,33 @@ impl Calculation {
         action: Action,
         format: NumberFormat,
     ) -> Result<Option<String>, StoreError> {
-        let Value::Answer {
-            display,
-            copy,
-            chainable,
-        } = &self.value
+        let (Some(text), Value::Answer { display, .. }) =
+            (self.action_text(action, format), &self.value)
         else {
             return Ok(None);
         };
-        if action == Action::Chain && !chainable {
-            return Ok(None);
-        }
         let row = HistoryEntry {
             expression: self.expression.clone(),
             result: display.clone(),
         };
-        store.update::<Vec<HistoryEntry>, _>(HISTORY, |entries| {
+        record_history(store, row)?;
+        Ok(Some(text))
+    }
+}
+
+/// Records an accepted calculator result using its canonical display values.
+///
+/// # Errors
+/// Returns a storage error if the history cannot be updated.
+#[cfg(feature = "storage")]
+pub fn record_history(store: &mut Store, row: HistoryEntry) -> Result<(), StoreError> {
+    store.update::<Vec<HistoryEntry>, _>(HISTORY, |entries| {
+        if entries.first() != Some(&row) {
             entries.insert(0, row);
             entries.truncate(HISTORY_LIMIT);
-            Ok(())
-        })?;
-        let copy = format.localized(copy);
-        Ok(Some(if action == Action::CopyExpression {
-            format!("{} = {copy}", format.localized_expression(&self.expression))
-        } else {
-            copy
-        }))
-    }
+        }
+        Ok(())
+    })
 }
 
 #[cfg(feature = "storage")]
@@ -532,7 +592,7 @@ impl Swatch {
                 return None;
             }
         }
-        csscolorparser_new::parse(input).ok().map(Self)
+        csscolorparser::parse(input).ok().map(Self)
     }
 
     /// Returns color channels in RGBA order for the swatch surface.
@@ -552,7 +612,7 @@ impl Swatch {
         ]
         .into_iter()
         .filter(|format| {
-            self.0.a < 1.0
+            self.has_alpha()
                 || !matches!(
                     format,
                     ColorFormat::HexWithAlpha | ColorFormat::HslWithAlpha
@@ -560,9 +620,15 @@ impl Swatch {
         })
     }
 
+    /// Every notation states 8 bits, so alpha that rounds back to opaque is opaque
+    /// (Tinycast/Features/Clipboard/Model/ColorValue.swift:24).
+    fn has_alpha(&self) -> bool {
+        (self.0.a * 255.0).round() < 255.0
+    }
+
     /// Copies the shortest hex notation preserving alpha.
     pub fn primary(&self) -> String {
-        self.format(if self.0.a < 1.0 {
+        self.format(if self.has_alpha() {
             ColorFormat::HexWithAlpha
         } else {
             ColorFormat::Hex
@@ -645,6 +711,13 @@ mod tests {
                 .any(|format| format == ColorFormat::HslWithAlpha)
         );
         assert!(Swatch::parse("oklch(50% 0.1 40)").is_some());
+        let nearly_opaque = Swatch::parse("rgba(10, 20, 30, 0.999)").unwrap();
+        assert_eq!(nearly_opaque.primary(), "#0A141E");
+        assert!(
+            !nearly_opaque
+                .formats()
+                .any(|format| format == ColorFormat::HexWithAlpha)
+        );
         assert!(Swatch::parse("red").is_none());
         let value = calculate("12*4.5", &env, None).unwrap();
         let mut store = Store::memory();
@@ -656,6 +729,45 @@ mod tests {
             Some("12×4.5 = 54")
         );
         assert_eq!(history(&store).unwrap()[0].result, "54");
+    }
+
+    #[test]
+    fn history_keeps_one_row_per_repeated_copy_and_copies_without_grouping() {
+        let env = environment();
+        let mut store = Store::memory();
+        for query in ["12345*1", "12345*1", "2+2", "12345*1"] {
+            calculate(query, &env, None)
+                .unwrap()
+                .accept(&mut store, Action::Copy)
+                .unwrap();
+        }
+        let rows = history(&store).unwrap();
+        let results: Vec<_> = rows.iter().map(|row| row.result.as_str()).collect();
+        assert_eq!(results, ["12,345", "4", "12,345"]);
+        assert_eq!(rows[0].copy_text(), "12345");
+    }
+
+    #[test]
+    fn history_search_reads_the_query_in_the_active_format() {
+        let row = HistoryEntry {
+            expression: "12345.5*1".into(),
+            result: "12,345.5".into(),
+        };
+        let other = HistoryEntry {
+            expression: "617.25*20".into(),
+            result: "12,345".into(),
+        };
+        let german = NumberFormat::DECIMAL_COMMA;
+        for (query, format, expected) in [
+            ("", NumberFormat::ENGLISH, true),
+            ("12345", NumberFormat::ENGLISH, true),
+            ("12,345.5", NumberFormat::ENGLISH, true),
+            ("12.345,5", german, true),
+            ("99", NumberFormat::ENGLISH, false),
+        ] {
+            assert_eq!(row.matches(query, format), expected, "{query}");
+        }
+        assert!(other.matches("12345", NumberFormat::ENGLISH));
     }
 
     #[test]
@@ -679,6 +791,116 @@ mod tests {
                 "{query}: {value:?}"
             );
         }
+    }
+
+    #[test]
+    fn distinguishes_explicit_epoch_units_from_inferred_milliseconds() {
+        let env = environment();
+        for (query, expected) in [
+            ("unix 100000000000 to unix", "100000000000"),
+            ("unix 1500 ms to unix ms", "1500"),
+            ("timestamp 1500 milliseconds to unix ms", "1500"),
+        ] {
+            let card =
+                calculate(query, &env, None).unwrap_or_else(|| panic!("no answer for {query}"));
+            assert!(
+                matches!(card.value, Value::Answer { ref copy, .. } if copy == expected),
+                "{query}: {card:?}"
+            );
+        }
+        let bare = calculate("100000000000 to date", &env, None).unwrap();
+        let explicit = calculate("unix 100000000000 ms", &env, None).unwrap();
+        assert_eq!(bare.value, explicit.value);
+        assert!(calculate("unix 8210266876799999", &env, None).is_none());
+    }
+
+    #[test]
+    fn explicit_epoch_units_hold_across_the_inferred_milliseconds_threshold() {
+        use chrono::{DateTime, SecondsFormat, Utc};
+
+        fn old_epoch_heuristic(number: i64, milliseconds: bool) -> Option<DateTime<Utc>> {
+            if milliseconds || number.unsigned_abs() >= 100_000_000_000 {
+                DateTime::from_timestamp_millis(number)
+            } else {
+                DateTime::from_timestamp(number, 0)
+            }
+        }
+
+        let env = Environment {
+            time_zone: "UTC".into(),
+            ..environment()
+        };
+        let copy = |query: &str| match calculate(query, &env, None)
+            .unwrap_or_else(|| panic!("no answer for {query}"))
+            .value
+        {
+            Value::Answer { copy, .. } => copy,
+            other => panic!("{query}: {other:?}"),
+        };
+        let mut old_mismatches = Vec::new();
+        for (number, bare_is_millis) in [
+            (1_500, false),
+            (10_000_000_000, false),
+            (99_999_999_999, false),
+            (100_000_000_000, true),
+            (100_000_000_001, true),
+            (200_000_000_000, true),
+        ] {
+            let expected_seconds = DateTime::from_timestamp(number, 0).unwrap();
+            let expected_millis = DateTime::from_timestamp_millis(number).unwrap();
+            let text = number.to_string();
+            for (source, target) in [
+                (format!("unix {number}"), "unix"),
+                (format!("{number} unix"), "unix"),
+                (format!("timestamp {number}"), "unix s"),
+                (format!("unix {number} seconds"), "unix"),
+                (format!("{number} timestamp s"), "unix seconds"),
+            ] {
+                assert_eq!(
+                    copy(&format!("{source} to iso")),
+                    expected_seconds.to_rfc3339_opts(SecondsFormat::Secs, false),
+                    "{source}"
+                );
+                assert_eq!(copy(&format!("{source} to {target}")), text, "{source}");
+            }
+            for (source, target) in [
+                (format!("unix ms {number}"), "unix ms"),
+                (format!("unix {number} ms"), "unix ms"),
+                (format!("{number} timestamp milliseconds"), "timestamp ms"),
+            ] {
+                assert_eq!(
+                    copy(&format!("{source} to iso")),
+                    expected_millis.to_rfc3339_opts(SecondsFormat::Secs, false),
+                    "{source}"
+                );
+                assert_eq!(copy(&format!("{source} to {target}")), text, "{source}");
+            }
+            let expected_bare = if bare_is_millis {
+                expected_millis
+            } else {
+                expected_seconds
+            }
+            .to_rfc3339_opts(SecondsFormat::Secs, true);
+            assert_eq!(
+                copy(&format!("{number} to date")),
+                copy(&format!("{expected_bare} to date")),
+                "{number}"
+            );
+            for (milliseconds, expected) in [(false, expected_seconds), (true, expected_millis)] {
+                if old_epoch_heuristic(number, milliseconds) != Some(expected) {
+                    old_mismatches.push((number, milliseconds));
+                }
+            }
+        }
+        assert_eq!(
+            old_mismatches,
+            [
+                (100_000_000_000, false),
+                (100_000_000_001, false),
+                (200_000_000_000, false),
+            ],
+            "the old heuristic must misread explicit seconds as milliseconds"
+        );
     }
 
     #[test]

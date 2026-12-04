@@ -61,12 +61,15 @@ fn draft(name: &str) -> SizeDraft {
 fn settings_list_and_search_use_stable_ids_without_preloaded_data() {
     let store = WindowStore::in_memory().unwrap();
     let rows = store.actions().unwrap();
-    assert_eq!(rows.len(), 11);
+    assert_eq!(rows.len(), BuiltIn::ALL.len());
     assert_eq!(rows[0].id.to_string(), "window-command:left-half");
-    assert_eq!(rows[10].id, ActionId::BuiltIn(BuiltIn::CenterTwoThirds));
+    assert_eq!(
+        rows.last().unwrap().id,
+        ActionId::BuiltIn(BuiltIn::NextSpace)
+    );
     assert!(rows.iter().all(|row| row.shortcut.is_none()));
     assert_eq!(store.search("  CENTER ").unwrap()[0].title, "Center");
-    assert!(store.search("restore").unwrap().is_empty());
+    assert_eq!(store.search("restore").unwrap()[0].title, "Restore Window");
     assert_eq!(store.settings().unwrap(), Settings::default());
     store.set_settings(Settings::default().with_gap(7)).unwrap();
     assert_eq!(store.settings().unwrap().gap, 7);
@@ -106,6 +109,7 @@ fn sizes_trim_sort_edit_delete_and_reopen_from_disk() {
         .set_settings(Settings {
             enabled: true,
             gap: 8,
+            ..Default::default()
         })
         .unwrap();
     drop(store);
@@ -165,7 +169,10 @@ fn backups_clean_invalid_and_duplicate_rows_and_read_missing_offsets() {
     assert_eq!(saved[0].draft.spec.offset, Offset::default());
     assert_eq!(
         store.active_shortcuts().unwrap(),
-        [(ActionId::Custom(saved[0].id), chord(18))]
+        [
+            (ActionId::BuiltIn(BuiltIn::Restore), chord(19)),
+            (ActionId::Custom(saved[0].id), chord(18)),
+        ]
     );
 
     let export = store.export_backup().unwrap();
@@ -197,6 +204,7 @@ fn conflict_keeps_old_binding_and_disable_only_unregisters() {
         .set_settings(Settings {
             enabled: true,
             gap: 0,
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(
@@ -259,7 +267,11 @@ fn modifier_taps_advance_without_a_real_clock() {
             key,
             taps: TapCount::Double,
         });
-        let mut capture = ModifierTaps::new(TapMode::Capture, HeldModifiers::default());
+        let mut capture = ModifierTaps::new(
+            TapMode::Capture,
+            HeldModifiers::default(),
+            HeldModifiers::default(),
+        );
         assert_eq!(capture.event(keys([key]), at(0)), None);
         assert_eq!(capture.event(keys([]), at(50)), None);
         assert_eq!(capture.deadline(), Some(at(620)));
@@ -276,7 +288,11 @@ fn modifier_taps_advance_without_a_real_clock() {
         assert_eq!(capture.advance(at(2319)), None);
         assert_eq!(capture.advance(at(2320)), single);
 
-        let mut dispatch = ModifierTaps::new(TapMode::Dispatch, HeldModifiers::default());
+        let mut dispatch = ModifierTaps::new(
+            TapMode::Dispatch,
+            HeldModifiers::default(),
+            HeldModifiers::default(),
+        );
         assert_eq!(dispatch.event(keys([key]), at(0)), None);
         assert_eq!(dispatch.event(keys([]), at(50)), single);
         assert_eq!(dispatch.event(keys([key]), at(1000)), None);
@@ -333,7 +349,11 @@ enum Call {
 
 struct Fake {
     screen: Screen,
+    second: Option<Screen>,
+    unreadable: bool,
     state: WindowState,
+    can_resize: bool,
+    resize_checks: usize,
     available: bool,
     exit: ExitFullscreen,
     min_width: f64,
@@ -347,12 +367,15 @@ impl Default for Fake {
     fn default() -> Self {
         Self {
             screen: display(rect(0.0, 0.0, 1440.0, 900.0)),
+            second: None,
+            unreadable: false,
             state: WindowState {
                 frame: rect(100.0, 100.0, 600.0, 400.0),
                 can_move: true,
-                can_resize: true,
                 fullscreen: Some(false),
             },
+            can_resize: true,
+            resize_checks: 0,
             available: true,
             exit: ExitFullscreen::Accepted,
             min_width: 1.0,
@@ -375,11 +398,19 @@ impl WindowBackend for Fake {
     }
 
     fn screens(&mut self) -> Vec<Screen> {
-        vec![self.screen]
+        [Some(self.screen), self.second]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     fn state(&mut self, _: &u32) -> Option<WindowState> {
-        Some(self.state)
+        (!self.unreadable).then_some(self.state)
+    }
+
+    fn can_resize(&mut self, _: &u32) -> bool {
+        self.resize_checks += 1;
+        self.can_resize
     }
 
     fn frame(&mut self, _: &u32) -> Option<Rect> {
@@ -394,6 +425,11 @@ impl WindowBackend for Fake {
     fn exit_fullscreen(&mut self, _: &u32) -> ExitFullscreen {
         self.calls.push(Call::Exit);
         self.exit
+    }
+
+    fn enter_fullscreen(&mut self, _: &u32) -> ExitFullscreen {
+        self.state.fullscreen = Some(true);
+        ExitFullscreen::Accepted
     }
 
     fn prepare_resize(&mut self, _: &u32) {}
@@ -419,7 +455,13 @@ impl WindowBackend for Fake {
 
 fn enabled(gap: u8) -> WindowStore {
     let store = WindowStore::in_memory().unwrap();
-    store.set_settings(Settings { enabled: true, gap }).unwrap();
+    store
+        .set_settings(Settings {
+            enabled: true,
+            gap,
+            ..Default::default()
+        })
+        .unwrap();
     store
 }
 
@@ -553,8 +595,10 @@ fn constrained_windows_reseat_the_landed_size_and_rollback_failed_positions() {
 #[test]
 fn fixed_size_windows_only_move_and_repeated_halves_stay_put() {
     let store = enabled(10);
-    let mut system = Fake::default();
-    system.state.can_resize = false;
+    let mut system = Fake {
+        can_resize: false,
+        ..Fake::default()
+    };
     system.state.frame.width = 1800.0;
     let mut runner = WindowRunner::default();
     let action = built_in(BuiltIn::RightHalf);
@@ -591,6 +635,9 @@ fn fullscreen_settles_against_fresh_displays_and_a_new_command_cancels_the_old_o
         panic!("expected fullscreen continuation");
     };
     assert_eq!(old.at, at(750));
+    let old_task = std::rc::Rc::new(());
+    let cancelled = std::rc::Rc::downgrade(&old_task);
+    let mut tasks = vec![(old, old_task)];
     assert_eq!(
         runner.resume(&mut system, old, || at(700)),
         RunOutcome::Pending(old)
@@ -601,6 +648,10 @@ fn fullscreen_settles_against_fresh_displays_and_a_new_command_cancels_the_old_o
     else {
         panic!("expected replacement fullscreen continuation");
     };
+    tasks.push((next, std::rc::Rc::new(())));
+    runner.retain_pending(&mut tasks);
+    assert!(cancelled.upgrade().is_none());
+    assert_eq!(tasks[0].0, next);
     assert_eq!(
         runner.resume(&mut system, old, || at(750)),
         RunOutcome::Ignored
@@ -787,4 +838,237 @@ fn custom_size_offsets_are_applied_before_clamping() {
         run("5000", "5000", None, (None, None)),
         RunOutcome::Applied(rect(0.0, 0.0, 1440.0, 900.0))
     );
+}
+
+#[test]
+fn a_nudge_never_writes_size_and_restore_uses_the_pre_action_frame() {
+    let store = enabled(0);
+    let mut system = Fake::default();
+    let mut runner = WindowRunner::default();
+    let original = system.state.frame;
+    let moved = rect(28.0, 100.0, 600.0, 400.0);
+    assert_eq!(
+        runner
+            .run(
+                &store,
+                &mut system,
+                None,
+                built_in(BuiltIn::MoveLeft),
+                || at(0)
+            )
+            .unwrap(),
+        RunOutcome::Applied(moved),
+    );
+    assert_eq!(system.resize_checks, 0);
+    assert_eq!(
+        system.calls,
+        [Call::Resolve(None), Call::Position(moved.x, moved.y)]
+    );
+    assert_eq!(
+        runner
+            .run(
+                &store,
+                &mut system,
+                None,
+                built_in(BuiltIn::Restore),
+                || at(1)
+            )
+            .unwrap(),
+        RunOutcome::Applied(original),
+    );
+    assert_eq!(system.state.frame, original);
+}
+
+#[test]
+fn restore_keeps_its_original_frame_after_a_native_fullscreen_exit() {
+    let store = enabled(0);
+    let mut system = Fake::default();
+    let mut runner = WindowRunner::default();
+    let original = system.state.frame;
+    let mut run = |system: &mut Fake, command| {
+        runner
+            .run(&store, system, None, built_in(command), || at(0))
+            .unwrap()
+    };
+
+    assert!(matches!(
+        run(&mut system, BuiltIn::LeftHalf),
+        RunOutcome::Applied(_)
+    ));
+    assert_eq!(
+        run(&mut system, BuiltIn::ToggleFullscreen),
+        RunOutcome::Invoked
+    );
+    system.state.fullscreen = Some(false);
+    assert_eq!(
+        run(&mut system, BuiltIn::Restore),
+        RunOutcome::Applied(original)
+    );
+}
+
+#[test]
+fn a_manual_move_replaces_the_restore_point_for_that_window() {
+    let store = enabled(0);
+    let mut system = Fake::default();
+    let mut runner = WindowRunner::default();
+    runner
+        .run(
+            &store,
+            &mut system,
+            None,
+            built_in(BuiltIn::LeftHalf),
+            || at(0),
+        )
+        .unwrap();
+    let manual = rect(80.0, 75.0, 400.0, 300.0);
+    system.state.frame = manual;
+    runner
+        .run(
+            &store,
+            &mut system,
+            None,
+            built_in(BuiltIn::BottomRightQuarter),
+            || at(1),
+        )
+        .unwrap();
+    assert_eq!(
+        runner
+            .run(
+                &store,
+                &mut system,
+                None,
+                built_in(BuiltIn::Restore),
+                || at(2)
+            )
+            .unwrap(),
+        RunOutcome::Applied(manual),
+    );
+}
+
+#[test]
+fn a_fullscreen_window_is_checked_for_a_writable_position_after_it_leaves_fullscreen() {
+    let store = enabled(0);
+    let mut system = Fake::default();
+    system.state.fullscreen = Some(true);
+    system.state.can_move = false;
+    let mut runner = WindowRunner::default();
+    let RunOutcome::Pending(settle) = runner
+        .run(
+            &store,
+            &mut system,
+            None,
+            built_in(BuiltIn::LeftHalf),
+            || at(0),
+        )
+        .unwrap()
+    else {
+        panic!("the source leaves fullscreen before it checks the position");
+    };
+    system.state.fullscreen = Some(false);
+    system.state.can_move = true;
+    assert_eq!(
+        runner.resume(&mut system, settle, || at(750)),
+        RunOutcome::Applied(rect(0.0, 0.0, 720.0, 900.0))
+    );
+}
+
+#[test]
+fn a_fullscreen_display_move_reenters_fullscreen_when_its_destination_is_gone() {
+    let store = enabled(0);
+    let mut system = Fake {
+        second: Some(display(rect(1440.0, 0.0, 1440.0, 900.0))),
+        ..Fake::default()
+    };
+    system.state.fullscreen = Some(true);
+    let mut runner = WindowRunner::default();
+    let RunOutcome::Pending(settle) = runner
+        .run(
+            &store,
+            &mut system,
+            None,
+            built_in(BuiltIn::NextDisplay),
+            || at(0),
+        )
+        .unwrap()
+    else {
+        panic!("expected fullscreen continuation");
+    };
+    system.state.fullscreen = Some(false);
+    system.second = None;
+    assert_eq!(
+        runner.resume(&mut system, settle, || at(750)),
+        RunOutcome::Ignored
+    );
+    assert_eq!(system.state.fullscreen, Some(true));
+}
+
+#[test]
+fn toggle_fullscreen_does_not_need_the_window_geometry() {
+    let store = enabled(0);
+    let mut system = Fake {
+        unreadable: true,
+        ..Fake::default()
+    };
+    let mut runner = WindowRunner::default();
+    assert_eq!(
+        runner
+            .run(
+                &store,
+                &mut system,
+                None,
+                built_in(BuiltIn::ToggleFullscreen),
+                || at(0)
+            )
+            .unwrap(),
+        RunOutcome::Invoked
+    );
+    assert_eq!(system.state.fullscreen, Some(true));
+}
+
+#[test]
+fn a_double_tap_only_binding_arms_no_single_tap_timer() {
+    let key = ModifierKey::ALL[0];
+    let bound: HeldModifiers = [key].into_iter().collect();
+    let double = Some(Shortcut::Modifier {
+        key,
+        taps: TapCount::Double,
+    });
+    let mut dispatch = ModifierTaps::new(TapMode::Dispatch, HeldModifiers::default(), bound);
+    assert_eq!(dispatch.event(keys([key]), at(0)), None);
+    assert_eq!(dispatch.event(keys([]), at(50)), None);
+    assert_eq!(dispatch.deadline(), None);
+    assert_eq!(dispatch.event(keys([key]), at(200)), None);
+    assert_eq!(dispatch.event(keys([]), at(250)), double);
+
+    // With the single tap bound too, the first tap waits to see whether a second follows.
+    let mut both = ModifierTaps::new(TapMode::Dispatch, bound, bound);
+    assert_eq!(both.event(keys([key]), at(0)), None);
+    assert_eq!(both.event(keys([]), at(50)), None);
+    assert_eq!(both.deadline(), Some(at(620)));
+}
+
+#[test]
+fn canonically_equivalent_size_names_are_one_name() {
+    // A composed é and an e followed by a combining acute accent.
+    let mut store = WindowStore::in_memory().unwrap();
+    store.create_size(draft("Caf\u{e9}")).unwrap();
+    assert!(matches!(
+        store.create_size(draft("CAFE\u{301}")),
+        Err(StoreError::DuplicateName)
+    ));
+
+    let size = |id, name| {
+        json!({
+            "id": id, "name": name, "width": { "value": 50, "unit": "percent" },
+            "height": { "value": 50, "unit": "percent" }, "anchor": "center"
+        })
+    };
+    let backup = json!({
+        "sizes": [
+            size("f0206e6a-28d0-4127-aa5c-19f602ea6835", "Caf\u{e9}"),
+            size("876c093b-512e-4e3e-a2e4-e35deb49b9c9", "cafe\u{301}"),
+        ]
+    });
+    store.import_backup(&backup.to_string()).unwrap();
+    assert_eq!(store.custom_sizes().unwrap().len(), 1);
 }

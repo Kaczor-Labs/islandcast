@@ -1,11 +1,16 @@
 //! Native still capture, Vision, clipboard, eyedropper and file dialogs.
 
+pub mod recording;
+mod recording_events;
+mod recording_file;
 mod screen;
+mod surface;
 mod text;
 
 use std::ffi::CStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Once};
 
 use block2::RcBlock;
 use chrono::Local;
@@ -24,13 +29,17 @@ use objc2_foundation::{
 };
 
 pub use screen::{pointer, request_screen_access, screen_access};
+pub use surface::{
+    NoticeInteraction, editor_screen, key_event_source, selection_frame, set_notice_interaction,
+    surface,
+};
 pub use text::SystemText;
 
 /// Native adapter. Supply the IDs of selector/editor surfaces to exclude from every capture.
 #[derive(Debug, Default)]
 pub struct Mac {
     private_windows: Vec<u32>,
-    warm: std::sync::Once,
+    warm: Arc<Once>,
 }
 
 impl Mac {
@@ -38,7 +47,15 @@ impl Mac {
     pub fn new(private_windows: Vec<u32>) -> Self {
         Self {
             private_windows,
-            warm: std::sync::Once::new(),
+            warm: Arc::default(),
+        }
+    }
+
+    /// Keep a shared recognizer warm-up while excluding the windows open for this capture.
+    pub fn with_private_windows(&self, private_windows: Vec<u32>) -> Self {
+        Self {
+            private_windows,
+            warm: self.warm.clone(),
         }
     }
 }
@@ -138,10 +155,15 @@ impl System for Mac {
     }
 
     fn screenshot_stem(&self) -> String {
-        Local::now()
-            .format("Screenshot %Y-%m-%d at %H.%M.%S")
-            .to_string()
+        screenshot_stem()
     }
+}
+
+/// Local-time screenshot filename without its extension.
+pub fn screenshot_stem() -> String {
+    Local::now()
+        .format("Screenshot %Y-%m-%d at %H.%M.%S")
+        .to_string()
 }
 
 /// Apply the sharing switch to app windows; capture surfaces remain private.
@@ -212,7 +234,8 @@ pub fn choose_screenshot_folder(
     panel.setCanChooseFiles(false);
     panel.setAllowsMultipleSelection(false);
     panel.setCanCreateDirectories(true);
-    panel.setDirectoryURL(current.and_then(file_url).as_deref());
+    panel.setLevel(objc2_app_kit::NSStatusWindowLevel + 3);
+    panel.setDirectoryURL(current.and_then(|path| file_url(path, true)).as_deref());
     begin_panel(&panel, callback);
 }
 
@@ -228,9 +251,9 @@ pub fn choose_save_as(
     };
     let panel = NSSavePanel::savePanel(main);
     panel.setCanCreateDirectories(true);
-    panel.setDirectoryURL(folder.and_then(file_url).as_deref());
+    panel.setDirectoryURL(folder.and_then(|path| file_url(path, true)).as_deref());
     panel.setNameFieldStringValue(&NSString::from_str(name));
-    panel.setLevel(objc2_app_kit::NSModalPanelWindowLevel);
+    panel.setLevel(objc2_app_kit::NSStatusWindowLevel + 3);
     // SAFETY: The framework exports this immutable file type.
     let png = unsafe { objc2_uniform_type_identifiers::UTTypePNG };
     panel.setAllowedContentTypes(&objc2_foundation::NSArray::from_slice(&[png]));
@@ -260,13 +283,13 @@ fn file_path(url: &NSURL) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
 }
 
-fn file_url(path: &Path) -> Option<objc2::rc::Retained<NSURL>> {
+fn file_url(path: &Path, is_directory: bool) -> Option<objc2::rc::Retained<NSURL>> {
     let bytes = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: The path is NUL terminated and remains alive for the initializer.
     Some(unsafe {
         NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(
             std::ptr::NonNull::new(bytes.as_ptr().cast_mut())?,
-            true,
+            is_directory,
             None,
         )
     })

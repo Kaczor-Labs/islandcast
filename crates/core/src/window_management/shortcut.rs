@@ -8,40 +8,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// Physical modifiers in a recorded chord.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
-pub struct Modifiers {
-    pub command: bool,
-    pub option: bool,
-    pub control: bool,
-    pub shift: bool,
-    pub function: bool,
-}
+use crate::chord::{self, Capture};
 
-impl Modifiers {
-    fn commanding(self) -> bool {
-        self.command || self.option || self.control || self.function
-    }
-}
-
-/// A physical macOS key code and its normalized modifier flags.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-pub struct Chord {
-    pub key_code: u16,
-    pub modifiers: Modifiers,
-}
-
-impl Chord {
-    /// Returns whether the key is bindable under the recorder's chord rules.
-    pub fn is_valid(self) -> bool {
-        // macOS virtual key codes for F1 through F20.
-        const FUNCTION_KEYS: [u16; 20] = [
-            122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80,
-            90,
-        ];
-        self.modifiers.commanding() || FUNCTION_KEYS.contains(&self.key_code)
-    }
-}
+pub use crate::chord::{Chord, Modifiers};
 
 /// A physical modifier, with the two sides distinguished where macOS reports them separately.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -108,6 +77,33 @@ pub enum Shortcut {
 }
 
 impl Shortcut {
+    /// Returns the keycaps for a result row or a shortcut field.
+    pub fn keycaps(self) -> Vec<String> {
+        use crate::chord::GLOBE_GLYPH;
+
+        match self {
+            Shortcut::Chord(chord) => chord.keycaps(),
+            Shortcut::Modifier { key, taps } => {
+                let (side, glyph) = match key {
+                    ModifierKey::LeftCommand => (Some("L"), "⌘"),
+                    ModifierKey::RightCommand => (Some("R"), "⌘"),
+                    ModifierKey::LeftOption => (Some("L"), "⌥"),
+                    ModifierKey::RightOption => (Some("R"), "⌥"),
+                    ModifierKey::LeftControl => (Some("L"), "⌃"),
+                    ModifierKey::RightControl => (Some("R"), "⌃"),
+                    ModifierKey::LeftShift => (Some("L"), "⇧"),
+                    ModifierKey::RightShift => (Some("R"), "⇧"),
+                    ModifierKey::Function => (None, GLOBE_GLYPH),
+                };
+                side.into_iter()
+                    .chain([glyph])
+                    .chain((taps == TapCount::Double).then_some("×2"))
+                    .map(str::to_owned)
+                    .collect()
+            }
+        }
+    }
+
     /// Validates a binding read from storage or received from the recorder.
     pub fn is_valid(self) -> bool {
         match self {
@@ -128,17 +124,11 @@ pub enum CaptureKey {
 
 /// Applies the recorder's Escape, Delete and ordinary chord rules.
 pub fn capture_key(chord: Chord) -> CaptureKey {
-    if chord.modifiers == Modifiers::default() {
-        match chord.key_code {
-            53 => return CaptureKey::Cancel,
-            51 | 117 => return CaptureKey::Clear,
-            _ => {}
-        }
-    }
-    if chord.is_valid() {
-        CaptureKey::Bind(Shortcut::Chord(chord))
-    } else {
-        CaptureKey::Ignore
+    match chord::capture(chord) {
+        Capture::Ignore => CaptureKey::Ignore,
+        Capture::Cancel => CaptureKey::Cancel,
+        Capture::Clear => CaptureKey::Clear,
+        Capture::Bind(chord) => CaptureKey::Bind(Shortcut::Chord(chord)),
     }
 }
 
@@ -187,6 +177,7 @@ pub enum TapEvent {
 #[derive(Debug)]
 pub struct ModifierTaps {
     mode: TapMode,
+    single_bindings: HeldModifiers,
     double_bindings: HeldModifiers,
     held: HeldModifiers,
     pressed: Option<(ModifierKey, Duration)>,
@@ -199,10 +190,16 @@ impl ModifierTaps {
     const BETWEEN: Duration = Duration::from_millis(300);
     const SINGLE_DELAY: Duration = Duration::from_millis(570);
 
-    /// Starts with the keyboard released and the specified double tap dispatch bindings.
-    pub fn new(mode: TapMode, double_bindings: HeldModifiers) -> Self {
+    /// Starts with the keyboard released and the specified single and double tap dispatch
+    /// bindings.
+    pub fn new(
+        mode: TapMode,
+        single_bindings: HeldModifiers,
+        double_bindings: HeldModifiers,
+    ) -> Self {
         Self {
             mode,
+            single_bindings,
             double_bindings,
             held: HeldModifiers::default(),
             pressed: None,
@@ -278,7 +275,10 @@ impl ModifierTaps {
         } else if double && double_enabled {
             TapCount::Double
         } else if double_enabled {
-            self.pending = Some((key, now.saturating_add(Self::SINGLE_DELAY)));
+            // The source waits for a second tap only when the single tap runs something.
+            if capture || self.single_bindings.contains(key) {
+                self.pending = Some((key, now.saturating_add(Self::SINGLE_DELAY)));
+            }
             return None;
         } else {
             self.last_release = None;

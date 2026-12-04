@@ -10,10 +10,11 @@ pub(super) type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 const VERSION: i32 = 1;
 
-pub(super) fn open(folder: &Path) -> Result<Connection, Failure> {
+pub(crate) fn open(folder: &Path) -> Result<Connection, Failure> {
     fs::create_dir_all(folder)?;
     let mut connection = Connection::open(folder.join("quicklinks.sqlite3"))?;
     connection.busy_timeout(Duration::ZERO)?;
+    crate::cache::limit_page_cache(&connection, crate::cache::SMALL_STORE_KIB)?;
     let version = version(&connection)?;
     if version != VERSION {
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -33,10 +34,18 @@ pub(super) fn open(folder: &Path) -> Result<Connection, Failure> {
         }
         tx.commit()?;
     }
+    validate(&connection)?;
+    Ok(connection)
+}
+
+pub(super) fn validate(connection: &Connection) -> Result<(), Failure> {
+    if version(connection)? != VERSION {
+        return Err(std::io::Error::other("unrecognized quicklinks database").into());
+    }
     // A user-version alone does not establish that the database is readable.
     connection.prepare("SELECT id, name, data FROM quicklinks")?;
     connection.prepare("SELECT name, data FROM preferences")?;
-    Ok(connection)
+    Ok(())
 }
 
 fn version(connection: &Connection) -> rusqlite::Result<i32> {

@@ -1,5 +1,6 @@
 // Ported to Rust on 2026-12-01 from Tinycast (AGPL-3.0-or-later).
 // Tinycast/Features/WindowManagement/Service/WindowMover.swift @ 9d19a6e507efb49ab1796a47711ecf0f8acae6dc
+// Tinycast/Features/WindowManagement/Model/WindowActionMemory.swift @ 9d19a6e507efb49ab1796a47711ecf0f8acae6dc
 // Tinycast/Features/WindowManagement/Service/AXWindowAccess.swift @ 247092d7a44cec4ea52eb8e320b9cc183116409a
 
 use std::fmt::Debug;
@@ -7,9 +8,10 @@ use std::time::Duration;
 
 use crate::Rect;
 
-use super::geometry::{Placement, PlacementKind, place, rounded};
+use super::geometry::{History, Placement, PlacementKind, place, rounded};
 use super::{
-    ActionId, ExitFullscreen, StoreError, WindowBackend, WindowLink, WindowState, WindowStore,
+    ActionId, BuiltIn, ExitFullscreen, Settings, SpaceDirection, StoreError, WindowBackend,
+    WindowLink, WindowState, WindowStore,
 };
 
 const SETTLE: Duration = Duration::from_millis(750);
@@ -54,6 +56,7 @@ pub struct Wakeup {
 pub enum RunOutcome {
     Ignored,
     Applied(Rect),
+    Invoked,
     Pending(Wakeup),
     LinkError(LinkError),
     NeedsConsent { title: String },
@@ -70,14 +73,60 @@ struct Pending<W> {
     wakeup: Wakeup,
     window: W,
     action: PlacementKind,
-    gap: f64,
+    settings: Settings,
+    memory: WindowMemory,
     phase: Phase,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct WindowMemory {
+    original: Rect,
+    was_fullscreen: bool,
+    applied: Rect,
+    is_fullscreen: bool,
+    tile: Option<BuiltIn>,
+}
+
+impl WindowMemory {
+    fn new(state: WindowState) -> Self {
+        let fullscreen = state.fullscreen == Some(true);
+        Self {
+            original: state.frame,
+            was_fullscreen: fullscreen,
+            applied: state.frame,
+            is_fullscreen: fullscreen,
+            tile: None,
+        }
+    }
+
+    fn matches(self, state: WindowState) -> bool {
+        if state.fullscreen == Some(true) {
+            return self.is_fullscreen;
+        }
+        let (expected, observed) = (self.applied, state.frame);
+        [
+            expected.x - observed.x,
+            expected.y - observed.y,
+            expected.width - observed.width,
+            expected.height - observed.height,
+        ]
+        .into_iter()
+        .all(|delta| delta.abs() <= FRAME_TOLERANCE)
+    }
+
+    fn history(self) -> History {
+        History {
+            restore: Some(self.original),
+            tile: self.tile,
+        }
+    }
 }
 
 /// Runs commands and owns their cancellable, command-scoped fullscreen continuations.
 #[derive(Debug)]
 pub struct WindowRunner<W> {
     pending: Vec<Pending<W>>,
+    memory: Vec<(W, WindowMemory)>,
     sequence: u64,
 }
 
@@ -85,6 +134,7 @@ impl<W> Default for WindowRunner<W> {
     fn default() -> Self {
         Self {
             pending: Vec::new(),
+            memory: Vec::new(),
             sequence: 0,
         }
     }
@@ -129,20 +179,87 @@ impl<W: Debug + PartialEq> WindowRunner<W> {
             return Ok(RunOutcome::NeedsConsent { title });
         }
 
+        if let PlacementKind::BuiltIn(command) = action
+            && let Some(direction) = SpaceDirection::for_command(command)
+        {
+            return Ok(if system.switch_space(direction) {
+                RunOutcome::Invoked
+            } else {
+                RunOutcome::Ignored
+            });
+        }
+
         let Some(window) = system.target(focus) else {
             return Ok(RunOutcome::Ignored);
         };
         self.pending.retain(|entry| entry.window != window);
+        let observed = self
+            .memory
+            .iter()
+            .find(|(target, _)| *target == window)
+            .map(|(_, record)| *record);
+        // Like the source, Toggle Fullscreen reads only the fullscreen state, before any geometry.
+        if matches!(action, PlacementKind::BuiltIn(BuiltIn::ToggleFullscreen)) {
+            let fullscreen = system.fullscreen(&window) == Some(true);
+            let result = if fullscreen {
+                system.exit_fullscreen(&window)
+            } else {
+                system.enter_fullscreen(&window)
+            };
+            if result == ExitFullscreen::Unavailable {
+                return Ok(RunOutcome::Ignored);
+            }
+            if let Some(record) = observed {
+                self.remember(
+                    window,
+                    WindowMemory {
+                        is_fullscreen: !fullscreen,
+                        ..record
+                    },
+                );
+            }
+            return Ok(RunOutcome::Invoked);
+        }
         let screens = system.screens();
-        let gap = f64::from(settings.gap);
         let Some(state) = system.state(&window) else {
             return Ok(RunOutcome::Ignored);
         };
-        let Some(placement) = place(action, state.frame, &screens, gap) else {
+        let mut memory = observed
+            .filter(|record| record.matches(state))
+            .unwrap_or_else(|| WindowMemory::new(state));
+        let fullscreen = state.fullscreen == Some(true);
+        let restore = matches!(action, PlacementKind::BuiltIn(BuiltIn::Restore));
+        if restore && observed.is_none() {
+            return Ok(RunOutcome::Ignored);
+        }
+        if restore && memory.was_fullscreen {
+            if fullscreen || system.enter_fullscreen(&window) == ExitFullscreen::Unavailable {
+                return Ok(RunOutcome::Ignored);
+            }
+            self.remember(
+                window,
+                WindowMemory {
+                    is_fullscreen: true,
+                    tile: None,
+                    ..memory
+                },
+            );
+            return Ok(RunOutcome::Invoked);
+        }
+        // The source checks a writable position in `apply`, after any fullscreen exit settles.
+        memory.was_fullscreen |= fullscreen;
+        let Some(placement) = place(
+            action,
+            state.frame,
+            &screens,
+            f64::from(settings.gap),
+            settings,
+            memory.history(),
+        ) else {
             return Ok(RunOutcome::Ignored);
         };
-        if state.fullscreen != Some(true) {
-            return Ok(apply(system, &window, state, &placement));
+        if !fullscreen {
+            return Ok(self.apply_and_remember(system, window, state, &placement, memory));
         }
 
         let (phase, delay) = match system.exit_fullscreen(&window) {
@@ -167,7 +284,8 @@ impl<W: Debug + PartialEq> WindowRunner<W> {
             wakeup,
             window,
             action,
-            gap,
+            settings,
+            memory,
             phase,
         });
         Ok(RunOutcome::Pending(wakeup))
@@ -205,13 +323,93 @@ impl<W: Debug + PartialEq> WindowRunner<W> {
         }
 
         let screens = system.screens();
-        let Some(state) = system.state(&entry.window) else {
+        let placed = system.state(&entry.window).and_then(|state| {
+            let placement = place(
+                entry.action,
+                state.frame,
+                &screens,
+                f64::from(entry.settings.gap),
+                entry.settings,
+                entry.memory.history(),
+            )?;
+            Some((state, placement))
+        });
+        let reenter = matches!(
+            entry.action,
+            PlacementKind::BuiltIn(BuiltIn::NextDisplay | BuiltIn::PreviousDisplay)
+        );
+        if reenter {
+            // The source re-enters fullscreen even when the settled read or the move fails.
+            // The window handle moves into memory only after the fullscreen request has used it.
+            let applied = placed.and_then(|(state, placement)| {
+                let actual = apply(system, &entry.window, state, &placement)?;
+                Some((state, placement, actual))
+            });
+            let reentered = system.enter_fullscreen(&entry.window) != ExitFullscreen::Unavailable;
+            let Some((state, placement, actual)) = applied else {
+                return RunOutcome::Ignored;
+            };
+            self.remember(
+                entry.window,
+                WindowMemory {
+                    applied: actual,
+                    is_fullscreen: reentered,
+                    tile: placement.tile,
+                    ..entry.memory
+                },
+            );
+            outcome(actual, state.frame)
+        } else if let Some((state, placement)) = placed {
+            self.apply_and_remember(system, entry.window, state, &placement, entry.memory)
+        } else {
+            RunOutcome::Ignored
+        }
+    }
+
+    /// Drops handles for commands that no longer have a pending fullscreen continuation.
+    pub fn retain_pending<T>(&self, tasks: &mut Vec<(Wakeup, T)>) {
+        tasks.retain(|(wakeup, _)| {
+            self.pending
+                .iter()
+                .any(|entry| entry.wakeup.id == wakeup.id)
+        });
+    }
+
+    /// A disabled feature discards any outstanding geometry changes.
+    pub fn cancel_pending(&mut self) {
+        self.pending.clear();
+    }
+
+    fn apply_and_remember(
+        &mut self,
+        system: &mut impl WindowBackend<Window = W>,
+        window: W,
+        state: WindowState,
+        placement: &Placement,
+        memory: WindowMemory,
+    ) -> RunOutcome {
+        let Some(actual) = apply(system, &window, state, placement) else {
             return RunOutcome::Ignored;
         };
-        place(entry.action, state.frame, &screens, entry.gap)
-            .map_or(RunOutcome::Ignored, |placement| {
-                apply(system, &entry.window, state, &placement)
-            })
+        self.remember(
+            window,
+            WindowMemory {
+                applied: actual,
+                is_fullscreen: false,
+                tile: placement.tile,
+                ..memory
+            },
+        );
+        outcome(actual, state.frame)
+    }
+
+    fn remember(&mut self, window: W, memory: WindowMemory) {
+        const CAPACITY: usize = 64;
+        self.memory.retain(|(target, _)| *target != window);
+        if self.memory.len() == CAPACITY {
+            self.memory.remove(0);
+        }
+        self.memory.push((window, memory));
     }
 }
 
@@ -234,30 +432,36 @@ fn apply<W>(
     window: &W,
     state: WindowState,
     placement: &Placement,
-) -> RunOutcome {
+) -> Option<Rect> {
     if !state.can_move {
-        return RunOutcome::Ignored;
+        return None;
     }
-    let target = if state.can_resize {
+    if !placement.resizes {
+        return system
+            .set_position(window, placement.frame.x, placement.frame.y)
+            .then(|| system.frame(window).unwrap_or(state.frame));
+    }
+    let can_resize = system.can_resize(window);
+    let target = if can_resize {
         placement.frame
     } else {
         placement.constrained(state.frame.width, state.frame.height)
     };
-    let _resize = state.can_resize.then(|| system.prepare_resize(window));
+    let _resize = can_resize.then(|| system.prepare_resize(window));
     let used_atomic_frame = match system.set_frame(window, rounded(target)) {
         Some(true) => true,
-        Some(false) => return RunOutcome::Ignored,
-        None if !state.can_resize => {
+        Some(false) => return None,
+        None if !can_resize => {
             if !system.set_position(window, target.x.round(), target.y.round()) {
-                return RunOutcome::Ignored;
+                return None;
             }
-            return outcome(system.frame(window).unwrap_or(state.frame), state.frame);
+            return Some(system.frame(window).unwrap_or(state.frame));
         }
         None => {
             system.set_size(window, target.width, target.height);
             if !system.set_position(window, target.x, target.y) {
                 system.set_size(window, state.frame.width, state.frame.height);
-                return RunOutcome::Ignored;
+                return None;
             }
             system.set_size(window, target.width, target.height);
             false
@@ -265,7 +469,7 @@ fn apply<W>(
     };
     // AX can stop answering after a successful write. Use the same fallback as the source.
     let Some(mut actual) = system.frame(window) else {
-        return outcome(target, state.frame);
+        return Some(target);
     };
     if !used_atomic_frame
         && ((actual.x - target.x).abs() > FRAME_TOLERANCE
@@ -281,7 +485,7 @@ fn apply<W>(
         system.set_position(window, origin.x.round(), origin.y.round());
         actual = system.frame(window).unwrap_or(actual);
     }
-    outcome(actual, state.frame)
+    Some(actual)
 }
 
 fn outcome(frame: Rect, previous: Rect) -> RunOutcome {

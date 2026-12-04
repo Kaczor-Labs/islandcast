@@ -70,6 +70,10 @@ fn distinguishes_plain_markdown_and_unreadable_neighbors() {
         snapshot.issues[1].error,
         Error::Frontmatter { line: 2, .. }
     ));
+    assert_eq!(
+        snapshot.issues[1].to_string(),
+        "bad.md: invalid frontmatter on line 2: invalid double-quoted string"
+    );
     let repaired = &snapshot.issues[1].id;
     fs::write(
         repaired.path(),
@@ -427,6 +431,30 @@ fn shared_arguments_are_case_sensitive_and_defaults_are_per_occurrence() {
 }
 
 #[test]
+fn template_rejects_unknown_choices_even_for_fields_with_defaults() {
+    let template = Template::quicklink(
+        "/{argument name=Required options=one,two}/{argument name=Optional options=left,right default=left}",
+    );
+    let fields = template.arguments();
+    let mut values = Arguments::from([
+        ("Required".into(), "three".into()),
+        ("Optional".into(), "Left".into()),
+    ]);
+    let blank = BlankArgument::UseDefault;
+    let expand = |values: &Arguments| {
+        template.expand(&TextContext::default(), values, blank, &Values::default())
+    };
+
+    assert_eq!(template.missing_arguments(&values, blank), fields);
+    assert_eq!(expand(&values), Err(fields));
+    values.insert("Required".into(), "two".into());
+    values.insert("Optional".into(), " ".into());
+    assert_eq!(expand(&values).unwrap().text, "/two/left");
+    values.insert("Optional".into(), "right".into());
+    assert_eq!(expand(&values).unwrap().text, "/two/right");
+}
+
+#[test]
 fn nested_snippets_resolve_name_before_keyword_and_keep_first_cursor() {
     let temp = tempfile::tempdir().unwrap();
     let library = Snippets::open(temp.path()).unwrap();
@@ -455,9 +483,11 @@ fn nested_snippets_resolve_name_before_keyword_and_keep_first_cursor() {
         .unwrap();
     let fields = run.run(&Arguments::new()).unwrap_err();
     assert_eq!(fields[0].options, ["one", "two"]);
-    let args = Arguments::from([("num".into(), String::new())]);
+    let blank = Arguments::from([("num".into(), String::new())]);
+    assert_eq!(run.run(&blank), Err(fields));
+    let args = Arguments::from([("num".into(), "one".into())]);
     let expanded = run.run(&args).unwrap();
-    assert_eq!(expanded.text, "👩‍💻clip{snippet name=\"Root\"} selected !");
+    assert_eq!(expanded.text, "👩‍💻clipone{snippet name=\"Root\"} selected !");
     assert_eq!(expanded.cursor, Some(5));
 }
 
@@ -543,12 +573,12 @@ impl Editor for FakeEditor {
 
 #[test]
 fn replaces_exact_keyword_and_places_caret_using_graphemes_and_utf16() {
-    let editor = FakeEditor::new("😀;X tail", 4..4);
+    let editor = FakeEditor::new("😀;X🧑‍🚀 tail", 9..9);
     let expansion = Expansion {
         text: "👩‍💻 ok\n".into(),
         cursor: Some(1),
     };
-    deliver(&editor, &expansion, Insertion::Keyword(";x")).unwrap();
+    deliver(&editor, &expansion, Insertion::Keyword(";x🧑‍🚀")).unwrap();
     assert_eq!(
         *editor.field.borrow(),
         Field {
@@ -631,4 +661,126 @@ fn keyword_delivery_waits_for_the_key_and_cancels_on_new_input() {
     buffer.input(Input::Reset, at);
     assert_eq!(delivery.step(&editor, &buffer), Err(DeliveryError::Changed));
     assert_eq!(editor.writes.get(), 1);
+}
+
+// Token boundaries and spellings from Tinycast/Features/Snippets/Model/SnippetTemplateEngine.swift:
+// a token ends at the first `}` (:358), `cursor` and `snippet:` are exact (:390-397), a quoted
+// value may touch the next key (:585-609), and a bare value runs to the next `key=` (:613-634).
+#[test]
+fn placeholder_syntax_matches_the_source_engine() {
+    let spaces = " ".repeat(100_000);
+    let long = format!("{{argument default=a{spaces}b}}");
+    let long_expected = format!("a{spaces}b");
+    let cases: &[(&str, &str)] = &[
+        (
+            "{argument default=\"{uuid}\"}",
+            "{argument default=\"id-1\"}",
+        ),
+        (
+            "{\"generated\":\"{date}\"}",
+            "{\"generated\":\"captured time\"}",
+        ),
+        ("struct { value: {uuid} }", "struct { value: id-1 }"),
+        ("{CURSOR}|{Cursor}", "{CURSOR}|{Cursor}"),
+        ("{Snippet:Other}", "{Snippet:Other}"),
+        ("{argument name=\"Name\"default=\"World\"}", "World"),
+        (
+            "{argument default=hello extra_key=world}",
+            "{argument default=hello extra_key=world}",
+        ),
+        ("{argument default=hello\"world\"}", "hello\"world\""),
+        ("{argument name=“Say \"hi\"” default=x}", "x"),
+        ("{argument default=“a\\”b”}", "{argument default=“a\\”b”}"),
+        ("{date format=“yyyy}", "{date format=“yyyy}"),
+        (
+            "{date offset=\"+1d\" offset=\"+2d\"}",
+            "{date offset=\"+1d\" offset=\"+2d\"}",
+        ),
+        ("{uuid offset=1}", "{uuid offset=1}"),
+        ("{date format=MMM d offset=+1d}", "captured time"),
+        ("{{uuid}", "{id-1"),
+        (&long, &long_expected),
+    ];
+    let history = Vec::new();
+    let context = TextContext::new(None, &history, String::new());
+    for (source, expected) in cases {
+        // A path template inserts values without percent-encoding them.
+        let path = format!("~/{source}");
+        let template = Template::quicklink(&path);
+        let text = template
+            .expand(
+                &context,
+                &Arguments::new(),
+                BlankArgument::UseDefault,
+                &Values::default(),
+            )
+            .unwrap()
+            .text;
+        assert_eq!(
+            text.strip_prefix("~/"),
+            Some(*expected),
+            "{}",
+            &source[..source.len().min(60)]
+        );
+    }
+}
+
+// Tinycast/Features/Snippets/Model/SnippetMarkdownSerializer.swift:220-223 title-cases each word.
+#[test]
+fn plain_markdown_names_capitalize_every_word() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Snippets::open(dir.path()).unwrap();
+    fs::write(library.folder().join("meeting NOTES-v2.md"), "notes").unwrap();
+    assert_eq!(
+        library.list().unwrap().records[0].draft.name,
+        "Meeting Notes V2"
+    );
+}
+
+#[test]
+fn a_snippet_counts_combined_glyphs_as_one_character() {
+    assert_eq!(draft("Dev", "👩🏽‍💻 e\u{301}\r\n", None).characters(), 4);
+}
+
+// Tinycast/App/AppCore.swift:435 removes the bindings of files a snapshot no longer has.
+#[cfg(feature = "storage")]
+#[test]
+fn a_deleted_snippet_file_loses_its_shortcut() {
+    use islandcast_core::text_items::quicklinks::Shortcut;
+    use islandcast_core::text_items::snippets::Shortcuts;
+
+    let dir = tempfile::tempdir().unwrap();
+    let library = Snippets::open(dir.path()).unwrap();
+    let kept = library.create(&draft("Kept", "a", None)).unwrap();
+    let gone = library.create(&draft("Gone", "b", None)).unwrap();
+    let chord = Shortcut {
+        key_code: 0,
+        control: false,
+        option: true,
+        shift: false,
+        command: true,
+    };
+    let key =
+        |id: &islandcast_core::text_items::snippets::Id| format!("snippet:{}", id.path().display());
+    let mut shortcuts = Shortcuts::default();
+    shortcuts.set(key(&kept.id), Some(chord));
+    shortcuts.set(key(&gone.id), Some(chord));
+    shortcuts.set("search-snippets".into(), Some(chord));
+    assert!(!shortcuts.prune_snippets(&library.list().unwrap()));
+    library.delete(&gone).unwrap();
+    assert!(shortcuts.prune_snippets(&library.list().unwrap()));
+    assert!(shortcuts.get(&key(&gone.id)).is_none());
+    assert!(shortcuts.get(&key(&kept.id)).is_some());
+    assert!(shortcuts.get("search-snippets").is_some());
+}
+
+// Tinycast/Features/Snippets/Model/SnippetRepository.swift:135-138 recreates a removed folder on load.
+#[test]
+fn a_removed_library_folder_is_recreated_and_usable() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Snippets::open(&dir.path().join("Snippets")).unwrap();
+    fs::remove_dir_all(library.folder()).unwrap();
+    assert!(library.list().unwrap().records.is_empty());
+    library.create(&draft("Again", "body", None)).unwrap();
+    assert_eq!(library.list().unwrap().records.len(), 1);
 }

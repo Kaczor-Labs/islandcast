@@ -3,12 +3,14 @@
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::fs;
+use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-use super::super::{database, fold};
+use super::super::{database, fold, snippets};
 use super::archive::{self, ImportReport};
 use super::{Bindings, Draft, Error, Id, Preferences, Quicklink, Ranking, Shortcut};
 
@@ -43,6 +45,17 @@ impl Quicklinks {
         store.list()?;
         store.preferences()?;
         Ok(store)
+    }
+
+    pub(crate) fn validate_backup(connection: &Connection) -> Result<(), Error> {
+        database::validate(connection).map_err(Error::Storage)?;
+        ordered_rows(connection, |_, _| Ordering::Equal)?;
+        database::preference::<Preferences>(connection, PREFERENCES).map_err(Error::Storage)?;
+        database::preference::<snippets::Preferences>(connection, "snippets")
+            .map_err(Error::Storage)?;
+        database::preference::<snippets::Shortcuts>(connection, "text-item-shortcuts")
+            .map_err(Error::Storage)?;
+        Ok(())
     }
 
     /// Read feature switches independently of whether rows exist.
@@ -228,6 +241,34 @@ impl Quicklinks {
     /// Export every saved row as readable v1 JSON, excluding launcher bindings and usage.
     pub fn export_json(&self) -> Result<Vec<u8>, Error> {
         archive::encode(&self.list()?)
+    }
+
+    /// Write a complete v1 export before atomically replacing the destination.
+    ///
+    /// # Errors
+    /// Returns an error if the library cannot be exported or the file cannot be installed.
+    pub fn export_to(&self, destination: &Path) -> Result<(), Error> {
+        let bytes = self.export_json()?;
+        let directory = destination
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let mut staged = tempfile::NamedTempFile::new_in(directory).map_err(Error::WriteArchive)?;
+        staged.write_all(&bytes).map_err(Error::WriteArchive)?;
+        match fs::symlink_metadata(destination) {
+            Ok(metadata) if metadata.is_file() => staged
+                .as_file()
+                .set_permissions(metadata.permissions())
+                .map_err(Error::WriteArchive)?,
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(Error::WriteArchive(error)),
+        }
+        staged.as_file().sync_all().map_err(Error::WriteArchive)?;
+        staged
+            .persist(destination)
+            .map_err(|error| Error::WriteArchive(error.error))?;
+        Ok(())
     }
 
     /// Append valid archive rows with fresh identities and distinguish duplicates from invalid rows.

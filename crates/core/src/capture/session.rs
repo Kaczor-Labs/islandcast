@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempPath};
 
 use super::editor::Editor;
 use super::{
@@ -49,6 +49,10 @@ pub enum Start {
 /// The result of completing or cancelling a capture step.
 #[derive(Debug)]
 pub enum Output {
+    /// Encode the selected still on a worker and feed it to `finish_still`.
+    Encode(Job, Image),
+    /// Open the editor for a new still before any output.
+    Edit(Job, Box<Editor>),
     /// The operation completed without a notice.
     Silent,
     /// Show this notice in the island.
@@ -63,6 +67,7 @@ enum Stage {
     Freezing(Command),
     Selecting(Command),
     Recognizing,
+    Encoding,
     Editing,
 }
 
@@ -75,7 +80,8 @@ pub struct Capture {
     still: Option<(Job, Stage)>,
     worker: Option<Cancellation>,
     sampler: Option<Job>,
-    original: Option<(Vec<u8>, f64)>,
+    /// The last screenshot, kept on disk rather than in memory, and its scale.
+    original: Option<(TempPath, f64)>,
 }
 
 impl Capture {
@@ -99,6 +105,11 @@ impl Capture {
     /// Access command settings, launcher matches and recent colors.
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// The private file holding the last screenshot for Edit Last Screenshot.
+    pub fn last_screenshot(&self) -> Option<&Path> {
+        self.original.as_ref().map(|(path, _)| path.as_ref())
     }
 
     /// Access the running preferences.
@@ -158,7 +169,7 @@ impl Capture {
 
         let job = self.next_job();
         let sharing = WindowSharing::from(&self.preferences);
-        let cancellation = Cancellation::new();
+        let cancellation = Cancellation::default();
         let (stage, start) = match command {
             Command::Area | Command::Text => (
                 Stage::Freezing(command),
@@ -169,12 +180,16 @@ impl Capture {
                 Start::Screen(job, sharing, cancellation.clone()),
             ),
             Command::Edit => {
-                let (png, scale) = self.original.as_ref().ok_or(Error::NoOriginal)?;
-                let mut editor = Editor::new(Image::from_original(png, *scale)?);
+                let (path, scale) = self.original.as_ref().ok_or(Error::NoOriginal)?;
+                let png = std::fs::read(path).map_err(|_| Error::NoOriginal)?;
+                let mut editor = Editor::new(Image::from_original(&png, *scale)?);
                 editor.set_blur_seed(system.editor_seed()?);
                 (Stage::Editing, Start::Edit(job, Box::new(editor)))
             }
-            Command::PickColor => return Err(Error::Inactive),
+            Command::PickColor
+            | Command::RecordArea
+            | Command::RecordWindow
+            | Command::RecordScreen => return Err(Error::Inactive),
         };
         self.still = Some((job, stage));
         self.worker = Some(cancellation);
@@ -227,13 +242,12 @@ impl Capture {
     /// Resolve a selector input and publish the still or request an OCR job.
     ///
     /// # Errors
-    /// Returns an error for stale work, an unavailable target or a failed output.
+    /// Returns an error for stale work or an unavailable target.
     pub fn select(
         &mut self,
         job: Job,
         frozen: &Frozen,
         selection: Selection,
-        system: &impl System,
     ) -> Result<Output, Error> {
         let Some((active, Stage::Selecting(command))) = self.still else {
             return Err(Error::Inactive);
@@ -252,25 +266,52 @@ impl Capture {
             self.still = Some((job, Stage::Recognizing));
             return Ok(Output::Recognize(job, image, cancellation));
         }
-        self.clear_still();
-        match selected? {
-            None => Ok(Output::Silent),
-            Some(image) => self.publish(image, system),
+        match selected {
+            Ok(Some(image)) => Ok(self.encode_still(job, image)),
+            other => {
+                self.clear_still();
+                other.map(|_| Output::Silent)
+            }
         }
     }
 
-    /// Publish the directly captured still and keep its original for the editor.
+    /// Hand the directly captured still to the PNG encoder.
     ///
     /// # Errors
-    /// Returns the capture or output failure, or rejects a stale result.
+    /// Returns the capture failure or rejects a stale result.
     pub fn finish_screen(
         &mut self,
         job: Job,
         result: Result<Image, Error>,
+    ) -> Result<Output, Error> {
+        self.check(job, Stage::Screen)?;
+        match result {
+            Ok(image) => Ok(self.encode_still(job, image)),
+            Err(error) => {
+                self.clear_still();
+                Err(error)
+            }
+        }
+    }
+
+    fn encode_still(&mut self, job: Job, image: Image) -> Output {
+        self.still = Some((job, Stage::Encoding));
+        Output::Encode(job, image)
+    }
+
+    /// Publish the encoded PNG and retain it as the last screenshot.
+    ///
+    /// # Errors
+    /// Returns an encoding or output failure, or rejects a stale result.
+    pub fn finish_still(
+        &mut self,
+        job: Job,
+        result: Result<(Image, Vec<u8>), Error>,
         system: &impl System,
     ) -> Result<Output, Error> {
-        self.end(job, Stage::Screen)?;
-        self.publish(result?, system)
+        self.end(job, Stage::Encoding)?;
+        let (image, png) = result?;
+        self.publish(job, image, png, system)
     }
 
     /// Publish locally recognized text and return its first line for the progress notice.
@@ -394,8 +435,20 @@ impl Capture {
         Ok(())
     }
 
-    fn publish(&mut self, image: Image, system: &impl System) -> Result<Output, Error> {
-        let png = image.png()?;
+    fn publish(
+        &mut self,
+        job: Job,
+        image: Image,
+        png: Vec<u8>,
+        system: &impl System,
+    ) -> Result<Output, Error> {
+        if self.preferences.edit_after_capture {
+            self.original = keep_original(&png, image.scale());
+            let mut editor = Editor::new(image);
+            editor.set_blur_seed(system.editor_seed()?);
+            self.still = Some((job, Stage::Editing));
+            return Ok(Output::Edit(job, Box::new(editor)));
+        }
         let result = match self.preferences.destination {
             Destination::Clipboard => system.copy_png(&png),
             Destination::File => self.save(&png, system).map(|_| ()),
@@ -403,7 +456,7 @@ impl Capture {
                 let _ = system.copy_png(&png);
             }),
         };
-        self.original = Some((png, image.scale()));
+        self.original = keep_original(&png, image.scale());
         result.map(|()| Output::Silent)
     }
 
@@ -422,6 +475,14 @@ impl Drop for Capture {
     fn drop(&mut self) {
         self.clear_still();
     }
+}
+
+/// Writes the last screenshot to a private temporary file, deleted when the session lets go.
+/// Without one, Edit Last Screenshot has nothing to open, as before any capture.
+fn keep_original(png: &[u8], scale: f64) -> Option<(TempPath, f64)> {
+    let mut file = NamedTempFile::new().ok()?;
+    file.write_all(png).ok()?;
+    Some((file.into_temp_path(), scale))
 }
 
 pub(super) fn write_unique(folder: &Path, stem: &str, png: &[u8]) -> Result<PathBuf, Error> {

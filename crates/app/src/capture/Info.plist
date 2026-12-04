@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Record your voice for on-device Dictation or include microphone audio in screen recordings when you turn it on.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Islandcast reads your Finder selection for archive commands, AirDrop, and Taildrop, and reads the active browser link for Shorten Link. It also uses Automation to show and control what Music or Spotify plays, for system actions, and to resume Spotify when you enable play-key resume.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Islandcast lists the rest of today's events on its Day page when you grant access.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Islandcast uses Bluetooth to show the battery level and noise control of your connected accessories, to warn when one runs low, and when you run the Toggle Bluetooth action.</string>
+</dict>
+</plist>

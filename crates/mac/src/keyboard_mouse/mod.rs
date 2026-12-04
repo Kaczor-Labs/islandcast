@@ -52,7 +52,7 @@ pub enum StartError {
 /// The current state of the shared event tap.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TapStatus {
-    /// No feature is on, or Accessibility is missing, so no tap is wanted.
+    /// No tap is needed, Accessibility is missing, or the worker is starting.
     #[default]
     Inactive,
     /// The event tap is installed and enabled.
@@ -276,7 +276,7 @@ impl Runtime {
         let trusted = self.hub.is_trusted();
         let tap = if self.hub.is_running() {
             TapStatus::Active
-        } else if trusted && self.hub.subscriber_count() > 0 {
+        } else if trusted && self.hub.subscriber_count() > 0 && !self.hub.has_live_session() {
             TapStatus::Failed
         } else {
             TapStatus::Inactive

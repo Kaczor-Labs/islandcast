@@ -19,6 +19,15 @@ pub struct Field {
     pub selected: Range<usize>,
 }
 
+impl Field {
+    /// Returns the text on both sides of the selection when its UTF-16 offsets are valid.
+    pub fn caret_context(&self) -> Option<(&str, &str)> {
+        let start = byte_at_utf16(&self.text, self.selected.start)?;
+        let end = byte_at_utf16(&self.text, self.selected.end)?;
+        (start <= end).then(|| (&self.text[..start], &self.text[end..]))
+    }
+}
+
 /// Why the editor was asked to insert expanded text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Insertion<'a> {
@@ -162,7 +171,8 @@ fn verify(editor: &impl Editor, replacement: &Replacement) -> Result<(), Deliver
     Ok(())
 }
 
-fn plan(
+/// Plans a guarded UTF-16 replacement without writing to the target.
+pub fn plan(
     before: Field,
     expansion: &Expansion,
     insertion: Insertion<'_>,

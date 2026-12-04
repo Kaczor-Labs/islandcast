@@ -431,6 +431,72 @@ fn imports_partial_rows_and_exports_authored_values() {
 }
 
 #[test]
+fn export_replaces_the_destination_without_writing_through_a_link() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut links = Quicklinks::open(folder.path()).unwrap();
+    let original = folder.path().join("original.json");
+    let destination = folder.path().join("Quicklinks.json");
+    std::fs::write(&original, b"existing export").unwrap();
+    std::os::unix::fs::symlink(&original, &destination).unwrap();
+
+    assert!(matches!(
+        links.export_to(&destination),
+        Err(Error::EmptyArchive)
+    ));
+    assert!(
+        std::fs::symlink_metadata(&destination)
+            .unwrap()
+            .is_symlink()
+    );
+    links
+        .create(&draft("Fixture", "https://example.invalid/"), 0)
+        .unwrap();
+    links.export_to(&destination).unwrap();
+
+    assert_eq!(std::fs::read(&original).unwrap(), b"existing export");
+    assert!(
+        !std::fs::symlink_metadata(&destination)
+            .unwrap()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read(&destination).unwrap(),
+        links.export_json().unwrap()
+    );
+    assert_eq!(
+        links
+            .import_json(&std::fs::read(destination).unwrap(), 0)
+            .unwrap()
+            .duplicates,
+        1
+    );
+}
+
+#[test]
+fn export_keeps_the_existing_mode_and_reports_io_errors_once() {
+    use std::{error::Error as _, fs, os::unix::fs::PermissionsExt as _};
+
+    let folder = tempfile::tempdir().unwrap();
+    let mut links = Quicklinks::open(folder.path()).unwrap();
+    links
+        .create(&draft("Fixture", "https://example.invalid/"), 0)
+        .unwrap();
+    let destination = folder.path().join("Quicklinks.json");
+    fs::write(&destination, b"existing export").unwrap();
+    fs::set_permissions(&destination, fs::Permissions::from_mode(0o640)).unwrap();
+    links.export_to(&destination).unwrap();
+    let mode = fs::metadata(&destination).unwrap().permissions().mode() & 0o777;
+    let directory = folder.path().join("not-a-file");
+    fs::create_dir(&directory).unwrap();
+    let error = links.export_to(&directory).unwrap_err();
+    assert!(error.source().is_some());
+    assert_eq!(
+        (mode, error.to_string().as_str()),
+        (0o640, "could not write quicklink export")
+    );
+}
+
+#[test]
 fn import_database_failure_rolls_back_and_keeps_old_rows() {
     let temp = tempfile::tempdir().unwrap();
     let mut store = Quicklinks::open(temp.path()).unwrap();
@@ -520,7 +586,8 @@ fn activation_prompts_for_arguments_before_selection_and_keeps_override() {
             bundle_id: None
         })
     );
-    assert_eq!(store.find(&row.id).unwrap().learned_terms(DAY), ["find"]);
+    // The launcher's ranking learns the query, so Reset Ranking forgets it everywhere.
+    assert!(store.find(&row.id).unwrap().learned_terms(DAY).is_empty());
 }
 
 #[derive(Default)]
@@ -680,7 +747,20 @@ fn shortcut_uses_selection_for_first_text_argument_and_can_resume_after_empty_co
         Ok(Launch::Arguments { .. })
     ));
 
-    context.selection = "selected value".into();
+    context.selection = " \n".into();
+    let attempt = Attempt {
+        source: Source::Shortcut,
+        handler: Handler::Configured,
+        arguments: &arguments,
+        context: &context,
+        home: Path::new("/"),
+    };
+    assert!(matches!(
+        request_open_after_selection(&mut store, &row.id, &attempt, &Fixed),
+        Ok(Launch::Arguments { .. })
+    ));
+
+    context.selection = "  selected value\n".into();
     let attempt = Attempt {
         source: Source::Shortcut,
         handler: Handler::Configured,
@@ -692,4 +772,19 @@ fn shortcut_uses_selection_for_first_text_argument_and_can_resume_after_empty_co
     assert!(
         matches!(launch, Launch::Open(request) if request.destination == Destination::Web("https://example.com/?q=selected%20value".into()))
     );
+}
+
+// Tinycast/Features/Quicklinks/Model/Quicklink.swift:79-81 reads null flags as missing, and
+// QuicklinkStore.swift:224-230 drops a blank app or icon.
+#[test]
+fn import_reads_null_flags_and_drops_blank_optional_fields() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = Quicklinks::open(temp.path()).unwrap();
+    let input = br#"[{"name": "Docs", "link": "example.com", "isEnabled": null,
+        "showsInRootSearch": null, "openWithBundleID": "  ", "iconSymbol": " book "}]"#;
+    assert_eq!(store.import_json(input, 0).unwrap().imported, 1);
+    let row = &store.list().unwrap()[0];
+    assert!(row.enabled && row.draft.show_in_root);
+    assert_eq!(row.draft.bundle_id, None);
+    assert_eq!(row.draft.icon.as_deref(), Some("book"));
 }

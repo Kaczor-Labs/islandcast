@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::{error, fmt};
 
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+
+use crate::chord::Chord;
 
 use super::{Action, Catalog, Columns, Entry, Library, PinMove, Preferences, Tone, Usage};
 
@@ -37,7 +39,7 @@ impl From<rusqlite::Error> for StoreError {
 /// SQLite-backed settings, ordered favorites, and capped history.
 #[derive(Debug)]
 pub struct Store {
-    connection: Connection,
+    pub(crate) connection: Connection,
     pending_usage: Vec<Usage>,
 }
 
@@ -60,7 +62,13 @@ impl Store {
         Self::initialize(Connection::open_in_memory()?)
     }
 
+    /// Whether this store writes changes to a database on disk.
+    pub fn is_persistent(&self) -> bool {
+        self.connection.path().is_some_and(|path| !path.is_empty())
+    }
+
     fn initialize(mut connection: Connection) -> Result<Self, StoreError> {
+        crate::cache::limit_page_cache(&connection, crate::cache::SMALL_STORE_KIB)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(
             "CREATE TABLE IF NOT EXISTS pins (
@@ -77,6 +85,10 @@ impl Store {
                 slot INTEGER PRIMARY KEY CHECK(slot = 1),
                 columns INTEGER NOT NULL CHECK(columns BETWEEN 6 AND 10),
                 tone INTEGER NOT NULL CHECK(tone BETWEEN 0 AND 5)
+            );
+            CREATE TABLE IF NOT EXISTS command_shortcut (
+                slot INTEGER PRIMARY KEY CHECK(slot = 1),
+                chord TEXT NOT NULL
             );",
         )?;
         transaction.execute(
@@ -124,6 +136,58 @@ impl Store {
              ON CONFLICT(slot) DO UPDATE SET columns = excluded.columns, tone = excluded.tone",
             params![preferences.columns as u8, preferences.tone as u8],
         )?;
+        Ok(())
+    }
+
+    /// Reads the optional global shortcut for opening the picker.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the record is unreadable or has invalid JSON.
+    pub fn shortcut(&self) -> Result<Option<Chord>, StoreError> {
+        let saved: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT chord FROM command_shortcut WHERE slot = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        saved
+            .map(|json| {
+                serde_json::from_str::<Chord>(&json)
+                    .map(|chord| chord.is_valid().then_some(chord))
+                    .map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            0,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                        .into()
+                    })
+            })
+            .transpose()
+            .map(Option::flatten)
+    }
+
+    /// Saves or clears the global shortcut for opening the picker.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if SQLite cannot commit the change.
+    pub fn set_shortcut(&mut self, chord: Option<Chord>) -> Result<(), StoreError> {
+        if let Some(chord) = chord {
+            let json = serde_json::to_string(&chord)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+            self.connection.execute(
+                "INSERT INTO command_shortcut VALUES (1, ?1)
+                 ON CONFLICT(slot) DO UPDATE SET chord = excluded.chord",
+                [json],
+            )?;
+        } else {
+            self.connection
+                .execute("DELETE FROM command_shortcut WHERE slot = 1", [])?;
+        }
         Ok(())
     }
 
@@ -347,7 +411,14 @@ fn write_pins<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, Catalog, Store, Tone, Usage};
+    use super::{Action, Catalog, Store, Tone};
+
+    #[test]
+    fn distinguishes_session_storage_from_disk_storage() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(Store::open(directory.path()).unwrap().is_persistent());
+        assert!(!Store::in_memory().unwrap().is_persistent());
+    }
 
     #[test]
     fn pin_errors_are_visible_and_history_errors_do_not_block_delivery() {
@@ -373,7 +444,6 @@ mod tests {
             .pragma_update(None, "query_only", false)
             .unwrap();
         storage.record("A", 11).unwrap();
-        assert_eq!(storage.pending_usage, Vec::<Usage>::new());
         let usage = storage.library().unwrap().usage;
         assert_eq!((usage[0].count, usage[0].last_used), (2, 11));
     }

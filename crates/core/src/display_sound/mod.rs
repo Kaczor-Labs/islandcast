@@ -4,20 +4,24 @@ mod audio;
 mod brightness;
 mod ddc;
 mod input;
+mod last_player;
 mod music;
 #[cfg(feature = "storage")]
 mod preferences;
 mod speakers;
+mod toggle;
 mod worker;
 
 pub use audio::*;
 pub use brightness::*;
 pub use ddc::*;
 pub use input::*;
+pub use last_player::LastPlayer;
 pub use music::*;
 #[cfg(feature = "storage")]
 pub use preferences::*;
 pub use speakers::*;
+pub use toggle::Toggle;
 pub use worker::DisplayWorker;
 
 use std::time::Duration;
@@ -93,6 +97,11 @@ impl LevelPresentation {
         let deadline = now.saturating_add(Level::DWELL);
         self.0 = Some((level, deadline));
         deadline
+    }
+
+    /// Returns the current one-shot expiry deadline, if a level is visible.
+    pub fn deadline(&self) -> Option<Duration> {
+        self.0.map(|(_, deadline)| deadline)
     }
 
     /// Returns the current level and clears it when its deadline has elapsed.

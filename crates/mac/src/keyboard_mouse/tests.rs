@@ -21,7 +21,7 @@ use super::context::Context;
 use super::hide_command_m::{HideCommandM, HideSystem};
 use super::hub::{Hub, SessionRequest, TapSession};
 use super::middle_click::{DragChanged, MiddleClick, MiddleClickSystem, rewrite};
-use super::quit_protection::{QuitProtection, QuitSystem, TICK_INTERVAL};
+use super::quit_protection::{QuitProtection, QuitSystem};
 use super::router::{Outcome, Router};
 use super::show_desktop::{ShowDesktop, ShowDesktopSystem};
 use super::system::{Observation, Observe};
@@ -1035,6 +1035,7 @@ type Sleeper = (f64, Box<dyn FnOnce() + Send>);
 struct QuitFake {
     clock: f64,
     uptime_reads: usize,
+    scheduled_wakes: usize,
     frontmost: Option<QuitTarget>,
     terminate_fails: bool,
     terminated: Vec<i32>,
@@ -1107,13 +1108,18 @@ impl QuitRig {
                 let fake = fake.clone();
                 move |pid, code| fake.lock().unwrap().posted.push((pid, code))
             }),
-            // The ticker's sleep: it wakes only when `advance` moves the fake uptime past its
-            // deadline.
+            // The wake runs only when `advance` reaches its deadline.
             sleep: Box::new({
                 let (fake, sleepers) = (fake.clone(), sleepers.clone());
                 move |span: Duration, work| {
-                    let deadline = fake.lock().unwrap().clock + span.as_secs_f64();
+                    let deadline = {
+                        let mut fake = fake.lock().unwrap();
+                        fake.scheduled_wakes += 1;
+                        fake.clock + span.as_secs_f64()
+                    };
                     sleepers.lock().unwrap().push((deadline, work));
+                    let sleepers = sleepers.clone();
+                    Box::new(move || sleepers.lock().unwrap().retain(|(at, _)| *at != deadline))
                 }
             }),
         };
@@ -1167,7 +1173,7 @@ impl QuitRig {
         self.taps.main.drain();
     }
 
-    /// Lets queued work run first, then wakes every ticker sleep the new uptime has reached.
+    /// Lets queued work run first, then wakes every pending wake the new uptime has reached.
     fn advance(&self, time: f64) {
         self.drain();
         self.fake().clock = time;
@@ -1209,7 +1215,6 @@ fn quit_module_confirms_a_hold_and_a_double_press() {
         rig.taps.last().is_running(),
         "default-on switch installs the tap"
     );
-    assert_eq!(TICK_INTERVAL, Duration::from_millis(50));
 
     rig.advance(100.0);
     assert_eq!(rig.down(12), Outcome::Swallow, "Command-Q arms");
@@ -1369,35 +1374,40 @@ fn quit_module_confirms_a_hold_and_a_double_press() {
     );
     assert!(
         rig.sleepers.lock().unwrap().is_empty(),
-        "and the ticker stops with it"
+        "and the wake is cancelled with it"
     );
 }
 
 #[test]
-fn quit_module_ticks_only_while_a_confirmation_is_pending() {
+fn quit_module_uses_one_wake_at_the_confirmation_deadline() {
     let rig = QuitRig::new();
     rig.advance(100.0);
-    assert!(
-        rig.sleepers.lock().unwrap().is_empty(),
-        "nothing ticks while idle"
-    );
+    assert!(rig.sleepers.lock().unwrap().is_empty(), "idle has no wake");
     rig.down(12);
     rig.drain();
-    assert_eq!(rig.sleepers.lock().unwrap().len(), 1, "an armed hold ticks");
-    rig.advance(100.05);
-    assert_eq!(
-        rig.sleepers.lock().unwrap().len(),
-        1,
-        "and keeps one tick going"
-    );
-    rig.up(12);
+    let deadlines: Vec<_> = rig
+        .sleepers
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(at, _)| *at)
+        .collect();
+    assert_eq!(deadlines, [100.8], "hold schedules its deadline once");
+    rig.front_app.fire();
     rig.drain();
-    rig.advance(100.2);
+    assert_eq!(
+        rig.fake().scheduled_wakes,
+        1,
+        "an unchanged deadline is not rescheduled"
+    );
+    rig.advance(100.79);
+    assert!(rig.terminated().is_empty(), "the hold is still pending");
+    rig.advance(100.8);
+    assert_eq!(rig.terminated(), [42]);
     assert!(
         rig.sleepers.lock().unwrap().is_empty(),
-        "an early release ends the ticking"
+        "confirmation has no next wake"
     );
-    assert!(rig.terminated().is_empty());
 }
 
 // MARK: Trackpad middle click

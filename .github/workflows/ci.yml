@@ -3,91 +3,334 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, native-cutover]
 
 permissions:
   contents: read
 
+env:
+  LIBSQLITE3_SYS_USE_PKG_CONFIG: "0"
+
+# A new pull request commit cancels the older run. Each pushed tip gets its own group, so every tip
+# keeps its run.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'pr' }}
   cancel-in-progress: true
 
 jobs:
+  # Pull requests that change only documents skip the macOS and sanitizer builds. Pushes and every
+  # other pull request run all jobs. A failed check leaves docs_only unset, so all jobs run.
   changes:
     if: github.event_name == 'pull_request'
     timeout-minutes: 3
     runs-on: ubuntu-24.04
     outputs:
-      docs_only: ${{ steps.diff.outputs.docs_only }}
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+      native_changed: ${{ steps.classify.outputs.native_changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
           filter: blob:none
-      - id: diff
-        shell: bash
+      - name: List changed paths
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" -- > "$RUNNER_TEMP/changed-paths"
+      - name: Classify changed paths
+        id: classify
         run: |
-          [[ -n "$BASE_SHA" ]] || exit 0
-          if ! GIT_NO_LAZY_FETCH=1 git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA"
-          fi
-          paths=$(mktemp)
-          trap 'rm -f -- "$paths"' EXIT
-          git diff --name-only --no-renames -z "$BASE_SHA" HEAD -- > "$paths"
-          [[ -s "$paths" ]] || exit 0
+          [[ -s "$RUNNER_TEMP/changed-paths" ]] || exit 0
+          docs_only=true
+          native_changed=false
           while IFS= read -r -d '' path; do
             case "$path" in
-              # These documents are inputs to the repository invariant tests.
-              AGENTS.md|docs/not-planned.md) exit 0 ;;
-              docs/*|*.md|LICENSE) ;;
-              *) exit 0 ;;
+              native/*) docs_only=false native_changed=true ;;
+              # Rust tests embed these documents with include_str!.
+              AGENTS.md|docs/not-planned.md) docs_only=false ;;
+              .*) docs_only=false ;;
+              docs/*) ;;
+              */*) docs_only=false ;;
+              *.md|LICENSE) ;;
+              *) docs_only=false ;;
             esac
-          done < "$paths"
-          echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          done < "$RUNNER_TEMP/changed-paths"
+          if [[ "$docs_only" == true ]]; then echo "docs_only=true" >> "$GITHUB_OUTPUT"; fi
+          if [[ "$native_changed" == true ]]; then echo "native_changed=true" >> "$GITHUB_OUTPUT"; fi
 
   linux:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-    timeout-minutes: 8
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # Only pushes to the default branches save the Cargo cache. Pull requests restore it and
+      # never write it, so a pull request cannot change what later runs build from.
+      - name: Restore and save Cargo cache
+        if: github.event_name == 'push'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-linux-
+      - name: Restore Cargo cache
+        if: github.event_name != 'push'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-linux-
       - run: cargo fmt --all --check
-      - run: cargo clippy -p islandcast-core --all-targets --locked -- -D warnings
-      - run: cargo test -p islandcast-core --locked
+      - name: Check native design tokens and UI quality gates
+        run: |
+          python3 -B -m unittest native/Islandcast/Design/test-check-tokens.py
+          extra_flag=""
+          if python3 -c 'import json; raise SystemExit(0 if not json.load(open("native/Islandcast/Design/tokens-baseline.json")) else 1)'; then
+            extra_flag="--no-baseline"
+          fi
+          python3 native/Islandcast/Design/check-tokens.py $extra_flag
+      - name: Run pinned ai-design-check UI rules
+        env:
+          AI_DESIGN_CHECK_COMMIT: 3e3fc0783148a2623b0cadcd0db27002d6a1839f
+          AI_DESIGN_CHECK_SHA256: 29a41f53f549a3bfe0a71ff269c9ff3a84dd9b43576eed666fe71a2d6505728e
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/ai-design-check.tar.gz" "https://github.com/enmerasoftware/ai-design-check/archive/${AI_DESIGN_CHECK_COMMIT}.tar.gz"
+          echo "${AI_DESIGN_CHECK_SHA256}  $RUNNER_TEMP/ai-design-check.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ai-design-check"
+          tar -xzf "$RUNNER_TEMP/ai-design-check.tar.gz" -C "$RUNNER_TEMP/ai-design-check" --strip-components=1
+          node "$RUNNER_TEMP/ai-design-check/bin/ai-design-check.js" native/Islandcast
+      - run: python3 -B scripts/test-release-qualify.py
+      - run: python3 -B -m unittest scripts/test-rollback-rehearsal.py
+      - run: python3 -B -m unittest scripts/test-ci-runner.py
+      - run: python3 -B -m unittest scripts/test-paired-bench.py
+      - run: python3 -B -m unittest scripts/test-idle-measure.py
+      - run: python3 -B -m unittest scripts/test-require-skills.py
+      - run: python3 -B -m unittest scripts/test-hot-reload.py
+      - name: Reject background polling and local paths
+        run: |
+          python3 -B -m unittest scripts/test-repo-guards.py
+          python3 -B scripts/repo-guards.py
+      - run: bash crates/facade/tests/check-contract.sh
+      - run: cargo clippy -p islandcast-core -p islandcast-facade --all-targets --locked -- -D warnings
+      - run: cargo test -p islandcast-core -p islandcast-facade --locked -- --show-output
+      - run: cargo build -p islandcast-facade --locked
+      - run: bash crates/facade/tests/check-symbols.sh
+      - run: bash crates/facade/tests/check-symbol-mutations.sh
+      - run: bash crates/facade/tests/run-c.sh
+      - run: cargo build -p islandcast-core --no-default-features --locked
       # Type-checks the macOS calls without linking them. gpui's macOS backend only builds on a
-      # Mac, so the crates that use GPUI Kit are left to the macOS job.
+      # Mac. Keep checking the legacy adapter while its remaining rules are ported.
       - run: rustup target add aarch64-apple-darwin
       - run: cargo clippy -p islandcast-mac --all-targets --target aarch64-apple-darwin --locked -- -D warnings
 
-  macos:
+  facade-address-sanitizer:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-    timeout-minutes: 25
-    # Our own Macs take this job, because GitHub's free Macs often queue for minutes. Code from a
-    # fork must never run on our machines, so a pull request from a fork gets a GitHub-hosted Mac.
-    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["macos-26"]' || '["self-hosted", "macOS", "pool"]') }}
-    # No DEVELOPER_DIR here: the job uses the developer directory its Mac has selected, so the
-    # native app's Xcode steps can run beside the Cargo ones.
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_DIR: target/asan
+      CC: clang
+      CFLAGS: -fsanitize=address -fno-omit-frame-pointer
+      RUSTFLAGS: -Zsanitizer=address
+      IC_ASAN: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          # Keeps `target` between runs on our Macs, so only what changed is rebuilt.
+      # Only pushes to the default branches save the Cargo cache. Pull requests restore it and
+      # never write it, so a pull request cannot change what later runs build from.
+      - name: Restore and save Cargo cache
+        if: github.event_name == 'push'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/asan
+          key: ${{ runner.os }}-facade-address-sanitizer-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-facade-address-sanitizer-
+      - name: Restore Cargo cache
+        if: github.event_name != 'push'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/asan
+          key: ${{ runner.os }}-facade-address-sanitizer-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-facade-address-sanitizer-
+      - run: rustup toolchain install nightly-2026-12-02 --profile minimal
+      - run: cargo +nightly-2026-12-02 test -p islandcast-facade --target x86_64-unknown-linux-gnu --locked
+      - run: cargo +nightly-2026-12-02 build -p islandcast-facade --target x86_64-unknown-linux-gnu --locked
+      - run: bash crates/facade/tests/run-c.sh target/asan/x86_64-unknown-linux-gnu/debug/libislandcast_core.a target/asan/facade-c-test
+
+  macos:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    # Our own Macs take this job, because GitHub's free Macs often queue for minutes. Outside code
+    # must never run on our machines, so only a push or a pull request from a branch of this
+    # repository gets them. Everything else, including an unknown head repository, gets a GitHub Mac.
+    runs-on: ${{ fromJSON((github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && '["self-hosted", "macOS", "pool"]' || '["macos-26"]') }}
+    timeout-minutes: 25
+    env:
+      # A pull request that changes native/ keeps the ViewSnapshot captures for the artifact.
+      KEEP_SNAPSHOTS: ${{ github.event_name == 'pull_request' && needs.changes.outputs.native_changed == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # Keep the legacy Cargo build cache on the macOS runners.
           clean: false
       - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      # Where cargo-gc is installed, builds go through it: after each one it removes the build
-      # units the lock file and toolchain can no longer use, so `target` stops growing on our
-      # Macs. Without it, GC stays empty and these are the plain Cargo commands.
       - run: if command -v cargo-gc >/dev/null; then echo "GC=gc" >> "$GITHUB_ENV"; fi
       - run: cargo $GC clippy --workspace --all-targets --locked -- -D warnings
-      # Tests are built through cargo-gc and run without it: it reads Cargo's log from the
-      # stream a test program also writes to.
+      # Use cargo-gc to build test binaries and plain Cargo to run them.
       - run: cargo $GC test -p islandcast-ui --lib --no-run --locked
       - run: cargo test -p islandcast-ui --lib --locked
+      - run: cargo $GC test -p islandcast-facade --no-run --locked
+      - run: cargo test -p islandcast-facade --locked
+      # The panel_keyboard integration test needs an AppKit window session.
+      - run: cargo $GC test -p islandcast-mac -p islandcast-mac-backup --locked --lib --test romanization --no-run
+      - run: cargo test -p islandcast-mac -p islandcast-mac-backup --locked --lib --test romanization
       - run: cargo $GC build --release --locked
+      - run: rustup target add aarch64-apple-darwin
+      - name: Allocate native build directory
+        # A reused Swift module can import an older C ABI while Cargo links a new archive.
+        run: |
+          native_root=$(mktemp -d "$RUNNER_TEMP/islandcast-native.XXXXXX")
+          printf 'ISLANDCAST_NATIVE_BUILD_ROOT=%s\n' "$native_root" >> "$GITHUB_ENV"
+      - name: Build native app
+        run: |
+          xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
+            -destination "platform=macOS,arch=$(uname -m)" \
+            -derivedDataPath "$ISLANDCAST_NATIVE_BUILD_ROOT/debug" ONLY_ACTIVE_ARCH=YES build
+          python3 native/check-bundle.py "$ISLANDCAST_NATIVE_BUILD_ROOT/debug/Build/Products/Debug/Islandcast.app"
+      - name: Run hostless Swift tests
+        run: |
+          if [[ "$KEEP_SNAPSHOTS" == true ]]; then
+            export TEST_RUNNER_ISLANDCAST_SNAPSHOTS="$ISLANDCAST_NATIVE_BUILD_ROOT/snapshots"
+            mkdir -p "$TEST_RUNNER_ISLANDCAST_SNAPSHOTS"
+          fi
+          xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
+            -destination "platform=macOS,arch=$(uname -m)" \
+            -derivedDataPath "$ISLANDCAST_NATIVE_BUILD_ROOT/debug" ONLY_ACTIVE_ARCH=YES test
+      - name: Upload UI snapshots
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.native_changed == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-snapshots
+          path: ${{ env.ISLANDCAST_NATIVE_BUILD_ROOT }}/snapshots/*.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove native build directory
+        if: always() && env.ISLANDCAST_NATIVE_BUILD_ROOT != ''
+        run: find "$ISLANDCAST_NATIVE_BUILD_ROOT" -depth -delete
+
+  # The universal archive runs beside the macOS job on the same runners, so the two halves finish
+  # sooner than one job doing both.
+  macos-archive:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ${{ fromJSON((github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && '["self-hosted", "macOS", "pool"]' || '["macos-26"]') }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          clean: false
+      - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Allocate native build directory
+        # A reused Swift module can import an older C ABI while Cargo links a new archive.
+        run: |
+          native_root=$(mktemp -d "$RUNNER_TEMP/islandcast-native.XXXXXX")
+          printf 'ISLANDCAST_NATIVE_BUILD_ROOT=%s\n' "$native_root" >> "$GITHUB_ENV"
+      - name: Archive native app
+        run: |
+          xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \
+            -destination 'generic/platform=macOS' ARCHS='arm64 x86_64' \
+            -derivedDataPath "$ISLANDCAST_NATIVE_BUILD_ROOT/release" \
+            -archivePath "$ISLANDCAST_NATIVE_BUILD_ROOT/Islandcast.xcarchive" \
+            "LD_MAP_FILE_PATH=$ISLANDCAST_NATIVE_BUILD_ROOT/link-\$(CURRENT_ARCH).txt" archive
+      - name: Verify signed bundle and linkage
+        run: |
+          app="$ISLANDCAST_NATIVE_BUILD_ROOT/Islandcast.xcarchive/Products/Applications/Islandcast.app"
+          archs=" $(xcrun lipo -archs "$app/Contents/MacOS/islandcast") "
+          [[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]]
+          python3 native/check-bundle.py "$app"
+          bash native/check-linkage.sh "$app" "$ISLANDCAST_NATIVE_BUILD_ROOT/link"
+      - name: Remove native build directory
+        if: always() && env.ISLANDCAST_NATIVE_BUILD_ROOT != ''
+        run: find "$ISLANDCAST_NATIVE_BUILD_ROOT" -depth -delete
+
+  cargo-deny:
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_DENY_VERSION: 0.22.3
+      CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+      # The check reads this advisory database commit offline, so a new advisory turns CI red only
+      # in the pull request that moves the pin.
+      ADVISORY_DB_COMMIT: 9afcb8773b181437b23d6cb3bed67e416adb0e66
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install cargo-deny
+        run: |
+          name="cargo-deny-$CARGO_DENY_VERSION-x86_64-unknown-linux-musl"
+          curl -fsSLo "$RUNNER_TEMP/$name.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CARGO_DENY_VERSION/$name.tar.gz"
+          echo "$CARGO_DENY_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/cargo-deny"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check out the pinned advisory database
+        # cargo-deny keeps the default database in this directory; the suffix is a hash of its URL.
+        run: |
+          db="${CARGO_HOME:-$HOME/.cargo}/advisory-dbs/advisory-db-3157b0e258782691"
+          git init -q "$db"
+          git -C "$db" fetch -q --depth 1 https://github.com/rustsec/advisory-db "$ADVISORY_DB_COMMIT"
+          git -C "$db" checkout -q --detach FETCH_HEAD
+      - run: cargo fetch --locked
+      - run: cargo deny --offline check advisories licenses
+
+  gitleaks:
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: |
+          name="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$name" "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/$name"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$name" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Scan the new commits for secrets
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        # A push without a known previous tip (a new branch or a force push) scans its tip commit.
+        run: |
+          if git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then range="$BASE_SHA..$HEAD_SHA"; else range="-1 $HEAD_SHA"; fi
+          gitleaks git --no-banner --redact --exit-code 1 --log-opts="$range" .

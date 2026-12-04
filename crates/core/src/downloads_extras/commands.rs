@@ -25,6 +25,7 @@ pub struct Settings {
     pub small_tools: bool,
     pub scripts: bool,
     pub english_numbers: bool,
+    pub timer: bool,
     pub commands: BTreeMap<Builtin, CommandPreferences>,
 }
 
@@ -41,6 +42,7 @@ impl Default for Settings {
             small_tools: false,
             scripts: false,
             english_numbers: false,
+            timer: true,
             commands: BTreeMap::new(),
         }
     }
@@ -65,6 +67,18 @@ impl Default for CommandPreferences {
     }
 }
 
+impl CommandPreferences {
+    /// Returns the recorded physical chord, if one is stored.
+    pub fn chord(&self) -> Option<crate::chord::Chord> {
+        serde_json::from_str(self.shortcut.as_deref()?).ok()
+    }
+
+    /// Retains the chord even while the command is hidden.
+    pub fn set_chord(&mut self, chord: Option<crate::chord::Chord>) {
+        self.shortcut = chord.and_then(|chord| serde_json::to_string(&chord).ok());
+    }
+}
+
 /// A feature command with a stable identity across alias and visibility edits.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum Builtin {
@@ -80,11 +94,20 @@ pub enum Builtin {
     Password,
     ShortLink,
     AirDrop,
+    CleanUrl,
     CalculatorHistory,
+    StartTimer,
+    Timer5,
+    Timer10,
+    Timer15,
+    Timer25,
+    PauseResumeTimer,
+    AddTimerMinute,
+    StopTimer,
 }
 
 impl Builtin {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 22] = [
         Self::Video,
         Self::Audio,
         Self::Transcript,
@@ -97,8 +120,105 @@ impl Builtin {
         Self::Password,
         Self::ShortLink,
         Self::AirDrop,
+        Self::CleanUrl,
         Self::CalculatorHistory,
+        Self::StartTimer,
+        Self::Timer5,
+        Self::Timer10,
+        Self::Timer15,
+        Self::Timer25,
+        Self::PauseResumeTimer,
+        Self::AddTimerMinute,
+        Self::StopTimer,
     ];
+
+    /// The Timer feature's commands, as Settings lists them.
+    pub const TIMER: [Self; 8] = [
+        Self::StartTimer,
+        Self::Timer5,
+        Self::Timer10,
+        Self::Timer15,
+        Self::Timer25,
+        Self::PauseResumeTimer,
+        Self::AddTimerMinute,
+        Self::StopTimer,
+    ];
+    pub const SMALL_TOOLS: [Self; 4] = [
+        Self::Password,
+        Self::ShortLink,
+        Self::AirDrop,
+        Self::CleanUrl,
+    ];
+
+    /// Stable launcher row identifier.
+    pub fn entry_id(self) -> &'static str {
+        match self {
+            Self::Video => "downloads-extras:download-video",
+            Self::Audio => "downloads-extras:download-audio",
+            Self::Transcript => "downloads-extras:download-transcript",
+            Self::Webpage => "downloads-extras:save-webpage",
+            Self::AddToDistill => "downloads-extras:add-to-distill",
+            Self::RunDistill => "downloads-extras:run-distill",
+            Self::TorrentClipboard => "downloads-extras:torrent-clipboard",
+            Self::TorrentFile => "downloads-extras:torrent-file",
+            Self::CancelTorrents => "downloads-extras:cancel-torrents",
+            Self::Password => "downloads-extras:password",
+            Self::ShortLink => "downloads-extras:short-link",
+            Self::AirDrop => "downloads-extras:air-drop",
+            Self::CleanUrl => "downloads-extras:clean-url",
+            Self::CalculatorHistory => "downloads-extras:calculator-history",
+            Self::StartTimer => "downloads-extras:timer",
+            Self::Timer5 => "downloads-extras:timer-5m",
+            Self::Timer10 => "downloads-extras:timer-10m",
+            Self::Timer15 => "downloads-extras:timer-15m",
+            Self::Timer25 => "downloads-extras:timer-25m",
+            Self::PauseResumeTimer => "downloads-extras:timer-pause-resume",
+            Self::AddTimerMinute => "downloads-extras:timer-add-minute",
+            Self::StopTimer => "downloads-extras:timer-stop",
+        }
+    }
+
+    /// Finds the feature command associated with a launcher entry.
+    pub fn for_entry(id: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|command| command.entry_id() == id)
+    }
+
+    /// The reference SF Symbol used in the launcher and command settings.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Video => "video",
+            Self::Audio => "waveform",
+            Self::Transcript => "text.bubble",
+            Self::Webpage => "doc.text",
+            Self::AddToDistill => "text.badge.plus",
+            Self::RunDistill => "play",
+            Self::TorrentClipboard => "arrow.down.doc",
+            Self::TorrentFile => "doc.badge.arrow.up",
+            Self::CancelTorrents => "xmark.circle",
+            Self::Password => "key.fill",
+            Self::ShortLink => "link",
+            Self::AirDrop => "airplayaudio",
+            Self::CleanUrl => "wand.and.stars",
+            Self::CalculatorHistory => "plus.forwardslash.minus",
+            Self::StartTimer | Self::Timer5 | Self::Timer10 | Self::Timer15 | Self::Timer25 => {
+                "timer"
+            }
+            Self::PauseResumeTimer => "playpause",
+            Self::AddTimerMinute => "plus.circle",
+            Self::StopTimer => "stop.circle",
+        }
+    }
+
+    /// The tile colour: Tinycast's for Calculator History, the launcher's own otherwise.
+    pub fn tint(self) -> crate::IconTint {
+        match self {
+            Self::CalculatorHistory => crate::IconTint::Green,
+            command if Self::TIMER.contains(&command) => crate::IconTint::Orange,
+            _ => crate::IconTint::Cyan,
+        }
+    }
 
     /// Returns the launcher title and additional search terms.
     pub fn metadata(self) -> (&'static str, &'static [&'static str]) {
@@ -115,7 +235,19 @@ impl Builtin {
             Self::Password => ("Generate Password", &["random", "secure"]),
             Self::ShortLink => ("Shorten Link", &["url", "tinyurl"]),
             Self::AirDrop => ("AirDrop Selected Files", &["share", "finder"]),
+            Self::CleanUrl => (
+                "Clean URL",
+                &["link", "tracking", "utm", "strip", "clipboard"],
+            ),
             Self::CalculatorHistory => ("Calculator History", &[]),
+            Self::StartTimer => ("Timer", &["countdown", "start timer"]),
+            Self::Timer5 => ("Timer 5m", &["countdown"]),
+            Self::Timer10 => ("Timer 10m", &["countdown"]),
+            Self::Timer15 => ("Timer 15m", &["countdown"]),
+            Self::Timer25 => ("Timer 25m", &["countdown", "focus"]),
+            Self::PauseResumeTimer => ("Pause / Resume Timer", &["countdown"]),
+            Self::AddTimerMinute => ("Add 1 Minute", &["timer", "countdown"]),
+            Self::StopTimer => ("Stop Timer", &["cancel", "countdown"]),
         }
     }
 
@@ -125,9 +257,31 @@ impl Builtin {
             Self::Video | Self::Audio | Self::Transcript | Self::Webpage => settings.downloads,
             Self::AddToDistill | Self::RunDistill => settings.distill,
             Self::TorrentClipboard | Self::TorrentFile | Self::CancelTorrents => settings.torrents,
-            Self::Password | Self::ShortLink | Self::AirDrop => settings.small_tools,
+            Self::Password | Self::ShortLink | Self::AirDrop | Self::CleanUrl => {
+                settings.small_tools
+            }
             Self::CalculatorHistory => true,
+            Self::StartTimer
+            | Self::Timer5
+            | Self::Timer10
+            | Self::Timer15
+            | Self::Timer25
+            | Self::PauseResumeTimer
+            | Self::AddTimerMinute
+            | Self::StopTimer => settings.timer,
         }
+    }
+
+    /// The length a preset Timer command starts.
+    pub fn timer_preset(self) -> Option<std::time::Duration> {
+        let minutes = match self {
+            Self::Timer5 => 5,
+            Self::Timer10 => 10,
+            Self::Timer15 => 15,
+            Self::Timer25 => 25,
+            _ => return None,
+        };
+        Some(std::time::Duration::from_secs(minutes * 60))
     }
 }
 

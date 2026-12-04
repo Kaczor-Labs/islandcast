@@ -1,0 +1,14 @@
+// Dev-only overrides for hot reload. Only run.sh passes this file, with -xcconfig.
+// Release, CI and the standard Debug build never read it.
+
+// DYLD_INSERT_LIBRARIES is ignored under Hardened Runtime.
+ENABLE_HARDENED_RUNTIME = NO
+OTHER_CODE_SIGN_FLAGS =
+// InjectionLite rebinds calls through interposable stubs and links each reloaded file
+// against the app's own symbols, so the app exports all of them, internal ones included.
+OTHER_LDFLAGS = $(inherited) -Xlinker -interposable -Xlinker -exported_symbols_list -Xlinker "$(SRCROOT)/HotReload/exports.txt"
+ENABLE_TESTABILITY = YES
+DEAD_CODE_STRIPPING = NO
+// InjectionLite reads each file's compile command from the build log.
+EMIT_FRONTEND_COMMAND_LINES = YES
+PRODUCT_BUNDLE_IDENTIFIER = com.kaczor-labs.islandcast.hotreload

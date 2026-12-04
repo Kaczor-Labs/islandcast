@@ -105,6 +105,11 @@ impl TextTarget {
         }
     }
 
+    /// Checks that the captured process and its target still have focus.
+    pub fn still_focused(&self) -> bool {
+        self.check_frontmost().is_ok()
+    }
+
     /// Read selection only from the same surviving element, even while the launcher is frontmost.
     pub fn selection(&self) -> Result<Option<String>, DeliveryError> {
         self.check_target()?;

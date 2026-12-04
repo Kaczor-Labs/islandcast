@@ -81,6 +81,17 @@ impl Draft {
     pub fn validated(&self) -> Result<Self, Error> {
         let name = self.name.trim();
         let link = self.link.trim();
+        // Tinycast/Features/Quicklinks/Model/QuicklinkStore.swift:224-230 trims the optional
+        // fields and drops blank ones.
+        let optional = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        let bundle_id = optional(&self.bundle_id);
+        let icon = optional(&self.icon);
         if name.is_empty() {
             return Err(Error::EmptyName);
         }
@@ -90,8 +101,8 @@ impl Draft {
         if [
             Some(name),
             Some(link),
-            self.bundle_id.as_deref(),
-            self.icon.as_deref(),
+            bundle_id.as_deref(),
+            icon.as_deref(),
         ]
         .into_iter()
         .flatten()
@@ -105,8 +116,8 @@ impl Draft {
         Ok(Self {
             name: name.into(),
             link: link.into(),
-            bundle_id: self.bundle_id.clone(),
-            icon: self.icon.clone(),
+            bundle_id,
+            icon,
             show_in_root: self.show_in_root,
             pinned: self.pinned,
         })
@@ -285,6 +296,9 @@ pub struct Preferences {
     /// Seed the first text argument with selection when opening from a shortcut.
     #[serde(default)]
     pub pass_selected_text: bool,
+    /// Request a new window where the destination handler supports it.
+    #[serde(default)]
+    pub new_window: bool,
     /// Require confirmation for browser deletion. Settings always confirms.
     pub confirm_browser_delete: bool,
 }
@@ -296,6 +310,7 @@ impl Default for Preferences {
             show_in_launcher: true,
             confirm_browser_delete: true,
             pass_selected_text: false,
+            new_window: false,
         }
     }
 }
@@ -328,6 +343,9 @@ pub enum Error {
     /// The archive has an invalid shape or unsupported version.
     #[error("invalid quicklink archive")]
     InvalidArchive(#[source] Option<Box<dyn std::error::Error + Send + Sync>>),
+    /// The export file could not be written or installed.
+    #[error("could not write quicklink export")]
+    WriteArchive(#[source] std::io::Error),
     /// The archive or library has no rows to transfer.
     #[error("no quicklinks to transfer")]
     EmptyArchive,

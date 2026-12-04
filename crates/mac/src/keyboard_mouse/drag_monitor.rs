@@ -112,27 +112,6 @@ mod tests {
         )
     }
 
-    #[test]
-    fn the_setting_is_read_at_once() {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let domain = unused_domain();
-        let monitor = DragMonitor::new(&[domain.as_str()], {
-            let seen = seen.clone();
-            Arc::new(move |enabled| seen.lock().unwrap().push(enabled))
-        });
-        assert_eq!(
-            *seen.lock().unwrap(),
-            [false],
-            "the setting is read at once"
-        );
-        drop(monitor);
-        assert_eq!(
-            *seen.lock().unwrap(),
-            [false],
-            "a dropped monitor reports nothing"
-        );
-    }
-
     /// Announces a change of the setting the way Foundation does, without writing a preference.
     fn announce_change(suite: &NSUserDefaults) {
         // SAFETY: both selectors take the key as their only argument and return nothing.

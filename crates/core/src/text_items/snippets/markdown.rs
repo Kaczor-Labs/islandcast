@@ -11,20 +11,21 @@ const DELIMITER: &str = "---";
 
 pub(super) fn parse(text: &str, path: &Path) -> Result<Draft, Error> {
     let (first, rest) = line(text);
+    // Foundation's `capitalized`: hyphens become spaces, and each whitespace-separated word gets
+    // an uppercase first character and lowercase rest.
     let default_name = || {
-        path.file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .split('-')
-            .map(|part| {
-                let mut chars = part.chars();
-                chars
-                    .next()
-                    .map(|ch| format!("{}{}", ch.to_uppercase(), chars.as_str().to_lowercase()))
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let mut word_start = true;
+        let mut name = String::with_capacity(stem.len());
+        for ch in stem.chars().map(|ch| if ch == '-' { ' ' } else { ch }) {
+            if word_start {
+                name.extend(ch.to_uppercase());
+            } else {
+                name.extend(ch.to_lowercase());
+            }
+            word_start = ch.is_whitespace();
+        }
+        name
     };
     let mut draft = Draft {
         name: default_name(),

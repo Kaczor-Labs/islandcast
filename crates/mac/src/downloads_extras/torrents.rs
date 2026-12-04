@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 use std::ffi::CStr;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::ptr::NonNull;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -15,8 +16,8 @@ use block2::RcBlock;
 use islandcast_core::downloads_extras::Cancellation;
 use islandcast_core::downloads_extras::media::Tool;
 use islandcast_core::downloads_extras::torrent::{
-    Association, Associations, BondedPair, Error, Handler, Input, Interface, METADATA_LIMIT,
-    Sample, SampleState, System, Transfer,
+    Association, Associations, BondedPair, Error, Handler, Input, Interface, InterfaceSnapshot,
+    METADATA_LIMIT, Sample, SampleState, System, Transfer,
 };
 use islandcast_core::downloads_extras::web::public_url;
 use objc2::MainThreadMarker;
@@ -28,7 +29,7 @@ use objc2_uniform_type_identifiers::UTType;
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 
-use super::{find_tool, process, web};
+use super::{find_tool, process, rpc_http::Connection, web};
 
 /// Storage and network options captured when a new aria2 session starts.
 #[derive(Clone, Debug)]
@@ -58,6 +59,7 @@ struct Session {
     port: u16,
     secret: String,
     _configuration: NamedTempFile,
+    connection: Option<Connection>,
 }
 
 impl Aria2 {
@@ -78,47 +80,14 @@ impl Aria2 {
 
 impl System for Aria2 {
     fn read(&mut self, input: &Input) -> Result<Vec<u8>, Error> {
-        match input {
-            Input::File(file) => {
-                let meta = fs::metadata(file).map_err(transfer_error)?;
-                if !meta.is_file() || meta.len() > METADATA_LIMIT as u64 {
-                    return Err(Error::NoInput);
-                }
-                let mut data = Vec::new();
-                File::open(file)
-                    .map_err(transfer_error)?
-                    .take(METADATA_LIMIT as u64 + 1)
-                    .read_to_end(&mut data)
-                    .map_err(transfer_error)?;
-                if data.len() > METADATA_LIMIT {
-                    return Err(Error::NoInput);
-                }
-                Ok(data)
-            }
-            Input::Remote(url) => {
-                let url = public_url(url).map_err(transfer_error)?;
-                let reply = web::pinned(
-                    &url,
-                    Instant::now() + Duration::from_secs(30),
-                    METADATA_LIMIT,
-                    &Cancellation::default(),
-                    &[],
-                )
-                .map_err(transfer_error)?;
-                if !(200..300).contains(&reply.status) {
-                    return Err(Error::NoInput);
-                }
-                Ok(reply.body)
-            }
-            Input::Magnet(_) => Err(Error::NoInput),
-        }
+        read_metadata(input, &Cancellation::default())
     }
 
     fn start(&mut self) -> Result<Option<BondedPair>, Error> {
         let path = find_tool(Tool::Aria2).ok_or(Error::MissingTool)?;
         let pair = self
             .bonding
-            .then(|| BondedPair::select(&interfaces()))
+            .then(|| with_interfaces(BondedPair::select))
             .flatten();
         self.session = Some(
             Session::start(&path, &self.directories, pair.as_ref()).map_err(|_| Error::Start)?,
@@ -161,7 +130,10 @@ impl System for Aria2 {
             "numSeeders",
             "files",
             "followedBy",
-            "errorMessage"
+            "errorMessage",
+            // The torrent's name, once a magnet's metadata arrives
+            // (Tinycast/Features/…/Downloads/Service/Aria2Session.swift:70).
+            "bittorrent"
         ]);
         let result = match session.rpc("tellStatus", vec![json!(gid), fields]) {
             Ok(result) => result,
@@ -221,6 +193,12 @@ impl System for Aria2 {
         }
     }
 
+    fn release(&mut self, gid: &str) {
+        if let Some(session) = self.session.as_mut() {
+            let _ = session.rpc("removeDownloadResult", vec![json!(gid)]);
+        }
+    }
+
     fn stop(&mut self) {
         if let Some(mut session) = self.session.take() {
             let _ = session.rpc("forceShutdown", Vec::new());
@@ -261,7 +239,44 @@ impl System for Aria2 {
     }
 
     fn pair_is_live(&self, pair: &BondedPair) -> bool {
-        pair.is_live(&interfaces())
+        with_interfaces(|interfaces| pair.is_live(interfaces))
+    }
+}
+
+/// Reads a torrent file through the same bounds and address checks as the legacy session.
+pub fn read_metadata(input: &Input, cancel: &Cancellation) -> Result<Vec<u8>, Error> {
+    match input {
+        Input::File(file) => {
+            let meta = fs::metadata(file).map_err(transfer_error)?;
+            if !meta.is_file() || meta.len() > METADATA_LIMIT as u64 {
+                return Err(Error::NoInput);
+            }
+            let mut data = Vec::new();
+            File::open(file)
+                .map_err(transfer_error)?
+                .take(METADATA_LIMIT as u64 + 1)
+                .read_to_end(&mut data)
+                .map_err(transfer_error)?;
+            if data.len() > METADATA_LIMIT {
+                return Err(Error::NoInput);
+            }
+            Ok(data)
+        }
+        Input::Remote(url) => {
+            let url = public_url(url).map_err(transfer_error)?;
+            let reply = web::pinned(
+                &url,
+                Instant::now() + Duration::from_secs(30),
+                web::Body::Full(METADATA_LIMIT),
+                cancel,
+            )
+            .map_err(transfer_error)?;
+            if !(200..300).contains(&reply.status) {
+                return Err(Error::NoInput);
+            }
+            Ok(reply.body)
+        }
+        Input::Magnet(_) => Err(Error::NoInput),
     }
 }
 
@@ -329,6 +344,7 @@ impl Session {
             port,
             secret,
             _configuration: configuration,
+            connection: None,
         };
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
@@ -350,29 +366,64 @@ impl Session {
         let mut params = vec![json!(format!("token:{}", self.secret))];
         params.extend(values);
         let data = json!({"jsonrpc":"2.0", "id":"islandcast", "method":format!("aria2.{method}"), "params":params});
-        let mut request = NamedTempFile::new().map_err(transfer_error)?;
-        serde_json::to_writer(&mut request, &data).map_err(transfer_error)?;
-        let arg = format!("@{}", request.path().display());
-        let reply = web::http(
-            &format!("http://127.0.0.1:{}/jsonrpc", self.port),
-            Duration::from_secs(1),
-            2 * 1024 * 1024,
-            &Cancellation::default(),
-            &[
-                "--header",
-                "Content-Type: application/json",
-                "--data-binary",
-                &arg,
-            ],
-        )
-        .map_err(transfer_error)?;
-        let body: Value = serde_json::from_slice(&reply.body).map_err(transfer_error)?;
+        let request = serde_json::to_vec(&data).map_err(transfer_error)?;
+        if self.connection.is_none() {
+            let pid = self.child.id();
+            let connection =
+                Connection::open(self.port, |local, peer| verify_peer(pid, local, peer))
+                    .map_err(transfer_error)?;
+            if self.child.status().map_err(transfer_error)?.is_some() {
+                return Err(Error::Exited);
+            }
+            self.connection = Some(connection);
+        }
+        let response = self
+            .connection
+            .as_mut()
+            .ok_or(Error::Stopped)?
+            .post(&request);
+        if !matches!(response, Ok((_, true))) {
+            self.connection = None;
+        }
+        let (reply, _) = response.map_err(transfer_error)?;
+        let body: Value = serde_json::from_slice(&reply).map_err(transfer_error)?;
         if let Some(error) = body["error"]["message"].as_str() {
-            return Err(Error::Transfer(error.into()));
+            return Err(Error::Rpc(error.into()));
         }
         body.get("result")
             .cloned()
             .ok_or_else(|| Error::Transfer("invalid aria2 RPC response".into()))
+    }
+}
+
+fn verify_peer(pid: u32, local: SocketAddr, peer: SocketAddr) -> io::Result<()> {
+    let result = process::run(
+        Command::new("/usr/sbin/lsof").args([
+            "-nP",
+            "-a",
+            "-p",
+            &pid.to_string(),
+            &format!("-i4TCP:{}", peer.port()),
+            "-sTCP:ESTABLISHED",
+            "-Fn",
+        ]),
+        Duration::from_secs(1),
+        &Cancellation::default(),
+        process::Capture::Limited(8192),
+        |_| {},
+    );
+    let expected = format!("n{peer}->{local}");
+    if result.status.is_ok_and(|status| status.success())
+        && String::from_utf8_lossy(&result.stdout)
+            .lines()
+            .any(|line| line == expected)
+    {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "could not verify the aria2 RPC connection",
+        ))
     }
 }
 
@@ -395,8 +446,14 @@ unsafe extern "C" {
     static kSCNetworkInterfaceTypeIEEE80211: &'static CFString;
 }
 
+pub(super) fn with_interfaces<T>(read: impl FnOnce(&[Interface]) -> T) -> T {
+    static SNAPSHOT: LazyLock<Mutex<InterfaceSnapshot>> = LazyLock::new(Mutex::default);
+    let mut snapshot = SNAPSHOT.lock().expect("interface snapshot poisoned");
+    read(snapshot.read(Instant::now(), interfaces))
+}
+
 /// Reads the active IPv4 interfaces and their SystemConfiguration types.
-pub fn interfaces() -> Vec<Interface> {
+fn interfaces() -> Vec<Interface> {
     let addresses = addresses();
     // SAFETY: CopyAll returns an owned CFArray containing only SCNetworkInterface objects.
     let Some(interfaces) =
@@ -473,6 +530,13 @@ fn addresses() -> BTreeMap<String, Vec<Ipv4Addr>> {
 /// Launch Services discovery and association changes for a bundled app.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LaunchServices;
+
+/// The running app bundle's Launch Services identity, when bundled.
+pub fn bundle_id() -> Option<String> {
+    NSBundle::mainBundle()
+        .bundleIdentifier()
+        .map(|id| id.to_string())
+}
 
 fn targets(association: Association) -> Target {
     match association {

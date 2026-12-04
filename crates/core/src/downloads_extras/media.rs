@@ -1,18 +1,18 @@
 //! Media arguments, caption fallback, local speech orchestration, and output publication.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
-use tempfile::{NamedTempFile, TempDir};
+use tempfile::{NamedTempFile, TempDir, TempPath};
 use thiserror::Error;
 use url::Url;
 
 use super::Cancellation;
-use super::queue::{JobKind, Outcome, Progress, Run};
+use super::queue::{JobKind, Options, Outcome, Progress, Run};
 use super::torrent::BondedPair;
 
 const BASE: &[&str] = &["--ignore-config", "--no-playlist"];
@@ -197,6 +197,40 @@ pub struct Directories {
     pub scratch: PathBuf,
 }
 
+/// The inputs a staged video, audio or webpage job needs from its queue owner.
+#[derive(Clone, Copy, Debug)]
+pub struct StagedRequest<'a> {
+    pub kind: JobKind,
+    pub source: &'a str,
+    pub options: &'a Options,
+}
+
+impl StagedRequest<'_> {
+    /// Writes a complete result into a private directory supplied by the host.
+    ///
+    /// # Errors
+    /// Returns an error on cancellation, tool failure, or an unsupported job kind.
+    pub fn stage(
+        self,
+        directory: &Path,
+        system: &mut impl System,
+        cancellation: &Cancellation,
+        mut progress: impl FnMut(Progress),
+    ) -> Result<PathBuf, Error> {
+        check(cancellation)?;
+        if super::queue::http_url(self.source).is_none() {
+            return Err(super::web::Error::Address.into());
+        }
+        match self.kind {
+            JobKind::Video | JobKind::Audio => {
+                media(self, cancellation, system, directory, &mut progress)
+            }
+            JobKind::Webpage => webpage(self.source, directory, None, system, cancellation),
+            _ => Err(Error::Output),
+        }
+    }
+}
+
 /// Executes one reserved job and translates its result to a queue outcome.
 pub fn execute(
     run: &Run,
@@ -227,8 +261,12 @@ fn download(
     let folder = run.job.options.markdown_folder.as_deref();
     fs::create_dir_all(&destination)?;
     match run.job.kind {
-        JobKind::Video | JobKind::Audio => media(run, system, &destination, progress),
-        JobKind::Webpage => webpage(source, &destination, None, system, &run.cancellation),
+        JobKind::Video | JobKind::Audio | JobKind::Webpage => StagedRequest {
+            kind: run.job.kind,
+            source,
+            options: &run.job.options,
+        }
+        .stage(&destination, system, &run.cancellation, progress),
         JobKind::Distill if !is_media(source) => {
             webpage(source, &destination, folder, system, &run.cancellation)
         }
@@ -316,23 +354,23 @@ fn common(executable: PathBuf, destination: &Path) -> Command {
 }
 
 fn media<S: System>(
-    run: &Run,
+    request: StagedRequest<'_>,
+    cancellation: &Cancellation,
     system: &mut S,
     destination: &Path,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<PathBuf, Error> {
     let executable = required(system, Tool::YtDlp)?;
     let ffmpeg = required(system, Tool::Ffmpeg)?;
-    let aria = run
-        .job
+    let aria = request
         .options
         .fast
         .then(|| system.find(Tool::Aria2))
         .flatten();
-    let pair = (aria.is_some() && run.job.options.bonding)
+    let pair = (aria.is_some() && request.options.bonding)
         .then(|| system.bonded_pair())
         .flatten();
-    let selection: &[&str] = if run.job.kind == JobKind::Video {
+    let selection: &[&str] = if request.kind == JobKind::Video {
         &[
             "--format-sort",
             "vcodec:h264,res,acodec:aac",
@@ -344,8 +382,8 @@ fn media<S: System>(
     } else {
         &["-x", "--audio-format", "mp3", "--audio-quality", "0"]
     };
-    let command = |aria: Option<&Path>, restart| {
-        let mut command = common(executable.clone(), destination);
+    let command = |stage: &Path, aria: Option<&Path>, restart| {
+        let mut command = common(executable.clone(), stage);
         command.extend(&["--ffmpeg-location"]);
         command.args.push(ffmpeg.as_os_str().into());
         if restart {
@@ -365,13 +403,20 @@ fn media<S: System>(
             }
             command.extend(&["--downloader-args", &options]);
         }
-        command.extend(&["--", &run.job.source]);
+        command.extend(&["--", request.source]);
         command
     };
 
+    let destination = destination.canonicalize()?;
+    let stage = || {
+        tempfile::Builder::new()
+            .prefix(".islandcast-media-")
+            .tempdir_in(&destination)
+    };
+    let mut attempt = stage()?;
     let mut output = system.run(
-        &command(aria.as_deref(), false),
-        &run.cancellation,
+        &command(attempt.path(), aria.as_deref(), false),
+        cancellation,
         &mut |line| {
             if let Some(mut value) = media_progress(line) {
                 value.bonded = pair.as_ref().is_some_and(S::pair_is_live);
@@ -379,22 +424,23 @@ fn media<S: System>(
             }
         },
     )?;
-    if aria.is_some()
-        && !output.success
-        && youtube(&run.job.source)
-        && output.stderr.contains("403")
+    if aria.is_some() && !output.success && youtube(request.source) && output.stderr.contains("403")
     {
         progress(Progress::default());
-        output = system.run(&command(None, true), &run.cancellation, &mut |line| {
-            if let Some(value) = media_progress(line) {
-                progress(value);
-            }
-        })?;
+        attempt = stage()?;
+        output = system.run(
+            &command(attempt.path(), None, true),
+            cancellation,
+            &mut |line| {
+                if let Some(value) = media_progress(line) {
+                    progress(value);
+                }
+            },
+        )?;
     }
-    check(&run.cancellation)?;
+    check(cancellation)?;
     let stdout = success(output)?.stdout;
-    let root = destination.canonicalize()?;
-    stdout
+    let file = stdout
         .lines()
         .rev()
         .filter_map(|line| line.strip_prefix("MEDIA_FILE "))
@@ -402,9 +448,12 @@ fn media<S: System>(
         .find_map(|file| {
             file.canonicalize()
                 .ok()
-                .filter(|file| file.starts_with(&root) && file.is_file())
+                .filter(|file| file.starts_with(attempt.path()) && file.is_file())
         })
-        .ok_or(Error::Output)
+        .ok_or(Error::Output)?;
+    let name = file.file_name().ok_or(Error::Output)?.to_owned();
+    let staged = TempPath::try_from_path(file)?;
+    Ok(persist_download(staged, &destination, &name)?)
 }
 
 /// Parses one yt-dlp progress marker, preferring actual byte totals.
@@ -630,11 +679,11 @@ fn speech(
         Ok::<_, Error>(if lines.is_empty() {
             "No speech was found.".into()
         } else {
-            lines.join("\n")
+            lines.join("\n") + "\n"
         })
     })();
     system.end_speech();
-    let stem = [sanitize(&channel, 100), sanitize(&title, 100)]
+    let stem = [transcript_part(&channel), transcript_part(&title)]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -733,6 +782,27 @@ fn host_matches(host: &str, domain: &str) -> bool {
             .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
+/// One part of a transcript's file name, cleaned as
+/// Tinycast/Features/…/Downloads/Model/DistillTranscript.swift:38 does: `: ` becomes
+/// ` - `, other unsafe characters `-`, at most 100 bytes.
+fn transcript_part(value: &str) -> String {
+    let replaced: String = value
+        .replace(": ", " - ")
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/:\\<>\"|?*".contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let spaced = replaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    let spaced = spaced.trim_matches(['.', ' ']);
+    let limit = spaced.floor_char_boundary(spaced.len().min(100));
+    spaced[..limit].trim_matches(['.', ' ']).to_owned()
+}
+
 pub(super) fn sanitize(value: &str, limit: usize) -> String {
     let clean: String = value
         .chars()
@@ -751,6 +821,23 @@ pub(super) fn sanitize(value: &str, limit: usize) -> String {
 
 /// Publishes staged bytes without replacing an existing name.
 pub fn publish(folder: &Path, stem: &str, suffix: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    publish_from(folder, stem, suffix, |staged| staged.write_all(bytes))
+}
+
+/// Publishes a producer's output after it finishes successfully and the bytes are synced.
+///
+/// The caller owns the staging file. A producer backed by a worker must wait for its exit and
+/// return an error if it failed, even if it received bytes first.
+///
+/// # Errors
+///
+/// Returns an error if the extension is unsupported, the producer fails, or publication fails.
+pub fn publish_from(
+    folder: &Path,
+    stem: &str,
+    suffix: &str,
+    produce: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<PathBuf> {
     if !matches!(suffix, ".txt" | ".md") {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -760,18 +847,33 @@ pub fn publish(folder: &Path, stem: &str, suffix: &str, bytes: &[u8]) -> io::Res
     let stem = sanitize(stem, 200);
     let stem = if stem.is_empty() { "Untitled" } else { &stem };
     let mut staged = NamedTempFile::new_in(folder)?;
-    staged.write_all(bytes)?;
+    produce(staged.as_file_mut())?;
     staged.as_file().sync_all()?;
+    persist_download(
+        staged.into_temp_path(),
+        folder,
+        OsStr::new(&format!("{stem}{suffix}")),
+    )
+}
+
+fn persist_download(mut staged: TempPath, folder: &Path, name: &OsStr) -> io::Result<PathBuf> {
+    let filename = Path::new(name);
     for index in 1..=10_000 {
-        let name = if index == 1 {
-            format!("{stem}{suffix}")
+        let path = if index == 1 {
+            folder.join(filename)
         } else {
-            format!("{stem} ({index}){suffix}")
+            let mut numbered = filename.file_stem().unwrap_or(name).to_owned();
+            numbered.push(format!(" ({index})"));
+            let mut path = folder.join(numbered);
+            if let Some(extension) = filename.extension() {
+                path.as_mut_os_string().push(".");
+                path.as_mut_os_string().push(extension);
+            }
+            path
         };
-        let path = folder.join(name);
         match staged.persist_noclobber(&path) {
-            Ok(_) => return Ok(path),
-            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => staged = error.file,
+            Ok(()) => return Ok(path),
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => staged = error.path,
             Err(error) => return Err(error.error),
         }
     }
@@ -788,22 +890,33 @@ mod tests {
     use crate::downloads_extras::commands::Settings;
     use crate::downloads_extras::queue::{Queue, QueueKind};
 
+    #[test]
+    fn transcript_names_keep_colons_as_dashes() {
+        for (part, expected) in [
+            ("Part One: Intro", "Part One - Intro"),
+            ("a/b?c", "a-b-c"),
+            ("  ..dots..  ", "dots"),
+        ] {
+            assert_eq!(transcript_part(part), expected);
+        }
+    }
+
     struct Fake {
         aria: bool,
         blocked: bool,
         ready: bool,
-        destination: PathBuf,
+        fail_media: bool,
         calls: Vec<Vec<OsString>>,
         waits: Vec<Duration>,
     }
 
     impl Fake {
-        fn new(dirs: &Directories) -> Self {
+        fn new() -> Self {
             Self {
                 aria: false,
                 blocked: false,
                 ready: true,
-                destination: dirs.downloads.clone(),
+                fail_media: false,
                 calls: Vec::new(),
                 waits: Vec::new(),
             }
@@ -830,7 +943,17 @@ mod tests {
                 });
             }
             if has("--progress-template") {
-                let out = self.destination.join("movie.mp4");
+                let index = command
+                    .args
+                    .iter()
+                    .position(|arg| arg == "--paths")
+                    .unwrap();
+                let folder = PathBuf::from(&command.args[index + 1]);
+                if self.fail_media {
+                    fs::write(folder.join("movie.mp4.part"), b"partial")?;
+                    return Ok(Output::default());
+                }
+                let out = folder.join("movie.mp4");
                 fs::write(&out, b"fixture")?;
                 let marker = format!("MEDIA_FILE {}", serde_json::to_string(&out).unwrap());
                 line("MEDIA_PROGRESS 25 50 100");
@@ -978,7 +1101,7 @@ mod tests {
         let mut fake = Fake {
             aria: true,
             blocked: true,
-            ..Fake::new(&dirs)
+            ..Fake::new()
         };
         let mut progress = Vec::new();
         let outcome = execute(&run, &dirs, &mut fake, |value| progress.push(value));
@@ -994,6 +1117,41 @@ mod tests {
     }
 
     #[test]
+    fn media_discards_failed_output_and_keeps_existing_files() {
+        let settings = Settings {
+            downloads: true,
+            ..Settings::default()
+        };
+        let (_temp, dirs, _queue, run) =
+            planned(JobKind::Video, "https://example.com/movie.mp4", &settings);
+        fs::create_dir(&dirs.downloads).unwrap();
+        let existing = dirs.downloads.join("movie.mp4");
+        fs::write(&existing, b"existing").unwrap();
+        let mut fake = Fake {
+            fail_media: true,
+            ..Fake::new()
+        };
+
+        assert!(matches!(
+            execute(&run, &dirs, &mut fake, |_| {}),
+            Outcome::Failed(_)
+        ));
+        assert_eq!(fs::read_dir(&dirs.downloads).unwrap().count(), 1);
+
+        fake.fail_media = false;
+        let Outcome::Saved(path) = execute(&run, &dirs, &mut fake, |_| {}) else {
+            panic!("the fixture download should succeed");
+        };
+        assert_eq!(
+            path,
+            dirs.downloads.join("movie (2).mp4").canonicalize().unwrap()
+        );
+        assert_eq!(fs::read(path).unwrap(), b"fixture");
+        assert_eq!(fs::read(existing).unwrap(), b"existing");
+        assert_eq!(fs::read_dir(&dirs.downloads).unwrap().count(), 2);
+    }
+
+    #[test]
     fn caption_order_throttling_and_model_holds_are_deterministic() {
         let settings = Settings {
             downloads: true,
@@ -1004,7 +1162,7 @@ mod tests {
             "https://youtube.com/watch?v=fixture",
             &settings,
         );
-        let mut fake = Fake::new(&dirs);
+        let mut fake = Fake::new();
         let outcome = execute(&run, &dirs, &mut fake, |_| {});
         let Outcome::Saved(path) = outcome else {
             panic!("expected usable captions: {outcome:?}");
@@ -1018,7 +1176,7 @@ mod tests {
 
         let mut fake = Fake {
             blocked: true,
-            ..Fake::new(&dirs)
+            ..Fake::new()
         };
         assert_eq!(
             execute(&run, &dirs, &mut fake, |_| {}),
@@ -1028,7 +1186,7 @@ mod tests {
 
         let mut fake = Fake {
             ready: false,
-            ..Fake::new(&dirs)
+            ..Fake::new()
         };
         assert_eq!(
             execute(&run, &dirs, &mut fake, |_| {}),
@@ -1048,5 +1206,26 @@ mod tests {
         assert_eq!(second.file_name().unwrap(), "a b (2).md");
         assert_eq!(fs::read(first).unwrap(), b"first");
         assert_eq!(fs::read(second).unwrap(), b"second");
+    }
+
+    #[test]
+    fn worker_exit_during_publish_preserves_existing_output() {
+        let folder = TempDir::new().unwrap();
+        let existing = folder.path().join("Report.md");
+        fs::write(&existing, b"previous report").unwrap();
+        let interrupted = publish_from(folder.path(), "Report", ".md", |staged| {
+            staged.write_all(b"partial worker output")?;
+            assert_eq!(fs::read(&existing).unwrap(), b"previous report");
+            assert!(!folder.path().join("Report (2).md").exists());
+            Err(io::ErrorKind::BrokenPipe.into())
+        });
+        assert_eq!(interrupted.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(fs::read(&existing).unwrap(), b"previous report");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+
+        let retry = publish(folder.path(), "Report", ".md", b"complete report").unwrap();
+        assert_eq!(retry, folder.path().join("Report (2).md"));
+        assert_eq!(fs::read(retry).unwrap(), b"complete report");
+        assert_eq!(fs::read(existing).unwrap(), b"previous report");
     }
 }

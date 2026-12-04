@@ -5,14 +5,13 @@ use std::fmt::Debug;
 
 use crate::Rect;
 
-use super::Screen;
+use super::{Screen, SpaceDirection};
 
 /// The observed window geometry and capabilities from a single invocation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowState {
     pub frame: Rect,
     pub can_move: bool,
-    pub can_resize: bool,
     pub fullscreen: Option<bool>,
 }
 
@@ -36,17 +35,36 @@ pub trait WindowBackend {
     /// Refreshes the displays and the coordinate conversion used by subsequent frame operations.
     fn screens(&mut self) -> Vec<Screen>;
 
-    /// Reads the current frame and write capabilities.
+    /// Reads the frame, position writability and fullscreen state.
     fn state(&mut self, window: &Self::Window) -> Option<WindowState>;
+
+    /// Reads size writability before a placement that changes size.
+    fn can_resize(&mut self, window: &Self::Window) -> bool;
 
     /// Reads the current frame without repeating capability queries.
     fn frame(&mut self, window: &Self::Window) -> Option<Rect>;
 
-    /// Reads a fullscreen transition with a reduced platform messaging timeout.
+    /// Reads only the fullscreen state, with a reduced platform messaging timeout.
     fn fullscreen_during_transition(&mut self, window: &Self::Window) -> Option<bool>;
+
+    /// Reads only the fullscreen state at the normal timeout, for a command that starts from it
+    /// (Tinycast/Features/WindowManagement/Service/WindowMover.swift:34-38, 195).
+    fn fullscreen(&mut self, window: &Self::Window) -> Option<bool> {
+        self.fullscreen_during_transition(window)
+    }
 
     /// Requests native fullscreen exit once.
     fn exit_fullscreen(&mut self, window: &Self::Window) -> ExitFullscreen;
+
+    /// Requests native fullscreen entry when the target supports it.
+    fn enter_fullscreen(&mut self, _window: &Self::Window) -> ExitFullscreen {
+        ExitFullscreen::Unavailable
+    }
+
+    /// Switches the current Space without selecting a target window.
+    fn switch_space(&mut self, _direction: SpaceDirection) -> bool {
+        false
+    }
 
     /// Temporarily suppresses enhanced Accessibility behavior during writes when appropriate.
     fn prepare_resize(&mut self, window: &Self::Window) -> Self::ResizeGuard;

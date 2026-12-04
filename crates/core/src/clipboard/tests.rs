@@ -114,6 +114,68 @@ fn add(history: &mut History, text: &str, now: i64) -> EntryId {
         .expect("insert fixture")[0]
 }
 
+#[test]
+fn placeholder_history_follows_reuse_order_and_respects_the_history_switch()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    let first = add(&mut history, "first", 1);
+    add(&mut history, "second", 2);
+    history.promote(first, 2)?;
+    assert_eq!(history.recent_text_for_expansion()?, ["first", "second"]);
+    let mut settings = history.settings().clone();
+    settings.history_enabled = false;
+    history.set_settings(settings, 3)?;
+    assert!(history.recent_text_for_expansion()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn unreadable_preferences_do_not_enable_history_with_default_exclusions() -> Result<(), HistoryError>
+{
+    let temp = tempfile::tempdir()?;
+    drop(History::open(temp.path(), 0)?);
+    let db = rusqlite::Connection::open(temp.path().join("clipboard.sqlite3"))?;
+    db.execute("INSERT INTO preferences VALUES (1, 'unreadable JSON')", [])?;
+    assert!(matches!(
+        History::open(temp.path(), 0),
+        Err(HistoryError::Settings(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn borrowing_ignores_the_selection_and_restore_but_captures_a_newer_copy()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    let mut board = FakeBoard::default();
+    let environment = CaptureEnvironment::default();
+    history.capture().start(&board);
+    board.copy(&[(Format::PlainText, "original")]);
+    history.prepare_write(&mut board, &environment, 1)?;
+
+    history.capture().begin_borrow();
+    board.copy(&[(Format::PlainText, "borrowed selection")]);
+    history.poll(&mut board, &environment, 2)?;
+    board.copy(&[(Format::PlainText, "original")]);
+    history.capture().end_borrow(&board, Some(board.version()));
+    history.poll(&mut board, &environment, 3)?;
+    assert_eq!(history.recent_text_for_expansion()?, ["original"]);
+
+    history.capture().begin_borrow();
+    let previous = board.version();
+    board.copy(&[(Format::PlainText, "new user copy")]);
+    history.poll(&mut board, &environment, 4)?;
+    history.capture().end_borrow(&board, Some(previous));
+    history.poll(&mut board, &environment, 5)?;
+    assert_eq!(
+        history.recent_text_for_expansion()?,
+        ["new user copy", "original"]
+    );
+    Ok(())
+}
+
 fn image(history: &mut History, now: i64) -> Entry {
     let ids = history
         .create(
@@ -243,6 +305,60 @@ fn retention_respects_pins_and_clear_preserves_them() -> Result<(), HistoryError
     Ok(())
 }
 
+// Ported from Tinycast Tests/PasteSequenceTests.swift at ea30b309809b1337a7716c4239a28a119d831fc5.
+#[test]
+fn sequential_paste_freezes_recency_and_restarts_after_a_copy_or_timeout()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    let oldest = add(&mut store, "oldest", 1);
+    let middle = add(&mut store, "middle", 2);
+    let newest = add(&mut store, "newest", 3);
+    assert!(PasteSequence::new(Vec::new(), 1, 0).next_id().is_none());
+    let mut sequence = PasteSequence::new(store.newest_ids()?, 1, 0);
+    assert_eq!(sequence.next_id(), Some(newest));
+    sequence.record_paste(2, 250);
+    assert!(sequence.is_settling(499));
+    assert!(!sequence.is_settling(500));
+    assert!(sequence.continues(2, 60_249));
+    assert!(!sequence.continues(2, 60_250));
+    assert!(!sequence.continues(3, 500));
+
+    add(&mut store, "a new copy", 4);
+    store.promote(oldest, 5)?;
+    store.delete(middle)?;
+    let remaining: Vec<_> = std::iter::from_fn(|| sequence.next_id())
+        .filter(|&id| store.entry(id).unwrap().is_some())
+        .collect();
+    assert_eq!(remaining, [oldest]);
+    assert_eq!(sequence.next_id(), None);
+    Ok(())
+}
+
+#[test]
+fn clearing_in_settings_keeps_pins_even_while_history_is_off() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    let pin = add(&mut store, "pinned", 1);
+    store.toggle_pin(pin, 2)?;
+    let unpinned = add(&mut store, "unpinned", 3);
+    let disabled = Settings {
+        history_enabled: false,
+        ..Settings::default()
+    };
+    store.set_settings(disabled, 4)?;
+    let job = store.prepare_clear()?;
+    std::thread::spawn(|| job.run())
+        .join()
+        .expect("clear worker")?;
+    store.finish_clear()?;
+    assert_eq!(store.storage(), Storage::Disabled);
+    store.set_settings(Settings::default(), 5)?;
+    assert_eq!(store.entry(pin)?.and_then(|entry| entry.pinned_at), Some(2));
+    assert!(store.entry(unpinned)?.is_none());
+    Ok(())
+}
+
 #[test]
 fn disk_trigram_search_reaches_older_rows_and_filters_after_its_limit() -> Result<(), HistoryError>
 {
@@ -306,11 +422,6 @@ fn cleans_owned_blobs_and_derivatives_without_touching_referenced_files() -> Res
 fn corrupt_disk_rebuilds_and_unwritable_location_falls_back_to_session() -> Result<(), HistoryError>
 {
     let temp = tempfile::tempdir()?;
-    fs::write(temp.path().join("clipboard.sqlite3"), b"broken file")?;
-    assert_eq!(
-        History::open(temp.path(), 0)?.storage(),
-        Storage::Persistent
-    );
     let blocked = temp.path().join("already-a-file");
     fs::write(&blocked, b"unrelated file")?;
     let mut session = History::open(&blocked, 0)?;
@@ -318,6 +429,109 @@ fn corrupt_disk_rebuilds_and_unwritable_location_falls_back_to_session() -> Resu
     add(&mut session, "live data", 1);
     assert_eq!(session.list()?.entries.len(), 1);
     assert_eq!(fs::read(&blocked)?, b"unrelated file");
+    Ok(())
+}
+
+/// Overwrites the root page of each named table, as a damaged disk would, and returns where.
+fn damage(
+    folder: &std::path::Path,
+    tables: &[&str],
+) -> Result<Vec<std::ops::Range<usize>>, HistoryError> {
+    let path = folder.join("clipboard.sqlite3");
+    let db = rusqlite::Connection::open(&path)?;
+    let size: i64 = db.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+    let mut pages = Vec::new();
+    for table in tables {
+        let page: i64 = db.query_row(
+            "SELECT rootpage FROM sqlite_master WHERE name = ?1",
+            [table],
+            |row| row.get(0),
+        )?;
+        pages.push(page);
+    }
+    drop(db);
+    let mut bytes = fs::read(&path)?;
+    let at = |page: i64| usize::try_from(page * size).expect("a page offset");
+    let ranges: Vec<_> = pages
+        .into_iter()
+        .map(|page| at(page - 1)..at(page))
+        .collect();
+    for range in &ranges {
+        bytes[range.clone()].fill(0xFF);
+    }
+    fs::write(&path, bytes)?;
+    Ok(ranges)
+}
+
+#[test]
+fn a_damaged_store_is_rebuilt_with_the_saved_exclusions_or_left_alone() -> Result<(), HistoryError>
+{
+    let folder = tempfile::tempdir()?;
+    let mut history = History::open(folder.path(), 0)?;
+    let mut settings = history.settings().clone();
+    settings.excluded_apps.insert("com.example.vault".into());
+    history.set_settings(settings, 1)?;
+    drop(history);
+    damage(folder.path(), &["pending_secret_checkpoint"])?;
+    let rebuilt = History::open(folder.path(), 2)?;
+    assert_eq!(rebuilt.storage(), Storage::Persistent);
+    assert!(
+        rebuilt
+            .settings()
+            .excluded_apps
+            .contains("com.example.vault")
+    );
+    drop(rebuilt);
+
+    let damaged = damage(folder.path(), &["preferences", "pending_secret_checkpoint"])?;
+    let closed = History::open(folder.path(), 3)?;
+    assert_eq!(closed.storage(), Storage::Unavailable);
+    assert!(!closed.settings().history_enabled);
+    let kept = fs::read(folder.path().join("clipboard.sqlite3"))?;
+    assert!(
+        damaged
+            .into_iter()
+            .all(|range| kept[range].iter().all(|byte| *byte == 0xFF))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_store_that_cannot_open_keeps_the_saved_exclusions_or_records_nothing()
+-> Result<(), HistoryError> {
+    let folder = tempfile::tempdir()?;
+    let mut history = History::open(folder.path(), 0)?;
+    let mut settings = history.settings().clone();
+    settings.excluded_apps.insert("com.example.vault".into());
+    history.set_settings(settings, 1)?;
+    drop(history);
+    // The store cannot open its image folder, but its database can still be read.
+    let images = folder.path().join("images");
+    fs::remove_dir_all(&images)?;
+    fs::write(&images, b"in the way")?;
+    let session = History::open(folder.path(), 2)?;
+    assert_eq!(session.storage(), Storage::Session);
+    assert!(
+        session
+            .settings()
+            .excluded_apps
+            .contains("com.example.vault")
+    );
+
+    // A saved database that cannot be read either: the session records nothing, and its
+    // changes never write defaults over what was saved.
+    fs::write(folder.path().join("clipboard.sqlite3"), b"unreadable")?;
+    let mut closed = History::open(folder.path(), 3)?;
+    assert_eq!(closed.storage(), Storage::Unavailable);
+    assert!(!closed.settings().history_enabled);
+    let mut settings = closed.settings().clone();
+    settings.history_enabled = true;
+    closed.set_settings(settings, 4)?;
+    assert!(!closed.settings().history_enabled);
+    assert_eq!(
+        fs::read(folder.path().join("clipboard.sqlite3"))?,
+        b"unreadable"
+    );
     Ok(())
 }
 
@@ -387,6 +601,33 @@ fn unchanged_or_excluded_copies_never_read_payloads() -> Result<(), HistoryError
     history.poll(&mut board, &environment, 5)?;
     assert_eq!(board.reads.get(), 3);
     assert!(history.list()?.entries.is_empty());
+    Ok(())
+}
+
+#[test]
+fn session_wake_captures_only_the_latest_copy_after_suspension() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    let mut board = FakeBoard::default();
+    let environment = CaptureEnvironment::default();
+    let baseline = board.version();
+    history.capture().start(&board);
+    let old_image = history.capture().image_ticket();
+
+    history.capture().suspend();
+    board.copy(&[(Format::PlainText, "first")]);
+    board.copy(&[(Format::PlainText, "latest")]);
+    history.poll(&mut board, &environment, 1)?;
+    assert_eq!(board.reads.get(), 0);
+    assert!(!history.capture().accepts_image(old_image));
+
+    assert_eq!(history.capture().resume(), Some(baseline));
+    history.poll(&mut board, &environment, 2)?;
+    history.poll(&mut board, &environment, 3)?;
+    let entries = history.list()?.entries;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].content, Content::Text("latest".into()));
+    assert!(!history.capture().accepts_image(old_image));
     Ok(())
 }
 
@@ -496,6 +737,113 @@ fn secret_prompt_discards_prompt_copies_and_retires_pending_images() -> Result<(
     assert_eq!(history.list()?.entries.len(), 1);
     assert!(history.end_secret_prompt(&board, Some("test-passphrase-ñ"))?);
     assert!(history.list()?.entries.is_empty());
+    Ok(())
+}
+
+#[test]
+fn secret_prompt_retires_recognition_claimed_before_it_opened() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    history.set_settings(
+        Settings {
+            index_text: true,
+            ..Settings::default()
+        },
+        0,
+    )?;
+    let photo = image(&mut history, 1);
+    let mut queue = OcrQueue::default();
+    let idle = Duration::from_secs(2);
+    let kind = |_: &std::path::Path| FileKind::Other;
+    let old = queue.next(&history, 2, idle, kind)?.expect("pending OCR");
+    assert_eq!(old.entry, photo.id);
+
+    history.begin_secret_prompt();
+    assert!(!queue.has_work(&history));
+    assert!(queue.next(&history, 3, idle, kind)?.is_none());
+    history.end_secret_prompt(&FakeBoard::default(), None)?;
+    assert!(queue.next(&history, 4, idle, kind)?.is_none());
+    let before_deadline = old.deadline - 1;
+    assert!(queue.next(&history, before_deadline, idle, kind)?.is_none());
+    queue.finish(
+        &mut history,
+        old,
+        OcrResult::Text("stale OCR".into()),
+        before_deadline,
+    )?;
+    assert_eq!(history.search("stale OCR", TypeFilter::Image)?.entries, []);
+
+    let fresh = queue
+        .next(&history, before_deadline + 1, idle, kind)?
+        .expect("fresh OCR");
+    queue.finish(
+        &mut history,
+        fresh,
+        OcrResult::Text("fresh OCR".into()),
+        before_deadline + 2,
+    )?;
+    assert_eq!(
+        history.search("fresh OCR", TypeFilter::Image)?.entries[0].id,
+        photo.id
+    );
+    Ok(())
+}
+
+#[test]
+fn secret_prompt_releases_an_ocr_job_with_a_lost_result() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    history.set_settings(
+        Settings {
+            index_text: true,
+            ..Settings::default()
+        },
+        0,
+    )?;
+    let photo = image(&mut history, 1);
+    let mut queue = OcrQueue::default();
+    let idle = Duration::from_secs(2);
+    let kind = |_: &std::path::Path| FileKind::Other;
+    let lost = queue.next(&history, 2, idle, kind)?.expect("pending OCR");
+    history.begin_secret_prompt();
+    history.end_secret_prompt(&FakeBoard::default(), None)?;
+
+    let now = lost.deadline + DAY;
+    let fresh = queue
+        .next(&history, now, idle, kind)?
+        .expect("the expired job must free its slot without delaying a retry");
+    assert_eq!(fresh.entry, photo.id);
+    queue.finish(&mut history, lost, OcrResult::Text("stale OCR".into()), now)?;
+    queue.finish(
+        &mut history,
+        fresh,
+        OcrResult::Text("fresh OCR".into()),
+        now,
+    )?;
+    assert_eq!(history.search("stale OCR", TypeFilter::Image)?.entries, []);
+    assert_eq!(
+        history.search("fresh OCR", TypeFilter::Image)?.entries[0].id,
+        photo.id
+    );
+    Ok(())
+}
+
+#[test]
+fn a_secret_that_cannot_be_deleted_is_reported_not_left_for_the_checkpoint()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut store = History::open(temp.path(), 0)?;
+    add(&mut store, "test-passphrase", 1);
+    let mut writer = rusqlite::Connection::open(temp.path().join("clipboard.sqlite3"))?;
+    let lock = writer.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    assert!(matches!(
+        store.purge_secret("test-passphrase"),
+        Err(HistoryError::SecretKept)
+    ));
+    drop(lock);
+    assert_eq!(store.retained()?.len(), 1);
+    assert!(store.purge_secret("test-passphrase")?);
+    assert!(store.retained()?.is_empty());
     Ok(())
 }
 
@@ -691,6 +1039,124 @@ fn color_and_link_classification_uses_exclusive_types() {
 }
 
 #[test]
+fn ocr_queue_sleeps_after_an_empty_scan_until_the_history_changes() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(&temp.path().join("store"), 0)?;
+    history.set_settings(
+        Settings {
+            index_text: true,
+            ..Settings::default()
+        },
+        1,
+    )?;
+    let scan = temp.path().join("scan.pdf");
+    fs::write(&scan, [])?;
+    history.create(captured(Captured::Files(vec![scan])), 2)?;
+    let idle = Duration::from_secs(2);
+    let mut queue = OcrQueue::default();
+    assert!(
+        queue
+            .next(&history, 10, idle, |_| FileKind::Other)?
+            .is_none()
+    );
+    // The file now reads as a PDF, but nothing in the history changed, so no scan runs.
+    assert!(queue.next(&history, 20, idle, |_| FileKind::Pdf)?.is_none());
+    add(&mut history, "a newer copy", 30);
+    let job = queue
+        .next(&history, 40, idle, |_| FileKind::Pdf)?
+        .expect("a change wakes the queue");
+    assert!(matches!(job.source, OcrSource::Pdf(_)));
+    Ok(())
+}
+
+#[test]
+fn ocr_queue_has_work_until_a_scan_comes_back_empty() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(&temp.path().join("store"), 0)?;
+    let mut queue = OcrQueue::default();
+    assert!(!queue.has_work(&history), "index text is off");
+    history.set_settings(
+        Settings {
+            index_text: true,
+            ..Settings::default()
+        },
+        1,
+    )?;
+    assert!(queue.has_work(&history), "nothing scanned yet");
+    let idle = Duration::from_secs(2);
+    assert!(
+        queue
+            .next(&history, 10, idle, |_| FileKind::Other)?
+            .is_none()
+    );
+    assert!(!queue.has_work(&history), "the scan found nothing");
+    image(&mut history, 20);
+    assert!(queue.has_work(&history), "a new copy");
+    let job = queue
+        .next(&history, 30, idle, |_| FileKind::Other)?
+        .expect("the new image");
+    assert!(queue.has_work(&history), "a job is out");
+    queue.finish(&mut history, job, OcrResult::NoText, 40)?;
+    assert!(
+        queue
+            .next(&history, 400, idle, |_| FileKind::Other)?
+            .is_none()
+    );
+    assert!(!queue.has_work(&history), "everything is read");
+    Ok(())
+}
+
+#[test]
+fn ocr_queue_rests_after_a_failed_entry_is_deleted() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir()?;
+    let mut history = History::open(temp.path(), 0)?;
+    history.set_settings(
+        Settings {
+            index_text: true,
+            ..Settings::default()
+        },
+        1,
+    )?;
+    let photo = image(&mut history, 2);
+    let idle = Duration::from_secs(2);
+    let mut queue = OcrQueue::default();
+    let job = queue
+        .next(&history, 10, idle, |_| FileKind::Other)?
+        .expect("the image");
+    queue.finish(&mut history, job, OcrResult::Failed, 20)?;
+    history.delete(photo.id)?;
+    for now in [1_000, 2_000] {
+        assert!(
+            queue
+                .next(&history, now, idle, |_| FileKind::Other)?
+                .is_none()
+        );
+    }
+    assert!(!queue.has_work(&history), "the failed entry is gone");
+    Ok(())
+}
+
+#[test]
+fn checkpoint_retry_stops_after_the_limit() {
+    assert_eq!(checkpoint_backlog(0), Backlog::Pending);
+    assert_eq!(
+        checkpoint_backlog(SECRET_CHECKPOINT_RETRIES - 1),
+        Backlog::Pending
+    );
+    assert_eq!(
+        checkpoint_backlog(SECRET_CHECKPOINT_RETRIES),
+        Backlog::Clear
+    );
+    assert_eq!(
+        history_pace(
+            HISTORY_REST_AFTER,
+            checkpoint_backlog(SECRET_CHECKPOINT_RETRIES)
+        ),
+        Pace::Rest
+    );
+}
+
+#[test]
 fn ocr_runs_only_when_idle_and_keeps_recognition_out_of_the_payload() -> Result<(), HistoryError> {
     let temp = tempfile::tempdir()?;
     let mut history = History::open(temp.path(), 0)?;
@@ -794,3 +1260,162 @@ fn ocr_runs_only_when_idle_and_keeps_recognition_out_of_the_payload() -> Result<
 }
 
 mod commands;
+
+#[test]
+fn matching_pins_do_not_take_the_unpinned_search_budget() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir()?;
+    let mut history = History::open(dir.path(), 0)?;
+    let older = add(&mut history, "search token unpinned", 1);
+    for position in 0..200 {
+        let pin = add(&mut history, &format!("search token pin {position}"), 2);
+        history.toggle_pin(pin, 2)?;
+    }
+    let results = history.search("search token", TypeFilter::All)?;
+    assert_eq!(results.entries.last().map(|entry| entry.id), Some(older));
+    assert_eq!(results.entries.len(), 201);
+    Ok(())
+}
+
+#[test]
+fn background_clear_removes_owned_files_but_keeps_pins_and_new_copies() -> Result<(), HistoryError>
+{
+    let dir = tempfile::tempdir()?;
+    for folder in [dir.path().join("disk"), dir.path().join("session")] {
+        if folder.ends_with("session") {
+            fs::write(&folder, b"unavailable")?;
+        }
+        let mut history = History::open(&folder, 0)?;
+        let pin = add(&mut history, "pinned", 1);
+        history.toggle_pin(pin, 1)?;
+        let image = history.create(
+            captured(Captured::Image {
+                bytes: b"old image".to_vec(),
+                format: Format::Png,
+            }),
+            2,
+        )?[0];
+        let Content::Image(path) = history.entry(image)?.expect("image exists").content else {
+            panic!("expected an owned image");
+        };
+        history.save_thumbnail(image, 64, b"thumbnail")?;
+        let cache = history.thumbnail(image, 64)?.expect("cache path exists").0;
+        let clear = history.prepare_clear()?;
+        let new = add(&mut history, "new copy", 3);
+        std::thread::spawn(|| clear.run())
+            .join()
+            .expect("clear worker")?;
+        history.finish_clear()?;
+        assert!(!path.exists());
+        assert!(!cache.exists());
+        let remaining: Vec<_> = history
+            .list()?
+            .entries
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(remaining, [pin, new]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_staged_image_cannot_join_history_after_a_clear() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir()?;
+    let mut history = History::open(dir.path(), 0)?;
+    let mut board = FakeBoard::default();
+    history.capture().start(&board);
+    board.copy(&[(Format::Png, "PNG")]);
+    let environment = CaptureEnvironment::default();
+    let mut capture = history
+        .poll(&mut board, &environment, 1)?
+        .expect("new image");
+    let bytes = std::mem::take(&mut capture.bytes);
+    let stager = history.image_stager()?;
+    let staged = std::thread::spawn(move || stager.stage_image(&bytes))
+        .join()
+        .expect("staging worker")?;
+    let clear = history.prepare_clear()?;
+    assert_eq!(history.commit_staged_image(capture, staged, 2)?, None);
+    clear.run()?;
+    history.finish_clear()?;
+    assert!(history.list()?.entries.is_empty());
+    assert_eq!(fs::read_dir(dir.path().join("images"))?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn worker_search_matches_recognized_text_in_disk_and_session_history() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir()?;
+    for folder in [dir.path().join("disk"), dir.path().join("session")] {
+        if folder.ends_with("session") {
+            fs::write(&folder, b"unavailable")?;
+        }
+        let mut history = History::open(&folder, 0)?;
+        let mut settings = history.settings().clone();
+        settings.index_text = true;
+        if history.storage() == Storage::Session {
+            // Let the session save its preference without replacing the active in-memory store.
+            fs::remove_file(&folder)?;
+        }
+        history.set_settings(settings, 0)?;
+        let id = history.create(
+            captured(Captured::Image {
+                bytes: b"image".to_vec(),
+                format: Format::Png,
+            }),
+            1,
+        )?[0];
+        let mut ocr = OcrQueue::default();
+        let job = ocr
+            .next(&history, 2, Duration::from_secs(3), |_| FileKind::Image)?
+            .expect("image eligible for recognition");
+        ocr.finish(
+            &mut history,
+            job,
+            OcrResult::Text("fuzzy receipt".into()),
+            3,
+        )?;
+        for query in ["fu", "receipt"] {
+            let search = history
+                .indexed_search(query, TypeFilter::Image)?
+                .expect("indexed query");
+            let result = std::thread::spawn(|| search.run())
+                .join()
+                .expect("search worker")?;
+            assert_eq!(result.landing, Some(id));
+            assert_eq!(result.entries.len(), 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn finishing_background_clear_cleans_images_deleted_after_the_worker() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir()?;
+    let mut history = History::open(dir.path(), 0)?;
+    let clear = history.prepare_clear()?;
+    let image = history.create(
+        captured(Captured::Image {
+            bytes: b"new image".to_vec(),
+            format: Format::Png,
+        }),
+        1,
+    )?[0];
+    let Content::Image(path) = history.entry(image)?.expect("image exists").content else {
+        panic!("expected an owned image");
+    };
+    history.save_thumbnail(image, 64, b"thumbnail")?;
+    let cache = history.thumbnail(image, 64)?.expect("cache path exists").0;
+
+    std::thread::spawn(|| clear.run())
+        .join()
+        .expect("clear worker")?;
+    history.delete(image)?;
+    assert!(path.exists());
+    assert!(cache.exists());
+
+    history.finish_clear()?;
+    assert!(!path.exists());
+    assert!(!cache.exists());
+    Ok(())
+}

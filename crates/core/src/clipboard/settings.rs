@@ -44,6 +44,7 @@ pub enum Command {
     PastePlainText,
     CopyPath,
     RenameInFinder,
+    PasteSequentially,
 }
 
 /// Physical key and modifier bits supplied by the shortcut recorder.
@@ -108,6 +109,7 @@ pub struct Settings {
     pub switches: BTreeSet<Switch>,
     pub commands: BTreeMap<Command, CommandSettings>,
     pub links: LinkRules,
+    pub taildrop: crate::taildrop::Preferences,
 }
 
 impl Default for Settings {
@@ -123,6 +125,7 @@ impl Default for Settings {
             switches: BTreeSet::new(),
             commands: BTreeMap::new(),
             links: LinkRules::default(),
+            taildrop: crate::taildrop::Preferences::default(),
         }
     }
 }
@@ -131,7 +134,7 @@ impl Settings {
     /// Returns whether a command's parent feature is enabled.
     pub fn command_enabled(&self, command: Command) -> bool {
         match command {
-            Command::History => self.history_enabled,
+            Command::History | Command::PasteSequentially => self.history_enabled,
             Command::PastePlainText => self.switches.contains(&Switch::PastePlainText),
             Command::CopyPath => self.switches.contains(&Switch::CopyPath),
             Command::RenameInFinder => self.switches.contains(&Switch::FinderRename),
@@ -151,4 +154,15 @@ impl Settings {
     pub fn shortcut(&self, command: Command) -> Option<Shortcut> {
         self.commands.get(&command)?.shortcut
     }
+}
+
+/// Where the active history is being stored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Storage {
+    Disabled,
+    #[default]
+    Persistent,
+    Session,
+    /// Off because the saved preferences could not be read.
+    Unavailable,
 }

@@ -1,6 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
+use super::audio::OutputTarget;
 use super::{
     AudioAction, AudioError, AudioLevels, AudioOutput, Brightness, BrightnessError, BrightnessKeys,
     DisplayHardware, DisplaySpeakers, Level, Screen, SpeakerChange, Switch,
@@ -284,17 +285,18 @@ impl<T> Press<T> {
         } = state;
         let action = match self.action {
             KeyAction::Brightness(direction, step) => {
-                let Some(id) = brightness
-                    .target_at(self.event.pointer.0, self.event.pointer.1)
-                    .cloned()
-                else {
+                let (x, y) = self.event.pointer;
+                let Some(id) = screens.iter().find_map(|screen| {
+                    let b = screen.bounds;
+                    (x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height)
+                        .then_some(&screen.id)
+                }) else {
                     return KeyFeedback::Replay(self.replay);
                 };
-                return match brightness
-                    .step_while_active(&id, direction, step, hardware, &cancelled)
+                return match brightness.step_while_active(id, direction, step, hardware, &cancelled)
                 {
                     _ if cancelled() => KeyFeedback::Cancelled,
-                    Ok(level) if hardware.available(&id) => KeyFeedback::Level(level),
+                    Ok(level) if hardware.available(id) => KeyFeedback::Level(level),
                     Ok(_) | Err(BrightnessError::Disabled) => KeyFeedback::Cancelled,
                     Err(_) => KeyFeedback::Replay(self.replay),
                 };
@@ -302,13 +304,21 @@ impl<T> Press<T> {
             KeyAction::Volume(direction, step) => AudioAction::Step(direction, step),
             KeyAction::Mute => AudioAction::MediaMute,
         };
-        match audio.run(action, output, &cancelled) {
+        let Some(target) = OutputTarget::current(output) else {
+            return KeyFeedback::Replay(self.replay);
+        };
+        match audio.run_on_output(action, output, &target, &cancelled) {
             Ok(level) => KeyFeedback::Level(level),
             Err(AudioError::Cancelled) => KeyFeedback::Cancelled,
             Err(AudioError::Unavailable) => {
-                let level = output.display_audio_name().and_then(|name| {
-                    speakers.apply_while_active(action, &name, screens, hardware, &cancelled)
-                });
+                let cancelled = || cancelled() || !target.is_current(output);
+                let level = if cancelled() {
+                    None
+                } else {
+                    output.display_audio_name().and_then(|name| {
+                        speakers.apply_while_active(action, &name, screens, hardware, &cancelled)
+                    })
+                };
                 if cancelled() {
                     return KeyFeedback::Cancelled;
                 }

@@ -8,8 +8,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use block2::StackBlock;
+use islandcast_core::dictation::{MAX_SAMPLES, chunk_ranges};
 use islandcast_core::downloads_extras::speech::{DIRECTORY, ModelProgress};
-use islandcast_core::downloads_extras::speech_use::{SpeechLease, SpeechUse};
+use islandcast_core::downloads_extras::speech_use::{SpeechLease, SpeechUse, UserSpeech};
 use islandcast_core::downloads_extras::{Cancellation, media::Error};
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{
@@ -26,7 +27,7 @@ use super::{downloads::Speech, model_download};
 
 const WINDOW: usize = 240_000;
 const MINIMUM: usize = 1_600;
-const MAXIMUM: usize = 16_000 * 60 * 5;
+const MAXIMUM: usize = MAX_SAMPLES;
 const BLANK: i32 = 8192;
 
 /// The selected, offline Parakeet Ultra model backed by Core ML.
@@ -69,6 +70,40 @@ impl ManagedParakeet {
     }
 }
 
+/// Reports whether the pinned model is present in the supplied cache.
+pub fn installed(root: &Path) -> bool {
+    model_download::installed(&root.join(DIRECTORY))
+}
+
+/// Installs the pinned model for a user request without loading the engine.
+///
+/// # Errors
+/// Returns an error when the transfer was cancelled or the model could not be verified.
+pub fn prepare(
+    root: &Path,
+    cancellation: &Cancellation,
+    progress: impl FnMut(Option<ModelProgress>),
+) -> Result<(), Error> {
+    model_download::install(root, cancellation, progress).map_err(|error| {
+        if matches!(error, model_download::Error::Cancelled) {
+            Error::Cancelled
+        } else {
+            Error::Model
+        }
+    })
+}
+
+/// Removes only the pinned model directory from the supplied cache.
+///
+/// # Errors
+/// Returns a filesystem error if deleting the installed directory fails.
+pub fn remove(root: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(root.join(DIRECTORY)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 impl Speech for ManagedParakeet {
     fn acquire(&mut self, cancellation: &Cancellation) -> Result<(), Error> {
         let generation = self.access.before_preparing()?;
@@ -89,46 +124,106 @@ impl Speech for ManagedParakeet {
     }
 
     fn recognize(&mut self, chunk: &Path, cancellation: &Cancellation) -> Result<String, Error> {
-        let recognizer = self.recognizer.as_ref().ok_or(Error::Model)?;
-        let lease = self.lease.as_ref().ok_or(Error::Model)?;
-        lease.check(cancellation)?;
-        let samples = wave(chunk)?;
-        let mut start = 0;
-        let mut texts = Vec::new();
-        while start < samples.len() {
-            let maximum = (start + WINDOW).min(samples.len());
-            let mut end = maximum;
-            if end < samples.len() {
-                let mut quietest = f32::INFINITY;
-                for offset in (start.max(maximum - 48_000)..=maximum - 3_200).step_by(160) {
-                    let energy: f32 = samples[offset..offset + 3_200]
-                        .iter()
-                        .map(|sample| sample * sample)
-                        .sum();
-                    if energy <= quietest {
-                        quietest = energy;
-                        end = offset + 1600;
-                    }
-                }
-            }
-            if end - start >= MINIMUM {
-                let text = autoreleasepool(|_| {
-                    recognizer.decode(&samples[start..end], || lease.check(cancellation))
-                })?;
-                if !text.is_empty() {
-                    texts.push(text);
-                }
-            }
-            start = end;
-        }
-        lease.check(cancellation)?;
-        Ok(texts.join(" "))
+        self.check(cancellation)?;
+        self.recognize_samples(&wave(chunk)?, cancellation)
     }
 
     fn release(&mut self) {
         self.recognizer = None;
         self.lease = None;
     }
+}
+
+impl ManagedParakeet {
+    pub(crate) fn check(&self, cancellation: &Cancellation) -> Result<(), Error> {
+        self.lease.as_ref().ok_or(Error::Model)?.check(cancellation)
+    }
+
+    pub(crate) fn recognize_samples(
+        &self,
+        samples: &[f32],
+        cancellation: &Cancellation,
+    ) -> Result<String, Error> {
+        let recognizer = self.recognizer.as_ref().ok_or(Error::Model)?;
+        let lease = self.lease.as_ref().ok_or(Error::Model)?;
+        lease.check(cancellation)?;
+        decode_samples(recognizer, samples, || lease.check(cancellation))
+    }
+}
+
+/// Uses the installed model for in-memory user speech after the download worker yields.
+///
+/// # Errors
+/// Returns an error if cancelled or if Core ML cannot load or decode the recording.
+pub fn transcribe_dictation(
+    root: &Path,
+    user: UserSpeech,
+    samples: &[f32],
+    cancellation: &Cancellation,
+) -> Result<String, Error> {
+    let check = || {
+        if cancellation.is_cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
+    if samples.len() < MINIMUM {
+        return Ok(String::new());
+    }
+    user.wait_for_worker();
+    check()?;
+    // One pool for load, decode and drop, so `-[MLModel dealloc]` autoreleases drain here.
+    autoreleasepool(|_| {
+        let recognizer = Recognizer::load(&root.join(DIRECTORY))?;
+        decode_samples(&recognizer, samples, check)
+    })
+}
+
+/// A Core ML recognizer owned by a worker for one speech grant.
+pub struct WorkerModel(Recognizer);
+
+impl std::fmt::Debug for WorkerModel {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WorkerModel")
+            .finish_non_exhaustive()
+    }
+}
+
+impl WorkerModel {
+    /// Loads the installed model. The caller must already own the speech grant.
+    pub fn open(root: &Path) -> Result<Self, Error> {
+        autoreleasepool(|_| Recognizer::load(&root.join(DIRECTORY))).map(Self)
+    }
+
+    /// Transcribes a bounded batch, checking for cancellation between model predictions.
+    pub fn recognize(&self, samples: &[f32], cancellation: &Cancellation) -> Result<String, Error> {
+        decode_samples(&self.0, samples, || {
+            if cancellation.is_cancelled() {
+                Err(Error::Cancelled)
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+fn decode_samples(
+    recognizer: &Recognizer,
+    samples: &[f32],
+    check: impl Fn() -> Result<(), Error>,
+) -> Result<String, Error> {
+    let mut texts = Vec::new();
+    for range in chunk_ranges(samples, WINDOW).filter(|range| range.len() >= MINIMUM) {
+        let text = autoreleasepool(|_| recognizer.decode(&samples[range], &check))?;
+        if !text.is_empty() {
+            texts.push(text);
+        }
+    }
+    check()?;
+    Ok(texts.join(" "))
 }
 
 struct Recognizer {

@@ -1,0 +1,2 @@
+#!/bin/sh
+read a; read b; printf '{"type":"control_response","response":{"subtype":"success","request_id":"2","response":{"rate_limits_available":true,"subscription_type":"%s","rate_limits":{"five_hour":{"utilization":40,"resets_at":"2026-12-01T05:00:00Z"}}}}}\n' "$CLAUDE_CONFIG_DIR"; exec sleep 5

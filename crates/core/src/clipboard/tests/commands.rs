@@ -139,9 +139,12 @@ fn plain_paste_falls_back_to_native_for_file_promises_and_media_names() {
         ]);
         let mut paste = PlainPaste::default();
         assert_eq!(paste.run(&settings, &mut host, 0), PlainPasteEffect::At(80));
-        assert_eq!(paste.advance(&mut host, 80), PlainPasteEffect::At(140));
         assert_eq!(
-            paste.advance(&mut host, 140),
+            paste.advance(&settings, &mut host, 80),
+            PlainPasteEffect::At(140)
+        );
+        assert_eq!(
+            paste.advance(&settings, &mut host, 140),
             PlainPasteEffect::Complete(PlainPasteResult::Posted)
         );
         assert_eq!(host.posts, 1);
@@ -156,10 +159,11 @@ fn a_native_match_style_timeout_never_causes_a_second_paste() {
         ..PlainHost::default()
     };
     host.board.copy(&[(Format::PlainText, "formatted text")]);
+    let settings = settings_with(Switch::PastePlainText);
     let mut paste = PlainPaste::default();
-    paste.run(&settings_with(Switch::PastePlainText), &mut host, 0);
+    paste.run(&settings, &mut host, 0);
     assert_eq!(
-        paste.advance(&mut host, 80),
+        paste.advance(&settings, &mut host, 80),
         PlainPasteEffect::Complete(PlainPasteResult::Native)
     );
     assert_eq!(host.posts, 0);
@@ -177,18 +181,33 @@ fn plain_paste_waits_for_release_and_a_second_press_waits_for_the_receiver() {
         .copy(&[(Format::PlainText, "  plain  "), (Format::Rtf, "format")]);
     let mut paste = PlainPaste::default();
     paste.run(&settings, &mut host, 0);
-    assert_eq!(paste.advance(&mut host, 80), PlainPasteEffect::At(95));
-    assert_eq!(paste.advance(&mut host, 95), PlainPasteEffect::At(110));
+    assert_eq!(
+        paste.advance(&settings, &mut host, 80),
+        PlainPasteEffect::At(95)
+    );
+    assert_eq!(
+        paste.advance(&settings, &mut host, 95),
+        PlainPasteEffect::At(110)
+    );
     host.held = false;
-    assert_eq!(paste.advance(&mut host, 110), PlainPasteEffect::At(170));
-    assert_eq!(paste.advance(&mut host, 170), PlainPasteEffect::At(670));
+    assert_eq!(
+        paste.advance(&settings, &mut host, 110),
+        PlainPasteEffect::At(170)
+    );
+    assert_eq!(
+        paste.advance(&settings, &mut host, 170),
+        PlainPasteEffect::At(670)
+    );
     assert_eq!(host.posts, 1);
     assert_eq!(
         paste.run(&settings, &mut host, 200),
         PlainPasteEffect::At(670)
     );
     assert_eq!(host.board.writes.len(), 1);
-    assert_eq!(paste.advance(&mut host, 670), PlainPasteEffect::At(750));
+    assert_eq!(
+        paste.advance(&settings, &mut host, 670),
+        PlainPasteEffect::At(750)
+    );
     assert_eq!(host.prepared, 1);
     assert_eq!(
         host.board.writes[0],
@@ -201,6 +220,28 @@ fn plain_paste_waits_for_release_and_a_second_press_waits_for_the_receiver() {
 }
 
 #[test]
+fn switching_plain_paste_off_mid_way_gives_the_board_back_and_pastes_nothing() {
+    let mut settings = settings_with(Switch::PastePlainText);
+    let mut host = PlainHost::default();
+    host.board
+        .copy(&[(Format::PlainText, "plain"), (Format::Rtf, "format")]);
+    let mut paste = PlainPaste::default();
+    paste.run(&settings, &mut host, 0);
+    paste.advance(&settings, &mut host, 80);
+    assert_eq!(host.board.writes.len(), 1, "the board is lent");
+    settings.switches.remove(&Switch::PastePlainText);
+    assert_eq!(
+        paste.advance(&settings, &mut host, 1_000),
+        PlainPasteEffect::Idle
+    );
+    assert!(matches!(
+        host.board.writes.last(),
+        Some((BoardWrite::Restore(_), _))
+    ));
+    assert_eq!(host.posts, 0);
+}
+
+#[test]
 fn newer_user_writes_win_over_lent_paste_and_restore() {
     let settings = settings_with(Switch::PastePlainText);
     let mut host = PlainHost::default();
@@ -209,15 +250,15 @@ fn newer_user_writes_win_over_lent_paste_and_restore() {
     paste.run(&settings, &mut host, 0);
     host.board.copy(&[(Format::PlainText, "user before lend")]);
     assert_eq!(
-        paste.advance(&mut host, 80),
+        paste.advance(&settings, &mut host, 80),
         PlainPasteEffect::Complete(PlainPasteResult::Superseded)
     );
     assert!(host.board.writes.is_empty());
     paste.run(&settings, &mut host, 100);
-    paste.advance(&mut host, 180);
+    paste.advance(&settings, &mut host, 180);
     host.board.copy(&[(Format::PlainText, "user after lend")]);
     assert_eq!(
-        paste.advance(&mut host, 240),
+        paste.advance(&settings, &mut host, 240),
         PlainPasteEffect::Complete(PlainPasteResult::Superseded)
     );
     assert_eq!(host.posts, 0);
@@ -235,7 +276,7 @@ fn incomplete_snapshot_write_failure_and_sleep_gap_do_not_deliver() {
     ]]);
     paste.run(&settings, &mut host, 0);
     assert_eq!(
-        paste.advance(&mut host, 80),
+        paste.advance(&settings, &mut host, 80),
         PlainPasteEffect::Complete(PlainPasteResult::Refused(PlainPasteError::Clipboard))
     );
     assert!(host.board.writes.is_empty());
@@ -243,7 +284,7 @@ fn incomplete_snapshot_write_failure_and_sleep_gap_do_not_deliver() {
     host.board.fail_write = Some(BoardError::WriteChanged(host.board.version() + 1));
     paste.run(&settings, &mut host, 100);
     assert_eq!(
-        paste.advance(&mut host, 180),
+        paste.advance(&settings, &mut host, 180),
         PlainPasteEffect::Complete(PlainPasteResult::Refused(PlainPasteError::Clipboard))
     );
     assert!(matches!(
@@ -252,7 +293,7 @@ fn incomplete_snapshot_write_failure_and_sleep_gap_do_not_deliver() {
     ));
     paste.run(&settings, &mut host, 200);
     assert_eq!(
-        paste.advance(&mut host, 1_300),
+        paste.advance(&settings, &mut host, 1_300),
         PlainPasteEffect::Complete(PlainPasteResult::Superseded)
     );
     assert_eq!(host.posts, 0);

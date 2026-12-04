@@ -1,0 +1,28 @@
+#include "Build.xcconfig"
+
+PRODUCT_NAME = Islandcast
+EXECUTABLE_NAME = islandcast
+PRODUCT_BUNDLE_IDENTIFIER = com.kaczor-labs.islandcast
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+INFOPLIST_FILE = Islandcast/Info.plist
+CODE_SIGN_ENTITLEMENTS = Islandcast/Islandcast.entitlements
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO
+ENABLE_APP_SANDBOX = NO
+ENABLE_HARDENED_RUNTIME = YES
+// Xcode may omit runtime for ad-hoc signing. Apply it in the codesign invocation too.
+OTHER_CODE_SIGN_FLAGS = $(inherited) --options runtime
+
+ENABLE_DEBUG_DYLIB = NO
+LD_GENERATE_MAP_FILE = YES
+LD_MAP_FILE_PATH = $(TARGET_TEMP_DIR)/$(TARGET_NAME)-$(CURRENT_ARCH).txt
+STRIP_INSTALLED_PRODUCT = NO
+
+// Keep the nominated C ABI and SQLite identity functions live in the archived executable.
+OTHER_LDFLAGS = $(inherited) "-Wl,-export_dynamic,-exported_symbol,_ic_*" \
+    -Wl,-u,_ic_abi_version,-u,_ic_buf_free,-u,_ic_call,-u,_ic_chord_decide,-u,_ic_core_close \
+    -Wl,-u,_ic_core_open,-u,_ic_drain,-u,_ic_gesture_decide,-u,_ic_pill_frame,-u,_ic_push_frame \
+    -Wl,-u,_ic_capture_crop,-u,_ic_capture_edit,-u,_ic_capture_recording_info,-u,_ic_capture_settings \
+    -Wl,-u,_ic_worker_close,-u,_ic_worker_open,-u,_ic_worker_publish,-u,_ic_worker_read,-u,_ic_worker_run,-u,_ic_worker_send,-u,_ic_worker_run_media \
+    -Wl,-u,_ic_worker_index_commit,-u,_ic_worker_index_crawl,-u,_ic_worker_publish_file \
+    -Wl,-u,_sqlite3_libversion,-u,_sqlite3_sourceid

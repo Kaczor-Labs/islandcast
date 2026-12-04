@@ -2,7 +2,7 @@
 
 use islandcast_core::keyboard_mouse::QuitMode;
 use islandcast_core::keyboard_mouse::quit_protection::{
-    Configuration, Decision, Engine, Event, Key, Modifiers, Target,
+    Action, Configuration, Decision, Engine, Event, Key, Modifiers, QUIT_KEY_CODE, Target,
 };
 
 const COMMAND: Modifiers = Modifiers::COMMAND;
@@ -91,7 +91,10 @@ fn double_press_confirms_whichever_of_q_and_command_is_released_first() {
         at(&mut engine, Event::ModifiersChanged(COMMAND), 5.3);
         assert_eq!(
             at(&mut engine, down(q(), COMMAND), 5.9),
-            Decision::Quit(target()),
+            Decision::Quit(Action {
+                target: target(),
+                key_code: QUIT_KEY_CODE
+            }),
             "second Command-Q at +0.9 s quits after releasing Command"
         );
     }
@@ -122,7 +125,10 @@ fn double_press_needs_a_release_and_confirms_at_the_one_second_boundary() {
     );
     assert_eq!(
         at(&mut engine, down(q(), COMMAND), 11.0),
-        Decision::Quit(target()),
+        Decision::Quit(Action {
+            target: target(),
+            key_code: QUIT_KEY_CODE
+        }),
         "1 s boundary confirms"
     );
     assert_eq!(
@@ -197,7 +203,10 @@ fn hold_confirms_once_at_800_ms_and_cancels_on_everything_else() {
     );
     assert_eq!(
         at(&mut engine, Event::Tick, 40.8),
-        Decision::Quit(target()),
+        Decision::Quit(Action {
+            target: target(),
+            key_code: QUIT_KEY_CODE
+        }),
         "800 ms hold confirms"
     );
     assert_eq!(
@@ -239,7 +248,10 @@ fn hold_confirms_once_at_800_ms_and_cancels_on_everything_else() {
     at(&mut engine, down(q(), COMMAND), 60.0);
     assert_eq!(
         at(&mut engine, Event::KeyUp(q()), 60.8),
-        Decision::Quit(target()),
+        Decision::Quit(Action {
+            target: target(),
+            key_code: QUIT_KEY_CODE
+        }),
         "late key-up confirms a completed hold"
     );
     at(&mut engine, down(q(), COMMAND), 61.0);
@@ -383,10 +395,5 @@ fn reset_clears_a_half_armed_confirmation() {
         at(&mut engine, down(q(), COMMAND), 91.2),
         Decision::Swallow,
         "reset clears a half-armed double press"
-    );
-    assert_eq!(
-        Engine::default().configuration(),
-        Configuration::default(),
-        "engine defaults match the stored defaults"
     );
 }

@@ -1,0 +1,2 @@
+#!/bin/sh
+read a; read b; exec sleep 30

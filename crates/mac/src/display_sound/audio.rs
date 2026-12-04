@@ -13,14 +13,15 @@ use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use islandcast_core::display_sound::{AudioOutput, Fraction, OutputId, Switch, VolumeControl};
 use objc2_core_audio::{
-    AudioObjectAddPropertyListenerBlock, AudioObjectGetPropertyData, AudioObjectHasProperty,
-    AudioObjectIsPropertySettable, AudioObjectPropertyAddress,
-    AudioObjectRemovePropertyListenerBlock, AudioObjectSetPropertyData, kAudioDevicePropertyMute,
+    AudioObjectAddPropertyListenerBlock, AudioObjectGetPropertyData,
+    AudioObjectGetPropertyDataSize, AudioObjectHasProperty, AudioObjectIsPropertySettable,
+    AudioObjectPropertyAddress, AudioObjectRemovePropertyListenerBlock, AudioObjectSetPropertyData,
+    kAudioDevicePropertyDeviceUID, kAudioDevicePropertyMute,
     kAudioDevicePropertyPreferredChannelsForStereo, kAudioDevicePropertyTransportType,
     kAudioDevicePropertyVolumeScalar, kAudioDeviceTransportTypeDisplayPort,
     kAudioDeviceTransportTypeHDMI, kAudioHardwarePropertyDefaultOutputDevice,
-    kAudioObjectPropertyElementWildcard, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
-    kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
+    kAudioHardwarePropertyDevices, kAudioObjectPropertyElementWildcard, kAudioObjectPropertyName,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
 };
 use objc2_core_foundation::{CFRetained, CFString};
 
@@ -29,6 +30,12 @@ const VIRTUAL_MAIN: u32 = u32::from_be_bytes(*b"vmvc");
 const SYSTEM: u32 = kAudioObjectSystemObject as u32;
 const DEFAULT_OUTPUT: AudioObjectPropertyAddress = AudioObjectPropertyAddress {
     mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: 0,
+};
+
+const DEVICE_UID: AudioObjectPropertyAddress = AudioObjectPropertyAddress {
+    mSelector: kAudioDevicePropertyDeviceUID,
     mScope: kAudioObjectPropertyScopeGlobal,
     mElement: 0,
 };
@@ -103,6 +110,74 @@ fn write<T>(device: u32, mut property: AudioObjectPropertyAddress, value: T) -> 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CoreAudio;
 
+#[cfg(test)]
+type UidReader = fn(OutputId) -> Option<String>;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_UID_READER: std::cell::Cell<Option<UidReader>> =
+        const { std::cell::Cell::new(None) };
+}
+
+impl CoreAudio {
+    pub(crate) fn output_uid(output: OutputId) -> Option<String> {
+        #[cfg(test)]
+        if let Some(reader) = TEST_UID_READER.get() {
+            return reader(output);
+        }
+        let uid = read::<Option<NonNull<CFString>>>(output.0, DEVICE_UID)??;
+        // SAFETY: CoreAudio transfers ownership of the returned device UID string.
+        Some(unsafe { CFRetained::from_raw(uid) }.to_string())
+    }
+
+    pub(crate) fn output_for_uid(uid: &str) -> Option<OutputId> {
+        let mut property = AudioObjectPropertyAddress {
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: 0,
+        };
+        let mut bytes = 0;
+        // SAFETY: The system object's devices property returns the byte count of AudioObjectIDs.
+        if unsafe {
+            AudioObjectGetPropertyDataSize(
+                SYSTEM,
+                NonNull::from(&mut property),
+                0,
+                ptr::null(),
+                NonNull::from(&mut bytes),
+            )
+        } != 0
+            || bytes == 0
+        {
+            return None;
+        }
+        let mut devices = vec![0u32; bytes as usize / size_of::<u32>()];
+        if devices.len() * size_of::<u32>() != bytes as usize {
+            return None;
+        }
+        // SAFETY: The vector holds the full byte count supplied to CoreAudio.
+        let buffer = NonNull::new(devices.as_mut_ptr().cast())?;
+        if unsafe {
+            AudioObjectGetPropertyData(
+                SYSTEM,
+                NonNull::from(&mut property),
+                0,
+                ptr::null(),
+                NonNull::from(&mut bytes),
+                buffer,
+            )
+        } != 0
+        {
+            return None;
+        }
+        devices.truncate(bytes as usize / size_of::<u32>());
+        devices
+            .into_iter()
+            .map(OutputId)
+            .find(|&output| Self::output_uid(output).is_some_and(|candidate| candidate == uid))
+    }
+}
+
 impl AudioOutput for CoreAudio {
     fn display_audio_name(&self) -> Option<String> {
         let device = self.default_output()?;
@@ -131,6 +206,10 @@ impl AudioOutput for CoreAudio {
         read::<u32>(SYSTEM, DEFAULT_OUTPUT)
             .filter(|&id| id != 0)
             .map(OutputId)
+    }
+
+    fn output_uid(&self, output: OutputId) -> Option<String> {
+        Self::output_uid(output)
     }
 
     fn stereo_channels(&self, output: OutputId) -> Vec<u32> {
@@ -184,7 +263,7 @@ pub struct AudioChanges {
     block: Listener,
     active: Arc<AtomicBool>,
     registrations: Vec<(u32, AudioObjectPropertyAddress)>,
-    output: Option<OutputId>,
+    output: Option<OutputIdentity>,
 }
 
 impl std::fmt::Debug for AudioChanges {
@@ -193,6 +272,19 @@ impl std::fmt::Debug for AudioChanges {
             .field("output", &self.output)
             .finish_non_exhaustive()
     }
+}
+
+type OutputIdentity = (OutputId, Option<String>);
+
+fn output_identity(
+    output: Option<OutputId>,
+    read_uid: impl FnOnce(OutputId) -> Option<String>,
+) -> Option<OutputIdentity> {
+    output.map(|id| (id, read_uid(id)))
+}
+
+fn needs_rebind(old: Option<&OutputIdentity>, new: Option<&OutputIdentity>) -> bool {
+    old != new
 }
 
 impl AudioChanges {
@@ -220,16 +312,17 @@ impl AudioChanges {
 
     /// Rebinds the device listeners after a default-output notification.
     pub fn refresh(&mut self) {
-        let output = CoreAudio.default_output();
-        if self.output == output {
+        let output = output_identity(CoreAudio.default_output(), CoreAudio::output_uid);
+        if !needs_rebind(self.output.as_ref(), output.as_ref()) {
             return;
         }
         for (device, property) in self.registrations.drain(1..) {
             remove(&self.block, device, property);
         }
         self.output = output;
-        if let Some(output) = output {
+        if let Some((output, _)) = self.output {
             for property in [
+                DEVICE_UID,
                 address(VIRTUAL_MAIN, 0),
                 address(
                     kAudioDevicePropertyVolumeScalar,
@@ -282,5 +375,37 @@ impl Drop for AudioChanges {
         for (device, property) in self.registrations.drain(..) {
             remove(&self.block, device, property);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn core_audio_exposes_device_uid_through_audio_output() {
+        TEST_UID_READER.set(Some(|output| {
+            assert_eq!(output, OutputId(12));
+            Some("fixture".into())
+        }));
+        let observed = AudioOutput::output_uid(&CoreAudio, OutputId(12));
+        TEST_UID_READER.set(None);
+        assert_eq!(observed.as_deref(), Some("fixture"));
+    }
+
+    #[test]
+    fn reused_output_id_rebinds_when_uid_changes() {
+        let id = OutputId(12);
+        let old = output_identity(Some(id), |_| Some("old".into()));
+        let new = output_identity(Some(id), |output| {
+            assert_eq!(output, id);
+            Some("new".into())
+        });
+        assert!(needs_rebind(old.as_ref(), new.as_ref()));
+        assert!(!needs_rebind(old.as_ref(), old.as_ref()));
+        assert!(needs_rebind(old.as_ref(), None));
+        assert!(needs_rebind(None, new.as_ref()));
+        assert_eq!(output_identity(None, |_| panic!("no default device")), None);
+        assert!(!needs_rebind(None, None));
     }
 }

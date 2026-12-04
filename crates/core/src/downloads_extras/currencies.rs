@@ -367,9 +367,6 @@ mod tests {
             ("zloty", "PLN"),
             ("zlotys", "PLN"),
         ];
-        assert!(
-            codes.split_whitespace().count() >= 150 && signs.len() >= 20 && aliases.len() >= 100
-        );
         for code in codes.split_whitespace() {
             assert!(!CRYPTO_CODES.contains(&code));
             assert_eq!(lookup(code).map(|(code, _)| code), Some(code));

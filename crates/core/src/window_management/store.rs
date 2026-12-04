@@ -4,10 +4,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use caseless::Caseless as _;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use serde_json::Value;
 use unicase::UniCase;
+use unicode_normalization::UnicodeNormalization as _;
 use uuid::Uuid;
 
 use super::{ActionId, BuiltIn, CustomSize, Settings, Shortcut, SizeDraft, SizeId};
@@ -46,7 +48,7 @@ pub enum StoreError {
 /// Persistent settings, custom sizes and shortcuts in one SQLite database.
 #[derive(Debug)]
 pub struct WindowStore {
-    db: Connection,
+    pub(crate) db: Connection,
 }
 
 impl WindowStore {
@@ -64,6 +66,7 @@ impl WindowStore {
     }
 
     fn from_connection(db: Connection) -> Result<Self, StoreError> {
+        crate::cache::limit_page_cache(&db, crate::cache::SMALL_STORE_KIB)?;
         db.execute_batch(
             "BEGIN;
              CREATE TABLE IF NOT EXISTS settings (
@@ -162,11 +165,11 @@ impl WindowStore {
             let rows = query.query_map([id.to_string()], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;
-            let name = UniCase::new(draft.name.as_str());
+            let name = name_key(&draft.name);
             for row in rows {
                 let (other_id, record) = row?;
                 if decode_size(&other_id, &record)
-                    .is_some_and(|size| UniCase::new(size.draft.name.as_str()) == name)
+                    .is_some_and(|size| name_key(&size.draft.name) == name)
                 {
                     return Err(StoreError::DuplicateName);
                 }
@@ -316,6 +319,26 @@ impl WindowStore {
         Ok(shortcuts)
     }
 
+    pub(crate) fn read_backup(db: Connection) -> Result<String, StoreError> {
+        let mut tables = 0;
+        db.pragma_query(None, "table_list", |row| {
+            let schema: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            let kind: String = row.get(2)?;
+            if schema == "main"
+                && kind == "table"
+                && matches!(name.as_str(), "settings" | "sizes" | "shortcuts")
+            {
+                tables += 1;
+            }
+            Ok(())
+        })?;
+        if tables != 3 {
+            return Err(rusqlite::Error::InvalidQuery.into());
+        }
+        Self { db }.export_backup()
+    }
+
     /// Serializes authored preferences, sizes and bindings for backup or a settings mirror.
     pub fn export_backup(&self) -> Result<String, StoreError> {
         #[derive(Serialize)]
@@ -402,6 +425,11 @@ fn decode_size(id: &str, record: &str) -> Option<CustomSize> {
     })
 }
 
+/// Case-insensitive and canonically equivalent names compare equal, as Swift strings do.
+fn name_key(name: &str) -> String {
+    name.chars().nfd().default_case_fold().nfd().collect()
+}
+
 fn clean_library(sizes: impl IntoIterator<Item = CustomSize>) -> Vec<CustomSize> {
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
@@ -410,7 +438,7 @@ fn clean_library(sizes: impl IntoIterator<Item = CustomSize>) -> Vec<CustomSize>
         let Ok(draft) = size.draft.cleaned() else {
             continue;
         };
-        let name = UniCase::new(draft.name.as_str()).to_folded_case();
+        let name = name_key(&draft.name);
         if ids.insert(size.id) && names.insert(name) {
             cleaned.push(CustomSize { draft, ..size });
         }

@@ -9,9 +9,12 @@ use islandcast_core::display_sound::{
 use objc2::AnyThread;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSWorkspace};
-use objc2_application_services::AXIsProcessTrusted;
+use objc2_application_services::{
+    AXIsProcessTrusted, AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt,
+};
 use objc2_core_foundation::{
-    CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes,
+    CFBoolean, CFDictionary, CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource,
+    kCFRunLoopCommonModes,
 };
 use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventTapOptions,
@@ -74,6 +77,7 @@ pub fn function_keys_adjust_brightness() -> Switch {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TapMode {
     Observe,
+    OwnMedia,
     OwnLevels,
 }
 
@@ -131,6 +135,7 @@ impl KeyTap {
         });
         let (options, mask) = match mode {
             TapMode::Observe => (CGEventTapOptions::ListenOnly, 1_u64 << SYSTEM_DEFINED.0),
+            TapMode::OwnMedia => (CGEventTapOptions::Default, 1_u64 << SYSTEM_DEFINED.0),
             TapMode::OwnLevels => (
                 CGEventTapOptions::Default,
                 (1_u64 << SYSTEM_DEFINED.0)
@@ -215,7 +220,7 @@ unsafe extern "C-unwind" fn handle_event(
     }
     if let Some((decoded, replay)) = decode(kind, raw)
         && (context.callback)(TapEvent::Key(decoded, replay)) == Disposition::Consume
-        && context.mode == TapMode::OwnLevels
+        && context.mode != TapMode::Observe
     {
         return std::ptr::null_mut();
     }
@@ -307,8 +312,29 @@ fn decode_media(data: isize) -> Option<(Key, u16, KeyPhase)> {
     Some((key, code, phase))
 }
 
+/// Posts a launcher transport command by the same route as a keyboard media key.
+pub fn post_transport_key(key: Key) -> bool {
+    let code = match key {
+        Key::PlayPause => 16,
+        Key::Next => 17,
+        Key::Previous => 18,
+        _ => return false,
+    };
+    // SAFETY: The Accessibility check takes the documented CFString and CFBoolean pair.
+    let trusted = unsafe {
+        let options =
+            CFDictionary::from_slices(&[kAXTrustedCheckOptionPrompt], &[CFBoolean::new(true)]);
+        AXIsProcessTrustedWithOptions(Some(options.as_opaque()))
+    };
+    trusted && post_media_key(ReplayKey { code, flags: 0 }, None)
+}
+
 /// Posts a tagged down/up pair with the original modifiers so macOS can handle a failed owned key.
 pub fn replay_key(key: ReplayKey) -> bool {
+    post_media_key(key, Some(REPLAY_TAG))
+}
+
+fn post_media_key(key: ReplayKey, tag: Option<i64>) -> bool {
     main_thread();
     let Ok(code) = isize::try_from(key.code) else {
         return false;
@@ -330,18 +356,16 @@ pub fn replay_key(key: ReplayKey) -> bool {
     let Some(up) = make_event(0xB) else {
         return false;
     };
-    post_pair(&down, &up, key.flags);
+    post_pair(&down, &up, key.flags, tag);
     true
 }
 
-fn post_pair(down: &CGEvent, up: &CGEvent, flags: u64) {
+fn post_pair(down: &CGEvent, up: &CGEvent, flags: u64, tag: Option<i64>) {
     for event in [down, up] {
         CGEvent::set_flags(Some(event), CGEventFlags::from_bits_retain(flags));
-        CGEvent::set_integer_value_field(
-            Some(event),
-            CGEventField::EventSourceUserData,
-            REPLAY_TAG,
-        );
+        if let Some(tag) = tag {
+            CGEvent::set_integer_value_field(Some(event), CGEventField::EventSourceUserData, tag);
+        }
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(event));
     }
 }

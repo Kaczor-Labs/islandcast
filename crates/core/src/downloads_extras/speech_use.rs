@@ -1,6 +1,6 @@
 //! Exclusive speech access and a handoff to user-initiated speech.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use super::Cancellation;
 use super::media::Error;
@@ -12,14 +12,24 @@ struct State {
     worker: Option<Cancellation>,
 }
 
+#[derive(Debug, Default)]
+struct Gate {
+    state: Mutex<State>,
+    released: Condvar,
+}
+
 /// Shares one recognizer between download workers and an app-owned speech action.
 #[derive(Clone, Debug, Default)]
-pub struct SpeechUse(Arc<Mutex<State>>);
+pub struct SpeechUse(Arc<Gate>);
 
 impl SpeechUse {
     /// Checks availability before any model download or preparation begins.
     pub fn before_preparing(&self) -> Result<u64, Error> {
-        let state = self.0.lock().expect("speech access state lock poisoned");
+        let state = self
+            .0
+            .state
+            .lock()
+            .expect("speech access state lock poisoned");
         if state.user || state.worker.is_some() {
             return Err(Error::Busy);
         }
@@ -28,7 +38,11 @@ impl SpeechUse {
 
     /// Acquires the worker slot if no user speech started during preparation.
     pub fn acquire(&self, generation: u64) -> Result<SpeechLease, Error> {
-        let mut state = self.0.lock().expect("speech access state lock poisoned");
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .expect("speech access state lock poisoned");
         if state.user || state.worker.is_some() || state.generation != generation {
             return Err(Error::Busy);
         }
@@ -42,7 +56,11 @@ impl SpeechUse {
 
     /// Gives user speech priority and invalidates any in-flight recognition result.
     pub fn yield_to_user(&self) -> Option<UserSpeech> {
-        let mut state = self.0.lock().expect("speech access state lock poisoned");
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .expect("speech access state lock poisoned");
         if state.user {
             return None;
         }
@@ -79,9 +97,11 @@ impl Drop for SpeechLease {
     fn drop(&mut self) {
         self.gate
             .0
+            .state
             .lock()
             .expect("speech access state lock poisoned")
             .worker = None;
+        self.gate.0.released.notify_all();
     }
 }
 
@@ -90,10 +110,25 @@ impl Drop for SpeechLease {
 pub struct UserSpeech(SpeechUse);
 
 impl UserSpeech {
+    /// Blocks a background caller until the preempted worker has released the model.
+    pub fn wait_for_worker(&self) {
+        let gate = &*self.0.0;
+        let state = gate
+            .state
+            .lock()
+            .expect("speech access state lock poisoned");
+        drop(
+            gate.released
+                .wait_while(state, |state| state.worker.is_some())
+                .expect("speech access state lock poisoned"),
+        );
+    }
+
     /// User speech can enter the model once the cancelled worker releases it.
     pub fn ready(&self) -> bool {
         self.0
             .0
+            .state
             .lock()
             .expect("speech access state lock poisoned")
             .worker
@@ -105,6 +140,7 @@ impl Drop for UserSpeech {
     fn drop(&mut self) {
         self.0
             .0
+            .state
             .lock()
             .expect("speech access state lock poisoned")
             .user = false;

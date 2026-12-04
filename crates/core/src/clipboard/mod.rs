@@ -6,14 +6,19 @@ mod finder;
 mod links;
 mod ocr;
 mod paste;
+mod polling;
+mod screen;
 mod settings;
 #[cfg(feature = "storage")]
 mod store;
+#[cfg(feature = "storage")]
+pub(crate) use store::DATABASE;
 
 pub use capture::{
-    Board, BoardError, BoardItem, BoardWrite, Capture, CaptureEnvironment, Captured, Copy, Flavor,
-    Format, Frame, HISTORY_INTERVAL, HISTORY_TOLERANCE, ImageCapture, Snapshot, SnapshotItem,
-    WriteOrigin, write_if_current,
+    Backlog, Board, BoardError, BoardItem, BoardWrite, Capture, CaptureEnvironment, Captured, Copy,
+    Flavor, Format, Frame, HISTORY_INTERVAL, HISTORY_REST_AFTER, HISTORY_TOLERANCE, ImageCapture,
+    Pace, SECRET_CHECKPOINT_RETRIES, Snapshot, SnapshotItem, WriteOrigin, checkpoint_backlog,
+    history_pace, write_if_current,
 };
 pub use entry::{
     Calendar, Content, Entry, EntryId, Group, MAX_TEXT_LENGTH, PasteAction, ReturnKey, TypeFilter,
@@ -31,11 +36,27 @@ pub use ocr::{
 };
 pub use paste::{
     DragPayload, HistoryAction, HistoryDelivery, HistoryEffect, HistoryTarget, NativePaste,
-    PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteHost, PlainPasteResult,
+    PasteSequence, PlainPaste, PlainPasteEffect, PlainPasteError, PlainPasteHost, PlainPasteResult,
 };
-pub use settings::{Command, CommandSettings, Retention, Settings, Shortcut, Switch};
+pub use polling::{HistoryPollAction, HistoryPollEvent, HistoryPolling, Session};
+pub use screen::{
+    Action, Chord, DELETE_ALL_CONFIRM, DELETE_ALL_MESSAGE, DELETE_ALL_TITLE, Details, EscapeAction,
+    FILTER_HELP, FILTER_MENU_WIDTH, Key, LIST_WIDTH, ListRow, MenuRow, Modifiers, PLACEHOLDER,
+    PREVIEW_PIXELS, ROW_PIXELS, SWATCH, actions, file_size, filter_rows, info_rows, list_rows,
+    matching, menu_header, notice, offers_copy_text, row_title,
+};
+pub use settings::{Command, CommandSettings, Retention, Settings, Shortcut, Storage, Switch};
 #[cfg(feature = "storage")]
-pub use store::{History, HistoryError, OcrQueue, SearchResults, Storage};
+pub use store::{
+    ClearHistory, History, HistoryError, ImageStager, IndexedSearch, OcrQueue, SearchResults,
+    StagedImage,
+};
+
+/// Returns Clipboard History's folder inside the app data directory.
+#[must_use]
+pub fn folder(data: &std::path::Path) -> std::path::PathBuf {
+    data.join("Clipboard")
+}
 
 #[cfg(all(test, feature = "storage"))]
 mod tests;

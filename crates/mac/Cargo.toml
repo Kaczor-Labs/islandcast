@@ -8,11 +8,22 @@ license.workspace = true
 [lints]
 workspace = true
 
+# AppKit needs the main thread, which the test harness keeps for itself.
+[[test]]
+name = "panel_keyboard"
+harness = false
+
 [dependencies]
+islandcast-mac-backup = { path = "backup" }
 islandcast-core = { workspace = true }
 block2 = "0.6"
+core-foundation = "0.10"
+security-framework = "3"
 dispatch2 = "0.3"
 libc = "0.2"
+socket2 = "0.6"
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+memmap2 = "0.9"
 log = "0.4"
 objc2 = "0.6"
 objc2-application-services = { version = "0.3", default-features = false, features = [
@@ -29,6 +40,7 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
     "CFDictionary",
     "CFMachPort",
     "CFNumber",
+    "CFNotificationCenter",
     "CFString",
     "CFAttributedString",
     "CFData",
@@ -45,12 +57,19 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
     "NSAccessibility",
+    "NSDragging",
+    "NSDraggingItem",
+    "NSDraggingSession",
     "NSAppearance",
     "libc",
     "NSApplication",
+    "NSBitmapImageRep",
+    "NSFontDescriptor",
     "NSEvent",
     "NSGraphics",
     "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
     "NSMenu",
     "NSMenuItem",
     "NSPanel",
@@ -59,6 +78,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSResponder",
     "NSRunningApplication",
     "NSScreen",
+    "NSSound",
     "NSView",
     "NSVisualEffectView",
     "NSWindow",
@@ -70,14 +90,12 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSColor",
     "NSColorSampler",
     "NSColorSpace",
+    "NSGradient",
     "NSOpenPanel",
     "NSSavePanel",
     "objc2-uniform-type-identifiers",
     "NSSharingService",
     "NSAttributedString",
-    "NSBitmapImageRep",
-    "NSImageRep",
-    "NSImage",
 ] }
 objc2-core-audio = { version = "0.3", default-features = false, features = [
     "std",
@@ -86,6 +104,14 @@ objc2-core-audio = { version = "0.3", default-features = false, features = [
     "dispatch2",
     "objc2",
     "objc2-core-audio-types",
+] }
+objc2-core-services = { version = "0.3", default-features = false, features = [
+    "AE",
+    "AEDataModel",
+    "AppleEvents",
+    "FSEvents",
+    "dispatch2",
+    "std",
 ] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
@@ -112,15 +138,21 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
+    "libc",
+    "NSAppleEventDescriptor",
+    "NSAppleScript",
     "NSArray",
     "NSBundle",
     "NSDate",
     "NSDictionary",
     "NSDistributedNotificationCenter",
     "NSEnumerator",
+    "NSError",
+    "NSFileManager",
     "NSGeometry",
     "NSKeyValueObserving",
     "NSLocale",
+    "NSItemProvider",
     "NSNotification",
     "NSOperation",
     "NSProcessInfo",
@@ -130,11 +162,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSValue",
     "block2",
     "NSData",
-    "NSError",
-    "NSFileManager",
     "NSPathUtilities",
     "NSDateFormatter",
-    "NSAppleEventDescriptor",
     "objc2-core-services",
     "NSFormatter",
     "NSNumberFormatter",
@@ -142,14 +171,19 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSURLRequest",
     "NSURLResponse",
     "NSCalendar",
-    "NSAppleScript",
     "NSAttributedString",
     "NSObjCRuntime",
     "NSObject",
     "NSRunLoop",
     "NSTimer",
 ] }
-objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "CALayer",
+    "CATransaction",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
 raw-window-handle = "0.6"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 getrandom = "0.4"
@@ -165,6 +199,9 @@ objc2-screen-capture-kit = { version = "0.3", default-features = false, features
     "SCShareableContent",
     "SCScreenshotManager",
     "SCStream",
+    "SCRecordingOutput",
+    "objc2-av-foundation",
+    "objc2-core-media",
     "block2",
     "libc",
     "objc2-core-foundation",
@@ -180,7 +217,7 @@ objc2-vision = { version = "0.3", default-features = false, features = [
     "objc2-core-graphics",
 ] }
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
-base64 = "0.22"
+base64 = "0.23"
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
@@ -191,7 +228,6 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
     "WKNavigationResponse", "WKPreferences", "WKUserContentController", "WKWebView",
     "WKWebViewConfiguration", "WKWebsiteDataStore", "WKUserScript",
 ] }
-notify-debouncer-mini = "0.8"
 uuid = { version = "1", features = ["v4"] }
 unicode-segmentation = "1"
 objc2-image-io = { version = "0.3", default-features = false, features = [
@@ -203,7 +239,7 @@ objc2-image-io = { version = "0.3", default-features = false, features = [
 ] }
 objc2-pdf-kit = { version = "0.3", default-features = false, features = [
     "std",
-    "PDFDocument",
+    "PDFDocument", "PDFView",
     "PDFPage",
     "objc2-app-kit",
     "objc2-core-graphics",
@@ -217,8 +253,22 @@ objc2-quick-look-thumbnailing = { version = "0.3", default-features = false, fea
     "objc2-core-foundation",
     "objc2-core-graphics",
 ] }
-sha2 = "0.10"
+sha1 = "0.11"
+sha2 = "0.11"
 objc2-core-ml = { version = "0.3", default-features = false, features = [
     "std", "MLModel", "MLModelConfiguration", "MLFeatureValue", "MLFeatureProvider",
     "MLDictionaryFeatureProvider", "MLMultiArray", "MLFeatureType", "block2",
+] }
+mach2 = "0.6"
+objc2-av-foundation = { version = "0.3", default-features = false, features = [
+    "std", "AVAnimation", "AVAsset", "AVAssetExportSession", "AVAssetImageGenerator", "AVMediaFormat",
+    "AVVideoSettings", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureAudioDataOutput", "AVCaptureSession", "dispatch2", "AVPlayer", "AVPlayerItem", "block2", "objc2-core-media", "objc2-core-graphics", "objc2-core-foundation",
+] }
+objc2-av-kit = { version = "0.3", default-features = false, features = ["std", "AVPlayerView", "objc2-app-kit", "objc2-av-foundation"] }
+objc2-core-media = { version = "0.3", default-features = false, features = [
+    "std", "CMTime", "CMTimeRange", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "objc2-core-audio-types",
+] }
+objc2-quick-look-ui = { version = "0.3", default-features = false, features = ["std", "QLPreviewItem", "QLPreviewView", "objc2-app-kit", "objc2-core-foundation"] }
+objc2-event-kit = { version = "0.3", default-features = false, features = [
+    "std", "block2", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKTypes",
 ] }

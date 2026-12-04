@@ -1,12 +1,12 @@
-//! Quit Protection: the tap handler, the ticker that confirms a hold and the macOS calls
+//! Quit Protection: the tap handler, the one-shot confirmation wake and the macOS calls
 //! behind them.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use dispatch2::{DispatchQueue, DispatchTime};
+use crate::deadline::Deadline;
 use islandcast_core::keyboard_mouse::quit_protection::{
     Action, Configuration, Event, Key, Modifiers, Session, Target,
 };
@@ -20,11 +20,9 @@ use super::context::Context;
 use super::system::{self, Observation, Observe};
 use super::tap::{Handler, Id, MainQueue, Tap, Verdict};
 
-/// How often a pending confirmation is checked against its deadline.
-pub(super) const TICK_INTERVAL: Duration = Duration::from_millis(50);
-
-/// Runs the work on the main queue once the span has passed.
-pub(super) type Sleep = Box<dyn Fn(Duration, Box<dyn FnOnce() + Send>) + Send + Sync>;
+/// Schedules one main-queue wake and returns the cancellation action.
+pub(super) type Cancel = Box<dyn FnOnce() + Send>;
+pub(super) type Sleep = Box<dyn Fn(Duration, Box<dyn FnOnce() + Send>) -> Cancel + Send + Sync>;
 
 /// The system side of Quit Protection, injected so a test can fake it.
 pub(super) struct QuitSystem {
@@ -63,9 +61,8 @@ impl QuitSystem {
             }),
             post: Box::new(system::post_command_key),
             sleep: Box::new(|span, work| {
-                let when = DispatchTime::try_from(span).unwrap_or(DispatchTime::NOW);
-                // The queue reports no failure it could have; the work is dropped with it.
-                let _ = DispatchQueue::main().after(when, work);
+                let timer = Deadline::after(span, work);
+                Box::new(move || drop(timer))
             }),
         }
     }
@@ -87,8 +84,7 @@ struct Inner {
     system: QuitSystem,
     session: Arc<Mutex<Session>>,
     generation: AtomicU64,
-    /// The running ticker's cancel flag.
-    ticker: Mutex<Option<Arc<AtomicBool>>>,
+    wake: Mutex<Option<(f64, Cancel)>>,
     main: MainQueue,
 }
 
@@ -132,16 +128,25 @@ impl Inner {
         for action in &snapshot.actions {
             self.perform(action);
         }
-        let mut ticker = self.ticker.lock().expect("quit ticker lock poisoned");
-        if snapshot.deadline.is_none() {
-            if let Some(cancelled) = ticker.take() {
-                cancelled.store(true, Ordering::Release);
-            }
-        } else if ticker.is_none() {
-            let cancelled = Arc::new(AtomicBool::new(false));
-            *ticker = Some(cancelled.clone());
-            drop(ticker);
-            tick(Arc::downgrade(self), cancelled, generation);
+        let mut wake = self.wake.lock().expect("quit wake lock poisoned");
+        if wake.as_ref().map(|(at, _)| *at) == snapshot.deadline {
+            return;
+        }
+        if let Some((_, cancel)) = wake.take() {
+            cancel();
+        }
+        if let Some(at) = snapshot.deadline {
+            let weak = Arc::downgrade(self);
+            let delay = Duration::try_from_secs_f64((at - now).max(0.0)).unwrap_or_default();
+            let cancel = (self.system.sleep)(
+                delay,
+                Box::new(move || {
+                    let Some(inner) = weak.upgrade() else { return };
+                    inner.cancel_wake();
+                    inner.update(generation);
+                }),
+            );
+            *wake = Some((at, cancel));
         }
     }
 
@@ -156,35 +161,11 @@ impl Inner {
         (self.system.post)(pid, action.key_code);
     }
 
-    fn cancel_ticker(&self) {
-        if let Some(cancelled) = self
-            .ticker
-            .lock()
-            .expect("quit ticker lock poisoned")
-            .take()
-        {
-            cancelled.store(true, Ordering::Release);
+    fn cancel_wake(&self) {
+        if let Some((_, cancel)) = self.wake.lock().expect("quit wake lock poisoned").take() {
+            cancel();
         }
     }
-}
-
-/// Sleeps one interval, updates, and goes round again until it is cancelled.
-fn tick(weak: Weak<Inner>, cancelled: Arc<AtomicBool>, generation: u64) {
-    let Some(inner) = weak.upgrade() else { return };
-    (inner.system.sleep)(
-        TICK_INTERVAL,
-        Box::new(move || {
-            if cancelled.load(Ordering::Acquire) {
-                return;
-            }
-            let Some(inner) = weak.upgrade() else { return };
-            inner.update(generation);
-            drop(inner);
-            if !cancelled.load(Ordering::Acquire) {
-                tick(weak, cancelled, generation);
-            }
-        }),
-    );
 }
 
 pub(super) struct QuitProtection {
@@ -207,7 +188,7 @@ impl QuitProtection {
                 system,
                 session: Arc::default(),
                 generation: AtomicU64::new(0),
-                ticker: Mutex::new(None),
+                wake: Mutex::new(None),
                 main,
             }),
             context,
@@ -259,14 +240,11 @@ impl QuitProtection {
                         command_character: session.characters.get(&code).cloned(),
                     };
                     let event = match kind {
-                        CGEventType::KeyDown => {
-                            session.key_code = code;
-                            Event::KeyDown {
-                                key,
-                                modifiers,
-                                is_repeat,
-                            }
-                        }
+                        CGEventType::KeyDown => Event::KeyDown {
+                            key,
+                            modifiers,
+                            is_repeat,
+                        },
                         CGEventType::KeyUp => Event::KeyUp(key),
                         CGEventType::FlagsChanged => Event::ModifiersChanged(modifiers),
                         _ => return Verdict::Pass,
@@ -306,7 +284,7 @@ impl QuitProtection {
 
     pub(super) fn stop(&mut self) {
         self.inner.generation.fetch_add(1, Ordering::AcqRel);
-        self.inner.cancel_ticker();
+        self.inner.cancel_wake();
         if let Some(subscription) = self.subscription.take() {
             self.context.unsubscribe(subscription);
         }

@@ -20,7 +20,7 @@ use objc2_foundation::{
 };
 
 use super::board::file_url;
-use super::{MacBoard, encode_finder_image, finder_accepts_image, front_finder};
+use super::{MacBoard, encode_finder_image, front_finder};
 
 const FINDER: &str = "com.apple.finder";
 
@@ -73,22 +73,49 @@ impl<F: Fn() -> bool> MacPathReader<F> {
     }
 }
 
+fn finder_urls<E>(
+    mut read: impl FnMut(&'static [u8; 4], Retained<Descriptor>) -> Result<Vec<Retained<Descriptor>>, E>,
+) -> Result<Vec<String>, E> {
+    let selection = read(b"sele", Descriptor::nullDescriptor())?;
+    let mut paths = Vec::new();
+    for item in selection {
+        paths.extend(
+            read(b"pURL", item)?
+                .iter()
+                .filter_map(|value| value.stringValue().map(|value| value.to_string())),
+        );
+    }
+    Ok(paths)
+}
+
+/// Reads Finder's selection for Taildrop; a silent or timed-out read is empty for that item.
+pub(crate) fn taildrop_finder_selection(
+    check_cancelled: impl Fn() -> Result<(), islandcast_core::taildrop::Failure>,
+) -> Result<Vec<String>, islandcast_core::taildrop::Failure> {
+    use islandcast_core::taildrop::Failure;
+
+    autoreleasepool(|_| {
+        finder_urls(|property, container| {
+            check_cancelled()?;
+            let Some(object) = object_specifier(container, &[Hop::Property(property)]) else {
+                return Ok(Vec::new());
+            };
+            let reply = send(FINDER, b"core", b"getd", &object, 5.);
+            check_cancelled()?;
+            match reply {
+                Ok(values) => Ok(values),
+                Err(-1743 | -1744) => Err(Failure::FinderAutomation),
+                Err(_) => Ok(Vec::new()),
+            }
+        })
+    })
+}
+
 impl<F: Fn() -> bool> CopyPathReader for MacPathReader<F> {
     fn finder_selection(&mut self) -> Result<Vec<String>, CopyPathError> {
-        let selection = self.values(
-            FINDER,
-            &[Hop::Property(b"sele")],
-            Descriptor::nullDescriptor(),
-        )?;
-        let mut paths = Vec::new();
-        for item in selection {
-            paths.extend(
-                self.values(FINDER, &[Hop::Property(b"pURL")], item)?
-                    .iter()
-                    .filter_map(|value| value.stringValue().map(|value| value.to_string())),
-            );
-        }
-        Ok(paths)
+        finder_urls(|property, container| {
+            self.values(FINDER, &[Hop::Property(property)], container)
+        })
     }
 
     fn finder_folder(&mut self) -> Result<Option<String>, CopyPathError> {
@@ -173,15 +200,12 @@ pub enum FinderImageRead {
     Ready(FinderImage),
 }
 
-/// Rechecks Finder, focus and clipboard before passing an intercepted paste to the worker.
+/// Rechecks the foreground application and clipboard after reading Finder focus.
 pub fn read_finder_image(
     board: &MacBoard,
     token: &ImageSaveToken,
 ) -> Result<FinderImageRead, ImageSaveError> {
-    if front_finder() != Some(token.pid)
-        || !finder_accepts_image(token.pid)
-        || board.version() != token.version
-    {
+    if front_finder() != Some(token.pid) || board.version() != token.version {
         return Ok(FinderImageRead::Replay);
     }
     let bytes = board.bounded_bytes(token.index, &token.flavor, MAX_FINDER_IMAGE_BYTES);

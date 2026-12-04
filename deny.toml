@@ -1,0 +1,40 @@
+# cargo deny check advisories licenses. CI runs it offline against the advisory database commit
+# pinned in .github/workflows/ci.yml, so a new advisory reaches CI only when that pin moves.
+
+[advisories]
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable. islandcast-core uses it through chrono-tz for time zones; replace both together." },
+  { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained, not vulnerable. islandcast-core uses it for time-zone conversion; no maintained drop-in yet." },
+]
+
+[licenses]
+# Licences that may be combined into an AGPL-3.0-or-later work (AGENTS.md, NOTICE.md).
+allow = [
+  "AGPL-3.0-only",
+  "AGPL-3.0-or-later",
+  "GPL-3.0-only",
+  "GPL-3.0-or-later",
+  "Apache-2.0",
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+]
+unused-allowed-license = "allow"
+exceptions = [
+  { crate = "enum-iterator", allow = ["0BSD"] },          # gpui-component; 0BSD is BSD without the notice clause
+  { crate = "enum-iterator-derive", allow = ["0BSD"] },   # enum-iterator
+  { crate = "xxhash-rust", allow = ["BSL-1.0"] },         # notify; BSL-1.0 is permissive and GPL-compatible
+  { crate = "notify", allow = ["CC0-1.0"] },              # gpui-component; public-domain dedication
+  { crate = "tiny-keccak", allow = ["CC0-1.0"] },         # const-random via ahash; public-domain dedication
+  # MPL-2.0 is file-level copyleft and allows combination with the GPL family (MPL-2.0 section 3.3).
+  { crate = "cbindgen", allow = ["MPL-2.0"] },            # build tool of gpui-pre-apple, not linked
+  { crate = "cssparser", allow = ["MPL-2.0"] },           # scraper, used by islandcast-core
+  { crate = "cssparser-macros", allow = ["MPL-2.0"] },    # cssparser
+  { crate = "dtoa-short", allow = ["MPL-2.0"] },          # cssparser
+  { crate = "selectors", allow = ["MPL-2.0"] },           # scraper, used by islandcast-core
+  { crate = "dwrote", allow = ["MPL-2.0"] },              # zed-font-kit on Windows only
+  { crate = "option-ext", allow = ["MPL-2.0"] },          # dirs-sys via shellexpand
+]

@@ -15,6 +15,53 @@ use super::{LinkRules, local_path};
 pub const HISTORY_INTERVAL: Duration = Duration::from_millis(500);
 /// Timer tolerance for version checks.
 pub const HISTORY_TOLERANCE: Duration = Duration::from_millis(100);
+/// How long the Mac may go without keyboard or pointer input before History stops its timer.
+pub const HISTORY_REST_AFTER: Duration = Duration::from_secs(30);
+
+/// What History's timer does after a check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    /// Keep checking every [`HISTORY_INTERVAL`].
+    Poll,
+    /// Stop the timer until someone is back: the next input, a wake or a session switch.
+    Rest,
+}
+
+/// Whether work other than capture still needs the timer's ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backlog {
+    Clear,
+    /// Text recognition or a privacy purge is still waiting for a tick.
+    Pending,
+}
+
+/// Chooses History's pace from the time since the last input and the work still waiting.
+///
+/// Nobody copies without input, so the timer may stop once the Mac has been left alone; what
+/// arrives meanwhile without input (another device, a script) is read at the next input.
+#[must_use]
+pub fn history_pace(since_input: Duration, backlog: Backlog) -> Pace {
+    if backlog == Backlog::Clear && since_input >= HISTORY_REST_AFTER {
+        Pace::Rest
+    } else {
+        Pace::Poll
+    }
+}
+
+/// How many failed retries of a privacy purge's checkpoint may keep History's timer awake.
+pub const SECRET_CHECKPOINT_RETRIES: u32 = 20;
+
+/// The backlog a pending checkpoint leaves after `failures` failed retries. Past the limit it
+/// stops holding the timer; the next poll after input still retries it.
+#[must_use]
+pub fn checkpoint_backlog(failures: u32) -> Backlog {
+    if failures < SECRET_CHECKPOINT_RETRIES {
+        Backlog::Pending
+    } else {
+        Backlog::Clear
+    }
+}
+
 const MAX_FILES: usize = 32;
 const MAX_CAPTURE_HTML: usize = 256 * 1_024;
 
@@ -252,6 +299,7 @@ pub struct ImageCapture {
 #[derive(Clone, Debug, Default)]
 pub struct Capture {
     last_version: Option<i64>,
+    suspended: bool,
     borrowed: bool,
     secret_prompt: bool,
     epoch: u64,
@@ -266,7 +314,21 @@ impl Capture {
     /// Stops checks and invalidates outstanding image work.
     pub fn stop(&mut self) {
         self.last_version = None;
-        self.epoch = self.epoch.wrapping_add(1);
+        self.suspended = false;
+        self.invalidate_images();
+    }
+
+    /// Pauses capture in an inactive GUI session while keeping its last observed version.
+    pub fn suspend(&mut self) {
+        self.suspended = true;
+        self.invalidate_images();
+    }
+
+    /// Resumes capture and returns the version observed before suspension.
+    #[must_use]
+    pub fn resume(&mut self) -> Option<i64> {
+        self.suspended = false;
+        self.last_version
     }
 
     /// Acknowledges an internal write without hiding any newer clipboard change.
@@ -308,6 +370,11 @@ impl Capture {
         self.secret_prompt = false;
     }
 
+    #[cfg(feature = "storage")]
+    pub(super) fn secret_prompt_is_open(&self) -> bool {
+        self.secret_prompt
+    }
+
     /// Returns a ticket that becomes stale when capture or a secret prompt interrupts work.
     pub fn image_ticket(&self) -> u64 {
         self.epoch
@@ -315,7 +382,10 @@ impl Capture {
 
     /// Checks an image ticket immediately before committing asynchronously decoded bytes.
     pub fn accepts_image(&self, ticket: u64) -> bool {
-        self.last_version.is_some() && !self.secret_prompt && self.epoch == ticket
+        self.last_version.is_some()
+            && !self.suspended
+            && !self.secret_prompt
+            && self.epoch == ticket
     }
 
     /// Reads a changed, eligible clipboard and optionally rewrites a lone tracking URL.
@@ -326,7 +396,12 @@ impl Capture {
         settings: &super::Settings,
     ) -> Option<Copy> {
         let old_version = self.last_version?;
-        if !settings.history_enabled || self.borrowed || self.secret_prompt {
+        let clean_links = settings.switches.contains(&super::Switch::CleanCopiedLinks);
+        if (!settings.history_enabled && !clean_links)
+            || self.suspended
+            || self.borrowed
+            || self.secret_prompt
+        {
             return None;
         }
         let version = board.version();
@@ -348,14 +423,12 @@ impl Capture {
         {
             return None;
         }
-        if settings.switches.contains(&super::Switch::CleanCopiedLinks)
-            && let Some(write) = link_rewrite(&frame, board, &settings.links)
-        {
+        if clean_links && let Some(write) = link_rewrite(&frame, board, &settings.links) {
             match write_if_current(board, frame.version, &write, WriteOrigin::Internal) {
                 Ok(written) => {
                     self.last_version = Some(written);
                     if let BoardWrite::Link { url, .. } = write {
-                        return valid_text(&url).then_some(Copy {
+                        return (settings.history_enabled && valid_text(&url)).then_some(Copy {
                             content: Captured::Text(url),
                             source,
                         });
@@ -364,6 +437,9 @@ impl Capture {
                 Err(BoardError::Write) => {}
                 Err(_) => return None,
             }
+        }
+        if !settings.history_enabled {
+            return None;
         }
         let content = payload(&frame, board, environment, source.as_deref())?;
         (board.version() == version).then_some(Copy { content, source })

@@ -349,7 +349,12 @@ fn screen(capture: &mut Capture, system: &Fake) -> Result<Output, Error> {
     let Start::Screen(job, sharing, cancellation) = capture.run(Command::Screen, system)? else {
         panic!("expected direct capture")
     };
-    capture.finish_screen(job, system.screen(sharing, &cancellation), system)
+    let Output::Encode(active, image) =
+        capture.finish_screen(job, system.screen(sharing, &cancellation))?
+    else {
+        panic!("expected PNG encoding")
+    };
+    capture.finish_still(active, image.png().map(|png| (image, png)), system)
 }
 
 fn edit(capture: &mut Capture, fake: &Fake) -> (Job, Image) {
@@ -357,6 +362,21 @@ fn edit(capture: &mut Capture, fake: &Fake) -> (Job, Image) {
         panic!("expected editor")
     };
     (job, editor.image().clone())
+}
+
+#[test]
+fn last_screenshot_holds_no_png_bytes_and_still_reopens() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut capture = Capture::new(Store::open(dir.path()).unwrap()).unwrap();
+    let fake = Fake::default();
+    assert!(capture.last_screenshot().is_none());
+    screen(&mut capture, &fake).unwrap();
+    let shot = capture.last_screenshot().unwrap().to_owned();
+    let image = solid(100, 100, 2.0, [40, 80, 120, 255]);
+    assert_eq!(fs::read(&shot).unwrap(), image.png().unwrap());
+    assert_eq!(edit(&mut capture, &fake).1, image);
+    drop(capture);
+    assert!(!shot.exists(), "the file goes with the session");
 }
 
 #[test]
@@ -441,7 +461,7 @@ fn text_capture(capture: &mut Capture, system: &Fake) -> Job {
         .accept_frozen(job, system.freeze(sharing, &cancellation), system)
         .unwrap();
     let Output::Recognize(active, _, _) = capture
-        .select(job, &frozen, Selection::Display(point(0.0, 0.0)), system)
+        .select(job, &frozen, Selection::Display(point(0.0, 0.0)))
         .unwrap()
     else {
         panic!("expected OCR task")
@@ -510,7 +530,7 @@ fn ocr_failure_cancel_and_success_preserve_last_original() {
         .accept_frozen(job, fake.freeze(sharing, &cancellation), &fake)
         .unwrap();
     assert!(matches!(
-        capture.select(job, &frozen, Selection::Cancel, &fake),
+        capture.select(job, &frozen, Selection::Cancel),
         Ok(Output::Silent)
     ));
     for (result, message) in [
@@ -663,8 +683,100 @@ fn disabling_screenshots_cancels_the_worker_and_rejects_late_results() {
     capture.update_preferences(settings).unwrap();
     assert!(cancellation.is_cancelled());
     assert!(matches!(
-        capture.finish_screen(job, Ok(solid(40, 40, 1.0, [0; 4])), &fake),
+        capture.finish_screen(job, Ok(solid(40, 40, 1.0, [0; 4]))),
         Err(Error::Inactive)
     ));
     assert!(fake.events.borrow().is_empty());
+}
+
+#[test]
+fn a_late_png_cannot_publish_after_screenshots_are_disabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut capture = Capture::new(Store::open(dir.path()).unwrap()).unwrap();
+    let fake = Fake::default();
+    let Start::Screen(job, sharing, cancellation) = capture.run(Command::Screen, &fake).unwrap()
+    else {
+        panic!("expected direct capture");
+    };
+    let Output::Encode(active, image) = capture
+        .finish_screen(job, fake.screen(sharing, &cancellation))
+        .unwrap()
+    else {
+        panic!("expected PNG encoding");
+    };
+    assert!(fake.events.borrow().is_empty());
+    assert!(matches!(
+        capture.run(Command::Screen, &fake),
+        Ok(Start::Busy)
+    ));
+    let mut settings = capture.preferences().clone();
+    settings.screenshots = false;
+    capture.update_preferences(settings.clone()).unwrap();
+    settings.screenshots = true;
+    capture.update_preferences(settings).unwrap();
+    assert!(matches!(
+        capture.finish_still(active, image.png().map(|png| (image, png)), &fake),
+        Err(Error::Inactive)
+    ));
+    assert!(fake.events.borrow().is_empty());
+    assert!(matches!(
+        capture.run(Command::Edit, &fake),
+        Err(Error::NoOriginal)
+    ));
+}
+
+#[test]
+fn edit_after_capture_retains_original_without_writing_until_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut capture = Capture::new(Store::open(dir.path()).unwrap()).unwrap();
+    let mut preferences = capture.preferences().clone();
+    preferences.edit_after_capture = true;
+    capture.update_preferences(preferences).unwrap();
+    let fake = Fake::default();
+    let Output::Edit(job, editor) = screen(&mut capture, &fake).unwrap() else {
+        panic!("edit after capture opens the editor")
+    };
+    assert!(
+        fake.events.borrow().is_empty(),
+        "opening the editor must not publish the still"
+    );
+    capture.cancel(job);
+    let (_, original) = edit(&mut capture, &fake);
+    assert_eq!(
+        original,
+        *editor.image(),
+        "manual editing reopens the same original"
+    );
+}
+
+#[test]
+fn recording_preferences_enable_the_record_commands_and_survive_restart() {
+    use islandcast_core::capture::{Codec, Container};
+
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::open(folder.path()).unwrap();
+    let mut preferences = store.preferences().unwrap();
+    assert!(store.search("record").unwrap().is_empty());
+    assert!(preferences.recording.system_audio);
+    assert!(!preferences.recording.microphone);
+
+    preferences.recording.enabled = true;
+    preferences.recording.system_audio = false;
+    preferences.recording.microphone = true;
+    preferences.recording.codec = Codec::Hevc;
+    preferences.recording.container = Container::Mp4;
+    preferences.recording.folder = Some(folder.path().join("Movies"));
+    store.save_preferences(&preferences).unwrap();
+    drop(store);
+
+    let store = Store::open(folder.path()).unwrap();
+    assert_eq!(store.preferences().unwrap(), preferences);
+    assert_eq!(
+        store.search("record").unwrap(),
+        [
+            Command::RecordArea,
+            Command::RecordWindow,
+            Command::RecordScreen,
+        ]
+    );
 }

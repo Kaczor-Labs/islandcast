@@ -323,14 +323,18 @@ fn disabling_music_block_forgets_processes_that_may_exit_while_disabled() {
 #[derive(Debug)]
 pub(super) struct FakeAudio {
     output: Cell<Option<OutputId>>,
+    uid: Cell<&'static str>,
     controls: Vec<(VolumeControl, Fraction)>,
     channels: Vec<u32>,
     muted: Option<bool>,
     pub(super) refuse_writes: bool,
     pub(super) display_name: Option<String>,
     refuse_mute: bool,
+    reject_channel: Option<VolumeControl>,
     round_below: Option<Fraction>,
     swap_on_readback: bool,
+    change_uid_on_readback: bool,
+    change_uid_on_read: Cell<bool>,
     writes: Vec<(VolumeControl, Fraction)>,
     waits: Cell<u32>,
 }
@@ -339,14 +343,18 @@ impl Default for FakeAudio {
     fn default() -> Self {
         Self {
             output: Cell::new(Some(OutputId(1))),
+            uid: Cell::new("original"),
             controls: vec![(VolumeControl::Main, Fraction::HALF)],
             channels: Vec::new(),
             muted: Some(false),
             refuse_writes: false,
             display_name: None,
             refuse_mute: false,
+            reject_channel: None,
             round_below: None,
             swap_on_readback: false,
+            change_uid_on_readback: false,
+            change_uid_on_read: Cell::new(false),
             writes: Vec::new(),
             waits: Cell::new(0),
         }
@@ -360,6 +368,10 @@ impl AudioOutput for FakeAudio {
 
     fn default_output(&self) -> Option<OutputId> {
         self.output.get()
+    }
+
+    fn output_uid(&self, _: OutputId) -> Option<String> {
+        Some(self.uid.get().into())
     }
 
     fn stereo_channels(&self, _: OutputId) -> Vec<u32> {
@@ -383,6 +395,9 @@ impl AudioOutput for FakeAudio {
 
     fn set_volume(&mut self, _: OutputId, control: VolumeControl, level: Fraction) -> bool {
         self.writes.push((control, level));
+        if self.reject_channel == Some(control) {
+            return false;
+        }
         if let Some((_, stored)) = self.controls.iter_mut().find(|row| row.0 == control)
             && self.round_below.is_none_or(|floor| level >= floor)
         {
@@ -392,6 +407,9 @@ impl AudioOutput for FakeAudio {
     }
 
     fn muted(&self, _: OutputId) -> Option<bool> {
+        if self.change_uid_on_read.replace(false) {
+            self.uid.set("reconnected");
+        }
         self.muted
     }
 
@@ -408,6 +426,9 @@ impl AudioOutput for FakeAudio {
         self.waits.set(self.waits.get() + 1);
         if self.swap_on_readback {
             self.output.set(Some(OutputId(2)));
+        }
+        if self.change_uid_on_readback {
+            self.uid.set("replacement");
         }
     }
 }
@@ -550,6 +571,29 @@ fn blocked_missing_or_replaced_output_does_not_report_success() {
 }
 
 #[test]
+fn a_reused_output_id_cancels_the_step_when_its_uid_changes() {
+    let mut levels = AudioLevels::default();
+    let mut audio = FakeAudio {
+        muted: Some(true),
+        change_uid_on_readback: true,
+        ..FakeAudio::default()
+    };
+    assert_eq!(
+        levels.run(
+            AudioAction::Step(Direction::Up, Step::Normal),
+            &mut audio,
+            || false
+        ),
+        Err(AudioError::Cancelled)
+    );
+    assert_eq!(audio.output.get(), Some(OutputId(1)));
+    assert_eq!(audio.uid.get(), "replacement");
+    assert_eq!(audio.writes.len(), 1);
+    assert_eq!(audio.waits.get(), 1);
+    assert_eq!(audio.muted, Some(true), "never unmute the replacement");
+}
+
+#[test]
 fn unchanging_end_stop_and_explicit_audio_actions_return_actual_levels() {
     let mut levels = AudioLevels::default();
     let mut audio = FakeAudio {
@@ -604,6 +648,23 @@ fn audio_observation_stays_quiet_on_first_read_same_value_or_device_change() {
 }
 
 #[test]
+fn audio_observation_ignores_a_reused_output_id() {
+    let mut levels = AudioLevels::default();
+    let mut audio = FakeAudio::default();
+    assert_eq!(levels.observe(&audio, Switch::On), None);
+
+    audio.uid.set("replacement");
+    audio.controls[0].1 = fraction(0.25);
+    assert_eq!(levels.observe(&audio, Switch::On), None);
+
+    audio.controls[0].1 = fraction(0.75);
+    assert_eq!(levels.observe(&audio, Switch::On), Some(sound(0.75, false)));
+
+    audio.change_uid_on_read.set(true);
+    assert_eq!(AudioLevels::read(&audio), None);
+}
+
+#[test]
 fn level_feedback_replaces_previous_kind_refreshes_dwell_and_masks_mute() {
     let mut island = LevelPresentation::default();
     let brightness = Level::Brightness {
@@ -632,4 +693,98 @@ fn level_feedback_replaces_previous_kind_refreshes_dwell_and_masks_mute() {
     assert_eq!(island.show(volume, seconds(2)), Duration::from_millis(3500));
     assert_eq!(island.current(Duration::from_millis(2500)), Some(volume));
     assert_eq!(island.current(Duration::from_millis(3500)), None);
+}
+
+// Ported from Tinycast, Tests/VolumeTests.swift, fa0347111, AGPL-3.0-or-later.
+#[test]
+fn launcher_volume_uses_five_percent_steps_from_the_nearest_line() {
+    let step = |at, direction| launcher_volume_step(Fraction::new(at).unwrap(), direction);
+    assert_eq!(step(0.37, Direction::Up).percent(), 40);
+    assert_eq!(step(0.37, Direction::Down).percent(), 30);
+    assert_eq!(step(0.021, Direction::Up).percent(), 5);
+    assert_eq!(step(0.0, Direction::Down), Fraction::ZERO);
+    assert_eq!(step(1.0, Direction::Up), Fraction::FULL);
+    for percent in (0..=100).step_by(5) {
+        let volume = f32::from(percent) / 100.0;
+        assert_eq!(
+            step(volume, Direction::Up).percent(),
+            (percent + 5).min(100)
+        );
+        assert_eq!(
+            step(volume, Direction::Down).percent(),
+            percent.saturating_sub(5)
+        );
+    }
+}
+
+#[test]
+fn the_blocked_launch_returns_the_latest_eligible_transport_key_once() {
+    let players = Players::default();
+    let mut music = live_music_block();
+    music.observe(event(Key::PlayPause, KeyPhase::Down), &players);
+    music.observe(event(Key::Next, KeyPhase::Down), &players);
+    music.observe(event(Key::PlayPause, KeyPhase::Repeat), &players);
+    assert_eq!(music.claim_launch(player(1), seconds(100)), Some(Key::Next));
+    assert_eq!(music.claim_launch(player(1), seconds(100)), None);
+    assert_eq!(music.claim_launch(player(2), seconds(100)), None);
+
+    music.observe(event(Key::PlayPause, KeyPhase::Down), &players);
+    music.configure(Switch::Off, TapAvailability::Live);
+    assert_eq!(music.claim_launch(player(3), seconds(100)), None);
+}
+
+#[test]
+fn absolute_stereo_volume_rejects_partial_writes_and_preserves_balance() {
+    use VolumeControl::Channel;
+    let original = vec![(Channel(1), fraction(0.3)), (Channel(2), fraction(0.7))];
+    let mut audio = FakeAudio {
+        controls: original.clone(),
+        channels: vec![1, 2],
+        reject_channel: Some(Channel(2)),
+        ..FakeAudio::default()
+    };
+    let mut levels = AudioLevels::default();
+    let action = AudioAction::SetVolume(fraction(0.8));
+    assert_eq!(
+        levels.run(action, &mut audio, || false),
+        Err(AudioError::Unavailable)
+    );
+    assert_eq!(audio.controls, original);
+    audio.reject_channel = None;
+    assert_eq!(
+        levels.run(AudioAction::SetVolume(Fraction::HALF), &mut audio, || false),
+        Ok(sound(0.5, false))
+    );
+    assert_eq!(
+        audio.controls,
+        [(Channel(1), Fraction::HALF), (Channel(2), Fraction::HALF)]
+    );
+}
+
+#[test]
+fn explicit_volume_uses_stereo_channels_without_preferred_properties() {
+    let mut audio = FakeAudio {
+        controls: vec![
+            (VolumeControl::Channel(1), Fraction::HALF),
+            (VolumeControl::Channel(2), Fraction::HALF),
+        ],
+        ..FakeAudio::default()
+    };
+    let mut levels = AudioLevels::default();
+    assert_eq!(
+        levels.run(AudioAction::SetVolume(fraction(0.8)), &mut audio, || false),
+        Ok(sound(0.8, false))
+    );
+    assert_eq!(
+        AudioLevels::read(&audio).unwrap().volume,
+        Some(fraction(0.8))
+    );
+    assert_eq!(
+        levels.run(
+            AudioAction::Step(Direction::Down, Step::Normal),
+            &mut audio,
+            || false
+        ),
+        Err(AudioError::Unavailable)
+    );
 }

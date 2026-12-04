@@ -28,6 +28,49 @@ impl LinkPlatform for MacLinks {
         request: &OpenRequest,
         complete: impl FnOnce(Result<(), OpenError>) + Send + 'static,
     ) {
+        Self::open_with_window(request, false, complete);
+    }
+
+    fn copy_link(&self, text: &str) -> Result<(), OpenError> {
+        let Some(_main_thread) = MainThreadMarker::new() else {
+            return Err(OpenError::CopyFailed);
+        };
+        let board = NSPasteboard::generalPasteboard();
+        board.clearContents();
+        // SAFETY: AppKit's immutable string type identifier.
+        if board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString }) {
+            Ok(())
+        } else {
+            Err(OpenError::CopyFailed)
+        }
+    }
+
+    fn reveal_path(&self, path: &Path) -> Result<(), OpenError> {
+        let Some(_main_thread) = MainThreadMarker::new() else {
+            return Err(OpenError::Refused(
+                "Finder operations require the main thread".into(),
+            ));
+        };
+        let url = NSURL::from_file_path(path).ok_or(OpenError::Unresolved)?;
+        NSWorkspace::sharedWorkspace()
+            .activateFileViewerSelectingURLs(&NSArray::from_slice(&[&*url]));
+        Ok(())
+    }
+}
+
+impl MacLinks {
+    /// Open with AppKit, optionally passing the source's new-window argument to the handler.
+    pub fn open_with_window(
+        request: &OpenRequest,
+        new_window: bool,
+        complete: impl FnOnce(Result<(), OpenError>) + Send + 'static,
+    ) {
+        if let Destination::Path(path) = &request.destination
+            && !path.exists()
+        {
+            complete(Err(OpenError::MissingPath(path.clone())));
+            return;
+        }
         let Some(_main_thread) = MainThreadMarker::new() else {
             complete(Err(OpenError::Refused(
                 "workspace operations require the main thread".into(),
@@ -47,6 +90,11 @@ impl LinkPlatform for MacLinks {
 
         let workspace = NSWorkspace::sharedWorkspace();
         let configuration = NSWorkspaceOpenConfiguration::new();
+        if new_window {
+            configuration.setArguments(&NSArray::from_retained_slice(&[NSString::from_str(
+                "--new-window",
+            )]));
+        }
         let application = if let Some(bundle) = &request.bundle_id {
             match workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle)) {
                 Some(application) => Some(application),
@@ -83,32 +131,6 @@ impl LinkPlatform for MacLinks {
                 Some(&callback),
             );
         }
-    }
-
-    fn copy_link(&self, text: &str) -> Result<(), OpenError> {
-        let Some(_main_thread) = MainThreadMarker::new() else {
-            return Err(OpenError::CopyFailed);
-        };
-        let board = NSPasteboard::generalPasteboard();
-        board.clearContents();
-        // SAFETY: AppKit's immutable string type identifier.
-        if board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString }) {
-            Ok(())
-        } else {
-            Err(OpenError::CopyFailed)
-        }
-    }
-
-    fn reveal_path(&self, path: &Path) -> Result<(), OpenError> {
-        let Some(_main_thread) = MainThreadMarker::new() else {
-            return Err(OpenError::Refused(
-                "Finder operations require the main thread".into(),
-            ));
-        };
-        let url = NSURL::from_file_path(path).ok_or(OpenError::Unresolved)?;
-        NSWorkspace::sharedWorkspace()
-            .activateFileViewerSelectingURLs(&NSArray::from_slice(&[&*url]));
-        Ok(())
     }
 }
 

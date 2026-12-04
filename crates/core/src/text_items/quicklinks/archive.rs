@@ -49,17 +49,14 @@ struct ArchiveRow {
     bundle_id: Option<String>,
     #[serde(rename = "iconSymbol", skip_serializing_if = "Option::is_none")]
     icon: Option<String>,
-    #[serde(rename = "isEnabled", default = "default_true")]
-    enabled: bool,
-    #[serde(rename = "showsInRootSearch", default = "default_true")]
-    show_in_root: bool,
+    // Tinycast/Features/Quicklinks/Model/Quicklink.swift:79-81 treats null like a missing flag.
+    #[serde(rename = "isEnabled", default)]
+    enabled: Option<bool>,
+    #[serde(rename = "showsInRootSearch", default)]
+    show_in_root: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pinned_at: Option<String>,
     created_at: Option<String>,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 impl ArchiveRow {
@@ -70,8 +67,8 @@ impl ArchiveRow {
             link: row.draft.link.clone(),
             bundle_id: row.draft.bundle_id.clone(),
             icon: row.draft.icon.clone(),
-            enabled: row.enabled,
-            show_in_root: row.draft.show_in_root,
+            enabled: Some(row.enabled),
+            show_in_root: Some(row.draft.show_in_root),
             pinned_at: row.pinned_at.map(date_string).transpose()?,
             created_at: Some(date_string(row.created_at)?),
         })
@@ -90,14 +87,14 @@ impl ArchiveRow {
             link: self.link,
             bundle_id: self.bundle_id,
             icon: self.icon,
-            show_in_root: self.show_in_root,
+            show_in_root: self.show_in_root.unwrap_or(true),
             pinned: pinned_at.is_some(),
         }
         .validated()?;
         Ok(Quicklink {
             id: Id::new(),
             draft,
-            enabled: self.enabled,
+            enabled: self.enabled.unwrap_or(true),
             created_at,
             pinned_at,
             bindings: Bindings::default(),

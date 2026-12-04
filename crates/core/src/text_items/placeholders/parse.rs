@@ -5,58 +5,43 @@ use std::collections::BTreeMap;
 
 use super::{ArgumentValue, DateField, DateOffset, DatePart, DateRequest, Modifier, Token};
 
-pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (&str, Option<Token>)> {
+// A token runs from `{` to the first `}`, as in the source: a malformed one leaves its `{` as text
+// and parsing resumes right after it, so `{"a":"{date}"}` still expands the inner date.
+pub(super) fn tokens(text: &str) -> impl Iterator<Item = (&str, Option<Token>)> {
+    let mut start = 0;
+    // The first `}` at or after `start`, found once for a whole run of `{`.
+    let mut close = None;
     std::iter::from_fn(move || {
-        if text.is_empty() {
+        let rest = &text[start..];
+        if rest.is_empty() {
             return None;
         }
-        let Some(start) = text.find('{') else {
-            return Some((std::mem::take(&mut text), None));
-        };
-        if start > 0 {
-            let (literal, rest) = text.split_at(start);
-            text = rest;
-            return Some((literal, None));
-        }
-        let after_open = &text[1..];
-        let unquoted = outside_quotes(after_open).find(|(_, ch)| matches!(ch, '}' | '{'));
-        let Some((end, brace)) = unquoted.or_else(|| {
-            after_open
-                .char_indices()
-                .find(|(_, ch)| matches!(ch, '}' | '{'))
-        }) else {
-            return Some((std::mem::take(&mut text), None));
-        };
-        let end = end + 1;
-        let (source, rest) = text.split_at(end + usize::from(brace == '}'));
-        text = rest;
-        let token = if unquoted.is_some() && brace == '}' {
-            parse(&source[1..end])
-        } else {
-            None
-        };
-        Some((source, token))
-    })
-}
-
-// Reports unquoted positions. Backslashes only escape characters within quotes.
-fn outside_quotes(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
-    let mut closing = None;
-    let mut escaped = false;
-    text.char_indices().filter(move |&(_, ch)| {
-        if escaped {
-            escaped = false;
-        } else if let Some(end) = closing {
-            if ch == '\\' {
-                escaped = true;
-            } else if ch == end {
-                closing = None;
+        let end = match rest.find('{') {
+            Some(0) => {
+                if close.is_none_or(|close| close < start) {
+                    close = rest.find('}').map(|index| start + index);
+                }
+                match close {
+                    Some(close) => {
+                        let token = parse(&text[start + 1..close]);
+                        let end = if token.is_some() {
+                            close + 1
+                        } else {
+                            start + 1
+                        };
+                        let source = &text[start..end];
+                        start = end;
+                        return Some((source, token));
+                    }
+                    None => text.len(),
+                }
             }
-        } else {
-            closing = end_quote(ch);
-            return closing.is_none();
-        }
-        false
+            Some(open) => start + open,
+            None => text.len(),
+        };
+        let literal = &text[start..end];
+        start = end;
+        Some((literal, None))
     })
 }
 
@@ -68,29 +53,94 @@ fn end_quote(ch: char) -> Option<char> {
     }
 }
 
-fn parse(body: &str) -> Option<Token> {
+// Swift's `.whitespaces`: tabs and spaces, not line breaks.
+fn trim(text: &str) -> &str {
+    text.trim_matches(|ch: char| {
+        ch.is_whitespace()
+            && !matches!(
+                ch,
+                '\n' | '\u{b}' | '\u{c}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
+            )
+    })
+}
+
+// Splits on pipes outside a quoted value; an unclosed quote or an empty part is malformed.
+fn split_on_pipes(body: &str) -> Option<Vec<&str>> {
     let mut parts = Vec::new();
     let mut start = 0;
-    for (index, _) in outside_quotes(body).filter(|&(_, ch)| ch == '|') {
-        parts.push(body[start..index].trim());
-        start = index + 1;
+    let mut closing = None;
+    let mut escaped = false;
+    for (index, ch) in body.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if let Some(end) = closing {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == end {
+                closing = None;
+            }
+        } else if ch == '|' {
+            parts.push(trim(&body[start..index]));
+            start = index + 1;
+        } else {
+            closing = end_quote(ch);
+        }
     }
-    parts.push(body[start..].trim());
+    if closing.is_some() {
+        return None;
+    }
+    parts.push(trim(&body[start..]));
+    parts.iter().all(|part| !part.is_empty()).then_some(parts)
+}
 
+// Every token starts with one of these words and a delimiter. A body that doesn't is rejected
+// without a scan, which keeps nested or unmatched `{` linear.
+fn starts_like_token(body: &str) -> bool {
+    const COMMANDS: [&str; 12] = [
+        "argument",
+        "clipboard",
+        "cursor",
+        "date",
+        "datetime",
+        "day",
+        "query",
+        "selectedtext",
+        "selection",
+        "snippet",
+        "time",
+        "uuid",
+    ];
+    let head = body.trim_start();
+    COMMANDS.iter().any(|command| {
+        head.as_bytes()
+            .get(..command.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(command.as_bytes()))
+            && head[command.len()..]
+                .chars()
+                .next()
+                .is_none_or(|ch| ch.is_whitespace() || matches!(ch, '|' | ':'))
+    })
+}
+
+fn parse(body: &str) -> Option<Token> {
+    if !starts_like_token(body) {
+        return None;
+    }
+    let parts = split_on_pipes(body)?;
     let (head, pipes) = parts.split_first()?;
     let modifiers: Vec<_> = pipes
         .iter()
         .map(|name| Modifier::parse(name))
         .collect::<Option<_>>()?;
-    if let Some((prefix, name)) = head.split_once(':')
-        && prefix.eq_ignore_ascii_case("snippet")
-    {
-        let name = name.trim();
+    // Structural tokens are spelled exactly; they produce no text, so a modifier is malformed.
+    if *head == "cursor" {
+        return modifiers.is_empty().then_some(Token::Cursor);
+    }
+    if let Some(name) = head.strip_prefix("snippet:") {
+        let name = trim(name);
         return (modifiers.is_empty() && !name.is_empty()).then(|| Token::Reference(name.into()));
     }
-    let split = head.find(char::is_whitespace).unwrap_or(head.len());
-    let command = head[..split].to_ascii_lowercase();
-    let mut params = parameters(&head[split..])?;
+    let (command, mut params) = parse_token(head)?;
     let mut take = |key| params.remove(key);
     let value = match command.as_str() {
         "clipboard" => Token::Clipboard(
@@ -99,16 +149,13 @@ fn parse(body: &str) -> Option<Token> {
         ),
         "selection" | "selectedtext" => Token::Selection(modifiers),
         "uuid" => Token::Uuid(modifiers),
-        "cursor" if modifiers.is_empty() => Token::Cursor,
         "snippet" if modifiers.is_empty() => {
             let name = take("name")?;
-            (!name.trim().is_empty()).then(|| Token::Reference(name.trim().into()))?
+            let name = trim(&name);
+            (!name.is_empty()).then(|| Token::Reference(name.into()))?
         }
         "argument" | "query" => {
-            let name = take("name")
-                .unwrap_or_else(|| "Argument".into())
-                .trim()
-                .to_owned();
+            let name = trim(&take("name").unwrap_or_else(|| "Argument".into())).to_owned();
             if name.is_empty() {
                 return None;
             }
@@ -116,7 +163,7 @@ fn parse(body: &str) -> Option<Token> {
             let options = if let Some(value) = take("options") {
                 let options: Vec<_> = value
                     .split(',')
-                    .map(str::trim)
+                    .map(trim)
                     .filter(|choice| !choice.is_empty())
                     .map(str::to_owned)
                     .collect();
@@ -190,45 +237,65 @@ fn parse_offset(text: &str) -> Option<DateOffset> {
     })
 }
 
-fn parameter(text: &str) -> Option<(&str, &str)> {
-    let name_end = text
-        .find(|ch: char| ch.is_whitespace() || ch == '=')
-        .unwrap_or(text.len());
-    let name = &text[..name_end];
-    if name.is_empty() || !name.chars().all(|ch| ch.is_ascii_alphabetic()) {
-        return None;
-    }
-    let rest = text[name_end..].trim_start().strip_prefix('=')?;
-    Some((name, rest.trim_start()))
+fn key_end(text: &str) -> usize {
+    text.find(|ch: char| ch.is_whitespace() || ch == '=')
+        .unwrap_or(text.len())
 }
 
-fn parameters(mut text: &str) -> Option<BTreeMap<&str, String>> {
+// `date offset="+1d"` → the command and its parameters; values may be quoted or bare.
+fn parse_token(head: &str) -> Option<(String, BTreeMap<&str, String>)> {
+    let head = head.trim_start();
+    let end = key_end(head);
+    if end == 0 {
+        return None;
+    }
+    let command = head[..end].to_lowercase();
+    let mut rest = &head[end..];
     let mut params = BTreeMap::new();
-    while !text.trim().is_empty() {
-        let (key, rest) = parameter(text.trim_start())?;
-        let (value, remaining) = if let Some(end) = rest.chars().next().and_then(end_quote) {
-            let (value, remaining) = quoted(&rest[rest.chars().next()?.len_utf8()..], end)?;
-            if remaining.starts_with(|ch: char| !ch.is_whitespace()) {
-                return None;
-            }
-            (value, remaining)
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return Some((command, params));
+        }
+        let end = key_end(rest);
+        if end == 0 {
+            return None;
+        }
+        let key = &rest[..end];
+        rest = rest[end..].trim_start().strip_prefix('=')?.trim_start();
+        let value;
+        if let Some(close) = rest.chars().next().and_then(end_quote) {
+            (value, rest) = quoted(&rest[rest.chars().next()?.len_utf8()..], close)?;
         } else {
-            let boundary = rest
-                .match_indices(char::is_whitespace)
-                .find(|&(index, _)| parameter(rest[index..].trim_start()).is_some())
-                .map_or(rest.len(), |(index, _)| index);
-            let value = rest[..boundary].trim_end();
-            if value.is_empty() || value.contains(['"', '“', '”']) {
-                return None;
-            }
-            (value.to_owned(), &rest[boundary..])
-        };
+            let bare;
+            (bare, rest) = bare_value(rest)?;
+            value = bare.to_owned();
+        }
         if params.insert(key, value).is_some() {
             return None;
         }
-        text = remaining;
     }
-    Some(params)
+}
+
+// Runs to the next `key=`, so an unquoted `format=MMM d, yyyy` keeps its spaces. Each whitespace
+// run is crossed once.
+fn bare_value(text: &str) -> Option<(&str, &str)> {
+    let mut end = 0;
+    let mut index = 0;
+    while let Some(ch) = text[index..].chars().next() {
+        if ch.is_whitespace() {
+            let after = text[index..].trim_start();
+            index = text.len() - after.len();
+            let key = key_end(after);
+            if key > 0 && after[key..].trim_start().starts_with('=') {
+                break;
+            }
+        } else {
+            index += ch.len_utf8();
+            end = index;
+        }
+    }
+    (end > 0).then(|| text.split_at(end))
 }
 
 fn quoted(text: &str, end: char) -> Option<(String, &str)> {
@@ -236,16 +303,64 @@ fn quoted(text: &str, end: char) -> Option<(String, &str)> {
     let mut chars = text.char_indices();
     while let Some((index, ch)) = chars.next() {
         match ch {
-            ch if ch == end => return Some((value, &text[index + ch.len_utf8()..])),
             '\\' => value.push(match chars.next()?.1 {
+                '\\' => '\\',
+                '"' => '"',
                 'n' => '\n',
                 'r' => '\r',
                 't' => '\t',
-                ch if ch == end || matches!(ch, '"' | '\\') => ch,
                 _ => return None,
             }),
+            ch if ch == end => return Some((value, &text[index + ch.len_utf8()..])),
             ch => value.push(ch),
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[test]
+    fn nested_braces_stay_linear() {
+        let depth = 50_000;
+        let text = format!("{}cursor{}", "{".repeat(depth), "}".repeat(depth));
+        // Unoptimised builds on a busy runner need headroom; a quadratic scan still misses both.
+        let budget = if cfg!(debug_assertions) {
+            Duration::from_millis(500)
+        } else {
+            Duration::from_millis(50)
+        };
+        let start = Instant::now();
+        let parts: Vec<_> = tokens(&text).collect();
+        assert!(start.elapsed() < budget, "{:?}", start.elapsed());
+        assert_eq!(parts.len(), depth + 1);
+        assert!(matches!(
+            parts[depth - 1],
+            ("{cursor}", Some(Token::Cursor))
+        ));
+        assert!(matches!(parts[depth], (rest, None) if rest == &text[depth + 7..]));
+    }
+
+    #[test]
+    fn token_start_check_keeps_valid_tokens() {
+        for body in [
+            "cursor",
+            " cursor ",
+            "Date",
+            "date\u{2003}format=x",
+            "datetime",
+            "day|uppercase",
+            "snippet:a{b",
+            "argument name=\"{\"",
+        ] {
+            assert!(parse(body).is_some(), "{body}");
+        }
+        for body in ["{cursor", "date{date", "dates", "\"date\""] {
+            assert!(parse(body).is_none(), "{body}");
+        }
+    }
 }
