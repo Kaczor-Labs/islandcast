@@ -8,6 +8,7 @@ struct SettingsView: View {
     let text: TextHost
     let backup: BackupPageState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
     @FocusState private var searchFocused: Bool
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
@@ -15,35 +16,43 @@ struct SettingsView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 232)
-            Divider()
+            sidebar
+                .frame(width: 232)
+                .background {
+                    ZStack(alignment: .trailing) {
+                        RoleTokens.islandSurface
+                        Hairline(vertical: true)
+                    }
+                    .ignoresSafeArea()
+                }
             VStack(spacing: 0) {
-                HStack {
+                HStack(spacing: InterfaceDesign.spacing) {
                     Button(action: state.goBack) { Image(systemName: "chevron.left") }
-                        .help("Back").disabled(!state.canGoBack)
+                        .help("Back").accessibilityLabel("Back").disabled(!state.canGoBack)
                     Button(action: state.goForward) { Image(systemName: "chevron.right") }
-                        .help("Forward").disabled(!state.canGoForward)
+                        .help("Forward").accessibilityLabel("Forward").disabled(!state.canGoForward)
                     Text(state.page.rawValue).font(.headline)
                     Spacer()
                 }
-                .padding()
-                Divider()
+                .padding(.horizontal, InterfaceDesign.spacing * 3)
+                .frame(height: PanelLayout.searchHeight)
+                Hairline()
                 ScrollViewReader { scroll in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: InterfaceDesign.spacing * 2) {
                             switch state.page {
                             case .general: general
                             case .island: island
                             case .applications, .actions: catalogue
                             case .smallTools: smallTools
-                            case .clipboard, .clipboardFiles, .quicklinks, .snippets: TextSettings(host: text, state: state)
+                            case .clipboard, .quicklinks, .snippets: TextSettings(host: text, state: state)
                             case .backup: BackupPage(backup: backup, state: state)
                             case .about: about
                             }
-                            if let warning = preferences.warning { Text(warning).font(.callout) }
+                            if let warning = preferences.warning { StatusNote(text: warning) }
                         }
                         .frame(maxWidth: 680)
-                        .padding(24)
+                        .padding(InterfaceDesign.spacing * 3)
                         .frame(maxWidth: .infinity)
                     }
                     .task(id: state.jump) {
@@ -56,27 +65,32 @@ struct SettingsView: View {
                 }
             }
         }
-        .background {
-            InterfaceSurface(fill: RoleTokens.settingsSurface, roundness: 0)
-        }
+        .background(RoleTokens.settingsSurface)
+        .buttonStyle(.island)
+        .toggleStyle(.island)
+        .tint(InterfaceDesign.accent)
         .onChange(of: state.focusRevision) { _, _ in searchFocused = true }
     }
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            TextField("Search Settings", text: $state.query)
-                .textFieldStyle(.roundedBorder)
-                .focused($searchFocused)
-                .onSubmit {
-                    state.chooseSearchResult()
-                    searchFocused = false
-                }
-                .onMoveCommand { direction in
-                    if direction == .down { state.step(1) }
-                    if direction == .up { state.step(-1) }
-                }
-                .onExitCommand { state.query = "" }
-                .padding(12)
+            HStack(spacing: InterfaceDesign.spacing) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Search Settings", text: $state.query)
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .onSubmit {
+                        state.chooseSearchResult()
+                        searchFocused = false
+                    }
+                    .onMoveCommand { direction in
+                        if direction == .down { state.step(1) }
+                        if direction == .up { state.step(-1) }
+                    }
+                    .onExitCommand { state.query = "" }
+            }
+            .inputSurface(focused: searchFocused)
+            .padding(InterfaceDesign.spacing)
 
             if state.query.isEmpty {
                 List {
@@ -91,7 +105,6 @@ struct SettingsView: View {
                     }
                     Section("Features") {
                         pageButton(.clipboard)
-                        pageButton(.clipboardFiles)
                         pageButton(.snippets)
                         pageButton(.smallTools)
                     }
@@ -118,7 +131,7 @@ struct SettingsView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .listRowBackground(index == state.searchIndex ? InterfaceDesign.selection : .clear)
+                            .listRowBackground(rowBackground(index == state.searchIndex))
                             .id(index)
                         }
                     }
@@ -129,63 +142,82 @@ struct SettingsView: View {
         }
     }
 
+    private func rowBackground(_ selected: Bool) -> some View {
+        RoundedRectangle(cornerRadius: InterfaceDesign.radius)
+            .fill(selected ? InterfaceDesign.selection : Color.clear)
+    }
+
     private func pageButton(_ page: SettingsPage) -> some View {
         Button {
             state.open(page)
             searchFocused = false
         } label: {
-            Label(page.rawValue, systemImage: page.icon)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+            Label {
+                Text(page.rawValue)
+            } icon: {
+                Image(systemName: page.icon).foregroundStyle(state.page == page ? Color.primary : Color.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(AccessibilityID.settingsSidebar(page))
-        .listRowBackground(state.page == page ? InterfaceDesign.selection : .clear)
+        .accessibilityAddTraits(state.page == page ? .isSelected : [])
+        .listRowBackground(rowBackground(state.page == page))
     }
 
     private var general: some View {
         Group {
-            GroupBox("Global Shortcuts") {
+            ModuleCard("Global Shortcuts", padded: false) {
                 row("Show Launcher") {
                     Button(state.hotKey.recording ? "Press shortcut" : shortcutTitle, action: state.hotKey.begin)
                 }
-                if let error = state.hotKey.error { Text(error).font(.callout) }
+                if let error = state.hotKey.error { StatusNote(text: error).settingsRow() }
             }
-            GroupBox("General") {
+            ModuleCard("General", padded: false) {
                 Toggle("Launch at login", isOn: Binding(get: { login }, set: setLogin)).jump("Launch at login", state: state)
-                if let loginError { Text(loginError).font(.callout) }
-                Picker("Pop to Root Search", selection: setting("popToRootTimeout", fallback: 0)) {
-                    Text("Immediately").tag(0)
-                    ForEach([5, 15, 30, 60, 90], id: \.self) { Text("After \($0) seconds").tag($0) }
-                }.jump("Pop to Root Search", state: state)
-                Picker("Escape Key Behavior", selection: setting("escapeKeyBehavior", fallback: "navigateBackOrClose")) {
-                    Text("Navigate back or close window").tag("navigateBackOrClose")
-                    Text("Close window and pop to root").tag("closeAndPopToRoot")
-                }.jump("Escape Key Behavior", state: state)
+                if let loginError { StatusNote(text: loginError).settingsRow() }
+                OptionMenu("Pop to Root Search", selection: setting("popToRootTimeout", fallback: 0),
+                           options: popDelays)
+                    .jump("Pop to Root Search", state: state)
+                OptionMenu("Escape Key Behavior",
+                           selection: setting("escapeKeyBehavior", fallback: "navigateBackOrClose"), options: [
+                               MenuOption("navigateBackOrClose", "Navigate back or close window"),
+                               MenuOption("closeAndPopToRoot", "Close window and pop to root")
+                           ])
+                    .jump("Escape Key Behavior", state: state)
             }
-            GroupBox("Appearance") {
+            ModuleCard("Appearance", padded: false) {
                 toggle("Show animations", "animationsEnabled", fallback: true).jump("Show animations", state: state)
             }
-            GroupBox("Calculator") {
-                Picker("Number format", selection: setting("calculatorNumberStyle", fallback: "system")) {
-                    Text("System").tag("system")
-                    Text("English").tag("english")
-                }.jump("Number format", state: state)
+            ModuleCard("Calculator", padded: false) {
+                OptionMenu("Number format", selection: setting("calculatorNumberStyle", fallback: "system"),
+                           options: [MenuOption("system", "System"), MenuOption("english", "English")])
+                    .jump("Number format", state: state)
             }
-            GroupBox("Search") {
+            ModuleCard("Search", padded: false) {
                 toggle("Show suggestions", "launcherShowsSuggestions", fallback: true).jump("Show suggestions", state: state)
-                Picker("Search sensitivity", selection: setting("rootSearchSensitivity", fallback: "medium")) {
-                    Text("Low").tag("low")
-                    Text("Medium").tag("medium")
-                    Text("High").tag("high")
-                }.jump("Search sensitivity", state: state)
-            }
-            Button("Reset Ranking") { confirmRankingReset = true }
-                .jump("Reset Ranking", state: state)
-                .confirmationDialog("Reset learned ranking?", isPresented: $confirmRankingReset) {
-                    Button("Reset Ranking", role: .destructive) { state.resetRanking() }
+                OptionMenu("Search sensitivity", selection: setting("rootSearchSensitivity", fallback: "medium"),
+                           options: [MenuOption("low", "Low"), MenuOption("medium", "Medium"), MenuOption("high", "High")])
+                    .jump("Search sensitivity", state: state)
+                row("Reset Ranking") {
+                    if confirmRankingReset {
+                        Text("Reset learned ranking?").foregroundStyle(.secondary)
+                        Button("Cancel") { confirmRankingReset = false }
+                        Button("Reset Ranking", role: .destructive) {
+                            state.resetRanking()
+                            confirmRankingReset = false
+                        }
+                    } else {
+                        Button("Reset…") { confirmRankingReset = true }
+                    }
                 }
+            }
         }
+    }
+
+    private var popDelays: [MenuOption<Int>] {
+        [MenuOption(0, "Immediately")] + [5, 15, 30, 60, 90].map { MenuOption($0, "After \($0) seconds") }
     }
 
     private var shortcutTitle: String {
@@ -194,34 +226,31 @@ struct SettingsView: View {
 
     private var island: some View {
         Group {
-            GroupBox("Island") {
+            ModuleCard("Island", padded: false) {
                 toggle("Show in screenshots and videos", "islandShowsInCaptures", fallback: true).jump("Show in screenshots and videos", state: state)
             }
-            GroupBox("Appearance") {
-                Picker("Display placement", selection: appearance("displays", fallback: "externalOnly")) {
-                    Text("External displays only").tag("externalOnly")
-                    Text("External, else built-in").tag("externalElseBuiltIn")
-                    Text("Primary display").tag("primaryDisplay")
-                }.jump("Display placement", state: state)
-                Picker("Resting pill size", selection: appearance("size", fallback: "compact")) {
-                    Text("Compact").tag("compact")
-                    Text("Standard").tag("standard")
-                    Text("Wide").tag("wide")
-                }.jump("Resting pill size", state: state)
-                Picker("Resting pill opacity", selection: appearance("opacity", fallback: "balanced")) {
-                    Text("Subtle").tag("subtle")
-                    Text("Balanced").tag("balanced")
-                    Text("Solid").tag("solid")
-                }.jump("Resting pill opacity", state: state)
-                Button("Reset to Defaults") { preferences.save(["islandAppearance": [:]]) }
-                    .jump("Reset to Defaults", state: state)
+            ModuleCard("Appearance", padded: false) {
+                OptionMenu("Display placement", selection: appearance("displays", fallback: "externalOnly"), options: [
+                    MenuOption("externalOnly", "External displays only"),
+                    MenuOption("externalElseBuiltIn", "External, else built-in"),
+                    MenuOption("primaryDisplay", "Primary display")
+                ]).jump("Display placement", state: state)
+                OptionMenu("Resting pill size", selection: appearance("size", fallback: "compact"), options: [
+                    MenuOption("compact", "Compact"), MenuOption("standard", "Standard"), MenuOption("wide", "Wide")
+                ]).jump("Resting pill size", state: state)
+                OptionMenu("Resting pill opacity", selection: appearance("opacity", fallback: "balanced"), options: [
+                    MenuOption("subtle", "Subtle"), MenuOption("balanced", "Balanced"), MenuOption("solid", "Solid")
+                ]).jump("Resting pill opacity", state: state)
+                row("Reset to Defaults") {
+                    Button("Reset") { preferences.save(["islandAppearance": [:]]) }
+                }
             }
             IslandPagesSettings(pages: pages, preferences: preferences, state: state)
         }
     }
 
     private var smallTools: some View {
-        GroupBox("Timer") {
+        ModuleCard("Timer", padded: false) {
             toggle("Island Timer", "islandTimerEnabled", fallback: true).jump("Island Timer", state: state)
         }
     }
@@ -231,21 +260,22 @@ struct SettingsView: View {
     }
 
     private var about: some View {
-        GroupBox("Links") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Islandcast").font(.title2)
-                if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String { Text(version) }
-                Link("Source code", destination: URL(string: "https://github.com/Kaczor-Labs/islandcast")!)
+        ModuleCard("Links") {
+            Text("Islandcast").font(.title2.weight(.semibold))
+            if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+                Text(version).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if let source = URL(string: "https://github.com/Kaczor-Labs/islandcast") {
+                Button("Source code", systemImage: "arrow.up.right") { openURL(source) }
+            }
         }
         .jump("Links", state: state)
     }
 
     private func row<Control: View>(_ title: String, @ViewBuilder _ control: () -> Control) -> some View {
-        HStack {
+        HStack(spacing: InterfaceDesign.spacing) {
             Text(title)
-            Spacer()
+            Spacer(minLength: InterfaceDesign.spacing)
             control()
         }
         .jump(title, state: state)
@@ -275,9 +305,15 @@ struct SettingsView: View {
 }
 
 extension View {
+    // One row of a settings card: the same inset and height whatever control it holds.
+    func settingsRow() -> some View {
+        padding(InterfaceDesign.spacing)
+            .frame(minHeight: InterfaceDesign.controlHeight + 2 * InterfaceDesign.spacing)
+    }
+
     func jump(_ title: String, state: SettingsState) -> some View {
-        padding(6)
-            .background(state.highlight == title ? InterfaceDesign.highlight : .clear,
+        settingsRow()
+            .background(state.highlight == title ? InterfaceDesign.highlight : Color.clear,
                         in: RoundedRectangle(cornerRadius: RoleTokens.settingsHighlightRadius))
             .id(title)
     }
@@ -292,7 +328,7 @@ struct IslandPagesSettings: View {
 
     var body: some View {
         Group {
-            GroupBox("Pages") {
+            ModuleCard("Pages", padded: false) {
                 toggle("System Monitor", "systemMonitorEnabled", fallback: false).jump("System Monitor", state: state)
                 toggle("Music Player in Island", "musicPlayerEnabled", fallback: false).jump("Music Player in Island", state: state)
                 Toggle("Island Alarms", isOn: Binding(get: { pages.alarms.enabled }, set: {
@@ -300,36 +336,40 @@ struct IslandPagesSettings: View {
                 })).jump("Island Alarms", state: state)
                 Toggle("Play a sound", isOn: Binding(get: { pages.alarms.reply?.sound ?? true }, set: {
                     pages.alarmSettings(enabled: pages.alarms.enabled, sound: $0)
-                }))
+                })).settingsRow()
                 Toggle("Day in the Island", isOn: Binding(get: { pages.day.enabled }, set: pages.day.setEnabled))
                     .jump("Day in the Island", state: state)
             }
-            GroupBox("Day") {
-                HStack {
-                    TextField("City", text: $city).onSubmit { pages.day.searchCity(city) }
+            ModuleCard("Day", padded: false) {
+                HStack(spacing: InterfaceDesign.spacing) {
+                    InputField("City", text: $city).onSubmit { pages.day.searchCity(city) }
                     Button("Find City") { pages.day.searchCity(city) }
                 }.jump("City", state: state)
-                if let error = pages.day.cityError { Text(error).foregroundStyle(.secondary) }
-                HStack {
-                    TextField("Market symbols", text: $symbols).onSubmit { pages.day.saveSymbols(symbols) }
+                if let error = pages.day.cityError { StatusNote(text: error).settingsRow() }
+                HStack(spacing: InterfaceDesign.spacing) {
+                    InputField("Market symbols", text: $symbols).onSubmit { pages.day.saveSymbols(symbols) }
                     Button("Save Symbols") { pages.day.saveSymbols(symbols) }
                 }.jump("Symbols", state: state)
-                Button("Grant Access…") { pages.day.grantCalendarAccess() }.jump("Calendar Access", state: state)
+                HStack(spacing: InterfaceDesign.spacing) {
+                    Text("Calendar Access")
+                    Spacer(minLength: InterfaceDesign.spacing)
+                    Button("Grant Access…") { pages.day.grantCalendarAccess() }
+                }.jump("Calendar Access", state: state)
             }
             .onAppear {
                 city = pages.day.reply?.city ?? ""
                 symbols = pages.day.reply?.symbols ?? ""
             }
             .onChange(of: pages.day.reply?.city) { _, value in city = value ?? "" }
-            GroupBox("System Notices") {
+            ModuleCard("System Notices", padded: false) {
                 Toggle("Low battery", isOn: notice("batteryEnabled", fallback: true)).jump("Low battery", state: state)
-                Picker("Battery threshold", selection: notice("batteryPercent", fallback: 15)) {
-                    ForEach([5, 10, 15, 20, 25, 30], id: \.self) { Text("\($0)%").tag($0) }
-                }
+                OptionMenu("Battery threshold", selection: notice("batteryPercent", fallback: 15),
+                           options: [5, 10, 15, 20, 25, 30].map { MenuOption($0, "\($0)%") })
+                    .settingsRow()
                 Toggle("Low disk space", isOn: notice("diskEnabled", fallback: true)).jump("Low disk space", state: state)
-                Picker("Free disk space threshold", selection: notice("diskFloorGb", fallback: 20)) {
-                    ForEach([5, 10, 20, 30, 50, 100], id: \.self) { Text("\($0) GB").tag($0) }
-                }
+                OptionMenu("Free disk space threshold", selection: notice("diskFloorGb", fallback: 20),
+                           options: [5, 10, 20, 30, 50, 100].map { MenuOption($0, "\($0) GB") })
+                    .settingsRow()
             }
         }
     }

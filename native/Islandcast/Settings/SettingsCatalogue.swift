@@ -8,40 +8,39 @@ struct SettingsCatalogue: View {
         let category = state.page.category
         let title = "Enable \(state.page.rawValue)"
         let items = state.launcher.items(category, query: state.filter)
-        GroupBox(state.page.rawValue) {
-            VStack(alignment: .leading) {
-                Toggle(title, isOn: Binding(get: { items.enabled }, set: {
-                    state.launcher.update("category", ["category": category, "enabled": $0])
-                })).jump(title, state: state)
-                TextField("Filter", text: $state.filter).disabled(!items.enabled)
-                    .textFieldStyle(.roundedBorder)
-                LazyVStack(alignment: .leading) {
-                    ForEach(items.items) { row in
-                        SettingsItem(row: row, launcher: state.launcher)
-                            .jump(row.title, state: state)
-                    }
+        ModuleCard(state.page.rawValue, padded: false) {
+            Toggle(title, isOn: Binding(get: { items.enabled }, set: {
+                state.launcher.update("category", ["category": category, "enabled": $0])
+            })).jump(title, state: state)
+            InputField("Filter", text: $state.filter).disabled(!items.enabled)
+                .padding(InterfaceDesign.spacing)
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(items.items) { row in
+                    SettingsItem(row: row, launcher: state.launcher)
+                        .jump(row.title, state: state)
                 }
-                .disabled(!items.enabled)
             }
+            .disabled(!items.enabled)
         }
         if state.page == .applications {
-            GroupBox("Search Scopes") {
-                VStack(alignment: .leading) {
-                    ForEach(state.launcher.scopes, id: \.self) { path in
-                        HStack {
-                            Text(path).lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            Button {
-                                preferences.save(["launcherSearchScopes": state.launcher.scopes.filter { $0 != path }])
-                            } label: { Image(systemName: "minus.circle") }
-                            .help("Remove search scope")
-                        }
+            ModuleCard("Search Scopes", padded: false) {
+                ForEach(state.launcher.scopes, id: \.self) { path in
+                    HStack(spacing: InterfaceDesign.spacing) {
+                        Text(path).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: InterfaceDesign.spacing)
+                        Button {
+                            preferences.save(["launcherSearchScopes": state.launcher.scopes.filter { $0 != path }])
+                        } label: { Image(systemName: "minus") }
+                        .help("Remove search scope")
+                        .accessibilityLabel("Remove search scope")
                     }
-                    HStack {
-                        Button("Add Scope…", action: addScope)
-                        Button("Restore Defaults") { preferences.save(["launcherSearchScopes": NSNull()]) }
-                    }
+                    .settingsRow()
                 }
+                HStack(spacing: InterfaceDesign.spacing) {
+                    Button("Add Scope…", action: addScope)
+                    Button("Restore Defaults") { preferences.save(["launcherSearchScopes": NSNull()]) }
+                }
+                .settingsRow()
             }
             .jump("Search Scopes", state: state)
             .disabled(!items.enabled)
@@ -72,19 +71,20 @@ private struct SettingsItem: View {
     @State private var lastSave = ""
 
     var body: some View {
-        HStack {
-            LauncherRowView(row: row)
+        HStack(spacing: InterfaceDesign.spacing) {
+            LauncherRowView(row: row, inset: false)
             TextField("Alias", text: $alias)
+                .textFieldStyle(.plain)
                 .frame(maxWidth: 120)
                 .focused($focused)
                 .onSubmit(save)
                 .onChange(of: focused) { _, active in if !active { save() } }
                 .onExitCommand { alias = lastSave; focused = false }
+                .inputSurface(focused: focused)
             Toggle("Show in launcher", isOn: Binding(get: { row.visible ?? true }, set: {
                 launcher.update("visible", ["id": row.id, "visible": $0])
             }))
-            .labelsHidden()
-            .toggleStyle(.checkbox)
+            .toggleStyle(.islandCheckbox)
             .accessibilityLabel("Show \(row.title) in launcher")
         }
         .onAppear {

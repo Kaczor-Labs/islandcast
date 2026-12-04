@@ -31,6 +31,7 @@ final class IslandCanvas {
     var badge: String?
     var symbol: String?
     var badgeDimmed = false
+    var tone = StatusTone.neutral
     var alpha = 0.60
     var width = PanelLayout.width
     var height = PanelLayout.height
@@ -48,8 +49,9 @@ final class IslandCanvas {
         var body: some View {
             GeometryReader { available in
                 let shape = RoundedRectangle(cornerRadius: state.roundness)
-                InterfaceSurface(fill: state.showsLauncher ? RoleTokens.launcherSurface : RoleTokens.islandSurface,
-                                 roundness: state.roundness, tint: state.alpha, interactive: !state.showsLauncher)
+                InterfaceSurface(fill: RoleTokens.islandSurface, roundness: state.roundness,
+                                 tint: state.showsLauncher ? max(state.alpha, InterfaceDesign.panelTint) : state.alpha,
+                                 interactive: !state.showsLauncher)
                     .overlay(alignment: .top) {
                         if state.showsLauncher {
                             Group {
@@ -67,18 +69,21 @@ final class IslandCanvas {
                             Button(action: state.open) {
                                 Group {
                                     if let badge = state.badge {
-                                        HStack(spacing: 5) {
-                                            if let symbol = state.symbol { Image(systemName: symbol) }
+                                        HStack(spacing: InterfaceDesign.spacing) {
+                                            if let symbol = state.symbol {
+                                                Image(systemName: symbol)
+                                                    .foregroundStyle(state.badgeDimmed ? Color.secondary : state.tone.color)
+                                            }
                                             Text(badge).lineLimit(1)
                                         }
-                                        .font(.caption.monospacedDigit())
+                                        .font(.caption.weight(.medium).monospacedDigit())
                                         .foregroundStyle(state.badgeDimmed ? .secondary : .primary)
                                     } else {
-                                        Image(systemName: "magnifyingglass").font(.caption)
+                                        Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, InterfaceDesign.spacing)
                                 .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
@@ -89,6 +94,9 @@ final class IslandCanvas {
                     }
                     .clipShape(shape)
             }
+            .buttonStyle(.island)
+            .toggleStyle(.island)
+            .tint(InterfaceDesign.accent)
         }
     }
 }
@@ -103,6 +111,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let label: String
         let symbol: String?
         let dimmed: Bool
+        let tone: StatusTone
         let action: () -> Void
     }
 
@@ -189,12 +198,18 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func showScriptCard(_ card: ScriptCommands.Presentation) {
         guard let title = card.title else { return }
         let label = [title, card.subtitle, card.badge].compactMap { $0 }.joined(separator: " · ")
-        let symbol = switch card.tone {
-        case "danger", "warning": "exclamationmark.triangle"
-        case "success": "checkmark"
-        default: "terminal"
+        let tone: StatusTone = switch card.tone {
+        case "danger": .danger
+        case "warning": .warning
+        case "success": .success
+        default: .neutral
         }
-        setActivity(.script, label: label, symbol: symbol) { [weak self] in
+        let symbol = switch tone {
+        case .danger, .warning: "exclamationmark.triangle"
+        case .success: "checkmark"
+        case .neutral: "terminal"
+        }
+        setActivity(.script, label: label, symbol: symbol, tone: tone) { [weak self] in
             guard let self else { return }
             dismissScriptCard()
             if let url = card.action?.url {
@@ -261,11 +276,13 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private let scriptCardExpiry = OneShot()
 
-    func setActivity(_ role: Role, label: String?, symbol: String? = nil, dimmed: Bool = false, action: @escaping () -> Void) {
+    func setActivity(_ role: Role, label: String?, symbol: String? = nil, dimmed: Bool = false,
+                     tone: StatusTone = .neutral, action: @escaping () -> Void) {
         let previous = activities[role]
         guard label != nil || previous != nil else { return }
-        activities[role] = label.map { Activity(label: $0, symbol: symbol, dimmed: dimmed, action: action) }
-        guard previous?.label != label || previous?.symbol != symbol || previous?.dimmed != label.map({ _ in dimmed }) else { return }
+        activities[role] = label.map { Activity(label: $0, symbol: symbol, dimmed: dimmed, tone: tone, action: action) }
+        guard previous?.label != label || previous?.symbol != symbol || previous?.dimmed != label.map({ _ in dimmed })
+            || previous?.tone != label.map({ _ in tone }) else { return }
         place()
     }
 
@@ -301,6 +318,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         canvas.badge = activity?.label
         canvas.symbol = activity?.symbol
         canvas.badgeDimmed = activity?.dimmed ?? false
+        canvas.tone = activity?.tone ?? .neutral
         activeRole = placement.role.flatMap(Role.init(rawValue:))
         canvas.alpha = placement.alpha
         if let badge = canvas.badge {
@@ -467,9 +485,11 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         let editor = SearchEditor()
         editor.drawsBackground = false
-        editor.font = .systemFont(ofSize: NSFont.systemFontSize)
+        editor.font = InterfaceDesign.editorFont
         editor.textColor = InterfaceDesign.editorInk
         editor.insertionPointColor = InterfaceDesign.editorCaret
+        editor.selectedTextAttributes = [.backgroundColor: InterfaceDesign.editorSelection,
+                                         .foregroundColor: InterfaceDesign.editorInk]
         editor.isRichText = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false

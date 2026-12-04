@@ -5,6 +5,18 @@ import Foundation
 import XCTest
 
 final class CaptureTests: XCTestCase {
+    // The launcher's Capture menu lists what the host can do in its state; recording stays off until asked for.
+    @MainActor
+    func testCommandsListWhatTheHostCanDo() {
+        let host = CaptureHost(directory: FileManager.default.temporaryDirectory)
+        let commands = host.commands
+        XCTAssertEqual(commands.map(\.title), ["Capture Area", "Capture Screen", "Edit Last Screenshot", "Screen Recording"])
+        XCTAssertEqual(commands.map(\.enabled), [true, true, false, true])
+        XCTAssertEqual(commands.map(\.checked), [false, false, false, false])
+        XCTAssertEqual(commands.map(\.separated), [false, false, false, true])
+        XCTAssertEqual(commands.map(\.id), [0, 1, 2, 3])
+    }
+
     @MainActor
     func testSelectionFinishesOnceAndCancellationClosesItsPanels() async {
         var finishes = 0

@@ -56,8 +56,12 @@ final class SettingsController: NSObject, NSWindowDelegate {
         let state = SettingsState(core: core, launcher: launcher, hotKey: hotKey, page: about ? .about : .general)
         let size = NSSize(width: 900, height: 700)
         let window = SettingsWindow(contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
         window.title = "Islandcast Settings"
+        // One dark surface from edge to edge; the page's own header names it.
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.contentMinSize = size
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)

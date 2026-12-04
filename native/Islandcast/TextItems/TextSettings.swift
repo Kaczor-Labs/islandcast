@@ -10,32 +10,35 @@ struct TextSettings: View {
     @State private var folder: String?
 
     var body: some View {
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: InterfaceDesign.spacing * 2) {
             switch state.page {
             case .clipboard:
-                toggle("Enable Clipboard History", value: enabled, key: "enabled")
-                toggle("Search text in images and PDFs", value: indexed, key: "indexed").disabled(!enabled)
-            case .clipboardFiles:
-                toggle("Clean Copied Links", value: cleanLinks, key: "clean_links")
+                ModuleCard("History", padded: false) {
+                    toggle("Enable Clipboard History", value: enabled, key: "enabled")
+                    toggle("Search text in images and PDFs", value: indexed, key: "indexed").disabled(!enabled)
+                }
+                ModuleCard("Links", padded: false) {
+                    toggle("Clean Copied Links", value: cleanLinks, key: "clean_links")
+                }
             case .quicklinks:
-                toggle("Enable Quicklinks", value: enabled, key: "enabled")
-                HStack {
-                    Button("Import Quicklinks…") { host.transferQuicklinks(importing: true) { message = $0 } }
-                        .jump("Import quicklinks", state: state)
-                    Button("Export Quicklinks…") { host.transferQuicklinks(importing: false) { message = $0 } }
-                        .jump("Export quicklinks", state: state)
+                ModuleCard("Quicklinks", padded: false) {
+                    toggle("Enable Quicklinks", value: enabled, key: "enabled")
+                    transfer("Import quicklinks", button: "Import…", importing: true)
+                    transfer("Export quicklinks", button: "Export…", importing: false)
                 }
             case .snippets:
-                toggle("Enable Snippet Expansion", value: enabled, key: "enabled")
-                HStack {
-                    Text(folder ?? "Snippets Folder").lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button("Choose Folder…", action: chooseFolder)
-                }.jump("Snippets Folder", state: state)
+                ModuleCard("Snippets", padded: false) {
+                    toggle("Enable Snippet Expansion", value: enabled, key: "enabled")
+                    HStack(spacing: InterfaceDesign.spacing) {
+                        Text(folder ?? "Snippets Folder").lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: InterfaceDesign.spacing)
+                        Button("Choose Folder…", action: chooseFolder)
+                    }.jump("Snippets Folder", state: state)
+                }
             default:
                 EmptyView()
             }
-            if let message { Text(message).foregroundStyle(.secondary) }
+            if let message { StatusNote(text: message) }
         }
         .task(id: state.page) { await update([:]) }
     }
@@ -44,6 +47,16 @@ struct TextSettings: View {
         Toggle(title, isOn: Binding(get: { value }, set: { value in
             Task { await update([key: value]) }
         }))
+        .jump(title, state: state)
+    }
+
+    private func transfer(_ title: String, button: String, importing: Bool) -> some View {
+        HStack(spacing: InterfaceDesign.spacing) {
+            Text(title)
+            Spacer(minLength: InterfaceDesign.spacing)
+            Button(button) { host.transferQuicklinks(importing: importing) { message = $0 } }
+                .accessibilityLabel(title)
+        }
         .jump(title, state: state)
     }
 

@@ -107,38 +107,44 @@ struct MonitorPageView: View {
     let page: MonitorPage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: InterfaceDesign.spacing) {
             if let reading = page.reading {
-                Text(reading.line).font(.headline)
-                if let disk = reading.disk { Label(disk, systemImage: "internaldrive") }
-                if let network = reading.network { Label(network, systemImage: "network") }
+                ModuleCard("Overview") {
+                    Text(reading.line).font(.title3.weight(.medium)).monospacedDigit()
+                    if let disk = reading.disk { Label(disk, systemImage: "internaldrive").foregroundStyle(.secondary) }
+                    if let network = reading.network { Label(network, systemImage: "network").foregroundStyle(.secondary) }
+                }
                 if let processes = reading.processes, !processes.isEmpty {
-                    GroupBox("Top Processes") {
+                    ModuleCard("Top Processes") {
                         ForEach(processes) { process in
-                            HStack {
-                                Text(process.title)
-                                Spacer()
-                                if let detail = process.detail { Text(detail).foregroundStyle(.secondary) }
+                            HStack(spacing: InterfaceDesign.spacing) {
+                                Text(process.title).lineLimit(1)
+                                Spacer(minLength: InterfaceDesign.spacing)
+                                if let detail = process.detail {
+                                    Text(detail).monospacedDigit().foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
                 }
                 if let volumes = reading.volumes, !volumes.isEmpty {
-                    GroupBox("Disks") {
+                    ModuleCard("Disks") {
                         ForEach(volumes) { volume in
-                            HStack {
-                                Text(volume.title)
-                                Spacer()
+                            HStack(spacing: InterfaceDesign.spacing) {
+                                Text(volume.title).lineLimit(1)
+                                Spacer(minLength: InterfaceDesign.spacing)
                                 if let detail = page.results[volume.id] ?? volume.detail {
                                     Text(detail).foregroundStyle(.secondary)
                                 }
-                                Button("Eject") { page.eject(volume.id) }.disabled(page.results[volume.id] == "Ejecting…")
+                                Button("Eject", systemImage: "eject") { page.eject(volume.id) }
+                                    .disabled(page.results[volume.id] == "Ejecting…")
+                                    .accessibilityIdentifier(AccessibilityID.control("monitor.eject.\(volume.id)"))
                             }
                         }
                     }
                 }
             } else {
-                ProgressView()
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
             }
         }
     }

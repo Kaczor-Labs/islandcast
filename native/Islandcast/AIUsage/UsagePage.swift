@@ -136,39 +136,56 @@ struct UsagePageView: View {
     let page: UsagePage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !page.cards.isEmpty { Button("Refresh") { page.refresh() } }
-            if page.workerUnavailable { Text("Live usage checks are unavailable.").foregroundStyle(.secondary) }
-            if page.loadError { Text("Islandcast set aside an unreadable AI Usage account list.") }
+        VStack(alignment: .leading, spacing: InterfaceDesign.spacing) {
+            if page.workerUnavailable { StatusNote(text: "Live usage checks are unavailable.") }
+            if page.loadError { StatusNote(text: "Islandcast set aside an unreadable AI Usage account list.") }
             if page.cards.isEmpty && !page.loadError {
                 ContentUnavailableView("No accounts", systemImage: "chart.bar")
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .top), count: min(2, max(1, page.cards.count))),
-                      alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: InterfaceDesign.spacing) {
                 ForEach(page.cards) { card in
-                    GroupBox(card.label.isEmpty ? card.provider : card.label) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            if !card.label.isEmpty || card.plan != nil {
-                                Text([card.provider, card.plan].compactMap { $0 }.joined(separator: " · "))
-                                    .foregroundStyle(.secondary)
-                            }
-                            ForEach(Array(card.windows.enumerated()), id: \.offset) { _, window in
-                                ProgressView(value: window.remaining_percent, total: 100) {
-                                    Text("\(window.label) · \(window.remaining_percent.formatted())% left")
-                                }
-                                HStack {
-                                    if let reset = window.reset { Text("Resets in \(reset)") }
-                                    Spacer()
-                                    if let pace = window.pace { Text(pace) }
-                                }
-                                .font(.caption)
+                    ModuleCard(card.label.isEmpty ? card.provider : card.label) {
+                        if !card.label.isEmpty || card.plan != nil {
+                            Text([card.provider, card.plan].compactMap { $0 }.joined(separator: " · "))
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
-                            }
-                            if let error = card.error { Text(error).foregroundStyle(.secondary) }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        ForEach(Array(card.windows.enumerated()), id: \.offset) { _, window in
+                            UsageWindowView(window: window)
+                        }
+                        if let error = card.error { StatusNote(text: error) }
                     }
                 }
+            }
+        }
+    }
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: InterfaceDesign.spacing, alignment: .top),
+              count: min(2, max(1, page.cards.count)))
+    }
+}
+
+private struct UsageWindowView: View {
+    let window: UsagePage.Window
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: InterfaceDesign.spacing) {
+            HStack(spacing: InterfaceDesign.spacing) {
+                Text(window.label)
+                Spacer(minLength: InterfaceDesign.spacing)
+                Text("\(window.remaining_percent.formatted())% left").monospacedDigit()
+            }
+            MeterBar(fraction: window.remaining_percent / 100)
+                .accessibilityLabel("\(window.label) left")
+            if window.reset != nil || window.pace != nil {
+                HStack(spacing: InterfaceDesign.spacing) {
+                    if let reset = window.reset { Text("Resets in \(reset)") }
+                    Spacer(minLength: InterfaceDesign.spacing)
+                    if let pace = window.pace { Text(pace) }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
         }
     }

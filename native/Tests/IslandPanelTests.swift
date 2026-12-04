@@ -79,6 +79,42 @@ extension IslandPanelTests {
         XCTAssertEqual(instant.frame(at: 2), launcher)
     }
 
+    // The spring the outline follows: it only moves towards its target, never past it, covers most of the
+    // way in the first half of its window, and rests on the target when the window ends.
+    func testOutlineSpringNeverOvershootsAndRestsOnItsTarget() {
+        let pill = CGRect(x: 350, y: 680, width: 100, height: 24)
+        let launcher = CGRect(x: 25, y: 229, width: 750, height: 475)
+        for (source, destination, duration) in [(pill, launcher, RoleTokens.islandGrow), (launcher, pill, RoleTokens.islandShrink)] {
+            let movement = PanelTransition(source: source, destination: destination, start: 0, duration: duration)
+            let steps = Int((duration * 1000).rounded())
+            let left = (0...steps).map { abs(movement.frame(at: duration * Double($0) / Double(steps)).width - destination.width) }
+            XCTAssertEqual(left.first, abs(source.width - destination.width))
+            XCTAssertEqual(left.last, 0)
+            XCTAssertTrue(zip(left, left.dropFirst()).allSatisfy { $0 >= $1 }, "The outline moved away from its target")
+            XCTAssertLessThan(left[steps / 2], left[0] / 10, "Half the window did not cover most of the way")
+            XCTAssertEqual(movement.frame(at: duration), destination)
+        }
+    }
+
+    @MainActor
+    func testCleanCopiedLinksIsARowOfTheClipboardPage() throws {
+        let core = NativeCore()
+        XCTAssertTrue(core.open(dataRoot: []))
+        defer { core.close() }
+        let preferences = Preferences(file: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathComponent("settings.json"))
+        let launcher = Launcher(core: core, preferences: preferences)
+        let hotKey = LauncherHotKey(core: core, preferences: preferences, toggle: {})
+        let settings = SettingsState(core: core, launcher: launcher, hotKey: hotKey, page: .general)
+        XCTAssertEqual(SettingsPage.allCases.count, 10)
+        XCTAssertEqual(SettingsPage(catalogue: "Clipboard & Files"), .clipboard)
+        settings.query = "clean copied links"
+        let result = try XCTUnwrap(settings.results.first { $0.target == "Clean Copied Links" })
+        settings.open(result)
+        XCTAssertEqual(settings.page, .clipboard)
+        XCTAssertEqual(settings.jump?.target, "Clean Copied Links")
+    }
+
     @MainActor
     func testSettingsSearchAndDestructiveActionCancellation() throws {
         let core = NativeCore()

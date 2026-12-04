@@ -173,27 +173,39 @@ struct MusicPageView: View {
     let page: MusicPage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let reply = page.reply, let title = reply.title, !title.isEmpty {
-                Text(title).font(.title2)
-                Text([reply.source, reply.artist, reply.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .foregroundStyle(.secondary)
-                if let progress = reply.progress { ProgressView(value: progress) }
-                if let elapsed = reply.elapsed {
-                    Text([elapsed, reply.duration].compactMap { $0 }.joined(separator: " / ")).monospacedDigit()
+        let playing = page.reply?.playing == true
+        VStack(alignment: .leading, spacing: InterfaceDesign.spacing) {
+            ModuleCard {
+                if let reply = page.reply, let title = reply.title, !title.isEmpty {
+                    Text(title).font(.title2.weight(.semibold)).lineLimit(1)
+                    Text([reply.source, reply.artist, reply.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                        .lineLimit(1)
+                        .foregroundStyle(.secondary)
+                    if let progress = reply.progress {
+                        MeterBar(fraction: progress).accessibilityLabel("Playback position")
+                    }
+                    if let elapsed = reply.elapsed {
+                        Text([elapsed, reply.duration].compactMap { $0 }.joined(separator: " / "))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("Nothing playing").foregroundStyle(.secondary)
                 }
-            } else {
-                Text("Nothing playing").foregroundStyle(.secondary)
-            }
-            HStack {
-                Button("Previous", systemImage: "backward.fill") { page.control("previous") }
-                Button(page.reply?.playing == true ? "Pause" : "Play",
-                       systemImage: page.reply?.playing == true ? "pause.fill" : "play.fill") { page.control("play_pause") }
-                Button("Next", systemImage: "forward.fill") { page.control("next") }
+                HStack(spacing: InterfaceDesign.spacing) {
+                    Button("Previous", systemImage: "backward.fill") { page.control("previous") }
+                    Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
+                        page.control("play_pause")
+                    }
+                    .buttonStyle(.islandProminent)
+                    .accessibilityIdentifier(AccessibilityID.control("music.play"))
+                    Button("Next", systemImage: "forward.fill") { page.control("next") }
+                }
+                .labelStyle(.iconOnly)
             }
             ForEach(MusicPage.Source.allCases, id: \.self) { source in
                 if let error = page.errors[source] {
-                    Text(message(error, source: source)).foregroundStyle(.secondary)
+                    StatusNote(text: message(error, source: source))
                 }
             }
         }

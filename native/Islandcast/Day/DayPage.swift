@@ -259,37 +259,42 @@ struct DayPageView: View {
     let page: DayPage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button("Refresh") { page.read(force: true) }.keyboardShortcut("r", modifiers: .command)
+        VStack(alignment: .leading, spacing: InterfaceDesign.spacing) {
             if let reply = page.reply {
-                GroupBox(reply.city ?? "Weather") {
+                ModuleCard(reply.city ?? "Weather") {
                     if let weather = reply.weather {
-                        if reply.weather_stale { Text("Not current").foregroundStyle(.secondary) }
-                        HStack(spacing: 16) {
+                        if reply.weather_stale { StatusNote(text: "Not current") }
+                        HStack(spacing: 0) {
                             ForEach(Array(weather.enumerated()), id: \.offset) { _, hour in
-                                VStack {
-                                    Text(hour.title)
-                                    Image(systemName: hour.symbol ?? "cloud")
+                                VStack(spacing: InterfaceDesign.spacing) {
+                                    Text(hour.title).font(.caption).foregroundStyle(.secondary)
+                                    Image(systemName: hour.symbol ?? "cloud").font(.title3)
                                         .accessibilityLabel(hour.condition ?? "")
-                                    Text(hour.detail)
+                                    Text(hour.detail).monospacedDigit()
                                 }
+                                .frame(maxWidth: .infinity)
                             }
                         }
                     } else {
                         Text(reply.weather_failed ? "Weather unavailable" :
                              reply.city == nil ? "Choose a city in Settings." : "Loading weather…")
+                            .foregroundStyle(.secondary)
                     }
                 }
-                GroupBox(reply.calendar) {
-                    if reply.events.isEmpty && reply.calendar == "Calendar" { Text("No more events today") }
+                ModuleCard(reply.calendar) {
+                    if reply.events.isEmpty && reply.calendar == "Calendar" {
+                        Text("No more events today").foregroundStyle(.secondary)
+                    }
                     lines(reply.events)
-                    if reply.more > 0 { Text("+\(reply.more) more") }
+                    if reply.more > 0 { Text("+\(reply.more) more").font(.caption).foregroundStyle(.secondary) }
                 }
                 if !reply.symbols.isEmpty {
-                    GroupBox("Markets") {
-                        if reply.quotes_stale { Text("Not current").foregroundStyle(.secondary) }
+                    ModuleCard("Markets") {
+                        if reply.quotes_stale { StatusNote(text: "Not current") }
                         lines(reply.quotes)
-                        if reply.quotes.isEmpty && !reply.loading { Text("Quotes unavailable") }
+                        if reply.quotes.isEmpty && !reply.loading {
+                            Text("Quotes unavailable").foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -298,10 +303,10 @@ struct DayPageView: View {
 
     private func lines(_ rows: [DayPage.Line]) -> some View {
         ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-            HStack {
-                Text(row.title)
-                Spacer()
-                Text(row.detail).foregroundStyle(.secondary)
+            HStack(spacing: InterfaceDesign.spacing) {
+                Text(row.title).lineLimit(1)
+                Spacer(minLength: InterfaceDesign.spacing)
+                Text(row.detail).monospacedDigit().foregroundStyle(.secondary)
             }
         }
     }

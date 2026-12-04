@@ -165,10 +165,16 @@ private struct CaptureTrimmerView: View {
                 Spacer()
                 Button("Copy") { trimmer.export(copy: true) }
                 Button("Save") { trimmer.export(copy: false) }.keyboardShortcut(.defaultAction)
+                    .buttonStyle(.islandProminent)
             }
         }
         .padding(CaptureTokens.padding)
         .disabled(trimmer.busy)
-        .background { InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius) }
+        .background {
+            InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius,
+                             tint: InterfaceDesign.panelTint)
+        }
+        .buttonStyle(.island)
+        .tint(InterfaceDesign.accent)
     }
 }

@@ -73,31 +73,38 @@ struct TimerPageView: View {
     @State private var duration = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: InterfaceDesign.spacing) {
             if let badge = page.reply?.badge {
-                Text(badge).font(.largeTitle.monospacedDigit())
-                    .foregroundStyle(page.reply?.state == "paused" ? .secondary : .primary)
-                if let label = page.reply?.label, page.reply?.state != "finished" { Text(label) }
-                HStack {
-                    if page.reply?.state == "running" || page.reply?.state == "paused" {
-                        Button(page.reply?.state == "paused" ? "Resume" : "Pause") { page.update("toggle") }
+                ModuleCard {
+                    Text(badge).font(.largeTitle.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(page.reply?.state == "paused" ? .secondary : .primary)
+                    if let label = page.reply?.label, page.reply?.state != "finished" {
+                        Text(label).foregroundStyle(.secondary)
                     }
-                    Button("+1m") { page.update("add_minute") }
-                    Button("Reset") { page.update("reset") }
-                    Button("Stop") { page.update("stop") }
+                    HStack(spacing: InterfaceDesign.spacing) {
+                        if page.reply?.state == "running" || page.reply?.state == "paused" {
+                            Button(page.reply?.state == "paused" ? "Resume" : "Pause") { page.update("toggle") }
+                                .buttonStyle(.islandProminent)
+                        }
+                        Button("+1m") { page.update("add_minute") }
+                        Button("Reset") { page.update("reset") }
+                        Button("Stop") { page.update("stop") }
+                    }
                 }
             } else {
-                HStack {
-                    TextField("Duration and label", text: $duration).onSubmit(start)
-                    Button("Start", action: start).disabled(duration.trimmingCharacters(in: .whitespaces).isEmpty)
+                HStack(spacing: InterfaceDesign.spacing) {
+                    InputField("Duration and label", text: $duration).onSubmit(start)
+                    Button("Start", action: start)
+                        .buttonStyle(.islandProminent)
+                        .disabled(duration.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                HStack {
+                HStack(spacing: InterfaceDesign.spacing) {
                     ForEach(["5m", "10m", "15m", "25m"], id: \.self) { preset in
                         Button(preset) { page.update("start", text: preset) }
                     }
                 }
             }
-            if let error = page.reply?.error { Text(error).foregroundStyle(.secondary) }
+            if let error = page.reply?.error { StatusNote(text: error) }
         }
     }
 

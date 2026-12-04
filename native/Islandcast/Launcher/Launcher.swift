@@ -115,6 +115,9 @@ final class Launcher {
     var runNoiseControl: (String) -> String? = { _ in nil }
     var runVolume: (String, @escaping @MainActor @Sendable (String?) -> Void) -> Bool = { _, _ in false }
     var showSettings: (Bool) -> Void = { _ in }
+    var captureMenu: () -> [MenuCommand] = { [] }
+    var runCapture: (MenuCommand) -> Void = { $0.run() }
+    var captureCommands: [MenuCommand] { captureMenu() }
     var runSystemAction: ((String, [NSRunningApplication], @escaping @MainActor @Sendable (String?) -> Void) -> Void)?
 
     init(core: NativeCore, preferences: Preferences, scripts: ScriptCommands = ScriptCommands()) {

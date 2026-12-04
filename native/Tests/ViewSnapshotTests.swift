@@ -37,15 +37,77 @@ final class ViewSnapshotTests: XCTestCase {
         ]
     }
 
-    @MainActor
-    func testEachSurfaceWritesA2xPNGOfItsExactSize() throws {
-        let live = LiveIsland()
-        defer { live.stop() }
+    // The folder the captures stay in, or a temporary one that is removed after `body`.
+    private func withFolder(_ body: (URL) throws -> Void) rethrows {
         let kept = ProcessInfo.processInfo.environment["ISLANDCAST_SNAPSHOTS"].flatMap {
             $0.isEmpty ? nil : URL(fileURLWithPath: $0)
         }
         let folder = kept ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { if kept == nil { try? FileManager.default.removeItem(at: folder) } }
+        try body(folder)
+    }
+
+    // The states the three core captures leave out: every Settings page and every island page that has data.
+    @MainActor
+    func testEveryPageWritesACapture() throws {
+        let id = LiveIsland.account
+        let live = LiveIsland(["systemMonitorEnabled": true], files: [
+            "day.json": #"{"enabled":true}"#,
+            "ai-usage-accounts.json": #"{"accounts":[{"id":"\#(id)","provider":"codex","label":"Fixture","pinned":false}]}"#,
+            "ai-usage-cache.json": #"{"entries":{"\#(id)":{"report":{"binary_path":"","observed_at":100,"windows":[{"period_type":"weekly","label":"Weekly","used_percent":20,"remaining_percent":80}]},"checked_at":100}}}"#
+        ])
+        defer { live.stop() }
+        live.pages.music.setEnabled(true, observe: false)
+        XCTAssertNil(live.pushes.update(["frame": #"{"v":1,"event":{"kind":"alert","id":"fixture","source":"Agent","title":"Review the plan"}}"#]))
+        let panel = CGSize(width: PanelLayout.width, height: PanelLayout.height)
+        let pages: [(page: IslandPage, ready: () -> Bool)] = [
+            (.usage, { live.pages.usage.cards.first?.label == "Fixture" }),
+            (.monitor, { live.pages.monitor.reading?.volumes?.isEmpty == false }),
+            (.music, { live.pages.music.reply?.title == "Fixture Song" }),
+            (.day, { live.pages.day.reply?.calendar == "Calendar" }),
+            (.timer, { true }), (.alarms, { true }), (.waiting, { true }),
+        ]
+        try withFolder { folder in
+            func write(_ name: String, _ view: AnyView, _ size: CGSize) throws {
+                let file = try ViewSnapshot.write(view, size: size, named: name, in: folder)
+                XCTAssertNotEqual(try Data(contentsOf: file), try ViewSnapshot.png(of: Color.clear, size: size),
+                                  "\(name) drew nothing")
+            }
+            for page in SettingsPage.allCases {
+                let state = SettingsState(core: live.core, launcher: live.launcher, hotKey: live.hotKey, page: page)
+                let view = SettingsView(state: state, preferences: live.preferences, pages: live.pages, text: live.text,
+                                        backup: BackupPageState(host: live.text))
+                try write("settings-" + page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"),
+                          AnyView(view), CGSize(width: 900, height: 700))
+            }
+            for (page, ready) in pages {
+                live.pages.select(page)
+                settle("\(page.rawValue) has no data") { ready() }
+                let host = live.controller.makePanel().contentView as? NSHostingView<IslandCanvas.Content>
+                let content = try XCTUnwrap(host?.rootView, "The panel's root view is no longer IslandCanvas.Content")
+                content.state.showsLauncher = true
+                content.state.page = page
+                content.state.roundness = RoleTokens.launcherRadius
+                try write("page-" + page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"),
+                          AnyView(content), panel)
+            }
+        }
+    }
+
+    @MainActor
+    func testEachSurfaceWritesA2xPNGOfItsExactSize() throws {
+        let live = LiveIsland()
+        defer { live.stop() }
+        try withFolder { folder in try writeSurfaces(of: live, in: folder) }
+
+        // Half a point is a whole pixel at 2x.
+        let half = try ViewSnapshot.png(of: Color.clear, size: CGSize(width: 10.5, height: 20.5))
+        let image = try XCTUnwrap(NSBitmapImageRep(data: half))
+        XCTAssertEqual([image.pixelsWide, image.pixelsHigh], [21, 41])
+    }
+
+    @MainActor
+    private func writeSurfaces(of live: LiveIsland, in folder: URL) throws {
 
         for surface in surfaces(of: live) {
             let file = try ViewSnapshot.write(try surface.view(), size: surface.size, named: surface.name, in: folder)
@@ -58,11 +120,6 @@ final class ViewSnapshotTests: XCTestCase {
             XCTAssertNotEqual(data, try ViewSnapshot.png(of: Color.clear, size: surface.size),
                               "\(surface.name) drew nothing")
         }
-
-        // Half a point is a whole pixel at 2x.
-        let half = try ViewSnapshot.png(of: Color.clear, size: CGSize(width: 10.5, height: 20.5))
-        let image = try XCTUnwrap(NSBitmapImageRep(data: half))
-        XCTAssertEqual([image.pixelsWide, image.pixelsHigh], [21, 41])
     }
 
     // Byte-identical PNG data: every surface twice in turn from one fixture, so no state of an earlier

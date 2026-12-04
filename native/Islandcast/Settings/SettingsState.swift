@@ -8,7 +8,6 @@ enum SettingsPage: String, CaseIterable {
     case actions = "System Actions"
     case smallTools = "Small Tools"
     case clipboard = "Clipboard"
-    case clipboardFiles = "Clipboard & Files"
     case quicklinks = "Quicklinks"
     case snippets = "Snippets"
     case backup = "Backup"
@@ -22,7 +21,6 @@ enum SettingsPage: String, CaseIterable {
         case .actions: "bolt"
         case .smallTools: "wrench.and.screwdriver"
         case .clipboard: "list.clipboard"
-        case .clipboardFiles: "doc.on.clipboard"
         case .quicklinks: "link"
         case .snippets: "curlybraces"
         case .backup: "externaldrive"
@@ -31,6 +29,11 @@ enum SettingsPage: String, CaseIterable {
     }
 
     var category: String { self == .applications ? "applications" : "system_actions" }
+
+    // The core's catalogue lists Clean Copied Links under its own page; here it is a row of Clipboard.
+    init?(catalogue page: String) {
+        self.init(rawValue: page == "Clipboard & Files" ? SettingsPage.clipboard.rawValue : page)
+    }
 
     var targets: Set<String> {
         switch self {
@@ -42,8 +45,7 @@ enum SettingsPage: String, CaseIterable {
         case .applications: ["Enable Applications", "Search Scopes"]
         case .actions: ["Enable System Actions"]
         case .smallTools: ["Island Timer"]
-        case .clipboard: ["Enable Clipboard History", "Search text in images and PDFs"]
-        case .clipboardFiles: ["Clean Copied Links"]
+        case .clipboard: ["Enable Clipboard History", "Search text in images and PDFs", "Clean Copied Links"]
         case .quicklinks: ["Enable Quicklinks", "Import quicklinks", "Export quicklinks"]
         case .snippets: ["Enable Snippet Expansion", "Snippets Folder"]
         case .backup: ["Export Backup", "Backup File", "Restore Backup"]
@@ -88,8 +90,8 @@ final class SettingsState {
             let hits: [Result]? = core.update(["kind": "settings_search", "query": query])
             let availableActions = Set(launcher.items(SettingsPage.actions.category, query: "").items.map(\.title))
             results = (hits ?? []).filter { hit in
-                guard let page = SettingsPage(rawValue: hit.page) else { return false }
-                guard let target = hit.target else { return true }
+                guard let page = SettingsPage(catalogue: hit.page) else { return false }
+                guard let target = hit.target else { return page.rawValue == hit.page }
                 return page.targets.contains(target)
                     || (page == .actions && availableActions.contains(target))
             }
@@ -121,7 +123,7 @@ final class SettingsState {
     }
 
     func open(_ result: Result) {
-        guard let page = SettingsPage(rawValue: result.page) else { return }
+        guard let page = SettingsPage(catalogue: result.page) else { return }
         open(page)
         if let target = result.target {
             revision += 1

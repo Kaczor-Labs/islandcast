@@ -5,31 +5,31 @@ struct TextItemsView: View {
     @FocusState private var fieldFocus: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             if let form = host.form {
                 fields(form)
             } else if let page = host.page {
                 if page == .clipboard || page == .files {
-                    Picker("Filter", selection: Binding(get: { page }, set: { host.show($0, query: host.query) })) {
-                        Text("All").tag(TextHost.Page.clipboard)
-                        Text("Files").tag(TextHost.Page.files)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    SegmentedTabs(title: "Filter",
+                                  selection: Binding(get: { page }, set: { host.show($0, query: host.query) }),
+                                  options: [MenuOption(TextHost.Page.clipboard, "All"), MenuOption(TextHost.Page.files, "Files")])
+                        .fixedSize()
+                        .padding(.horizontal, InterfaceDesign.spacing * 2)
+                        .padding(.top, InterfaceDesign.spacing)
                 }
                 rows(page)
             } else {
                 Spacer()
             }
             if let notice = host.notice {
-                Text(notice).font(.callout).padding(.horizontal, 8)
+                Text(notice).font(.callout).foregroundStyle(.secondary)
+                    .padding(InterfaceDesign.spacing * 2)
             }
         }
-        .padding(.vertical, 8)
     }
 
     private func fields(_ form: TextHost.Form) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: InterfaceDesign.spacing) {
             if form != .secret {
                 Text(form == .snippet ? "Snippet" : form == .quicklink ? "Quicklink" : "Arguments")
                     .font(.headline)
@@ -38,28 +38,37 @@ struct TextItemsView: View {
                 let value = Binding(get: { host.values[field.name, default: ""] },
                                     set: { host.values[field.name] = $0 })
                 if form == .secret {
-                    SecureField(field.name, text: value).focused($fieldFocus, equals: field.name)
+                    SecureField(field.name, text: value)
+                        .textFieldStyle(.plain)
+                        .focused($fieldFocus, equals: field.name)
+                        .inputSurface(focused: fieldFocus == field.name)
                 } else if form == .snippet && field.name == "Text" {
-                    Text("Text")
-                    TextEditor(text: value).focused($fieldFocus, equals: field.name)
+                    SectionLabel("Text")
+                    TextEditor(text: value)
+                        .focused($fieldFocus, equals: field.name)
+                        .scrollContentBackground(.hidden)
+                        .padding(.vertical, InterfaceDesign.spacing)
+                        .inputSurface(focused: fieldFocus == field.name)
                 } else if field.options.isEmpty {
-                    TextField(field.name, text: value).focused($fieldFocus, equals: field.name)
+                    TextField(field.name, text: value)
+                        .textFieldStyle(.plain)
+                        .focused($fieldFocus, equals: field.name)
+                        .inputSurface(focused: fieldFocus == field.name)
                 } else {
-                    Picker(field.name, selection: value) {
-                        if !field.options.contains(value.wrappedValue) { Text("Choose").tag("") }
-                        ForEach(field.options, id: \.self) { Text($0).tag($0) }
-                    }
+                    OptionMenu(field.name, selection: value, options: field.options.map { MenuOption($0, $0) })
                 }
             }
             Spacer()
-            HStack {
+            HStack(spacing: InterfaceDesign.spacing) {
+                Spacer()
                 Button("Cancel") { host.dismissForm() }.keyboardShortcut(.cancelAction)
                 Button(form == .snippet || form == .quicklink ? "Save" : "Continue") { host.submitForm() }
                     .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.islandProminent)
                     .disabled(host.submitting)
             }
         }
-        .padding(8)
+        .padding(InterfaceDesign.spacing * 2)
         .onAppear { fieldFocus = host.fields.first?.name }
         .onChange(of: host.form) { _, _ in fieldFocus = host.fields.first?.name }
     }
@@ -67,33 +76,37 @@ struct TextItemsView: View {
     private func rows(_ page: TextHost.Page) -> some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    if host.rows.isEmpty { Text("No results").foregroundStyle(.secondary).padding(8) }
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if host.rows.isEmpty {
+                        Text("No results").foregroundStyle(.secondary).padding(InterfaceDesign.spacing)
+                    }
                     ForEach(Array(host.rows.enumerated()), id: \.offset) { index, row in
                         if let section = row.section, index == 0 || host.rows[index - 1].section != section {
-                            Text(section).font(.caption).foregroundStyle(.secondary).padding(8)
+                            SectionLabel(section)
+                                .padding(.horizontal, InterfaceDesign.spacing)
+                                .padding(.top, InterfaceDesign.spacing)
                         }
                         Button {
                             host.run(row)
                         } label: {
-                            HStack {
-                                if let glyph = row.glyph { Text(glyph).font(.title2).frame(width: 32) }
+                            HStack(spacing: InterfaceDesign.spacing) {
+                                if let glyph = row.glyph {
+                                    Text(glyph).font(.title2).frame(width: InterfaceDesign.rowIcon)
+                                }
                                 Text(row.title).lineLimit(1)
-                                Spacer()
+                                Spacer(minLength: InterfaceDesign.spacing)
                                 if let subtitle = row.subtitle {
                                     Text(subtitle).lineLimit(1).foregroundStyle(.secondary)
                                 }
                             }
-                            .padding(8)
-                            .background(index == host.selection ? InterfaceDesign.selection : .clear,
-                                        in: RoundedRectangle(cornerRadius: RoleTokens.launcherRowRadius))
-                            .contentShape(Rectangle())
+                            .launcherRow(selected: index == host.selection)
                         }
                         .buttonStyle(.plain)
                         .contextMenu { actions(page, row) }
                         .id(index)
                     }
                 }
+                .padding(InterfaceDesign.spacing)
             }
             .onChange(of: host.selection) { _, value in scroll.scrollTo(value) }
             .onChange(of: host.query) { _, _ in scroll.scrollTo(0) }

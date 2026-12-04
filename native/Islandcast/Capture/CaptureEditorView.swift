@@ -37,7 +37,7 @@ struct CaptureEditorView: View {
                     Label("Drag PNG", systemImage: "arrow.up.forward.app")
                         .onDrag { editor.drag() }
                     Button("Copy") { editor.copy() }
-                    Button("Save") { editor.save() }
+                    Button("Save") { editor.save() }.buttonStyle(.islandProminent)
                     Button("Save As…") { editor.saveAs() }
                 }
                 .disabled(editor.busy)
@@ -49,9 +49,12 @@ struct CaptureEditorView: View {
 
         }
         .background {
-            InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius)
+            InterfaceSurface(fill: CaptureTokens.editorSurface, roundness: CaptureTokens.editorRadius,
+                             tint: InterfaceDesign.panelTint)
         }
         .clipShape(.rect(cornerRadius: CaptureTokens.editorRadius))
+        .buttonStyle(.island)
+        .tint(InterfaceDesign.accent)
     }
 
     private func toolbar(_ viewport: CGSize) -> some View {
@@ -63,8 +66,7 @@ struct CaptureEditorView: View {
                 .labelStyle(.iconOnly)
                 .help(tools[index].0)
                 .accessibilityAddTraits(editor.state.tool == index + 1 ? .isSelected : [])
-                .buttonStyle(.bordered)
-                .tint(editor.state.tool == index + 1 ? .accentColor : nil)
+                .buttonStyle(IslandButtonStyle(prominent: editor.state.tool == index + 1))
             }
             Spacer()
             Menu("Style") {
@@ -84,6 +86,8 @@ struct CaptureEditorView: View {
                     ForEach(textSizes, id: \.self) { Text("\($0) pt").tag($0) }
                 }
             }
+            .menuStyle(.button)
+            .buttonStyle(.bordered)
             .fixedSize()
         }
         .disabled(editor.busy)

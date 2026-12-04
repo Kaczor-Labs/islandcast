@@ -169,7 +169,21 @@ struct IslandPageView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            IslandPageHeader(title: page.rawValue, back: back)
+            IslandPageHeader(title: page.rawValue, back: back) {
+                switch page {
+                case .usage:
+                    if !pages.usage.cards.isEmpty {
+                        Button("Refresh", systemImage: "arrow.clockwise") { pages.usage.refresh() }
+                            .accessibilityIdentifier(AccessibilityID.control("usage.refresh"))
+                    }
+                case .day:
+                    Button("Refresh", systemImage: "arrow.clockwise") { pages.day.read(force: true) }
+                        .keyboardShortcut("r", modifiers: .command)
+                default:
+                    EmptyView()
+                }
+            }
+            Hairline()
             ScrollView {
                 Group {
                     switch page {
@@ -183,25 +197,41 @@ struct IslandPageView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 12)
+                .padding(InterfaceDesign.spacing * 2)
             }
         }
-        .padding(.horizontal, 12)
         .onExitCommand(perform: back)
     }
 }
 
-struct IslandPageHeader: View {
-    let title: String
-    let back: () -> Void
+// The top row of a page inside the island: Back, the page's name and the page's own action.
+struct IslandPageHeader<Accessory: View>: View {
+    private let title: String
+    private let back: () -> Void
+    private let accessory: Accessory
+
+    init(title: String, back: @escaping () -> Void, @ViewBuilder accessory: () -> Accessory) {
+        self.title = title
+        self.back = back
+        self.accessory = accessory()
+    }
 
     var body: some View {
-        HStack {
+        HStack(spacing: InterfaceDesign.spacing) {
             Button(action: back) { Image(systemName: "chevron.left") }
                 .help("Back")
                 .accessibilityLabel("Back")
-            Text(title).font(.headline)
+            Text(title).font(.headline).lineLimit(1)
+            Spacer(minLength: InterfaceDesign.spacing)
+            accessory
         }
+        .padding(.horizontal, InterfaceDesign.spacing * 2)
         .frame(height: PanelLayout.searchHeight)
+    }
+}
+
+extension IslandPageHeader where Accessory == EmptyView {
+    init(title: String, back: @escaping () -> Void) {
+        self.init(title: title, back: back) { EmptyView() }
     }
 }

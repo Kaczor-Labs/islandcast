@@ -6,7 +6,7 @@ import AVFoundation
 import ScreenCaptureKit
 
 @MainActor
-final class CaptureHost: NSObject, NSMenuDelegate {
+final class CaptureHost: NSObject {
     enum Command { case stillArea, stillScreen, recordArea, recordWindow, recordScreen }
 
     private let directory: URL
@@ -38,43 +38,33 @@ final class CaptureHost: NSObject, NSMenuDelegate {
         self.stop = stop
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        func add(_ title: String, action: Selector, enabled: Bool = true) -> NSMenuItem {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            item.target = self
-            item.isEnabled = enabled
-            return item
+    // The commands for the state the host is in. The launcher lists them in its Capture menu.
+    var commands: [MenuCommand] {
+        var list: [MenuCommand] = []
+        func add(_ title: String, enabled: Bool = true, checked: Bool = false, separated: Bool = false,
+                 _ run: @escaping () -> Void) {
+            list.append(MenuCommand(id: list.count, title: title, enabled: enabled, checked: checked,
+                                    separated: separated, run: run))
         }
         if capturing {
-            _ = add("Cancel Capture", action: #selector(cancelCapture))
+            add("Cancel Capture") { [weak self] in self?.cancel() }
         } else if recordingActive {
-            _ = add("Stop Recording", action: #selector(stopRecording))
+            add("Stop Recording") { [weak self] in self?.stop?() }
         } else {
             let screenshots = preferences?.screenshots != false && !openingEditor
-            _ = add("Capture Area", action: #selector(captureArea), enabled: screenshots)
-            _ = add("Capture Screen", action: #selector(captureScreen), enabled: screenshots)
-            _ = add("Edit Last Screenshot", action: #selector(edit), enabled: screenshots && last != nil)
-            menu.addItem(.separator())
+            add("Capture Area", enabled: screenshots) { [weak self] in self?.run(.stillArea) }
+            add("Capture Screen", enabled: screenshots) { [weak self] in self?.run(.stillScreen) }
+            add("Edit Last Screenshot", enabled: screenshots && last != nil) { [weak self] in self?.editLast() }
             let recording = preferences?.recordingEnabled == true
-            add("Screen Recording", action: #selector(toggleRecording)).state = recording ? .on : .off
+            add("Screen Recording", checked: recording, separated: true) { [weak self] in self?.setRecording(!recording) }
             if recording {
-                _ = add("Record Area", action: #selector(recordArea), enabled: !reviewingRecording)
-                _ = add("Record Window", action: #selector(recordWindow), enabled: !reviewingRecording)
-                _ = add("Record Screen", action: #selector(recordScreen), enabled: !reviewingRecording)
+                add("Record Area", enabled: !reviewingRecording) { [weak self] in self?.run(.recordArea) }
+                add("Record Window", enabled: !reviewingRecording) { [weak self] in self?.run(.recordWindow) }
+                add("Record Screen", enabled: !reviewingRecording) { [weak self] in self?.run(.recordScreen) }
             }
         }
+        return list
     }
-
-    @objc private func captureArea() { run(.stillArea) }
-    @objc private func captureScreen() { run(.stillScreen) }
-    @objc private func edit() { editLast() }
-    @objc private func cancelCapture() { cancel() }
-    @objc private func stopRecording() { stop?() }
-    @objc private func toggleRecording() { setRecording(preferences?.recordingEnabled != true) }
-    @objc private func recordArea() { run(.recordArea) }
-    @objc private func recordWindow() { run(.recordWindow) }
-    @objc private func recordScreen() { run(.recordScreen) }
 
     func prepare() {
         recovery = Task { [weak self] in

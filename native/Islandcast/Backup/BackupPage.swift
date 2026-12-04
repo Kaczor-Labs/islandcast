@@ -92,38 +92,50 @@ struct BackupPage: View {
     let state: SettingsState
 
     var body: some View {
-        GroupBox("Export") {
-            HStack {
-                Text("Export Backup").jump("Export Backup", state: state)
-                Spacer()
+        ModuleCard("Export", padded: false) {
+            HStack(spacing: InterfaceDesign.spacing) {
+                Text("Export Backup")
+                Spacer(minLength: InterfaceDesign.spacing)
                 Button("Export…", action: backup.export).disabled(backup.busy)
             }
+            .jump("Export Backup", state: state)
         }
-        GroupBox("Restore") {
-            VStack(alignment: .leading) {
-                HStack {
-                    Text("Backup File").jump("Backup File", state: state)
-                    Spacer()
-                    Button("Choose…", action: backup.choose).disabled(backup.busy || backup.queued)
-                }
-                if let prepared = backup.prepared {
-                    Text("\(prepared.name) · \(prepared.count) files")
-                    HStack {
-                        Button("Cancel", action: backup.cancel)
-                        Spacer()
-                        Button("Restore Backup") { backup.confirm = true }
-                            .jump("Restore Backup", state: state)
-                    }.disabled(backup.busy)
-                }
-                if backup.queued { Button("Quit Islandcast") { NSApp.terminate(nil) } }
-                if backup.busy { ProgressView().controlSize(.small) }
-                if let notice = backup.notice { Text(notice).foregroundStyle(.secondary) }
+        ModuleCard("Restore", padded: false) {
+            HStack(spacing: InterfaceDesign.spacing) {
+                Text("Backup File")
+                Spacer(minLength: InterfaceDesign.spacing)
+                Button("Choose…", action: backup.choose).disabled(backup.busy || backup.queued)
             }
-        }
-        .confirmationDialog("Restore this backup?", isPresented: $backup.confirm, titleVisibility: .visible) {
-            Button("Restore Backup", role: .destructive, action: backup.restore)
-        } message: {
-            Text("Restoring replaces Islandcast’s settings and local feature data. The previous data is kept for recovery.")
+            .jump("Backup File", state: state)
+            if let prepared = backup.prepared {
+                HStack(spacing: InterfaceDesign.spacing) {
+                    Text("\(prepared.name) · \(prepared.count) files").lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: InterfaceDesign.spacing)
+                    if backup.confirm {
+                        Button("Cancel") { backup.confirm = false }
+                        Button("Restore Backup", role: .destructive) {
+                            backup.confirm = false
+                            backup.restore()
+                        }
+                    } else {
+                        Button("Cancel", action: backup.cancel)
+                        Button("Restore Backup…") { backup.confirm = true }
+                    }
+                }
+                .disabled(backup.busy)
+                .jump("Restore Backup", state: state)
+                if backup.confirm {
+                    Text("Restoring replaces Islandcast’s settings and local feature data. The previous data is kept for recovery.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .settingsRow()
+                }
+            }
+            if backup.queued {
+                Button("Quit Islandcast") { NSApp.terminate(nil) }.buttonStyle(.islandProminent).settingsRow()
+            }
+            if backup.busy { ProgressView().controlSize(.small).settingsRow() }
+            if let notice = backup.notice { Text(notice).foregroundStyle(.secondary).settingsRow() }
         }
     }
 }

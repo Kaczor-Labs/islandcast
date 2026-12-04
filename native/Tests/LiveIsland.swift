@@ -171,16 +171,6 @@ final class LiveIsland {
         XCTAssertTrue(editor?.string.hasSuffix("zq") ?? false, file: file, line: line)
         XCTAssertTrue(launcher.screen.query.hasSuffix("zq"), "The root launcher did not take typing", file: file, line: line)
     }
-
-    // SwiftUI buttons have no AppKit view of their own; each keeps a focus ring view over its frame, in
-    // layout order. A click at its centre is a real click on the button.
-    func press(_ index: Int, file: StaticString = #filePath, line: UInt = #line) {
-        guard let panel else { return XCTFail("The pill is not placed", file: file, line: line) }
-        let rings = all(NSView.self, in: panel.contentView).filter { String(describing: type(of: $0)) == "_FocusRingView" }
-        guard rings.indices.contains(index) else { return XCTFail("No button \(index) among \(rings.count)", file: file, line: line) }
-        let ring = rings[index]
-        click(ring.convert(NSPoint(x: ring.bounds.midX, y: ring.bounds.midY), to: nil), in: panel)
-    }
 }
 
 final class Recorder: @unchecked Sendable {

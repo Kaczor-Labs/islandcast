@@ -529,8 +529,7 @@ final class InteractionTests: XCTestCase {
         island.run("music:now-playing", typing: "now playing")
         settle("The Music page did not show the track") { island.pages.music.reply?.title == "Fixture Song" }
 
-        // Buttons in order: Back, Previous, Play, Next.
-        island.press(2)
+        click(AccessibilityID.control("music.play"), in: panel)
         settle("Play did not send the control") { island.actions.contains { $0.contains("to playpause") } }
         XCTAssertTrue(panel.isKeyWindow)
         island.escapeToSearch()
@@ -544,13 +543,12 @@ final class InteractionTests: XCTestCase {
             "ai-usage-cache.json": #"{"entries":{"\#(id)":{"report":{"binary_path":"","observed_at":100,"windows":[{"period_type":"weekly","label":"Weekly","used_percent":20,"remaining_percent":80}]},"checked_at":100}}}"#
         ])
         defer { island.stop() }
-        island.place()
+        let panel = island.place()
         island.run("command:ai-usage", typing: "ai usage")
         settle("The AI Usage page did not show the account") { island.pages.usage.cards.first?.label == "Fixture" }
         XCTAssertFalse(island.actions.contains("usage:\(id)"), "A fresh cache was checked again")
 
-        // Buttons in order: Back, Refresh.
-        island.press(1)
+        click(AccessibilityID.control("usage.refresh"), in: panel)
         settle("Refresh did not check the account") { island.pages.usage.cards.first?.error == "Fixture failure" }
         XCTAssertEqual(island.actions.filter { $0 == "usage:\(id)" }.count, 1)
         island.escapeToSearch()
@@ -560,14 +558,13 @@ final class InteractionTests: XCTestCase {
     func testSystemMonitorEjectButtonEjectsAndEscapesToSearch() {
         let island = LiveIsland(["systemMonitorEnabled": true])
         defer { island.stop() }
-        island.place()
+        let panel = island.place()
         island.run("command:system-monitor", typing: "system monitor")
         settle("The System Monitor page did not list the disk") {
             island.pages.monitor.reading?.volumes?.map(\.id) == [LiveIsland.volume]
         }
 
-        // Buttons in order: Back, Eject.
-        island.press(1)
+        click(AccessibilityID.control("monitor.eject.\(LiveIsland.volume)"), in: panel)
         settle("Eject did not eject the disk") { island.actions.contains("eject:\(LiveIsland.volume)") }
         settle("The disk shows no eject result") { island.pages.monitor.results[LiveIsland.volume].map { $0 != "Ejecting…" } ?? false }
         island.escapeToSearch()
@@ -584,8 +581,7 @@ final class InteractionTests: XCTestCase {
             all(NSTableView.self, in: panel.contentView).first?.numberOfRows == 1
         }
 
-        // Buttons in order: Back, Dismiss.
-        island.press(1)
+        click(AccessibilityID.control("waiting.dismiss.fixture"), in: panel)
         settle("Dismiss did not clear the entry") { all(NSTableView.self, in: panel.contentView).isEmpty }
         XCTAssertTrue(island.pushes.entries.isEmpty)
         island.escapeToSearch()
