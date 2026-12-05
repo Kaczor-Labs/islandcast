@@ -384,6 +384,46 @@ class GenerateGtkCssTest(unittest.TestCase):
             result = run("--obsidian", str(root), "--out", str(Path(tmp) / "out.css"))
             self.assertNotEqual(result.returncode, 0, "0.37 white cursor must fail AA for secondary text on solid pane")
 
+    def test_l5b_round2_visual_tokens(self) -> None:
+        for finish in FINISHES:
+            self.assertEqual(
+                self.decl(".obsidian-%s .pane-solid .bento-tile progressbar.usage-bar.horizontal > trough" % finish,
+                          "background-color"),
+                "@obsidian_%s_surface_1" % finish,
+            )
+            self.assertEqual(
+                self.decl(".obsidian-%s .pane-tint .bento-tile progressbar.usage-bar.horizontal > trough" % finish,
+                          "background-color"),
+                "@obsidian_%s_surface_1" % finish,
+            )
+            self.assertEqual(
+                self.decl(".obsidian-%s .pane-tint .bento-tile progressbar.usage-bar.horizontal > trough" % finish,
+                          "border"),
+                "1px solid @obsidian_%s_border_strong" % finish,
+            )
+            self.assertEqual(
+                self.decl(".obsidian-%s .cursor .badge.ok" % finish, "background-color"),
+                "@obsidian_%s_surface_1" % finish,
+            )
+            self.assertEqual(
+                self.decl(".obsidian-%s popover > contents" % finish, "background-color"),
+                "@obsidian_%s_surface_2" % finish,
+            )
+            self.assertEqual(
+                self.decl(".obsidian-%s button.ic-chip" % finish, "border"),
+                "1px solid @obsidian_%s_border_strong" % finish,
+            )
+        self.assertEqual(self.decl(".pane-tint .text-muted", "color"), "@obsidian_glass_muted_foreground")
+        self.assertEqual(self.decl("entry.ic-input", "min-height"), "22px")
+        self.assertEqual(self.decl("switch", "min-width"), "40px")
+        self.assertEqual(self.decl("switch > slider", "margin"), "2px")
+        self.assertEqual(self.decl(".badge", "background-color"), "@obsidian_active_wash")
+        self.assertEqual(self.decl(".badge", "color"), "@obsidian_foreground_strong")
+        self.assertEqual(self.decl(".pane-tint entry.ic-search placeholder", "color"), "@obsidian_glass_muted_foreground")
+        self.assertEqual(self.decl("entry.ic-input placeholder", "color"), "@obsidian_glass_muted_foreground")
+        self.assertEqual(self.decl(".pane-tint entry.ic-input placeholder", "color"), "@obsidian_foreground_strong")
+        self.assertEqual(self.decl(".obsidian-graphite .settings-flush", "border"), "none")
+
 
 if __name__ == "__main__":
     unittest.main()

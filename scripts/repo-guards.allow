@@ -80,7 +80,11 @@ native/Islandcast/TextItems/TextWorker.swift	let escalationTimer = DispatchSourc
 crates/linux-ui/src/island/morph.rs	let id = self.add_tick_callback(|outline, clock| outline.on_tick(clock));
 # One-shot 2 s deadline while an IPC client is connected; removed when no client is open.
 crates/linux-ui/src/sources.rs	let id = glib::timeout_add_local_once(wait, move || {
-# One-shot deadline for the push board's next entry expiry; none armed when no entry expires.
+# One-shot deadline for push board expiry, timer/alarm wakeup, or active job timeout; none armed when idle.
 crates/linux-ui/src/sources.rs	let id = glib::timeout_add_local_once(wait, move || {
 # One-shot backoff timer to resume the IPC listener after an accept error; cleared on drop or re-arm.
 crates/linux-ui/src/sources.rs	let id = glib::timeout_add_local_once(Duration::from_millis(500), move || {
+# 1 Hz tick armed ONLY while a live page (Now Playing, Timer, System) is visible; stopped when hidden.
+crates/linux-ui/src/sources.rs	let id = glib::timeout_add_local_once(interval, move || {
+# One-shot tick for an actively running collapsed-pill countdown; disarmed when paused, idle, or open.
+crates/linux-ui/src/sources.rs	let id = glib::timeout_add_local_once(pill_wait, move || {

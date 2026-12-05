@@ -20,6 +20,14 @@ fn main() -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let view = |name: &str| name.parse::<View>().ok();
     let request = match words.as_slice() {
+        ["--help" | "-h"] => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        ["--version" | "-V"] => {
+            println!("islandcast {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         ["push", ..] => match parse_push(&args[1..]) {
             Ok(event) => Request::Push(event),
             Err(error) => {

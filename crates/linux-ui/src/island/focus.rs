@@ -29,6 +29,7 @@ pub enum PanelAction {
     MoveUp,
     MoveRight,
     MoveLeft,
+    Refresh,
 }
 
 pub fn route_key(nav: &mut Nav, key: PanelKey, mods: KeyModifiers) -> PanelAction {
@@ -58,6 +59,7 @@ pub fn route_key(nav: &mut Nav, key: PanelKey, mods: KeyModifiers) -> PanelActio
             PanelKey::Char('p' | 'P') => PanelAction::MoveUp,
             PanelKey::Char('f' | 'F') => PanelAction::MoveRight,
             PanelKey::Char('b' | 'B') => PanelAction::MoveLeft,
+            PanelKey::Char('r' | 'R') => PanelAction::Refresh,
             _ => PanelAction::Ignored,
         };
     }
@@ -100,6 +102,10 @@ pub fn restore_active_window(captured: &str) {
     let Some(hypr) = hyprland_client() else {
         return;
     };
+    restore_active_window_with(&hypr, captured);
+}
+
+pub fn restore_active_window_with(hypr: &Hyprland, captured: &str) {
     let current = hypr.active_window().ok().flatten().map(|c| c.address);
     if current.as_deref() == Some(captured) {
         return;
@@ -109,7 +115,7 @@ pub fn restore_active_window(captured: &str) {
         .ok()
         .is_some_and(|clients| clients.iter().any(|c| c.address == captured));
     if still_exists {
-        let _ = hypr.dispatch("focuswindow", &format!("address:{captured}"));
+        let _ = hypr.focus_window(captured);
     }
 }
 
@@ -252,5 +258,61 @@ mod tests {
     fn outside_click_skips_focus_restore() {
         assert!(should_restore_focus(CloseReason::User));
         assert!(!should_restore_focus(CloseReason::OutsideClick));
+    }
+
+    #[test]
+    fn restore_active_window_speaks_hyprland_057_lua_dispatch() {
+        use std::io::{Read, Write};
+        use std::os::unix::net::{UnixListener, UnixStream};
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        };
+        use std::thread;
+
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join(".socket.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_srv = seen.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+
+        let server = thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let mut buf = [0u8; 512];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                seen_srv.lock().unwrap().push(req.clone());
+                let reply = match req.as_str() {
+                    "j/activewindow" => {
+                        r#"{"address":"0x2222","class":"other","title":"Other","at":[0,0],"size":[400,300],"floating":false,"monitor":0,"workspace":{"id":1,"name":"1"}}"#
+                    }
+                    "j/clients" => {
+                        r#"[{"address":"0x1111","class":"term","title":"Term","at":[0,0],"size":[800,600],"floating":false,"monitor":0,"workspace":{"id":1,"name":"1"}}]"#
+                    }
+                    "dispatch hl.dsp.no_op()" => "ok",
+                    r#"dispatch hl.dsp.focus({ window = "address:0x1111" })"# => "ok",
+                    _ => "error: legacy syntax rejected in Lua mode",
+                };
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let hypr = Hyprland::new(dir.path());
+        restore_active_window_with(&hypr, "0x1111");
+        stop.store(true, Ordering::SeqCst);
+        let _ = UnixStream::connect(&sock);
+        let _ = server.join();
+        let commands = seen.lock().unwrap();
+        assert!(
+            commands
+                .iter()
+                .any(|cmd| cmd == r#"dispatch hl.dsp.focus({ window = "address:0x1111" })"#),
+            "expected Lua focus dispatch, got: {commands:?}"
+        );
     }
 }

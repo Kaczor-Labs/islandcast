@@ -7,7 +7,7 @@ use islandcast_core::ipc::{Board, Item, Tone};
 
 use crate::island::surface::SurfaceMode;
 use crate::launcher_model::{LaunchSpec, spawn_detached};
-use crate::pages::apply_surface_classes;
+use crate::pages::{apply_surface_classes, make_badge};
 use crate::style::Finish;
 use crate::style_tokens;
 
@@ -254,24 +254,19 @@ pub fn build_waiting_widget(
         .hexpand(true)
         .child(&list)
         .build();
+    scroll.set_margin_bottom(style_tokens::SPACE_3);
     root.append(&scroll);
     root
 }
 
 fn make_tone_badge(label: &str, tone: Tone) -> gtk4::Label {
-    let badge = gtk4::Label::new(Some(&label.to_ascii_uppercase()));
-    badge.add_css_class("badge");
-    badge.add_css_class("text-xs");
-    badge.add_css_class("fw-semibold");
-    badge.add_css_class("tracking-wide");
-    badge.set_valign(Align::Center);
-    match tone {
-        Tone::Success => badge.add_css_class("ok"),
-        Tone::Warning => badge.add_css_class("warning"),
-        Tone::Danger => badge.add_css_class("critical"),
-        Tone::Neutral => {}
-    }
-    badge
+    let tone_cls = match tone {
+        Tone::Success => Some("ok"),
+        Tone::Warning => Some("warning"),
+        Tone::Danger => Some("critical"),
+        Tone::Neutral => None,
+    };
+    make_badge(&label.to_ascii_uppercase(), tone_cls)
 }
 
 fn make_dismiss_button(id: String, on_dismiss: Rc<dyn Fn(String)>) -> gtk4::Button {

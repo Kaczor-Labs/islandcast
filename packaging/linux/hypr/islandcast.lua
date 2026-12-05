@@ -33,7 +33,9 @@ function M.glass()
       contrast = 1.0, brightness = 0.75, noise = 0.01, vibrancy = 0.35, vibrancy_darkness = 0.35, popups = true,
     } } })
   end
-  hl.layer_rule({ match = { namespace = "^islandcast$" }, blur = true, ignore_alpha = 0.3 })
+  -- ignore_alpha = 0.2 lets Hyprland blur the translucent glass surfaces while skipping the
+  -- transparent envelope pixels and drop shadows (capped <= 0.28 in OBSIDIAN GTK CSS).
+  hl.layer_rule({ match = { namespace = "^islandcast$" }, blur = true, ignore_alpha = 0.2 })
 end
 
 return M

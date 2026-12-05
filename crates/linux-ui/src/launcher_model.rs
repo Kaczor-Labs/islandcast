@@ -4,11 +4,118 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use islandcast_core::launcher::index::{Entry, Index, Kind};
+use islandcast_core::script_commands::{self, ScriptCommand};
 use islandcast_linux::desktop::{self, DesktopEntry};
+use islandcast_linux::hyprland::{Direction, Hyprland, Region, WindowCommand, window_plan};
 
 pub const CMD_OMARCHY_MENU: &str = "command:omarchy-menu";
 pub const CMD_WAITING: &str = "command:waiting";
+pub const CMD_CLIPBOARD: &str = "command:clipboard";
+pub const CMD_EMOJI: &str = "command:emoji";
+pub const CMD_AI_USAGE: &str = "command:ai-usage";
+pub const CMD_NOW_PLAYING: &str = "command:now-playing";
+pub const CMD_TIMER: &str = "command:timer";
+pub const CMD_ALARM: &str = "command:alarm";
+pub const CMD_SYSTEM: &str = "command:system";
+pub const CMD_DAY: &str = "command:day";
+pub const CMD_SETTINGS: &str = "command:settings";
+pub const CMD_CAPTURE_TEXT: &str = "command:capture-text";
+pub const CMD_CAPTURE_SCREENSHOT: &str = "command:capture-screenshot";
+pub const CMD_PICK_COLOR: &str = "command:pick-color";
+pub const CMD_VOLUME_UP: &str = "command:volume-up";
+pub const CMD_VOLUME_DOWN: &str = "command:volume-down";
+pub const CMD_VOLUME_MUTE: &str = "command:volume-mute";
+pub const CMD_BRIGHTNESS_UP: &str = "command:brightness-up";
+pub const CMD_BRIGHTNESS_DOWN: &str = "command:brightness-down";
+pub const CMD_POWER_SAVER: &str = "command:power-saver";
+pub const CMD_POWER_BALANCED: &str = "command:power-balanced";
+pub const CMD_POWER_PERFORMANCE: &str = "command:power-performance";
 pub const CMD_QUIT: &str = "command:quit";
+
+pub const WIN_LEFT_HALF: &str = "window:left-half";
+pub const WIN_RIGHT_HALF: &str = "window:right-half";
+pub const WIN_TOP_HALF: &str = "window:top-half";
+pub const WIN_BOTTOM_HALF: &str = "window:bottom-half";
+pub const WIN_FIRST_THIRD: &str = "window:first-third";
+pub const WIN_CENTER_THIRD: &str = "window:center-third";
+pub const WIN_LAST_THIRD: &str = "window:last-third";
+pub const WIN_CENTER: &str = "window:center";
+pub const WIN_FULLSCREEN: &str = "window:fullscreen";
+pub const WIN_TOGGLE_FLOATING: &str = "window:toggle-floating";
+pub const WIN_MOVE_LEFT: &str = "window:move-left";
+pub const WIN_MOVE_RIGHT: &str = "window:move-right";
+pub const WIN_CLOSE: &str = "window:close";
+
+pub fn window_command_for_id(id: &str) -> Option<WindowCommand> {
+    match id {
+        WIN_LEFT_HALF => Some(WindowCommand::Region(Region::LeftHalf)),
+        WIN_RIGHT_HALF => Some(WindowCommand::Region(Region::RightHalf)),
+        WIN_TOP_HALF => Some(WindowCommand::Region(Region::TopHalf)),
+        WIN_BOTTOM_HALF => Some(WindowCommand::Region(Region::BottomHalf)),
+        WIN_FIRST_THIRD => Some(WindowCommand::Region(Region::Third(0))),
+        WIN_CENTER_THIRD => Some(WindowCommand::Region(Region::Third(1))),
+        WIN_LAST_THIRD => Some(WindowCommand::Region(Region::Third(2))),
+        WIN_CENTER => Some(WindowCommand::Center),
+        WIN_FULLSCREEN => Some(WindowCommand::Fullscreen),
+        WIN_TOGGLE_FLOATING => Some(WindowCommand::ToggleFloating),
+        WIN_MOVE_LEFT => Some(WindowCommand::Move(Direction::Left)),
+        WIN_MOVE_RIGHT => Some(WindowCommand::Move(Direction::Right)),
+        WIN_CLOSE => Some(WindowCommand::Close),
+        _ => None,
+    }
+}
+
+pub fn run_window_command_with(
+    hypr: &Hyprland,
+    target_address: Option<&str>,
+    command: WindowCommand,
+) -> io::Result<bool> {
+    let clients = hypr.clients()?;
+    let client = target_address
+        .and_then(|addr| clients.iter().find(|c| c.address == addr))
+        .cloned()
+        .or_else(|| hypr.active_window().ok().flatten());
+    let Some(client) = client else {
+        return Ok(false);
+    };
+    let monitors = hypr.monitors()?;
+    let monitor = monitors
+        .iter()
+        .find(|m| m.id == client.monitor)
+        .or_else(|| monitors.iter().find(|m| m.focused))
+        .or_else(|| monitors.first());
+    let Some(monitor) = monitor else {
+        return Ok(false);
+    };
+    let Some(plan) = window_plan(command, &client, monitor) else {
+        return Ok(false);
+    };
+    hypr.run_plan(&plan)?;
+    Ok(true)
+}
+
+pub fn script_commands_dir() -> Option<PathBuf> {
+    crate::settings_store::config_dir().map(|d| d.join("commands"))
+}
+
+pub fn scan_script_commands() -> Vec<ScriptCommand> {
+    let Some(dir) = script_commands_dir() else {
+        return Vec::new();
+    };
+    script_commands::scan(&dir).commands
+}
+
+pub fn launcher_watch_dirs() -> Vec<PathBuf> {
+    let data_home = std::env::var_os("XDG_DATA_HOME");
+    let data_dirs = std::env::var_os("XDG_DATA_DIRS");
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut dirs =
+        desktop::application_dirs(data_home.as_deref(), data_dirs.as_deref(), home.as_deref());
+    if let Some(cmd_dir) = script_commands_dir() {
+        dirs.push(cmd_dir);
+    }
+    dirs
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchSpec {
@@ -31,6 +138,10 @@ pub fn scan_visible_desktop_entries() -> Vec<DesktopEntry> {
 }
 
 pub fn build_index(entries: &[DesktopEntry]) -> Index {
+    build_index_with_scripts(entries, &[])
+}
+
+pub fn build_index_with_scripts(entries: &[DesktopEntry], scripts: &[ScriptCommand]) -> Index {
     let mut apps: Vec<Entry> = entries
         .iter()
         .map(|desktop| {
@@ -47,19 +158,282 @@ pub fn build_index(entries: &[DesktopEntry]) -> Index {
         .collect();
     apps.sort_by_key(|a| a.name.to_lowercase());
 
-    let mut omarchy = Entry::new(CMD_OMARCHY_MENU, "Omarchy Menu", Kind::Command);
-    omarchy.subtitle = Some("Open Omarchy root menu".into());
-    omarchy.keywords = vec!["omarchy".into(), "menu".into(), "root".into()];
+    let cmd = |id: &str, name: &str, sub: &str, kind: Kind, kw: &[&str]| {
+        let mut e = Entry::new(id, name, kind);
+        e.subtitle = Some(sub.into());
+        e.keywords = kw.iter().map(|s| (*s).to_owned()).collect();
+        e.build_search_profile();
+        e
+    };
 
-    let mut waiting = Entry::new(CMD_WAITING, "Waiting", Kind::Command);
-    waiting.subtitle = Some("Open pushed alerts, progress and notices".into());
-    waiting.keywords = vec!["alerts".into(), "push".into(), "notifications".into()];
+    let mut commands = vec![
+        cmd(
+            CMD_CLIPBOARD,
+            "Clipboard History",
+            "Search and paste recent clips",
+            Kind::Command,
+            &["clip", "paste", "history"],
+        ),
+        cmd(
+            CMD_EMOJI,
+            "Emoji Picker",
+            "Search and insert emoji & symbols",
+            Kind::Command,
+            &["emoji", "symbol", "smiley"],
+        ),
+        cmd(
+            CMD_AI_USAGE,
+            "AI Usage",
+            "Inspect Claude, Gemini, Codex & Grok quotas",
+            Kind::Command,
+            &["ai", "quota", "usage", "claude", "agy"],
+        ),
+        cmd(
+            CMD_NOW_PLAYING,
+            "Now Playing",
+            "Control MPRIS media playback",
+            Kind::Command,
+            &["music", "media", "spotify", "mpris", "player"],
+        ),
+        cmd(
+            CMD_TIMER,
+            "Timer",
+            "Start or manage countdown timer",
+            Kind::Command,
+            &["countdown", "pomodoro", "timer"],
+        ),
+        cmd(
+            CMD_ALARM,
+            "Alarms",
+            "Schedule and manage alarms",
+            Kind::Command,
+            &["alarm", "wake", "clock"],
+        ),
+        cmd(
+            CMD_SYSTEM,
+            "System Monitor",
+            "CPU, RAM, Bluetooth, power profiles & drives",
+            Kind::Command,
+            &["system", "cpu", "ram", "bluetooth", "battery", "monitor"],
+        ),
+        cmd(
+            CMD_DAY,
+            "Day",
+            "Today's calendar schedule and join links",
+            Kind::Command,
+            &["calendar", "agenda", "ics", "day", "events"],
+        ),
+        cmd(
+            CMD_WAITING,
+            "Waiting",
+            "Open pushed alerts, progress and notices",
+            Kind::Command,
+            &["alerts", "push", "notifications"],
+        ),
+        cmd(
+            CMD_SETTINGS,
+            "Settings",
+            "Configure appearance, monitor, clipboard and day",
+            Kind::Command,
+            &["settings", "preferences", "config", "theme"],
+        ),
+        cmd(
+            CMD_CAPTURE_TEXT,
+            "Capture Text (OCR)",
+            "Select screen region and copy recognized text",
+            Kind::Command,
+            &["ocr", "text", "capture", "tesseract"],
+        ),
+        cmd(
+            CMD_CAPTURE_SCREENSHOT,
+            "Capture Screenshot",
+            "Select region and copy screenshot",
+            Kind::Command,
+            &["screenshot", "capture", "omasnap", "grim"],
+        ),
+        cmd(
+            CMD_PICK_COLOR,
+            "Pick Color",
+            "Sample screen color hex to clipboard",
+            Kind::Command,
+            &["color", "eyedropper", "hyprpicker", "hex"],
+        ),
+        cmd(
+            CMD_VOLUME_UP,
+            "Volume Up",
+            "Increase output volume by 5%",
+            Kind::SystemAction,
+            &["audio", "sound", "volume", "louder"],
+        ),
+        cmd(
+            CMD_VOLUME_DOWN,
+            "Volume Down",
+            "Decrease output volume by 5%",
+            Kind::SystemAction,
+            &["audio", "sound", "volume", "quieter"],
+        ),
+        cmd(
+            CMD_VOLUME_MUTE,
+            "Toggle Mute",
+            "Mute or unmute output audio",
+            Kind::SystemAction,
+            &["audio", "sound", "mute"],
+        ),
+        cmd(
+            CMD_BRIGHTNESS_UP,
+            "Brightness Up",
+            "Increase display brightness by 5%",
+            Kind::SystemAction,
+            &["screen", "display", "brightness"],
+        ),
+        cmd(
+            CMD_BRIGHTNESS_DOWN,
+            "Brightness Down",
+            "Decrease display brightness by 5%",
+            Kind::SystemAction,
+            &["screen", "display", "brightness"],
+        ),
+        cmd(
+            CMD_POWER_SAVER,
+            "Power Profile: Power Saver",
+            "Switch UPower profile to power-saver",
+            Kind::SystemAction,
+            &["power", "battery", "saver", "profile"],
+        ),
+        cmd(
+            CMD_POWER_BALANCED,
+            "Power Profile: Balanced",
+            "Switch UPower profile to balanced",
+            Kind::SystemAction,
+            &["power", "balanced", "profile"],
+        ),
+        cmd(
+            CMD_POWER_PERFORMANCE,
+            "Power Profile: Performance",
+            "Switch UPower profile to performance",
+            Kind::SystemAction,
+            &["power", "performance", "profile"],
+        ),
+        cmd(
+            WIN_LEFT_HALF,
+            "Window: Left Half",
+            "Move floating window to left half",
+            Kind::WindowCommand,
+            &["window", "left", "half", "tile"],
+        ),
+        cmd(
+            WIN_RIGHT_HALF,
+            "Window: Right Half",
+            "Move floating window to right half",
+            Kind::WindowCommand,
+            &["window", "right", "half", "tile"],
+        ),
+        cmd(
+            WIN_TOP_HALF,
+            "Window: Top Half",
+            "Move floating window to top half",
+            Kind::WindowCommand,
+            &["window", "top", "half"],
+        ),
+        cmd(
+            WIN_BOTTOM_HALF,
+            "Window: Bottom Half",
+            "Move floating window to bottom half",
+            Kind::WindowCommand,
+            &["window", "bottom", "half"],
+        ),
+        cmd(
+            WIN_FIRST_THIRD,
+            "Window: First Third",
+            "Move floating window to left third",
+            Kind::WindowCommand,
+            &["window", "third", "left"],
+        ),
+        cmd(
+            WIN_CENTER_THIRD,
+            "Window: Center Third",
+            "Move floating window to middle third",
+            Kind::WindowCommand,
+            &["window", "third", "middle"],
+        ),
+        cmd(
+            WIN_LAST_THIRD,
+            "Window: Last Third",
+            "Move floating window to right third",
+            Kind::WindowCommand,
+            &["window", "third", "right"],
+        ),
+        cmd(
+            WIN_CENTER,
+            "Window: Center",
+            "Center floating window on monitor",
+            Kind::WindowCommand,
+            &["window", "center"],
+        ),
+        cmd(
+            WIN_FULLSCREEN,
+            "Window: Toggle Fullscreen",
+            "Toggle fullscreen on active window",
+            Kind::WindowCommand,
+            &["window", "fullscreen"],
+        ),
+        cmd(
+            WIN_TOGGLE_FLOATING,
+            "Window: Toggle Floating",
+            "Toggle floating state on active window",
+            Kind::WindowCommand,
+            &["window", "float", "floating"],
+        ),
+        cmd(
+            WIN_MOVE_LEFT,
+            "Window: Swap Left",
+            "Swap tiled window with left neighbor",
+            Kind::WindowCommand,
+            &["window", "swap", "left"],
+        ),
+        cmd(
+            WIN_MOVE_RIGHT,
+            "Window: Swap Right",
+            "Swap tiled window with right neighbor",
+            Kind::WindowCommand,
+            &["window", "swap", "right"],
+        ),
+        cmd(
+            WIN_CLOSE,
+            "Window: Close",
+            "Close active window",
+            Kind::WindowCommand,
+            &["window", "close"],
+        ),
+        cmd(
+            CMD_OMARCHY_MENU,
+            "Omarchy Menu",
+            "Open Omarchy root menu",
+            Kind::Command,
+            &["omarchy", "menu", "root"],
+        ),
+        cmd(
+            CMD_QUIT,
+            "Quit Islandcast",
+            "Stop the island",
+            Kind::Command,
+            &["exit", "stop"],
+        ),
+    ];
 
-    let mut quit = Entry::new(CMD_QUIT, "Quit Islandcast", Kind::Command);
-    quit.subtitle = Some("Stop the island".into());
-    quit.keywords = vec!["exit".into(), "stop".into()];
+    for script in scripts {
+        let id = script.entry_id();
+        let mut entry = Entry::new(&id, &script.header.title, Kind::Command);
+        entry.subtitle = script
+            .header
+            .description
+            .clone()
+            .or_else(|| script.header.package_name.clone());
+        entry.build_search_profile();
+        commands.push(entry);
+    }
 
-    Index::new(apps, vec![omarchy, waiting, quit])
+    Index::new(apps, commands)
 }
 
 pub fn launch_spec_for_entry(entry: &DesktopEntry, path: Option<&OsStr>) -> Option<LaunchSpec> {
@@ -150,7 +524,15 @@ mod tests {
             .expect("Omarchy Menu command present");
         assert_eq!(omarchy.name, "Omarchy Menu");
         assert!(index.entry(CMD_WAITING).is_some());
+        assert!(index.entry(CMD_CLIPBOARD).is_some());
+        assert!(index.entry(CMD_EMOJI).is_some());
+        assert!(index.entry(CMD_SETTINGS).is_some());
+        assert!(index.entry(WIN_LEFT_HALF).is_some());
         assert!(index.entry(CMD_QUIT).is_some());
+        assert_eq!(
+            window_command_for_id(WIN_LEFT_HALF),
+            Some(WindowCommand::Region(Region::LeftHalf))
+        );
         assert_eq!(
             omarchy_menu_launch().argv,
             vec![
