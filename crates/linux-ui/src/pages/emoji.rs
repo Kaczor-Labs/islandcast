@@ -9,9 +9,20 @@ use islandcast_core::emoji::{
 
 use crate::emoji_store::{ALL_TONES, EmojiState};
 use crate::island::surface::SurfaceMode;
-use crate::pages::apply_surface_classes;
+use crate::pages::{apply_surface_classes, make_color_swatch, make_keycap};
 use crate::style::Finish;
 use crate::style_tokens;
+
+fn tone_swatch_rgba(tone: Tone) -> [f32; 4] {
+    match tone {
+        Tone::Default => [0.98, 0.80, 0.08, 1.0],
+        Tone::Light => [0.97, 0.84, 0.77, 1.0],
+        Tone::MediumLight => [0.88, 0.69, 0.55, 1.0],
+        Tone::Medium => [0.78, 0.55, 0.35, 1.0],
+        Tone::MediumDark => [0.62, 0.39, 0.24, 1.0],
+        Tone::Dark => [0.36, 0.23, 0.16, 1.0],
+    }
+}
 
 const QUICK_FILTERS: [(Filter, &str); 9] = [
     (Filter::All, "All"),
@@ -36,6 +47,8 @@ pub struct EmojiView {
     sections_box: gtk4::Box,
     footer_glyph: gtk4::Label,
     footer_name: gtk4::Label,
+    tone_buttons: Vec<(Tone, gtk4::Button)>,
+    cat_buttons: Vec<(Filter, gtk4::Button)>,
     state: Rc<RefCell<EmojiState>>,
     filter: Cell<Filter>,
     selected_idx: Cell<usize>,
@@ -80,22 +93,17 @@ impl EmojiView {
         entry.set_valign(Align::Center);
         header.append(&entry);
 
-        // Skin tone selector buttons
-        let tone_box = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_HALF);
+        // Skin tone selector buttons (uniform 24x24 circular swatches)
+        let tone_box = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_1);
+        tone_box.set_valign(Align::Center);
         let current_tone = state.borrow().tone;
         let mut tone_buttons = Vec::new();
         for tone in ALL_TONES {
-            let swatch = match tone {
-                Tone::Default => "🟡",
-                Tone::Light => "🏻",
-                Tone::MediumLight => "🏼",
-                Tone::Medium => "🏽",
-                Tone::MediumDark => "🏾",
-                Tone::Dark => "🏿",
-            };
-            let btn = gtk4::Button::with_label(swatch);
-            btn.add_css_class("ic-chip");
+            let btn = gtk4::Button::new();
+            btn.add_css_class("ic-tone");
+            btn.set_valign(Align::Center);
             btn.set_tooltip_text(Some(tone.title()));
+            btn.set_child(Some(&make_color_swatch(tone_swatch_rgba(tone), 14, true)));
             if tone == current_tone {
                 btn.add_css_class("active");
             }
@@ -114,6 +122,7 @@ impl EmojiView {
             let btn = gtk4::Button::with_label(label);
             btn.add_css_class("ic-chip");
             btn.add_css_class("text-xs");
+            btn.set_valign(Align::Center);
             if filt == Filter::All {
                 btn.add_css_class("active");
             }
@@ -137,6 +146,7 @@ impl EmojiView {
             .hexpand(true)
             .child(&sections_box)
             .build();
+        scroll.set_margin_bottom(style_tokens::SPACE_2);
         root.append(&scroll);
 
         let bottom_sep = gtk4::Separator::new(Orientation::Horizontal);
@@ -160,13 +170,20 @@ impl EmojiView {
         footer_name.add_css_class("text-strong");
         footer.append(&footer_name);
 
-        let ret_cap = gtk4::Label::new(Some("Return"));
-        ret_cap.add_css_class("keycap");
-        ret_cap.add_css_class("mono");
-        ret_cap.add_css_class("text-xs");
+        let pin_cap = make_keycap("Right-click");
+        let pin_lbl = gtk4::Label::new(Some("Pin"));
+        pin_lbl.add_css_class("text-xs");
+        pin_lbl.add_css_class("text-secondary");
+        pin_lbl.set_valign(Align::Center);
+        pin_lbl.set_margin_end(style_tokens::SPACE_2);
+        footer.append(&pin_cap);
+        footer.append(&pin_lbl);
+
+        let ret_cap = make_keycap("Return");
         let ret_lbl = gtk4::Label::new(Some("Paste"));
         ret_lbl.add_css_class("text-xs");
         ret_lbl.add_css_class("text-secondary");
+        ret_lbl.set_valign(Align::Center);
         footer.append(&ret_cap);
         footer.append(&ret_lbl);
         root.append(&footer);
@@ -177,6 +194,8 @@ impl EmojiView {
             sections_box,
             footer_glyph,
             footer_name,
+            tone_buttons,
+            cat_buttons,
             state,
             filter: Cell::new(Filter::All),
             selected_idx: Cell::new(0),
@@ -185,40 +204,36 @@ impl EmojiView {
             callbacks,
         });
 
-        let all_tones = Rc::new(tone_buttons);
-        for (tone, btn) in all_tones.iter() {
+        for (tone, btn) in &view.tone_buttons {
             let v_weak = Rc::downgrade(&view);
-            let btns = all_tones.clone();
             let chosen = *tone;
             btn.connect_clicked(move |_| {
-                for (t, b) in btns.iter() {
-                    if *t == chosen {
-                        b.add_css_class("active");
-                    } else {
-                        b.remove_css_class("active");
-                    }
-                }
                 if let Some(v) = v_weak.upgrade() {
+                    for (t, b) in &v.tone_buttons {
+                        if *t == chosen {
+                            b.add_css_class("active");
+                        } else {
+                            b.remove_css_class("active");
+                        }
+                    }
                     v.state.borrow_mut().set_tone(chosen);
                     v.render();
                 }
             });
         }
 
-        let all_cats = Rc::new(cat_buttons);
-        for (filt, btn) in all_cats.iter() {
+        for (filt, btn) in &view.cat_buttons {
             let v_weak = Rc::downgrade(&view);
-            let btns = all_cats.clone();
             let chosen = *filt;
             btn.connect_clicked(move |_| {
-                for (f, b) in btns.iter() {
-                    if *f == chosen {
-                        b.add_css_class("active");
-                    } else {
-                        b.remove_css_class("active");
-                    }
-                }
                 if let Some(v) = v_weak.upgrade() {
+                    for (f, b) in &v.cat_buttons {
+                        if *f == chosen {
+                            b.add_css_class("active");
+                        } else {
+                            b.remove_css_class("active");
+                        }
+                    }
                     v.filter.set(chosen);
                     v.selected_idx.set(0);
                     v.render();
@@ -348,6 +363,9 @@ impl EmojiView {
                 let cell = gtk4::Label::new(Some(&display));
                 cell.add_css_class("emoji-cell");
                 cell.add_css_class(row_cls);
+                cell.set_size_request(40, 40);
+                cell.set_halign(Align::Center);
+                cell.set_valign(Align::Center);
                 cell.set_tooltip_text(Some(&name));
                 if idx == sel {
                     cell.add_css_class("cursor");
@@ -356,12 +374,24 @@ impl EmojiView {
                 let click = gtk4::GestureClick::new();
                 click.set_button(1);
                 let on_pick = self.callbacks.on_pick.clone();
-                let base_click = base;
+                let base_click = base.clone();
                 let disp_click = display;
                 click.connect_released(move |_, _, _, _| {
                     on_pick(base_click.clone(), disp_click.clone());
                 });
                 cell.add_controller(click);
+
+                let right_click = gtk4::GestureClick::new();
+                right_click.set_button(3);
+                let v_pin = Rc::downgrade(self);
+                let base_pin = base;
+                right_click.connect_released(move |_, _, _, _| {
+                    if let Some(v) = v_pin.upgrade() {
+                        v.state.borrow_mut().toggle_pin(&base_pin);
+                        v.render();
+                    }
+                });
+                cell.add_controller(right_click);
                 flow.append(&cell);
             }
             self.sections_box.append(&flow);

@@ -6,7 +6,7 @@ use islandcast_core::ai_usage::{Pace, countdown, pace};
 
 use crate::ai_usage_model::ProviderUsage;
 use crate::island::surface::SurfaceMode;
-use crate::pages::apply_surface_classes;
+use crate::pages::{apply_surface_classes, make_badge, make_keycap, make_status_dot};
 use crate::style::Finish;
 use crate::style_tokens;
 
@@ -64,10 +64,7 @@ pub fn build_ai_usage_widget(
     refresh_btn.connect_clicked(move |_| on_refresh());
     header.append(&refresh_btn);
 
-    let cap = gtk4::Label::new(Some("Ctrl+R"));
-    cap.add_css_class("keycap");
-    cap.add_css_class("mono");
-    cap.add_css_class("text-xs");
+    let cap = make_keycap("Ctrl+R");
     header.append(&cap);
     root.append(&header);
 
@@ -102,17 +99,13 @@ pub fn build_ai_usage_widget(
             let top = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
             top.set_valign(Align::Center);
 
-            let dot = gtk4::Box::new(Orientation::Horizontal, 0);
-            dot.add_css_class("status-dot");
             let dot_cls = match item.primary_window() {
                 Some(w) if w.remaining_percent <= 10.0 => "critical",
                 Some(w) if w.remaining_percent <= 25.0 => "warning",
                 Some(_) if !item.stale => "ok",
                 _ => "warning",
             };
-            dot.add_css_class(dot_cls);
-            dot.set_valign(Align::Center);
-            top.append(&dot);
+            top.append(&make_status_dot(Some(dot_cls)));
 
             let name = gtk4::Label::new(Some(&item.label));
             name.set_halign(Align::Start);
@@ -122,12 +115,7 @@ pub fn build_ai_usage_widget(
             top.append(&name);
 
             if let Some(plan) = &item.plan {
-                let badge = gtk4::Label::new(Some(&plan.to_ascii_uppercase()));
-                badge.add_css_class("badge");
-                badge.add_css_class("text-xs");
-                badge.add_css_class("tracking-wide");
-                badge.add_css_class("text-secondary");
-                top.append(&badge);
+                top.append(&make_badge(&plan.to_ascii_uppercase(), None));
             }
 
             let spacer = gtk4::Box::new(Orientation::Horizontal, 0);
@@ -135,12 +123,7 @@ pub fn build_ai_usage_widget(
             top.append(&spacer);
 
             if item.stale {
-                let stale = gtk4::Label::new(Some("CACHED"));
-                stale.add_css_class("badge");
-                stale.add_css_class("warning");
-                stale.add_css_class("text-xs");
-                stale.add_css_class("tracking-wide");
-                top.append(&stale);
+                top.append(&make_badge("CACHED", Some("warning")));
             } else if let Some(st) = &item.status_text {
                 let st_lbl = gtk4::Label::new(Some(st));
                 st_lbl.add_css_class("text-xs");
@@ -168,12 +151,7 @@ pub fn build_ai_usage_widget(
                         Pace::Unknown => None,
                     };
                     if let Some((ptxt, pcls)) = pace_tag {
-                        let pb = gtk4::Label::new(Some(ptxt));
-                        pb.add_css_class("badge");
-                        pb.add_css_class(pcls);
-                        pb.add_css_class("text-xs");
-                        pb.add_css_class("tracking-wide");
-                        meta.append(&pb);
+                        meta.append(&make_badge(ptxt, Some(pcls)));
                     }
 
                     if let Some(resets) = win.resets_at {
@@ -181,7 +159,8 @@ pub fn build_ai_usage_widget(
                         let r_lbl = gtk4::Label::new(Some(&format!("resets {span}")));
                         r_lbl.add_css_class("text-xs");
                         r_lbl.add_css_class("numeric");
-                        r_lbl.add_css_class("text-muted");
+                        r_lbl.add_css_class("text-secondary");
+                        r_lbl.set_valign(Align::Center);
                         meta.append(&r_lbl);
                     }
 
@@ -227,6 +206,7 @@ pub fn build_ai_usage_widget(
         .hexpand(true)
         .child(&list)
         .build();
+    scroll.set_margin_bottom(style_tokens::SPACE_3);
     root.append(&scroll);
     root
 }

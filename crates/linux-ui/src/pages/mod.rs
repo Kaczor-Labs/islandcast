@@ -12,6 +12,7 @@ pub mod timer_alarm;
 pub mod waiting;
 
 use gtk4::prelude::*;
+use gtk4::{Align, Orientation};
 
 use crate::island::surface::SurfaceMode;
 use crate::style::{Finish, apply_finish_class};
@@ -33,4 +34,71 @@ pub fn apply_surface_classes(
         (false, SurfaceMode::Solid) => "pane-solid",
     };
     widget.add_css_class(class);
+}
+
+pub fn make_status_dot(tone_cls: Option<&str>) -> gtk4::Box {
+    let dot = gtk4::Box::new(Orientation::Horizontal, 0);
+    dot.set_halign(Align::Center);
+    dot.set_valign(Align::Center);
+    dot.add_css_class("status-dot");
+    if let Some(c) = tone_cls {
+        dot.add_css_class(c);
+    }
+    dot
+}
+
+pub fn make_badge(text: &str, tone_cls: Option<&str>) -> gtk4::Label {
+    let badge = gtk4::Label::new(Some(text));
+    badge.set_halign(Align::Center);
+    badge.set_valign(Align::Center);
+    badge.add_css_class("badge");
+    if let Some(c) = tone_cls {
+        badge.add_css_class(c);
+    }
+    badge.add_css_class("text-xs");
+    badge.add_css_class("fw-semibold");
+    badge.add_css_class("tracking-wide");
+    badge.add_css_class("numeric");
+    badge
+}
+
+pub fn make_keycap(text: &str) -> gtk4::Label {
+    let cap = gtk4::Label::new(Some(text));
+    cap.set_halign(Align::Center);
+    cap.set_valign(Align::Center);
+    cap.add_css_class("keycap");
+    cap.add_css_class("mono");
+    cap.add_css_class("text-xs");
+    cap.add_css_class("text-strong");
+    cap
+}
+
+pub fn make_color_swatch(rgba: [f32; 4], size: i32, circular: bool) -> gtk4::DrawingArea {
+    let area = gtk4::DrawingArea::new();
+    area.set_content_width(size);
+    area.set_content_height(size);
+    area.set_halign(Align::Center);
+    area.set_valign(Align::Center);
+    if !circular {
+        area.add_css_class("ic-swatch");
+    }
+    area.set_draw_func(move |_, cr, w, h| {
+        let wf = f64::from(w);
+        let hf = f64::from(h);
+        cr.set_source_rgba(
+            f64::from(rgba[0]),
+            f64::from(rgba[1]),
+            f64::from(rgba[2]),
+            f64::from(rgba[3]),
+        );
+        if circular {
+            let r = wf.min(hf) * 0.5;
+            cr.arc(wf * 0.5, hf * 0.5, r, 0.0, std::f64::consts::TAU);
+            let _ = cr.fill();
+        } else {
+            cr.rectangle(0.0, 0.0, wf, hf);
+            let _ = cr.fill();
+        }
+    });
+    area
 }

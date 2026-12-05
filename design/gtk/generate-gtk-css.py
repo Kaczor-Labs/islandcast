@@ -183,12 +183,14 @@ def pairs() -> list[tuple[str, tuple[str, ...], float]]:
         ("muted-foreground", "hover-wash"))]
     out += [("foreground-strong", (bg, "row-selected"), TEXT_MIN) for bg in ("surface-1", "surface-2")]
     out += [(hue, (bg, hue + "-dim"), TEXT_MIN) for hue in ("green", "yellow", "red") for bg in ("surface-1", "surface-2")]
+    out += [(hue, ("surface-1",), TEXT_MIN) for hue in ("green", "yellow", "red")]
     out += [("primary-foreground", (fill,), TEXT_MIN) for fill in ("primary", "primary-pressed")]
     out += [("ring", bg, CONTROL_MIN) for bg in solid]
     out += [(ink, bg, CONTROL_MIN) for ink in ("foreground-strong", "green", "yellow", "red") for bg in solid + glass]
-    # The AI Usage fill against its opaque trough (surface-4), on every ground the bar sits on.
+    # The AI Usage fill against its opaque trough (surface-4) and recessed solid trough (surface-1).
     out += [(ink, (*bg, "surface-4"), CONTROL_MIN) for ink in ("foreground-strong", "green", "yellow", "red")
             for bg in solid + glass]
+    out += [(ink, ("surface-1",), CONTROL_MIN) for ink in ("foreground-strong", "green", "yellow", "red")]
     return out
 
 
@@ -269,12 +271,39 @@ def generate(dist: str) -> str:
             "background-color: @obsidian_hover_wash", "border: 1px solid %s" % c("border"),
             "box-shadow: inset 0 1px 0 %s" % c("edge-light")))
         out.append(rule(scoped(finish, ".keycap"), "border: 1px solid %s" % c("border-strong")))
+        out.append(rule(scoped(finish, ".badge"), "border: 1px solid %s" % c("border-strong")))
         out.append(rule(scoped(finish, "separator"), "background-color: %s" % c("glass-rule"), "min-width: 1px", "min-height: 1px"))
         out.append(rule(scoped(finish, "progressbar.usage-bar.horizontal > trough"), "background-color: %s" % c("surface-4")))
+        out.append(rule(
+            ".obsidian-%s .pane-solid progressbar.usage-bar.horizontal > trough,\n"
+            ".obsidian-%s.pane-solid progressbar.usage-bar.horizontal > trough,\n"
+            ".obsidian-%s .pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,\n"
+            ".obsidian-%s.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough"
+            % (finish, finish, finish, finish),
+            "background-color: %s" % c("surface-1"),
+            "border: 1px solid %s" % c("border-strong")))
+        out.append(rule(scoped(finish, "popover > contents"), "background-color: %s" % c("surface-2"),
+                        "border: 1px solid %s" % c("border-strong"),
+                        "border-radius: %dpx" % dim["radius-lg"],
+                        "box-shadow: %s, inset 0 1px 0 %s" % (lifts[finish]["glass-lift-open"], c("edge-light-modal")),
+                        "color: @obsidian_foreground_strong", "padding: 4px"))
+        out.append(rule(scoped(finish, "button.ic-chip"), "border: 1px solid %s" % c("border-strong")))
+        out.append(rule(scoped(finish, "button.ic-tone"), "border: 1px solid %s" % c("border-strong")))
+        out.append(rule(scoped(finish, "entry.ic-input"), "border: 1px solid %s" % c("border-strong")))
+        out.append(rule(scoped(finish, "dropdown > button"), "border: 1px solid %s" % c("border-strong")))
+        out.append(rule(scoped(finish, "switch"), "background-color: %s" % c("surface-4"),
+                        "border: 1px solid %s" % c("border-strong")))
+        out.append(rule(scoped(finish, "scale > trough"), "background-color: %s" % c("surface-4")))
+        out.append(rule(scoped(finish, ".ic-swatch"), "border: 1px solid %s" % c("border-strong")))
     out.append("\n/* Text */\n")
     for cls, ink in (("text-strong", "foreground_strong"), ("text", "foreground"), ("text-muted", "muted_foreground"),
                      ("text-secondary", "glass_muted_foreground"), ("text-destructive", "glass_destructive")):
         out.append(rule(".%s" % cls, "color: @obsidian_%s" % ink))
+    out.append(rule(".pane-tint .text-muted,\n.bar-tint .text-muted", "color: @obsidian_glass_muted_foreground"))
+    out.append(rule(
+        ".glass-row.cursor .text-secondary,\n.glass-row.cursor .text-muted,\n"
+        ".solid-row.cursor .text-secondary,\n.solid-row.cursor .text-muted",
+        "color: @obsidian_foreground_strong"))
     for size in TEXT_SIZES:
         out.append(rule(".text-%s" % size, "font-size: %dpx" % dim["text-" + size]))
     for weight in WEIGHTS:
@@ -301,6 +330,8 @@ def generate(dist: str) -> str:
     out.append(rule(".solid-row:active", "background-color: @obsidian_active_wash"))
     out.append(rule(".solid-row:selected", "background-color: @obsidian_row_selected",
                     "color: @obsidian_foreground_strong"))
+    out.append(rule(".pane-solid .solid-row:selected", "background-color: @obsidian_glass_cursor",
+                    "color: @obsidian_foreground_strong"))
     out.append(rule(".solid-row.cursor", "background-color: @obsidian_glass_cursor",
                     "color: @obsidian_foreground_strong"))
     out.append(rule(".solid-row.destructive:selected",
@@ -308,11 +339,19 @@ def generate(dist: str) -> str:
     out.append(rule(".solid-row.destructive.cursor",
                     "background-color: @obsidian_glass_destructive_wash", "color: @obsidian_glass_destructive"))
     out.append("\n/* Badges and status dots */\n")
-    out.append(rule(".badge", "border-radius: %dpx" % dim["radius-pill"],
+    out.append(rule(".badge", "background-color: @obsidian_active_wash", "color: @obsidian_foreground",
+                    "border-radius: %dpx" % dim["radius-pill"],
                     "padding: %dpx 7px" % dim["space-half"]))
     for state, hue in (("ok", "green"), ("warning", "yellow"), ("critical", "red")):
         out.append(rule(".badge.%s" % state, "background-color: @obsidian_%s_dim" % hue,
                         "border: 1px solid @obsidian_%s_border" % hue, "color: @obsidian_%s" % hue))
+    for finish in FINISHES:
+        c = lambda n, f=finish: "@obsidian_%s_%s" % (f, n.replace("-", "_"))
+        for state, hue in (("ok", "green"), ("warning", "yellow"), ("critical", "red")):
+            out.append(rule(scoped(finish, ".cursor .badge.%s" % state),
+                            "background-color: %s" % c("surface-1"),
+                            "border: 1px solid @obsidian_%s_border" % hue,
+                            "color: @obsidian_%s" % hue))
     out.append(rule(".status-dot", "min-width: %dpx" % dim["dot-size"], "min-height: %dpx" % dim["dot-size"],
                     "border-radius: %dpx" % dim["radius-pill"], "background-color: @obsidian_foreground"))
     for state, hue in (("ok", "green"), ("warning", "yellow"), ("critical", "red")):
@@ -390,44 +429,67 @@ def generate(dist: str) -> str:
     out.append(rule("button.primary:hover", "background-color: @obsidian_primary_pressed"))
     out.append(rule("button.primary:active", "background-color: @obsidian_primary_pressed"))
     out.append(rule("button.ic-chip", "background-color: @obsidian_hover_wash", "background-image: none",
-                    "border: 1px solid @obsidian_graphite_border_strong", "box-shadow: none",
-                    "color: @obsidian_foreground", "border-radius: %dpx" % dim["radius-pill"],
-                    "padding: 2px 10px", "min-height: 24px"))
+                    "box-shadow: none", "color: @obsidian_foreground",
+                    "border-radius: %dpx" % dim["radius-pill"],
+                    "padding: 2px 10px", "min-height: 22px"))
     out.append(rule("button.ic-chip:hover", "background-color: @obsidian_glass_hover",
                     "color: @obsidian_foreground_strong"))
     out.append(rule("button.ic-chip.active", "background-color: @obsidian_glass_cursor",
                     "border: 1px solid @obsidian_border_control", "color: @obsidian_foreground_strong"))
+    out.append(rule("button.ic-tone", "background-color: @obsidian_hover_wash", "background-image: none",
+                    "box-shadow: none", "border-radius: %dpx" % dim["radius-pill"],
+                    "padding: 0", "min-width: 22px", "min-height: 22px"))
+    out.append(rule("button.ic-tone:hover", "background-color: @obsidian_glass_hover"))
+    out.append(rule("button.ic-tone.active", "background-color: @obsidian_glass_cursor",
+                    "border: 2px solid @obsidian_foreground_strong"))
     out.append(rule("button.ic-destructive", "background-color: @obsidian_red_dim", "background-image: none",
                     "border: 1px solid @obsidian_red_border", "box-shadow: none",
                     "color: @obsidian_red", "border-radius: %dpx" % dim["radius"],
-                    "padding: 0 %dpx" % dim["space-3"], "min-height: %dpx" % dim["control-h-sm"], "font-weight: 600"))
+                    "padding: 0 %dpx" % dim["space-3"], "min-height: 26px", "font-weight: 600"))
     out.append(rule("button.ic-destructive:hover", "background-color: @obsidian_glass_destructive_wash",
                     "color: @obsidian_glass_destructive"))
     out.append(rule("entry.ic-input", "background-color: @obsidian_hover_wash", "background-image: none",
-                    "border: 1px solid @obsidian_graphite_border_strong", "box-shadow: none",
-                    "border-radius: %dpx" % dim["radius"], "color: @obsidian_foreground_strong",
-                    "min-height: %dpx" % dim["control-h-sm"], "padding: 2px 10px"))
+                    "box-shadow: none", "border-radius: %dpx" % dim["radius"],
+                    "color: @obsidian_foreground_strong", "min-height: 22px", "padding: 2px 10px"))
+    out.append(rule("entry.ic-input:focus-within", "border: 1px solid @obsidian_ring"))
     out.append(rule("entry.ic-input placeholder,\nentry.ic-input > text > placeholder",
                     "color: @obsidian_muted_foreground", "opacity: 1"))
-    out.append(rule("switch", "background-color: @obsidian_graphite_surface_4", "background-image: none",
-                    "border: 1px solid @obsidian_graphite_border_strong", "box-shadow: none",
-                    "border-radius: %dpx" % dim["radius-pill"], "min-width: 38px", "min-height: 20px"))
+    out.append(rule("dropdown > button", "background-color: @obsidian_hover_wash", "background-image: none",
+                    "box-shadow: none", "border-radius: %dpx" % dim["radius"],
+                    "color: @obsidian_foreground_strong", "min-height: 22px", "padding: 2px 10px"))
+    out.append(rule("dropdown > button:hover", "background-color: @obsidian_glass_hover"))
+    out.append(rule("popover.menu modelbutton", "border-radius: %dpx" % dim["radius"],
+                    "color: @obsidian_foreground", "padding: 4px 10px", "min-height: 24px"))
+    out.append(rule("popover.menu modelbutton:hover,\npopover.menu modelbutton:selected",
+                    "background-color: @obsidian_glass_cursor", "color: @obsidian_foreground_strong"))
+    out.append(rule("flowboxchild", "background-color: transparent", "background-image: none",
+                    "border: none", "box-shadow: none", "border-radius: %dpx" % dim["radius"],
+                    "padding: 0", "margin: 0"))
+    out.append(rule("flowboxchild:selected", "background-color: @obsidian_glass_cursor",
+                    "color: @obsidian_foreground_strong"))
+    out.append(rule("switch", "background-image: none", "box-shadow: none",
+                    "border-radius: %dpx" % dim["radius-pill"],
+                    "min-width: 40px", "min-height: 20px", "padding: 0"))
     out.append(rule("switch:checked", "background-color: @obsidian_primary", "border: 1px solid @obsidian_primary"))
     out.append(rule("switch > slider", "background-color: @obsidian_foreground_strong", "background-image: none",
                     "border: none", "box-shadow: none", "border-radius: %dpx" % dim["radius-pill"],
-                    "min-width: 16px", "min-height: 16px", "margin: 1px"))
+                    "min-width: 16px", "min-height: 16px", "margin: 2px"))
     out.append(rule("switch:checked > slider", "background-color: @obsidian_primary_foreground"))
-    out.append(rule("scale > trough", "background-color: @obsidian_graphite_surface_4", "background-image: none",
+    out.append(rule("scale > trough", "background-image: none",
                     "border: none", "box-shadow: none", "border-radius: %dpx" % dim["radius-pill"], "min-height: 6px"))
     out.append(rule("scale > trough > highlight", "background-color: @obsidian_foreground_strong", "background-image: none",
                     "border: none", "box-shadow: none", "border-radius: %dpx" % dim["radius-pill"], "min-height: 6px"))
     out.append(rule("scale > trough > slider", "background-color: @obsidian_primary", "background-image: none",
                     "border: none", "box-shadow: none", "border-radius: %dpx" % dim["radius-pill"],
                     "min-width: 14px", "min-height: 14px"))
-    out.append(rule(".emoji-cell", "border-radius: %dpx" % dim["radius"], "padding: 4px",
-                    "min-width: 36px", "min-height: 36px", "font-size: 20px"))
+    out.append(rule(".emoji-cell", "border-radius: %dpx" % dim["radius"], "padding: 0",
+                    "min-width: 40px", "min-height: 40px", "font-size: 20px"))
     out.append(rule(".ic-swatch", "border-radius: %dpx" % dim["radius-sm"],
-                    "border: 1px solid @obsidian_graphite_border_strong", "min-width: 16px", "min-height: 16px"))
+                    "min-width: 16px", "min-height: 16px"))
+    out.append(rule(
+        ".settings-flush,\n.obsidian-graphite .settings-flush,\n"
+        ".obsidian-liquid .settings-flush,\n.obsidian-noir .settings-flush",
+        "border: none", "border-radius: 0"))
     out.append(rule(".pill.pill-dim", "opacity: 0.45"))
     out.append(rule("button:disabled,\nentry:disabled,\nswitch:disabled,\ncheckbutton:disabled,\nscale:disabled,\nprogressbar:disabled",
                     "opacity: %s" % decimal(disabled, 2)))

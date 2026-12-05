@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::fs;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -10,9 +12,15 @@ use islandcast_linux::dbus_model::PlaybackStatus;
 
 use crate::dbus::MprisState;
 use crate::island::surface::SurfaceMode;
-use crate::pages::apply_surface_classes;
+use crate::pages::{apply_surface_classes, make_badge};
 use crate::style::Finish;
 use crate::style_tokens;
+
+const MAX_ALBUM_ART_BYTES: u64 = 8 * 1024 * 1024;
+
+thread_local! {
+    static ART_CACHE: RefCell<Option<(String, gdk::Texture)>> = const { RefCell::new(None) };
+}
 
 pub struct NowPlayingCallbacks {
     pub on_back: Rc<dyn Fn()>,
@@ -21,12 +29,52 @@ pub struct NowPlayingCallbacks {
     pub on_next: Rc<dyn Fn()>,
 }
 
+pub struct NowPlayingView {
+    pub root: gtk4::Box,
+    bar: Option<gtk4::ProgressBar>,
+    left_t: Option<gtk4::Label>,
+    right_t: Option<gtk4::Label>,
+}
+
+impl NowPlayingView {
+    pub fn update_progress(&self, mpris: &MprisState) {
+        let elapsed = mpris
+            .player
+            .position_after(Instant::now().saturating_duration_since(mpris.updated_at))
+            .unwrap_or(Duration::ZERO);
+        let total = mpris.player.track.length;
+        let frac = total
+            .filter(|d| !d.is_zero())
+            .map(|d| (elapsed.as_secs_f64() / d.as_secs_f64()).clamp(0.0, 1.0))
+            .unwrap_or(0.0);
+        if let Some(bar) = &self.bar {
+            bar.set_fraction(frac);
+        }
+        if let Some(left) = &self.left_t {
+            left.set_text(&clock_text(elapsed));
+        }
+        if let Some(right) = &self.right_t {
+            let right_text = total.map_or_else(|| "--:--".to_owned(), clock_text);
+            right.set_text(&right_text);
+        }
+    }
+}
+
 pub fn build_now_playing_widget(
     mpris: Option<&MprisState>,
     finish: Finish,
     surface: SurfaceMode,
     callbacks: NowPlayingCallbacks,
 ) -> gtk4::Box {
+    build_now_playing_view(mpris, finish, surface, callbacks).root
+}
+
+pub fn build_now_playing_view(
+    mpris: Option<&MprisState>,
+    finish: Finish,
+    surface: SurfaceMode,
+    callbacks: NowPlayingCallbacks,
+) -> NowPlayingView {
     let root = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_3);
     root.add_css_class("island");
     root.set_hexpand(true);
@@ -65,15 +113,14 @@ pub fn build_now_playing_widget(
             .next()
             .unwrap_or("Player")
             .to_ascii_uppercase();
-        let badge = gtk4::Label::new(Some(&player_name));
-        badge.add_css_class("badge");
-        badge.add_css_class(if m.player.status == PlaybackStatus::Playing {
-            "ok"
-        } else {
-            "warning"
-        });
-        badge.add_css_class("text-xs");
-        badge.add_css_class("tracking-wide");
+        let badge = make_badge(
+            &player_name,
+            Some(if m.player.status == PlaybackStatus::Playing {
+                "ok"
+            } else {
+                "warning"
+            }),
+        );
         header.append(&badge);
     }
     root.append(&header);
@@ -88,7 +135,7 @@ pub fn build_now_playing_widget(
     let Some(m) = mpris else {
         let icon = gtk4::Image::from_icon_name("audio-x-generic-symbolic");
         icon.add_css_class("icon-size-xl");
-        icon.add_css_class("text-muted");
+        icon.add_css_class("text-secondary");
         body.append(&icon);
 
         let h = gtk4::Label::new(Some("Nothing playing"));
@@ -103,7 +150,12 @@ pub fn build_now_playing_widget(
         body.append(&h);
         body.append(&sub);
         root.append(&body);
-        return root;
+        return NowPlayingView {
+            root,
+            bar: None,
+            left_t: None,
+            right_t: None,
+        };
     };
 
     let card = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_4);
@@ -112,15 +164,14 @@ pub fn build_now_playing_widget(
     let top = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_4);
     top.set_valign(Align::Center);
 
-    // Album art (file:// only, safe local texture load)
+    // Album art (file:// only, safe local texture load, no double-nested card)
     let art_box = gtk4::Box::new(Orientation::Vertical, 0);
     art_box.set_size_request(112, 112);
     art_box.set_valign(Align::Center);
     art_box.set_halign(Align::Center);
-    art_box.add_css_class("bento-tile");
     if let Some(tex) = load_local_art(&m.player.track.art_url) {
         let pic = gtk4::Picture::for_paintable(&tex);
-        pic.set_size_request(100, 100);
+        pic.set_size_request(112, 112);
         pic.set_can_shrink(true);
         art_box.append(&pic);
     } else {
@@ -164,7 +215,7 @@ pub fn build_now_playing_widget(
         al_lbl.set_halign(Align::Start);
         al_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         al_lbl.add_css_class("text-sm");
-        al_lbl.add_css_class("text-muted");
+        al_lbl.add_css_class("text-secondary");
         info.append(&al_lbl);
     }
     top.append(&info);
@@ -239,17 +290,39 @@ pub fn build_now_playing_widget(
 
     body.append(&card);
     root.append(&body);
-    root
+    NowPlayingView {
+        root,
+        bar: Some(bar),
+        left_t: Some(left_t),
+        right_t: Some(right_t),
+    }
 }
 
 fn load_local_art(url: &str) -> Option<gdk::Texture> {
+    if url.is_empty() {
+        return None;
+    }
+    if let Some(cached) = ART_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|(u, _)| u == url)
+            .map(|(_, tex)| tex.clone())
+    }) {
+        return Some(cached);
+    }
     let raw_path = url.strip_prefix("file://")?;
     let decoded = percent_decode_path(raw_path);
     let path = Path::new(&decoded);
-    if !path.is_absolute() || !path.is_file() {
+    let meta = fs::metadata(path).ok()?;
+    if !path.is_absolute() || !meta.is_file() || meta.len() > MAX_ALBUM_ART_BYTES {
         return None;
     }
-    gdk::Texture::from_filename(path).ok()
+    let tex = gdk::Texture::from_filename(path).ok()?;
+    ART_CACHE.with(|cache| {
+        *cache.borrow_mut() = Some((url.to_owned(), tex.clone()));
+    });
+    Some(tex)
 }
 
 fn percent_decode_path(input: &str) -> String {

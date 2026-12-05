@@ -325,7 +325,8 @@ pub mod glib_sources {
         state.borrow_mut().deadline_timer = Some(id);
     }
 
-    /// One-shot deadline timer for push board expiry. Holds no timer when no entry expires.
+    /// One-shot deadline timer for push board expiry, timer/alarm wakeup, or active job timeout.
+    /// Holds no timer when idle.
     #[derive(Default)]
     pub struct ExpiryTimer {
         source: Rc<RefCell<Option<SourceId>>>,
@@ -578,11 +579,11 @@ pub mod glib_sources {
         }
     }
 
-    /// 1-second UI tick driven ONLY while a page is visible. Reuses `ExpiryTimer` and stops
-    /// immediately on `stop()` or `Drop` so zero wakes happen at rest.
+    /// 1-second UI tick driven ONLY while a live page (Now Playing, Timer, System) is visible.
+    /// Stops immediately on `stop()` or `Drop` so zero wakes happen at rest.
     #[derive(Default)]
     pub struct VisibleTicker {
-        timer: Rc<ExpiryTimer>,
+        source: Rc<RefCell<Option<SourceId>>>,
         active: Rc<RefCell<bool>>,
     }
 
@@ -591,12 +592,14 @@ pub mod glib_sources {
             self.stop();
             *self.active.borrow_mut() = true;
             let cb: Rc<dyn Fn()> = Rc::new(on_tick);
-            schedule_next_tick(self.timer.clone(), self.active.clone(), interval, cb);
+            schedule_next_tick(self.source.clone(), self.active.clone(), interval, cb);
         }
 
         pub fn stop(&self) {
             *self.active.borrow_mut() = false;
-            self.timer.arm(None, || {});
+            if let Some(id) = self.source.borrow_mut().take() {
+                id.remove();
+            }
         }
     }
 
@@ -607,22 +610,59 @@ pub mod glib_sources {
     }
 
     fn schedule_next_tick(
-        timer: Rc<ExpiryTimer>,
+        source: Rc<RefCell<Option<SourceId>>>,
         active: Rc<RefCell<bool>>,
         interval: Duration,
         cb: Rc<dyn Fn()>,
     ) {
-        let timer_next = timer.clone();
+        if let Some(old) = source.borrow_mut().take() {
+            old.remove();
+        }
+        let source_next = source.clone();
         let active_next = active.clone();
-        timer.arm(Some(interval), move || {
+        let id = glib::timeout_add_local_once(interval, move || {
+            source_next.borrow_mut().take();
             if !*active_next.borrow() {
                 return;
             }
             cb();
             if *active_next.borrow() {
-                schedule_next_tick(timer_next, active_next, interval, cb);
+                schedule_next_tick(source_next, active_next, interval, cb);
             }
         });
+        *source.borrow_mut() = Some(id);
+    }
+
+    /// One-shot countdown tick armed ONLY while a running timer is displayed on the collapsed pill.
+    /// Disarmed immediately when idle, paused, finished, or when the island opens (0 wakes at rest).
+    #[derive(Default)]
+    pub struct PillTickTimer {
+        source: Rc<RefCell<Option<SourceId>>>,
+    }
+
+    impl PillTickTimer {
+        pub fn arm(&self, delay: Option<Duration>, on_tick: impl FnOnce() + 'static) {
+            if let Some(old) = self.source.borrow_mut().take() {
+                old.remove();
+            }
+            let Some(pill_wait) = delay else {
+                return;
+            };
+            let source = self.source.clone();
+            let id = glib::timeout_add_local_once(pill_wait, move || {
+                source.borrow_mut().take();
+                on_tick();
+            });
+            *self.source.borrow_mut() = Some(id);
+        }
+    }
+
+    impl Drop for PillTickTimer {
+        fn drop(&mut self) {
+            if let Some(id) = self.source.borrow_mut().take() {
+                id.remove();
+            }
+        }
     }
 }
 

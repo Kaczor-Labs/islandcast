@@ -1,7 +1,15 @@
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+const O_NOFOLLOW_FLAG: i32 = 0o100_000;
+#[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
+const O_NOFOLLOW_FLAG: i32 = 0o400_000;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use serde_json::{Value, json};
 
@@ -316,22 +324,62 @@ pub fn save_settings(path: &Path, settings: &AppSettings) -> io::Result<()> {
 }
 
 pub fn atomic_write_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "refusing to overwrite symlink target",
+        ));
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        if !parent.exists() {
+            fs::create_dir_all(parent)?;
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+        } else if fs::symlink_metadata(parent)?.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "refusing to write inside symlink directory",
+            ));
+        } else {
+            let mode = fs::metadata(parent)?.permissions().mode() & 0o777;
+            if mode & 0o077 != 0 {
+                fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+            }
+        }
     }
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("state");
-    let tmp = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
         .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(O_NOFOLLOW_FLAG)
         .open(&tmp)?;
-    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    file.write_all(data)?;
-    file.sync_all()?;
+    let write_res = (|| -> io::Result<()> {
+        file.write_all(data)?;
+        file.sync_all()?;
+        Ok(())
+    })();
     drop(file);
-    fs::rename(&tmp, path)
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Ok(dir) = fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -367,5 +415,26 @@ mod tests {
         assert_eq!(clamped.notch_width, 360);
         assert_eq!(clamped.clipboard_max_items, 20);
         assert_eq!(clamped.finish, Finish::Liquid);
+    }
+
+    #[test]
+    fn atomic_write_private_sets_0600_and_refuses_symlink_target() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("secret.json");
+        atomic_write_private(&target, b"{}").unwrap();
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let victim = dir.path().join("victim.txt");
+        fs::write(&victim, "keep").unwrap();
+        let link = dir.path().join("link.json");
+        symlink(&victim, &link).unwrap();
+        assert!(
+            atomic_write_private(&link, b"overwrite").is_err(),
+            "atomic_write_private must refuse symlink target"
+        );
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
     }
 }
