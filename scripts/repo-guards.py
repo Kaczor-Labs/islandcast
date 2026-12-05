@@ -50,6 +50,8 @@ WAKE = {
         r"|\.(?:timer|recv_timeout|wait_timeout)\s*\("
         r"|\b(?:scheduledTimerWithTimeInterval\w*|timerWithTimeInterval\w*|CFRunLoopTimerCreate\w*"
         r"|CVDisplayLinkCreate\w*|dispatch_after|mac\s*::\s*after)\s*\("
+        r"|\b(?:timeout_add(?:_seconds)?(?:_local)?(?:_once|_full)?|add_tick_callback"
+        r"|interval_stream(?:_seconds)?)\s*\("
     ),
     ".swift": re.compile(
         r"\brepeats\s*:\s*(?!\s*(?:false\s*[,)]))(?=\S)"

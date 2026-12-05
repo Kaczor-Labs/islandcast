@@ -113,6 +113,17 @@ pub struct Appearance {
     pub opacity: PillOpacity,
 }
 
+impl Appearance {
+    /// Linux's first-start look: the pill on the primary display, so a laptop alone shows it.
+    /// `Default` stays `ExternalOnly`, the macOS behaviour.
+    pub fn linux_default() -> Self {
+        Self {
+            displays: DisplayPolicy::PrimaryDisplay,
+            ..Self::default()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,6 +137,38 @@ mod tests {
             (crate::island::PILL_WIDTH, crate::island::PILL_HEIGHT)
         );
         assert_eq!(appearance.opacity.tint_alpha(), 0.60);
+    }
+
+    #[test]
+    fn linux_defaults_to_the_primary_display_and_macos_does_not() {
+        let linux = Appearance::linux_default();
+        assert_eq!(linux.displays, DisplayPolicy::PrimaryDisplay);
+        assert_eq!(
+            linux,
+            Appearance {
+                displays: DisplayPolicy::PrimaryDisplay,
+                ..Appearance::default()
+            }
+        );
+        assert_eq!(Appearance::default().displays, DisplayPolicy::ExternalOnly);
+
+        let notebook = crate::Display {
+            frame: crate::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1512.0,
+                height: 982.0,
+            },
+            menu_bar_height: 32.0,
+            built_in: true,
+        };
+        assert!(crate::island::pill_frame_with(&[notebook], linux).is_some());
+        assert_eq!(crate::island::pill_frame(&[notebook]), None);
+        let json = serde_json::to_string(&linux).unwrap();
+        assert_eq!(
+            json, r#"{"displays":"primaryDisplay","size":"compact","opacity":"balanced"}"#,
+            "Linux writes every field, so the policy reads back without the macOS default"
+        );
     }
 
     #[test]

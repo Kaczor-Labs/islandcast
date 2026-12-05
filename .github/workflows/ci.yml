@@ -119,6 +119,7 @@ jobs:
       - run: python3 -B -m unittest scripts/test-idle-measure.py
       - run: python3 -B -m unittest scripts/test-require-skills.py
       - run: python3 -B -m unittest scripts/test-hot-reload.py
+      - run: python3 -B packaging/linux/test-packaging.py
       - name: Reject background polling and local paths
         run: |
           python3 -B -m unittest scripts/test-repo-guards.py

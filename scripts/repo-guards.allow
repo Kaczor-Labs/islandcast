@@ -54,6 +54,9 @@ scripts/idle-measure.py	time.sleep(2)
 scripts/idle-measure.py	time.sleep(0.2)
 scripts/idle-measure.py	time.sleep(max(0.0, start + second - time.monotonic()))
 scripts/idle-measure.py	time.sleep(args.settle)
+scripts/idle-measure.py	time.sleep(1)
+scripts/idle-measure.py	time.sleep(max(0.0, start + second - time.monotonic()))
+scripts/idle-measure.py	time.sleep(args.settle)
 # One deadline for an eligible clipboard OCR job.
 native/Islandcast/Clipboard/ClipboardHistory.swift	try? await Task.sleep(for: .milliseconds(max(0, due - Self.now)))
 # Bounded retry while a secret purge checkpoint is busy.

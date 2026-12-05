@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Hands Clipboard, Emoji and AI Usage to Islandcast. Omarchy keeps omarchy.osd and omarchy.media.
+# Undo: islandcast-omarchy-setup --undo
+# Note: with omarchy.agents gone, SUPER + CTRL + <number> reaches a different panel on the right side,
+# because Omarchy numbers those panels by position.
+set -euo pipefail
+
+plugins=(omarchy.clipboard omarchy.emojis omarchy.agents)
+state="${XDG_STATE_HOME:-$HOME/.local/state}/islandcast/omarchy-shell-before.json"
+
+case ${1:-} in
+  "" | --undo) ;;
+  *) echo "usage: islandcast-omarchy-setup [--undo]" >&2; exit 2 ;;
+esac
+
+omarchy-shell shell ping >/dev/null
+
+if [[ ${1:-} == --undo ]]; then
+  if [[ ! -e $state ]]; then
+    echo "islandcast-omarchy-setup: nothing to undo" >&2
+    exit 0
+  fi
+  agents=""
+  for plugin in "${plugins[@]}"; do
+    # A plugin that was off before the first run stays off.
+    if ! jq -e --arg id "$plugin" '(.disabledPlugins // []) | index($id)' "$state" >/dev/null; then
+      omarchy plugin enable "$plugin"
+      [[ $plugin == omarchy.agents ]] && agents=1
+    fi
+  done
+  # enable puts the widget in centerEnd; the saved layout holds its old place.
+  place=$(jq -r '(.bar.layout // {}) | to_entries[]
+    | (.value | map(.id) | index("omarchy.agents")) as $i | select($i != null) | "\(.key) \($i)"' "$state" | head -n 1)
+  if [[ -n $agents && -n $place ]]; then
+    omarchy bar move omarchy.agents --section "${place% *}" --index "${place#* }"
+  fi
+  rm -f "$state"
+  exit 0
+fi
+
+mkdir -p "${state%/*}"
+if [[ ! -e $state ]]; then
+  # The layout before the first run; later runs keep it.
+  omarchy-shell shell listShellConfig >"$state.tmp"
+  mv "$state.tmp" "$state"
+fi
+for plugin in "${plugins[@]}"; do
+  omarchy plugin disable "$plugin"
+done
