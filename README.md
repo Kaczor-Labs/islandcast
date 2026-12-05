@@ -34,6 +34,8 @@ The pill sits at the top centre of the first external display, with its bottom e
 - `ipc` in core and mac, with the native app's `PushBoard`: [pushes from local tools](docs/features/push-ipc.md) over a Unix socket, `islandcast push`, and the Waiting page.
 - `crates/mac`: everything that touches macOS, through objc2.
 - `crates/linux`: [the Linux platform](docs/features/linux-platform.md) for Hyprland: desktop entries, Hyprland IPC, the island socket and the `islandcast` command, Wayland tools and Omarchy state.
+- `crates/linux-ui`: the GTK4 + `gtk4-layer-shell` Linux island (`islandcast-ui`, built with `--features gtk`): collapsed pill, 2x2 Overview, Launcher, Waiting page and offscreen 2x snapshot harness (`examples/shots.rs`).
+- `design/gtk`: OBSIDIAN GTK4 stylesheet generator (`generate-gtk-css.py`) producing `obsidian-gtk.css` and `crates/linux-ui/src/style_tokens.rs`.
 - `native/HotReload`: [dev-only hot reload](docs/hot-reload.md) of Swift edits in a separate Debug build; the standard app never uses it.
 - `native/Tests/ViewSnapshot.swift`: renders the native pill, launcher and Settings offscreen as 2x PNG files, for looking at a visible change.
 - `crates/core/src/url_cleaner`: [the URL cleaner](docs/features/url-cleaner.md), which strips tracking parameters for the Clean URL command.
@@ -72,6 +74,13 @@ python3 -B packaging/linux/test-packaging.py
 python3 -B scripts/repo-guards.py
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+python3 -B -m unittest design/gtk/test-generate-gtk-css.py
+python3 -B design/gtk/generate-gtk-css.py --check
+# On Linux with GTK4 and gtk4-layer-shell headers installed:
+cargo clippy -p islandcast-linux-ui --features gtk --all-targets --locked -- -D warnings
+bash crates/linux-ui/tests/with-weston.sh cargo test -p islandcast-linux-ui --features gtk --locked
+cargo build --release --locked -p islandcast-linux-ui --features gtk
+bash crates/linux-ui/tests/check-linkage.sh target/release/islandcast-ui
 python3 native/Islandcast/Design/check-tokens.py
 python3 -B -m unittest native/Islandcast/Design/test-check-tokens.py
 xcodebuild -project native/Islandcast.xcodeproj -scheme Islandcast \

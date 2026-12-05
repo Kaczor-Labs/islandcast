@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 OBSIDIAN = HERE.parent / "obsidian"
 DIST = "dist/obsidian-tokens.css"
 OUT = HERE / "obsidian-gtk.css"
+TOKENS_OUT = HERE.parent.parent / "crates" / "linux-ui" / "src" / "style_tokens.rs"
 FINISHES = ("graphite", "liquid", "noir")
 FINISH_COLORS = (
     "background", "surface-1", "surface-2", "surface-3", "surface-4", "border", "border-strong", "border-subtle",
@@ -29,7 +30,7 @@ FINISH_COLORS = (
 SHARED_COLORS = (
     "foreground-strong", "foreground", "muted-foreground", "foreground-disabled",
     "primary", "primary-foreground", "primary-pressed", "ring", "border-control", "row-selected",
-    "selection", "hover-wash", "active-wash", "glass-muted-foreground", "glass-destructive",
+    "selection", "hover-wash", "active-wash", "scrollbar-thumb", "glass-muted-foreground", "glass-destructive",
     "glass-hover", "glass-pressed", "glass-cursor", "glass-destructive-wash",
     "green", "green-dim", "green-border", "yellow", "yellow-dim", "yellow-border", "red", "red-dim", "red-border",
 )
@@ -37,8 +38,16 @@ TEXT_SIZES = ("xs", "sm", "base", "md", "lg", "xl", "2xl", "3xl")
 WEIGHTS = ("regular", "medium", "semibold", "bold")
 TRACKING = ("tighter", "tight", "snug", "normal", "wide", "wider")
 ICONS = ("icon-size", "icon-size-lg", "icon-size-xl")
-DIMENSIONS = ("space-half", "space-1", "space-2", "space-3", "radius-sm", "radius", "radius-lg", "radius-island",
-              "radius-pill", "meter-h", "row-min-dense", "control-h", *("text-" + s for s in TEXT_SIZES), *ICONS)
+DIMENSIONS = ("space-half", "space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7", "space-8",
+              "radius-sm", "radius", "radius-lg", "radius-xl", "radius-island", "radius-pill",
+              "control-h-sm", "control-h", "control-h-lg", "row-min", "row-min-dense", "target-min",
+              "meter-h", "dot-size", *("text-" + s for s in TEXT_SIZES), *ICONS)
+RUST_TOKENS = (
+    "space-half", "space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7", "space-8",
+    "radius-sm", "radius", "radius-lg", "radius-xl", "radius-pill", "radius-island",
+    "control-h-sm", "control-h", "control-h-lg", "row-min", "row-min-dense", "target-min", "meter-h", "dot-size",
+    "icon-size", "icon-size-lg", "icon-size-xl",
+)
 # The token's first family, then families an Arch or Omarchy desktop ships, then the generic family.
 SANS_FALLBACK = ('"Inter"', '"Noto Sans"', "sans-serif")
 MONO_FALLBACK = ('"JetBrainsMono Nerd Font"', "monospace")
@@ -164,8 +173,14 @@ def pairs() -> list[tuple[str, tuple[str, ...], float]]:
     out += [(ink, bg, TEXT_MIN) for ink in ("foreground-strong", "glass-muted-foreground", "glass-destructive")
             for bg in glass]
     out += [(ink, (*bg, wash), TEXT_MIN) for bg in glass for ink, wash in (
+        ("foreground-strong", "hover-wash"), ("glass-muted-foreground", "hover-wash"),
         ("glass-muted-foreground", "glass-hover"), ("foreground-strong", "glass-cursor"),
         ("foreground-strong", "glass-pressed"), ("glass-destructive", "glass-destructive-wash"))]
+    out += [(ink, ("glass-pane-solid", wash), TEXT_MIN) for ink, wash in (
+        ("foreground-strong", "glass-cursor"), ("foreground", "glass-cursor"),
+        ("glass-muted-foreground", "glass-cursor"), ("glass-destructive", "glass-destructive-wash"),
+        ("foreground-strong", "hover-wash"), ("foreground", "hover-wash"),
+        ("muted-foreground", "hover-wash"))]
     out += [("foreground-strong", (bg, "row-selected"), TEXT_MIN) for bg in ("surface-1", "surface-2")]
     out += [(hue, (bg, hue + "-dim"), TEXT_MIN) for hue in ("green", "yellow", "red") for bg in ("surface-1", "surface-2")]
     out += [("primary-foreground", (fill,), TEXT_MIN) for fill in ("primary", "primary-pressed")]
@@ -225,6 +240,10 @@ def generate(dist: str) -> str:
         lifts[finish] = {n: capped_shadow(value(tables[finish], n), n) for n in ("glass-lift-rest", "glass-lift-open")}
         out.append("\n/* Finish: %s */\n" % finish)
         out += ["@define-color obsidian_%s_%s %s;\n" % (finish, n.replace("-", "_"), gtk_color(c)) for n, c in colors.items()]
+    out.append("\n/* Root window resets */\n")
+    out.append(rule("window.ic-envelope", "background-color: transparent", "background-image: none",
+                    "box-shadow: none", "border: none"))
+    out.append(rule("window.ic-settings", "background-image: none", "box-shadow: none"))
     out.append("\n/* Type */\n")
     out.append(rule(",\n".join(".obsidian-" + f for f in FINISHES),
                     "font-family: %s" % ", ".join((sans.group(1), *SANS_FALLBACK)), "font-size: %dpx" % dim["text-base"]))
@@ -232,9 +251,10 @@ def generate(dist: str) -> str:
         c = lambda n, f=finish: "@obsidian_%s_%s" % (f, n.replace("-", "_"))
         out.append("\n/* Surfaces: %s */\n" % finish)
         out.append(rule(scoped(finish, ".canvas"), "background-color: %s" % c("background"), "color: @obsidian_foreground"))
-        for kind, lift in (("bar", "glass-lift-rest"), ("pane", "glass-lift-open")):
+        for kind, lift, edge in (("bar", "glass-lift-rest", "edge-light"), ("pane", "glass-lift-open", "edge-light-strong")):
             out.append(rule(scoped(finish, ".%s-tint" % kind), "background-color: %s" % c("glass-" + kind),
-                            "border: 1px solid %s" % c("glass-edge"), "box-shadow: %s" % lifts[finish][lift],
+                            "border: 1px solid %s" % c("glass-edge"),
+                            "box-shadow: %s, inset 0 1px 0 %s" % (lifts[finish][lift], c(edge)),
                             "color: @obsidian_foreground_strong"))
         for kind, edge in (("bar", "edge-light"), ("pane", "edge-light-strong"), ("sheet", "edge-light-modal")):
             out.append(rule(scoped(finish, ".%s-solid" % kind), "background-color: %s" % c("glass-%s-solid" % kind),
@@ -242,6 +262,13 @@ def generate(dist: str) -> str:
                             "color: @obsidian_foreground_strong"))
         out.append(rule(scoped(finish, ".bento-tile"), "background-color: %s" % c("surface-2"),
                         "border: 1px solid %s" % c("border"), "box-shadow: inset 0 1px 0 %s" % c("edge-light")))
+        out.append(rule(
+            ".obsidian-%s .pane-tint .bento-tile,\n.obsidian-%s.pane-tint .bento-tile,\n"
+            ".obsidian-%s .pane-solid .bento-tile,\n.obsidian-%s.pane-solid .bento-tile"
+            % (finish, finish, finish, finish),
+            "background-color: @obsidian_hover_wash", "border: 1px solid %s" % c("border"),
+            "box-shadow: inset 0 1px 0 %s" % c("edge-light")))
+        out.append(rule(scoped(finish, ".keycap"), "border: 1px solid %s" % c("border-strong")))
         out.append(rule(scoped(finish, "separator"), "background-color: %s" % c("glass-rule"), "min-width: 1px", "min-height: 1px"))
         out.append(rule(scoped(finish, "progressbar.usage-bar.horizontal > trough"), "background-color: %s" % c("surface-4")))
     out.append("\n/* Text */\n")
@@ -272,40 +299,119 @@ def generate(dist: str) -> str:
     out.append(rule(".solid-row", "border-radius: %dpx" % dim["radius"]))
     out.append(rule(".solid-row:hover", "background-color: @obsidian_hover_wash"))
     out.append(rule(".solid-row:active", "background-color: @obsidian_active_wash"))
-    out.append(rule(".solid-row:selected", "background-color: @obsidian_row_selected", "color: @obsidian_foreground_strong"))
-    out.append("\n/* Badges */\n")
+    out.append(rule(".solid-row:selected", "background-color: @obsidian_row_selected",
+                    "color: @obsidian_foreground_strong"))
+    out.append(rule(".solid-row.cursor", "background-color: @obsidian_glass_cursor",
+                    "color: @obsidian_foreground_strong"))
+    out.append(rule(".solid-row.destructive:selected",
+                    "background-color: @obsidian_red_dim", "color: @obsidian_red"))
+    out.append(rule(".solid-row.destructive.cursor",
+                    "background-color: @obsidian_glass_destructive_wash", "color: @obsidian_glass_destructive"))
+    out.append("\n/* Badges and status dots */\n")
     out.append(rule(".badge", "border-radius: %dpx" % dim["radius-pill"],
-                    "padding: %dpx %dpx" % (dim["space-half"], dim["space-2"])))
+                    "padding: %dpx 7px" % dim["space-half"]))
     for state, hue in (("ok", "green"), ("warning", "yellow"), ("critical", "red")):
         out.append(rule(".badge.%s" % state, "background-color: @obsidian_%s_dim" % hue,
                         "border: 1px solid @obsidian_%s_border" % hue, "color: @obsidian_%s" % hue))
+    out.append(rule(".status-dot", "min-width: %dpx" % dim["dot-size"], "min-height: %dpx" % dim["dot-size"],
+                    "border-radius: %dpx" % dim["radius-pill"], "background-color: @obsidian_foreground"))
+    for state, hue in (("ok", "green"), ("warning", "yellow"), ("critical", "red")):
+        out.append(rule(".status-dot.%s" % state, "background-color: @obsidian_%s" % hue))
     out.append("\n/* Shapes and spacing */\n")
     out.append(rule(".pill", "border-radius: %dpx" % dim["radius-pill"],
-                    "padding: %dpx %dpx" % (dim["space-1"], dim["space-3"]), "min-height: %dpx" % dim["control-h"]))
+                    "padding: 0", "min-height: %dpx" % dim["target-min"]))
+    out.append(rule(".pill.active", "padding: %dpx %dpx" % (dim["space-1"], dim["space-3"]),
+                    "min-height: %dpx" % dim["control-h"]))
     out.append(rule(".island", "border-radius: %dpx" % dim["radius-island"]))
-    out.append(rule(".bento", "border-spacing: %dpx" % dim["space-2"], "padding: %dpx" % dim["space-2"]))
+    out.append(rule(".bento", "border-spacing: 0", "padding: 0"))
     out.append(rule(".bento-tile", "border-radius: %dpx" % dim["radius-lg"], "padding: %dpx" % dim["space-3"]))
-    out.append(rule(".launcher", "border-radius: %dpx" % dim["radius-island"], "padding: %dpx" % dim["space-2"],
-                    "border-spacing: %dpx" % dim["space-half"]))
+    out.append(rule(".launcher", "border-radius: %dpx" % dim["radius-island"], "padding: 0",
+                    "border-spacing: 0"))
     out.append(rule(".launcher-row", "border-radius: %dpx" % dim["radius"],
-                    "padding: %dpx %dpx" % (dim["space-2"], dim["space-3"]), "min-height: %dpx" % dim["row-min-dense"]))
-    out.append(rule(".keycap", "border-radius: %dpx" % dim["radius-sm"], "padding: 0 %dpx" % dim["space-1"]))
+                    "padding: %dpx %dpx" % (dim["space-1"], dim["space-2"]),
+                    "min-height: %dpx" % dim["control-h-sm"]))
+    out.append(rule(".keycap", "background-color: @obsidian_active_wash",
+                    "border-radius: %dpx" % dim["radius-sm"], "padding: 1px 6px", "min-height: 18px"))
     out.append("\n/* AI Usage bar */\n")
     out.append(rule("progressbar.usage-bar.horizontal > trough", "min-height: %dpx" % dim["meter-h"],
-                    "border-radius: %dpx" % dim["radius-pill"]))
+                    "border-radius: %dpx" % dim["radius-pill"], "border: none", "background-image: none",
+                    "box-shadow: none", "padding: 0", "margin: 0"))
     out.append(rule("progressbar.usage-bar.horizontal > trough > progress", "min-height: %dpx" % dim["meter-h"],
-                    "border-radius: %dpx" % dim["radius-pill"], "background-color: @obsidian_foreground_strong"))
+                    "border-radius: %dpx" % dim["radius-pill"], "border: none", "background-image: none",
+                    "box-shadow: none", "padding: 0", "margin: 0", "background-color: @obsidian_foreground_strong"))
     for state, hue in (("ok", "green"), ("warning", "yellow"), ("critical", "red")):
         out.append(rule("progressbar.usage-bar.%s.horizontal > trough > progress" % state, "background-color: @obsidian_%s" % hue))
+    out.append("\n/* Cairo settled shadow cap and morph reset */\n")
+    out.append(rule(".cairo-renderer .bar-tint,\n.cairo-renderer.bar-tint",
+                    "box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_graphite_edge_light"))
+    out.append(rule(".cairo-renderer .pane-tint,\n.cairo-renderer.pane-tint",
+                    "box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_graphite_edge_light_strong"))
+    for finish in FINISHES:
+        c = lambda n, f=finish: "@obsidian_%s_%s" % (f, n.replace("-", "_"))
+        out.append(rule(
+            ".cairo-renderer .obsidian-%s .bar-tint,\n.cairo-renderer .obsidian-%s.bar-tint" % (finish, finish),
+            "box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.28), inset 0 1px 0 %s" % c("edge-light"),
+        ))
+        out.append(rule(
+            ".cairo-renderer .obsidian-%s .pane-tint,\n.cairo-renderer .obsidian-%s.pane-tint" % (finish, finish),
+            "box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.28), inset 0 1px 0 %s" % c("edge-light-strong"),
+        ))
+    out.append(rule(".morphing,\n.obsidian-graphite .morphing,\n.obsidian-liquid .morphing,\n.obsidian-noir .morphing",
+                    "box-shadow: none"))
     out.append("\n/* Controls */\n")
-    out.append(rule("button.primary", "background-color: @obsidian_primary", "color: @obsidian_primary_foreground",
-                    "border-radius: %dpx" % dim["radius"]))
+    out.append(rule("entry.ic-search", "background-color: transparent", "background-image: none",
+                    "border: none", "box-shadow: none", "color: @obsidian_foreground_strong",
+                    "min-height: %dpx" % dim["control-h-lg"], "padding: 0"))
+    out.append(rule("entry.ic-search placeholder,\nentry.ic-search > text > placeholder",
+                    "color: @obsidian_muted_foreground", "opacity: 1"))
+    out.append(rule("list.ic-launcher-list,\nlist.launcher", "background-color: transparent",
+                    "background-image: none", "border: none", "box-shadow: none", "padding: 0"))
+    out.append(rule("list.ic-launcher-list > row,\nlist.launcher > row", "background-color: transparent",
+                    "background-image: none", "border: none", "box-shadow: none", "padding: 0", "margin: 0"))
+    out.append(rule("scrollbar,\nscrollbar > range > trough", "background-color: transparent",
+                    "background-image: none", "border: none", "box-shadow: none", "padding: 2px"))
+    out.append(rule("scrollbar > range > trough > slider", "background-color: @obsidian_scrollbar_thumb",
+                    "background-image: none", "border: none", "box-shadow: none",
+                    "border-radius: %dpx" % dim["radius-pill"], "min-width: 4px", "min-height: 24px"))
+    out.append(rule("overshoot,\nundershoot", "background-color: transparent", "background-image: none",
+                    "border: none", "box-shadow: none"))
+    out.append(rule("button.ic-ghost", "background-color: transparent", "background-image: none",
+                    "border: none", "box-shadow: none", "color: @obsidian_foreground",
+                    "border-radius: %dpx" % dim["radius"], "padding: %dpx %dpx" % (dim["space-1"], dim["space-2"])))
+    out.append(rule("button.ic-ghost:hover", "background-color: @obsidian_glass_hover",
+                    "color: @obsidian_foreground_strong"))
+    out.append(rule("button.ic-ghost:active", "background-color: @obsidian_glass_pressed",
+                    "color: @obsidian_foreground_strong"))
+    out.append(rule("button.primary", "background-color: @obsidian_primary", "background-image: none",
+                    "border: none", "box-shadow: none", "color: @obsidian_primary_foreground",
+                    "border-radius: %dpx" % dim["radius"],
+                    "padding: 0 %dpx" % dim["space-3"],
+                    "min-height: %dpx" % dim["control-h-sm"], "font-weight: 600"))
+    out.append(rule("button.primary:hover", "background-color: @obsidian_primary_pressed"))
     out.append(rule("button.primary:active", "background-color: @obsidian_primary_pressed"))
     out.append(rule("button:disabled,\nentry:disabled,\nswitch:disabled,\ncheckbutton:disabled,\nscale:disabled,\nprogressbar:disabled",
                     "opacity: %s" % decimal(disabled, 2)))
     # GTK4 sets :focus-visible on every ancestor of the focused widget too.
     out.append(rule("*:focus:focus-visible", "outline: 2px solid @obsidian_ring", "outline-offset: 1px"))
+    out.append(rule("entry.ic-search:focus:focus-visible", "outline: none"))
     return "".join(out)
+
+
+def generate_rust_tokens(dist: str) -> str:
+    tables = read_dist(dist)
+    base = tables[FINISHES[0]]
+    version = re.search(r"OBSIDIAN (\d+\.\d+\.\d+)", dist)
+    if not version:
+        raise TokenError("%s has no OBSIDIAN version stamp" % DIST)
+    dim = {n: px(value(base, n), n) for n in RUST_TOKENS}
+    lines = [
+        "// Generated by design/gtk/generate-gtk-css.py from OBSIDIAN %s; do not edit.\n" % version.group(1),
+        "#![allow(dead_code)]\n\n",
+    ]
+    for name in RUST_TOKENS:
+        const_name = name.upper().replace("-", "_")
+        lines.append("pub const %s: i32 = %d;\n" % (const_name, dim[name]))
+    return "".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -313,20 +419,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="exit 1 when the output file differs")
     parser.add_argument("--obsidian", type=Path, default=OBSIDIAN, help="the exported design/obsidian folder")
     parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--tokens-out", type=Path, default=None,
+                        help="generated Rust scalar tokens path (defaults to crates/linux-ui/src/style_tokens.rs when --out is default)")
     args = parser.parse_args(argv)
+    tokens_out = args.tokens_out if args.tokens_out is not None else (TOKENS_OUT if args.out == OUT else None)
     try:
         dist = (args.obsidian / DIST).read_text(encoding="utf-8")
     except OSError as err:
         raise TokenError("cannot read the export: %s" % err)
     css = generate(dist)
+    rust_tokens = generate_rust_tokens(dist) if tokens_out is not None else None
     if args.check:
         current = args.out.read_text(encoding="utf-8") if args.out.exists() else None
         if current != css:
             print("generate-gtk-css: %s drifts from design/obsidian; run design/gtk/generate-gtk-css.py" % args.out.name,
                   file=sys.stderr)
             return 1
+        if tokens_out is not None:
+            current_tokens = tokens_out.read_text(encoding="utf-8") if tokens_out.exists() else None
+            if current_tokens != rust_tokens:
+                print("generate-gtk-css: %s drifts from design/obsidian; run design/gtk/generate-gtk-css.py" % tokens_out.name,
+                      file=sys.stderr)
+                return 1
         return 0
     args.out.write_text(css, encoding="utf-8")
+    if tokens_out is not None and rust_tokens is not None:
+        tokens_out.parent.mkdir(parents=True, exist_ok=True)
+        tokens_out.write_text(rust_tokens, encoding="utf-8")
     return 0
 
 

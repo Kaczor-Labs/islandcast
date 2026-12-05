@@ -76,3 +76,11 @@ native/Islandcast/TextItems/TextHost.swift	try? await Task.sleep(for: .milliseco
 # One watchdog while a text worker process is running.
 native/Islandcast/TextItems/TextWorker.swift	let timer = DispatchSource.makeTimerSource()
 native/Islandcast/TextItems/TextWorker.swift	let escalationTimer = DispatchSource.makeTimerSource()
+# Active spring morph frame callback on Linux; removed when settled so zero tick callbacks run at rest.
+crates/linux-ui/src/island/morph.rs	let id = self.add_tick_callback(|outline, clock| outline.on_tick(clock));
+# One-shot 2 s deadline while an IPC client is connected; removed when no client is open.
+crates/linux-ui/src/sources.rs	let id = glib::timeout_add_local_once(wait, move || {
+# One-shot deadline for the push board's next entry expiry; none armed when no entry expires.
+crates/linux-ui/src/sources.rs	let id = glib::timeout_add_local_once(wait, move || {
+# One-shot backoff timer to resume the IPC listener after an accept error; cleared on drop or re-arm.
+crates/linux-ui/src/sources.rs	let id = glib::timeout_add_local_once(Duration::from_millis(500), move || {

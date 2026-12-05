@@ -2,7 +2,7 @@
 
 Local tools tell the island what is going on: a notice, the progress of some work, or an alert that waits for the user. They write one line of JSON to a Unix socket, or run `islandcast push`. The closed pill shows how many alerts wait, or else the newest progress or notice. A click on an alert count opens the Waiting page in the launcher, which lists everything pushed, newest first, with Open for a web link and Dismiss. The shared Island header has a back arrow with a Back tooltip and no divider.
 
-Code: `crates/core/src/ipc` (the frame, the command line and the board), `crates/mac/src/ipc` (the socket), `native/Islandcast/PushClient.swift` (`islandcast push`), `native/Islandcast/Island` (the Waiting page and the pill's badge). On Linux, `crates/linux/src/ipc.rs` holds the socket and `crates/linux/src/bin/islandcast.rs` the same `islandcast push` ([Linux platform](linux-platform.md)).
+Code: `crates/core/src/ipc` (the frame, the command line and the board), `crates/mac/src/ipc` (the socket), `native/Islandcast/PushClient.swift` (`islandcast push`), `native/Islandcast/Island` (the macOS Waiting page and the pill's badge). On Linux, `crates/linux/src/ipc.rs` holds the socket, `crates/linux/src/bin/islandcast.rs` the same `islandcast push`, and `crates/linux-ui/src/pages/waiting.rs` + `crates/linux-ui/src/sources.rs` drive the live board, single expiry timer and Waiting page ([Linux platform](linux-platform.md)).
 
 The native executable dispatches `push` before AppKit, encodes the frame through the C facade and sends it to the same socket. The native panel binds the same socket, dispatches valid frames to the core board, and shows its badge and Waiting page. It schedules a single wake for the next expiry.
 

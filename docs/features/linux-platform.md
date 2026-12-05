@@ -2,7 +2,17 @@
 
 The Linux host for Hyprland reaches the system through `crates/linux` (`islandcast-linux`). The crate is pure Rust with no GTK or Wayland headers, so it builds and is tested on any Linux and on macOS; `watch`, `process` and the Wayland half of `data_control` are Linux only. It starts no background thread and no timer. Each reader is nonblocking and exposes its descriptor, so the host's event loop (for example GLib's `unix_fd_add_local`) wakes only when there is something to read.
 
-Code: `crates/linux/src` (`desktop`, `hyprland`, `ipc`, `wayland_tools`, `omarchy`, `watch`, `process`, `system_monitor`, `dbus_model`, `data_control`), `crates/linux/src/bin/islandcast.rs` and `packaging/linux`.
+Code: `crates/linux/src` (`desktop`, `hyprland`, `ipc`, `wayland_tools`, `omarchy`, `watch`, `process`, `system_monitor`, `dbus_model`, `data_control`), `crates/linux/src/bin/islandcast.rs`, `crates/linux-ui` (`islandcast-ui` GTK4 + `gtk4-layer-shell` MVP) and `packaging/linux`.
+
+## Linux UI (`crates/linux-ui`)
+
+`islandcast-ui` renders a single fixed `798 × 507` `Overlay` layer surface (`namespace = "islandcast"`, `Edge::Top`, `exclusive_zone = 0`, `KeyboardMode::None` at rest). Its GTK dependency sits behind `--features gtk`, keeping `cargo test --workspace --locked` green on hosts without GTK headers.
+
+- **Styles**: `design/gtk/obsidian-gtk.css` loads at priority `801` (`STYLE_PROVIDER_PRIORITY_USER + 1`), alongside a three-line `backdrop-filter: none` reset on `window.ic-envelope` and `window.ic-settings` so user CSS never blurs the transparent envelope. Scalar layout tokens come from generated `crates/linux-ui/src/style_tokens.rs`.
+- **Linkage**: `crates/linux-ui/build.rs` keeps `libgtk4-layer-shell.so.0` directly linked ahead of transitive `libwayland-client.so.0`, and `crates/linux-ui/tests/check-linkage.sh` verifies the binary's ELF load order and that no C-Wayland backend feature is active in the resolved graph (`wayland-backend` `client_system`, any `wayland-sys` feature, `wayland-client` `system`, `gdk4-wayland` `wayland_crate`). `islandcast-linux` depends on the pure-Rust `wayland-backend` and `wayland-sys` with no such features, so the crates themselves may appear.
+- **Input region & focus**: `region.rs` updates surface input regions only on state transitions and always calls `window.queue_draw()` so dynamic updates commit on both `cairo` and `ngl`. Outside-click dismissal uses `hyprland-focus-grab-v1` via raw pointers and `dlopen(RTLD_NOLOAD)` (one private-queue startup roundtrip to bind the global, then attached to GTK's default queue) with graceful fallback outside Hyprland; popovers enable `autohide` when no focus grab is active and otherwise disable `autohide` and whitelist their `xdg_popup` surface on map/unmap.
+- **Snapshots**: `crates/linux-ui/examples/shots.rs` and `crates/linux-ui/tests/shots.sh` render deterministic 2x PNG captures of the pill, 2x2 Overview, Launcher and Waiting scenes across `graphite`, `liquid` and `noir` finishes (tint and solid).
+- **Left out in the L4b MVP** (deferred to L5/L6): full pages other than Waiting (AI Usage, Day, Now Playing, Timer, Alarm, System, Clipboard, Emoji), the Settings window, `TopNotch` hardware mode, runtime `ngl` renderer toggle, resting pill opacity, and automatic execution of `islandcast-omarchy-setup`.
 
 ## Island socket
 

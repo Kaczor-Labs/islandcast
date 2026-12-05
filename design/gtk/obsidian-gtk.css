@@ -17,6 +17,7 @@
 @define-color obsidian_selection rgba(255, 255, 255, 0.22);
 @define-color obsidian_hover_wash rgba(255, 255, 255, 0.04);
 @define-color obsidian_active_wash rgba(255, 255, 255, 0.06);
+@define-color obsidian_scrollbar_thumb rgba(255, 255, 255, 0.28);
 @define-color obsidian_glass_muted_foreground #c2c5cb;
 @define-color obsidian_glass_destructive #ffb3b3;
 @define-color obsidian_glass_hover rgba(255, 255, 255, 0.08);
@@ -93,6 +94,18 @@
 @define-color obsidian_noir_glass_edge rgba(255, 255, 255, 0.13);
 @define-color obsidian_noir_glass_rule rgba(255, 255, 255, 0.1);
 
+/* Root window resets */
+window.ic-envelope {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  border: none;
+}
+window.ic-settings {
+  background-image: none;
+  box-shadow: none;
+}
+
 /* Type */
 .obsidian-graphite,
 .obsidian-liquid,
@@ -113,7 +126,7 @@
 .obsidian-graphite.bar-tint {
   background-color: @obsidian_graphite_glass_bar;
   border: 1px solid @obsidian_graphite_glass_edge;
-  box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_graphite_edge_light;
   color: @obsidian_foreground_strong;
 }
 .pane-tint,
@@ -121,7 +134,7 @@
 .obsidian-graphite.pane-tint {
   background-color: @obsidian_graphite_glass_pane;
   border: 1px solid @obsidian_graphite_glass_edge;
-  box-shadow: 0 30px 70px -26px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 30px 70px -26px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_graphite_edge_light_strong;
   color: @obsidian_foreground_strong;
 }
 .bar-solid,
@@ -155,6 +168,19 @@
   border: 1px solid @obsidian_graphite_border;
   box-shadow: inset 0 1px 0 @obsidian_graphite_edge_light;
 }
+.obsidian-graphite .pane-tint .bento-tile,
+.obsidian-graphite.pane-tint .bento-tile,
+.obsidian-graphite .pane-solid .bento-tile,
+.obsidian-graphite.pane-solid .bento-tile {
+  background-color: @obsidian_hover_wash;
+  border: 1px solid @obsidian_graphite_border;
+  box-shadow: inset 0 1px 0 @obsidian_graphite_edge_light;
+}
+.keycap,
+.obsidian-graphite .keycap,
+.obsidian-graphite.keycap {
+  border: 1px solid @obsidian_graphite_border_strong;
+}
 separator,
 .obsidian-graphite separator {
   background-color: @obsidian_graphite_glass_rule;
@@ -176,14 +202,14 @@ progressbar.usage-bar.horizontal > trough,
 .obsidian-liquid.bar-tint {
   background-color: @obsidian_liquid_glass_bar;
   border: 1px solid @obsidian_liquid_glass_edge;
-  box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_liquid_edge_light;
   color: @obsidian_foreground_strong;
 }
 .obsidian-liquid .pane-tint,
 .obsidian-liquid.pane-tint {
   background-color: @obsidian_liquid_glass_pane;
   border: 1px solid @obsidian_liquid_glass_edge;
-  box-shadow: 0 36px 90px -24px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 36px 90px -24px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_liquid_edge_light_strong;
   color: @obsidian_foreground_strong;
 }
 .obsidian-liquid .bar-solid,
@@ -213,6 +239,18 @@ progressbar.usage-bar.horizontal > trough,
   border: 1px solid @obsidian_liquid_border;
   box-shadow: inset 0 1px 0 @obsidian_liquid_edge_light;
 }
+.obsidian-liquid .pane-tint .bento-tile,
+.obsidian-liquid.pane-tint .bento-tile,
+.obsidian-liquid .pane-solid .bento-tile,
+.obsidian-liquid.pane-solid .bento-tile {
+  background-color: @obsidian_hover_wash;
+  border: 1px solid @obsidian_liquid_border;
+  box-shadow: inset 0 1px 0 @obsidian_liquid_edge_light;
+}
+.obsidian-liquid .keycap,
+.obsidian-liquid.keycap {
+  border: 1px solid @obsidian_liquid_border_strong;
+}
 .obsidian-liquid separator {
   background-color: @obsidian_liquid_glass_rule;
   min-width: 1px;
@@ -232,14 +270,14 @@ progressbar.usage-bar.horizontal > trough,
 .obsidian-noir.bar-tint {
   background-color: @obsidian_noir_glass_bar;
   border: 1px solid @obsidian_noir_glass_edge;
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_noir_edge_light;
   color: @obsidian_foreground_strong;
 }
 .obsidian-noir .pane-tint,
 .obsidian-noir.pane-tint {
   background-color: @obsidian_noir_glass_pane;
   border: 1px solid @obsidian_noir_glass_edge;
-  box-shadow: 0 28px 72px -20px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 28px 72px -20px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_noir_edge_light_strong;
   color: @obsidian_foreground_strong;
 }
 .obsidian-noir .bar-solid,
@@ -268,6 +306,18 @@ progressbar.usage-bar.horizontal > trough,
   background-color: @obsidian_noir_surface_2;
   border: 1px solid @obsidian_noir_border;
   box-shadow: inset 0 1px 0 @obsidian_noir_edge_light;
+}
+.obsidian-noir .pane-tint .bento-tile,
+.obsidian-noir.pane-tint .bento-tile,
+.obsidian-noir .pane-solid .bento-tile,
+.obsidian-noir.pane-solid .bento-tile {
+  background-color: @obsidian_hover_wash;
+  border: 1px solid @obsidian_noir_border;
+  box-shadow: inset 0 1px 0 @obsidian_noir_edge_light;
+}
+.obsidian-noir .keycap,
+.obsidian-noir.keycap {
+  border: 1px solid @obsidian_noir_border_strong;
 }
 .obsidian-noir separator {
   background-color: @obsidian_noir_glass_rule;
@@ -407,11 +457,23 @@ selection {
   background-color: @obsidian_row_selected;
   color: @obsidian_foreground_strong;
 }
+.solid-row.cursor {
+  background-color: @obsidian_glass_cursor;
+  color: @obsidian_foreground_strong;
+}
+.solid-row.destructive:selected {
+  background-color: @obsidian_red_dim;
+  color: @obsidian_red;
+}
+.solid-row.destructive.cursor {
+  background-color: @obsidian_glass_destructive_wash;
+  color: @obsidian_glass_destructive;
+}
 
-/* Badges */
+/* Badges and status dots */
 .badge {
   border-radius: 9999px;
-  padding: 2px 8px;
+  padding: 2px 7px;
 }
 .badge.ok {
   background-color: @obsidian_green_dim;
@@ -428,10 +490,29 @@ selection {
   border: 1px solid @obsidian_red_border;
   color: @obsidian_red;
 }
+.status-dot {
+  min-width: 7px;
+  min-height: 7px;
+  border-radius: 9999px;
+  background-color: @obsidian_foreground;
+}
+.status-dot.ok {
+  background-color: @obsidian_green;
+}
+.status-dot.warning {
+  background-color: @obsidian_yellow;
+}
+.status-dot.critical {
+  background-color: @obsidian_red;
+}
 
 /* Shapes and spacing */
 .pill {
   border-radius: 9999px;
+  padding: 0;
+  min-height: 24px;
+}
+.pill.active {
   padding: 4px 12px;
   min-height: 32px;
 }
@@ -439,8 +520,8 @@ selection {
   border-radius: 26px;
 }
 .bento {
-  border-spacing: 8px;
-  padding: 8px;
+  border-spacing: 0;
+  padding: 0;
 }
 .bento-tile {
   border-radius: 12px;
@@ -448,27 +529,39 @@ selection {
 }
 .launcher {
   border-radius: 26px;
-  padding: 8px;
-  border-spacing: 2px;
+  padding: 0;
+  border-spacing: 0;
 }
 .launcher-row {
   border-radius: 8px;
-  padding: 8px 12px;
-  min-height: 36px;
+  padding: 4px 8px;
+  min-height: 28px;
 }
 .keycap {
+  background-color: @obsidian_active_wash;
   border-radius: 4px;
-  padding: 0 4px;
+  padding: 1px 6px;
+  min-height: 18px;
 }
 
 /* AI Usage bar */
 progressbar.usage-bar.horizontal > trough {
   min-height: 6px;
   border-radius: 9999px;
+  border: none;
+  background-image: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
 }
 progressbar.usage-bar.horizontal > trough > progress {
   min-height: 6px;
   border-radius: 9999px;
+  border: none;
+  background-image: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
   background-color: @obsidian_foreground_strong;
 }
 progressbar.usage-bar.ok.horizontal > trough > progress {
@@ -481,11 +574,132 @@ progressbar.usage-bar.critical.horizontal > trough > progress {
   background-color: @obsidian_red;
 }
 
+/* Cairo settled shadow cap and morph reset */
+.cairo-renderer .bar-tint,
+.cairo-renderer.bar-tint {
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_graphite_edge_light;
+}
+.cairo-renderer .pane-tint,
+.cairo-renderer.pane-tint {
+  box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_graphite_edge_light_strong;
+}
+.cairo-renderer .obsidian-graphite .bar-tint,
+.cairo-renderer .obsidian-graphite.bar-tint {
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_graphite_edge_light;
+}
+.cairo-renderer .obsidian-graphite .pane-tint,
+.cairo-renderer .obsidian-graphite.pane-tint {
+  box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_graphite_edge_light_strong;
+}
+.cairo-renderer .obsidian-liquid .bar-tint,
+.cairo-renderer .obsidian-liquid.bar-tint {
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_liquid_edge_light;
+}
+.cairo-renderer .obsidian-liquid .pane-tint,
+.cairo-renderer .obsidian-liquid.pane-tint {
+  box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_liquid_edge_light_strong;
+}
+.cairo-renderer .obsidian-noir .bar-tint,
+.cairo-renderer .obsidian-noir.bar-tint {
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_noir_edge_light;
+}
+.cairo-renderer .obsidian-noir .pane-tint,
+.cairo-renderer .obsidian-noir.pane-tint {
+  box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_noir_edge_light_strong;
+}
+.morphing,
+.obsidian-graphite .morphing,
+.obsidian-liquid .morphing,
+.obsidian-noir .morphing {
+  box-shadow: none;
+}
+
 /* Controls */
+entry.ic-search {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  color: @obsidian_foreground_strong;
+  min-height: 40px;
+  padding: 0;
+}
+entry.ic-search placeholder,
+entry.ic-search > text > placeholder {
+  color: @obsidian_muted_foreground;
+  opacity: 1;
+}
+list.ic-launcher-list,
+list.launcher {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+}
+list.ic-launcher-list > row,
+list.launcher > row {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+scrollbar,
+scrollbar > range > trough {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  padding: 2px;
+}
+scrollbar > range > trough > slider {
+  background-color: @obsidian_scrollbar_thumb;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 9999px;
+  min-width: 4px;
+  min-height: 24px;
+}
+overshoot,
+undershoot {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+}
+button.ic-ghost {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  color: @obsidian_foreground;
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+button.ic-ghost:hover {
+  background-color: @obsidian_glass_hover;
+  color: @obsidian_foreground_strong;
+}
+button.ic-ghost:active {
+  background-color: @obsidian_glass_pressed;
+  color: @obsidian_foreground_strong;
+}
 button.primary {
   background-color: @obsidian_primary;
+  background-image: none;
+  border: none;
+  box-shadow: none;
   color: @obsidian_primary_foreground;
   border-radius: 8px;
+  padding: 0 12px;
+  min-height: 28px;
+  font-weight: 600;
+}
+button.primary:hover {
+  background-color: @obsidian_primary_pressed;
 }
 button.primary:active {
   background-color: @obsidian_primary_pressed;
@@ -501,4 +715,7 @@ progressbar:disabled {
 *:focus:focus-visible {
   outline: 2px solid @obsidian_ring;
   outline-offset: 1px;
+}
+entry.ic-search:focus:focus-visible {
+  outline: none;
 }

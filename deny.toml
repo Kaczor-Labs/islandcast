@@ -29,4 +29,6 @@ exceptions = [
   { crate = "cssparser-macros", allow = ["MPL-2.0"] },    # cssparser
   { crate = "dtoa-short", allow = ["MPL-2.0"] },          # cssparser
   { crate = "selectors", allow = ["MPL-2.0"] },           # scraper, used by islandcast-core
+  # system-deps / cfg-expr, pulled by gtk4-rs behind islandcast-linux-ui's gtk feature.
+  { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
 ]
