@@ -149,7 +149,7 @@ class HyprlandTest(unittest.TestCase):
         self.assertEqual(re.findall(r"(\w+) = ", blur), [
             "enabled", "size", "passes", "new_optimizations", "xray", "contrast", "brightness", "noise", "vibrancy",
             "vibrancy_darkness", "popups"])
-        self.assertIn('hl.layer_rule({ match = { namespace = "^islandcast$" }, blur = true, ignore_alpha = 0.3 })', lua)
+        self.assertIn('hl.layer_rule({ match = { namespace = "^islandcast$" }, blur = true, ignore_alpha = 0.2 })', lua)
 
     def test_bindings_follow_the_owner_decisions(self):
         lines = (HERE / "hypr" / "bindings.example.lua").read_text().splitlines()

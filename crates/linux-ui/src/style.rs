@@ -13,33 +13,7 @@ pub const BACKDROP_RESET_CSS: &str =
 
 pub const PROVIDER_PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_USER + 1;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Finish {
-    #[default]
-    Graphite,
-    Liquid,
-    Noir,
-}
-
-impl Finish {
-    pub const ALL: [Self; 3] = [Self::Graphite, Self::Liquid, Self::Noir];
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Graphite => "graphite",
-            Self::Liquid => "liquid",
-            Self::Noir => "noir",
-        }
-    }
-
-    pub fn css_class(self) -> &'static str {
-        match self {
-            Self::Graphite => "obsidian-graphite",
-            Self::Liquid => "obsidian-liquid",
-            Self::Noir => "obsidian-noir",
-        }
-    }
-}
+pub use crate::settings_store::Finish;
 
 pub fn apply_finish_class(widget: &impl IsA<gtk4::Widget>, finish: Finish) {
     for candidate in Finish::ALL {

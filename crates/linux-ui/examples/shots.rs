@@ -1,4 +1,4 @@
-//! Deterministic 2x PNG snapshot harness for Islandcast Linux GTK4 MVP surfaces.
+//! Deterministic 2x PNG snapshot harness for Islandcast Linux GTK4 surfaces (L4b + L5b + L6).
 //! Builds every scene from fixed in-memory fixtures (zero user data) and renders via
 //! `gtk4::WidgetPaintable` -> `gtk4::Snapshot` -> `gsk::CairoRenderer::render_texture`.
 
@@ -7,26 +7,59 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk4::gdk;
 use gtk4::prelude::*;
 use gtk4::{graphene, gsk};
+use islandcast_core::ai_usage::{Provider, Report, Window};
+use islandcast_core::alarm::{Alarms, Clock as AlarmClock, Spec as AlarmSpec};
+use islandcast_core::day::LocalClock;
+use islandcast_core::day::agenda::DayEvent;
 use islandcast_core::ipc::{Board, PushEvent, Tone};
 use islandcast_core::island::Appearance;
+use islandcast_core::system_monitor::{
+    DiskReading, HotSet, MemoryPressure, MemoryReading, NetworkRate, Snapshot as SystemSnapshot,
+    TopProcess, Volume, VolumeFlags,
+};
+use islandcast_core::timer::{Spec as TimerSpec, Timer};
+use islandcast_linux::data_control::Clip;
+use islandcast_linux::dbus_model::{
+    Battery, BatteryState, Device as BluezDevice, PlaybackStatus, Player, Track, UdisksMount,
+};
 use islandcast_linux::desktop::DesktopEntry;
+use islandcast_linux::omarchy::{Omarchy, Shell};
+use islandcast_linux_ui::ai_usage_model::ProviderUsage;
+use islandcast_linux_ui::clipboard_store::ClipboardStore;
+use islandcast_linux_ui::dbus::{HardwareSnapshot, MprisState};
+use islandcast_linux_ui::emoji_store::EmojiState;
+use islandcast_linux_ui::ics::CalendarEntry;
 use islandcast_linux_ui::island::morph::{Frame, IslandOutline};
 use islandcast_linux_ui::island::region::{
     ENVELOPE_H, ENVELOPE_W, LayoutMode, PANEL_MAX_H, PANEL_MAX_W, centered_rect,
 };
 use islandcast_linux_ui::island::surface::SurfaceMode;
+use islandcast_linux_ui::pages::ai_usage::{AiUsageCallbacks, build_ai_usage_widget};
+use islandcast_linux_ui::pages::clipboard::{ClipboardCallbacks, ClipboardView};
+use islandcast_linux_ui::pages::day::{DayCallbacks, build_day_widget};
+use islandcast_linux_ui::pages::emoji::{EmojiCallbacks, EmojiView};
 use islandcast_linux_ui::pages::launcher::{COMPACT_HEIGHT, LauncherOutcome, LauncherView};
-use islandcast_linux_ui::pages::overview::build_overview_widget;
+use islandcast_linux_ui::pages::now_playing::{NowPlayingCallbacks, build_now_playing_widget};
+use islandcast_linux_ui::pages::overview::{OverviewData, build_overview_with_data};
 use islandcast_linux_ui::pages::pill::{build_pill_widget, pill_rect};
+use islandcast_linux_ui::pages::settings::{
+    SETTINGS_HEIGHT, SETTINGS_WIDTH, SettingsCallbacks, SettingsSection, build_settings_content,
+};
+use islandcast_linux_ui::pages::system::{SystemCallbacks, build_system_widget};
+use islandcast_linux_ui::pages::timer_alarm::{
+    TimerAlarmCallbacks, TimerAlarmTab, build_timer_alarm_widget,
+};
 use islandcast_linux_ui::pages::waiting::{WaitingCallbacks, build_waiting_widget};
+use islandcast_linux_ui::settings_store::AppSettings;
 use islandcast_linux_ui::style::{Finish, install_styles};
 
 const SCALE: f32 = 2.0;
+const FIXED_NOW: i64 = 1_796_464_800; // 2026-12-05T10:00:00Z
 
 #[derive(Clone, Copy)]
 enum Scene {
@@ -36,16 +69,33 @@ enum Scene {
     LauncherEmpty,
     LauncherResults,
     Waiting,
+    Clipboard,
+    Emoji,
+    AiUsage,
+    NowPlaying,
+    Timer,
+    Alarm,
+    System,
+    Day,
+    Settings,
 }
 
 impl Scene {
-    const ALL: [Self; 6] = [
+    const ISLAND_ALL: [Self; 14] = [
         Self::PillBare,
         Self::PillActivePush,
         Self::Overview2x2,
         Self::LauncherEmpty,
         Self::LauncherResults,
         Self::Waiting,
+        Self::Clipboard,
+        Self::Emoji,
+        Self::AiUsage,
+        Self::NowPlaying,
+        Self::Timer,
+        Self::Alarm,
+        Self::System,
+        Self::Day,
     ];
 
     fn slug(self) -> &'static str {
@@ -56,7 +106,26 @@ impl Scene {
             Self::LauncherEmpty => "launcher-empty",
             Self::LauncherResults => "launcher-results",
             Self::Waiting => "waiting",
+            Self::Clipboard => "clipboard",
+            Self::Emoji => "emoji",
+            Self::AiUsage => "ai-usage",
+            Self::NowPlaying => "now-playing",
+            Self::Timer => "timer",
+            Self::Alarm => "alarm",
+            Self::System => "system",
+            Self::Day => "day",
+            Self::Settings => "settings",
         }
+    }
+}
+
+struct FixedClock;
+impl AlarmClock for FixedClock {
+    fn now(&self) -> i64 {
+        FIXED_NOW
+    }
+    fn offset(&self, _unix: i64) -> i32 {
+        0
     }
 }
 
@@ -86,7 +155,7 @@ fn fixture_board() -> Board {
         PushEvent::Alert {
             id: "pr-295".into(),
             source: "ci".into(),
-            title: "Review requested on Linux GTK4 MVP".into(),
+            title: "Review requested on Linux GTK4 UI".into(),
             detail: Some("Cross-family QA ready for inspection".into()),
             target_url: Some("https://example.com/pull/295".into()),
             tone: Tone::Warning,
@@ -123,11 +192,250 @@ fn fixture_desktop_entries() -> Vec<DesktopEntry> {
     ]
 }
 
+fn fixture_ai_usage() -> Vec<ProviderUsage> {
+    vec![
+        ProviderUsage {
+            provider: Provider::Claude,
+            label: "Claude".into(),
+            plan: Some("Max".into()),
+            status_text: None,
+            auth_help: None,
+            stale: false,
+            report: Some(Report {
+                binary_path: "omarchy-agent-usage-claude".into(),
+                observed_at: FIXED_NOW,
+                plan: Some("Max".into()),
+                windows: vec![
+                    Window {
+                        period_type: "session".into(),
+                        label: "Session (5-hour)".into(),
+                        used_percent: 38.0,
+                        remaining_percent: 62.0,
+                        starts_at: Some(FIXED_NOW - 7_200),
+                        resets_at: Some(FIXED_NOW + 10_800),
+                        minutes: Some(300),
+                    },
+                    Window {
+                        period_type: "weekly".into(),
+                        label: "Weekly (7-day)".into(),
+                        used_percent: 21.0,
+                        remaining_percent: 79.0,
+                        starts_at: None,
+                        resets_at: Some(FIXED_NOW + 345_600),
+                        minutes: Some(10_080),
+                    },
+                ],
+            }),
+        },
+        ProviderUsage {
+            provider: Provider::Antigravity,
+            label: "Gemini".into(),
+            plan: Some("Ultra".into()),
+            status_text: None,
+            auth_help: None,
+            stale: false,
+            report: Some(Report {
+                binary_path: "omarchy-agent-usage-agy".into(),
+                observed_at: FIXED_NOW,
+                plan: Some("Ultra".into()),
+                windows: vec![Window {
+                    period_type: "daily".into(),
+                    label: "Daily Quota".into(),
+                    used_percent: 78.0,
+                    remaining_percent: 22.0,
+                    starts_at: Some(FIXED_NOW - 43_200),
+                    resets_at: Some(FIXED_NOW + 43_200),
+                    minutes: Some(1_440),
+                }],
+            }),
+        },
+    ]
+}
+
+fn fixture_mpris() -> MprisState {
+    MprisState {
+        bus_name: "org.mpris.MediaPlayer2.spotify".into(),
+        player: Player {
+            status: PlaybackStatus::Playing,
+            track: Track {
+                id: "/track/1".into(),
+                title: "Midnight City".into(),
+                artists: vec!["M83".into()],
+                album: "Hurry Up, We're Dreaming".into(),
+                art_url: String::new(),
+                length: Some(Duration::from_secs(243)),
+            },
+            position: Some(Duration::from_secs(102)),
+            rate: 1.0,
+            can_go_next: true,
+            can_go_previous: true,
+            can_play: true,
+            can_pause: true,
+            can_seek: true,
+            can_control: true,
+        },
+        updated_at: Instant::now(),
+    }
+}
+
+fn fixture_system_snapshot() -> SystemSnapshot {
+    SystemSnapshot {
+        cpu: Some(0.24),
+        memory: MemoryReading {
+            used: 9 * 1024 * 1024 * 1024,
+            total: 16 * 1024 * 1024 * 1024,
+            pressure: MemoryPressure::Normal,
+        },
+        disk: Some(DiskReading {
+            total: 250 * 1_000_000_000,
+            free: 112 * 1_000_000_000,
+        }),
+        network: Some(NetworkRate {
+            down: 1_450_000,
+            up: 182_000,
+        }),
+        top: vec![
+            TopProcess {
+                pid: 412,
+                name: "Hyprland".into(),
+                cpu: 0.082,
+                footprint: 340 * 1024 * 1024,
+            },
+            TopProcess {
+                pid: 1204,
+                name: "islandcast-ui".into(),
+                cpu: 0.004,
+                footprint: 44 * 1024 * 1024,
+            },
+            TopProcess {
+                pid: 1850,
+                name: "ghostty".into(),
+                cpu: 0.031,
+                footprint: 210 * 1024 * 1024,
+            },
+        ],
+        volumes: Vec::new(),
+        hot: HotSet::default(),
+    }
+}
+
+fn fixture_hardware() -> HardwareSnapshot {
+    HardwareSnapshot {
+        battery: Some(Battery {
+            kind: 2,
+            present: true,
+            percentage: 82.0,
+            state: BatteryState::Discharging,
+            time_to_empty: Some(Duration::from_secs(21_600)),
+            time_to_full: None,
+            warning: Default::default(),
+            icon_name: "battery-good-symbolic".into(),
+        }),
+        active_power_profile: Some("balanced".into()),
+        power_profiles: vec![
+            "power-saver".into(),
+            "balanced".into(),
+            "performance".into(),
+        ],
+        bluetooth_devices: {
+            let mut d1 = BluezDevice::default();
+            d1.path = "/org/bluez/hci0/dev_AA_BB".into();
+            d1.address = "AA:BB:CC:DD:EE:FF".into();
+            d1.name = "AirPods Pro".into();
+            d1.connected = true;
+            d1.paired = true;
+            d1.icon = "audio-headset".into();
+            d1.battery = Some(88);
+
+            let mut d2 = BluezDevice::default();
+            d2.path = "/org/bluez/hci0/dev_11_22".into();
+            d2.address = "11:22:33:44:55:66".into();
+            d2.name = "MX Master 3S".into();
+            d2.connected = false;
+            d2.paired = true;
+            d2.icon = "input-mouse".into();
+            d2.battery = Some(64);
+            vec![d1, d2]
+        },
+        removable_mounts: vec![UdisksMount {
+            block: "/org/freedesktop/UDisks2/block_devices/sda1".into(),
+            drive: Some("/org/freedesktop/UDisks2/drives/usb0".into()),
+            device: "/dev/sda1".into(),
+            can_power_off: true,
+            volume: Volume {
+                flags: VolumeFlags {
+                    ejectable: Some(true),
+                    internal: Some(false),
+                    local: Some(true),
+                    root: Some(false),
+                },
+                path: "/run/media/backup".into(),
+                name: "Backup SSD".into(),
+            },
+        }],
+    }
+}
+
+fn fixture_calendar() -> Vec<CalendarEntry> {
+    vec![
+        CalendarEntry {
+            event: DayEvent {
+                id: "ev-1".into(),
+                title: "Design Sync".into(),
+                start_unix: FIXED_NOW + 1_200,
+                end_unix: FIXED_NOW + 3_000,
+                is_all_day: false,
+            },
+            join_url: Some("https://meet.example.com/design-sync".into()),
+            location: Some("Video Room".into()),
+        },
+        CalendarEntry {
+            event: DayEvent {
+                id: "ev-2".into(),
+                title: "Linux Release Check".into(),
+                start_unix: FIXED_NOW + 7_200,
+                end_unix: FIXED_NOW + 10_800,
+                is_all_day: false,
+            },
+            join_url: None,
+            location: Some("Terminal".into()),
+        },
+    ]
+}
+
 fn build_scene_widget(
     scene: Scene,
     finish: Finish,
     surface: SurfaceMode,
-) -> (gtk4::Overlay, PathBuf) {
+    scratch: &std::path::Path,
+) -> (gtk4::Widget, PathBuf, i32, i32) {
+    if matches!(scene, Scene::Settings) {
+        let s = AppSettings {
+            finish,
+            ..Default::default()
+        };
+        let omarchy = Omarchy {
+            colors: None,
+            shell: Some(Shell {
+                disabled_plugins: vec!["omarchy.clipboard".into(), "omarchy.emojis".into()],
+                bar_widgets: Some(vec!["omarchy.audio".into(), "omarchy.clock".into()]),
+            }),
+        };
+        let content = build_settings_content(
+            Rc::new(RefCell::new(s)),
+            vec!["eDP-1".into(), "DP-1".into()],
+            omarchy,
+            SettingsSection::General,
+            SettingsCallbacks {
+                on_change: Rc::new(|_| {}),
+                on_clear_clipboard: Rc::new(|| {}),
+            },
+        );
+        content.set_size_request(SETTINGS_WIDTH, SETTINGS_HEIGHT);
+        let name = PathBuf::from(format!("settings-{}-solid.png", finish.slug()));
+        return (content.upcast(), name, SETTINGS_WIDTH, SETTINGS_HEIGHT);
+    }
+
     let overlay = gtk4::Overlay::new();
     overlay.set_size_request(ENVELOPE_W, ENVELOPE_H);
 
@@ -153,6 +461,8 @@ fn build_scene_widget(
     let mode = LayoutMode::Floating;
     let appearance = Appearance::linux_default();
     let board = fixture_board();
+    let ai = fixture_ai_usage();
+    let mpris = fixture_mpris();
     let noop_tile: Rc<dyn Fn(u8)> = Rc::new(|_| {});
     let noop_outcome: Rc<dyn Fn(LauncherOutcome)> = Rc::new(|_| {});
 
@@ -172,7 +482,15 @@ fn build_scene_widget(
         }
         Scene::Overview2x2 => {
             let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode);
-            let w = build_overview_widget(&board, finish, surface, noop_tile);
+            let data = OverviewData {
+                board: &board,
+                ai_usage: &ai,
+                mpris: Some(&mpris),
+                timer_summary: Some("14:32".into()),
+                alarm_count: 2,
+                clipboard_count: 18,
+            };
+            let w = build_overview_with_data(&data, finish, surface, noop_tile, Rc::new(|_| {}));
             outline.set_child(Some(&w));
             outline.snap(Frame::panel(rect));
         }
@@ -210,6 +528,168 @@ fn build_scene_widget(
             outline.set_child(Some(&w));
             outline.snap(Frame::panel(rect));
         }
+        Scene::Clipboard => {
+            let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode);
+            let mut store = ClipboardStore::open(scratch.join("clip"), 50, 30);
+            store.clear_all();
+            store.push_clip(
+                Clip::Text("cargo test --workspace --locked".into()),
+                FIXED_NOW - 120,
+            );
+            store.push_clip(
+                Clip::Text("https://github.com/Kaczor-Labs/islandcast".into()),
+                FIXED_NOW - 60,
+            );
+            store.push_clip(Clip::Text("#86d39b".into()), FIXED_NOW - 30);
+            if let Some(first_id) = store.items().first().map(|i| i.id) {
+                store.toggle_pin(first_id);
+            }
+            let view = ClipboardView::new(
+                Rc::new(RefCell::new(store)),
+                finish,
+                surface,
+                ClipboardCallbacks {
+                    on_back: Rc::new(|| {}),
+                    on_paste_item: Rc::new(|_| {}),
+                    on_mutated: Rc::new(|| {}),
+                },
+            );
+            outline.set_child(Some(&view.root));
+            outline.snap(Frame::panel(rect));
+        }
+        Scene::Emoji => {
+            let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode);
+            let mut st = EmojiState::open(scratch.join("emoji.json"));
+            st.record_use("🔥", FIXED_NOW);
+            st.record_use("🚀", FIXED_NOW);
+            let view = EmojiView::new(
+                Rc::new(RefCell::new(st)),
+                finish,
+                surface,
+                EmojiCallbacks {
+                    on_back: Rc::new(|| {}),
+                    on_pick: Rc::new(|_, _| {}),
+                },
+            );
+            outline.set_child(Some(&view.root));
+            outline.snap(Frame::panel(rect));
+        }
+        Scene::AiUsage => {
+            let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode);
+            let w = build_ai_usage_widget(
+                &ai,
+                false,
+                FIXED_NOW,
+                finish,
+                surface,
+                AiUsageCallbacks {
+                    on_back: Rc::new(|| {}),
+                    on_refresh: Rc::new(|| {}),
+                },
+            );
+            outline.set_child(Some(&w));
+            outline.snap(Frame::panel(rect));
+        }
+        Scene::NowPlaying => {
+            let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode);
+            let w = build_now_playing_widget(
+                Some(&mpris),
+                finish,
+                surface,
+                NowPlayingCallbacks {
+                    on_back: Rc::new(|| {}),
+                    on_prev: Rc::new(|| {}),
+                    on_play_pause: Rc::new(|| {}),
+                    on_next: Rc::new(|| {}),
+                },
+            );
+            outline.set_child(Some(&w));
+            outline.snap(Frame::panel(rect));
+        }
+        Scene::Timer | Scene::Alarm => {
+            let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode);
+            let mut timer = Timer::default();
+            if let Ok(spec) = "15m Deep Focus".parse::<TimerSpec>() {
+                timer.start(spec, Duration::from_secs(0));
+            }
+            let mut alarms = Alarms::new(Vec::new(), &FixedClock);
+            if let Ok(spec) = "07:30 Standup weekdays".parse::<AlarmSpec>() {
+                let _ = alarms.add(spec, &FixedClock);
+            }
+            if let Ok(spec) = "18:00 Stretch".parse::<AlarmSpec>() {
+                let _ = alarms.add(spec, &FixedClock);
+            }
+            let tab = if matches!(scene, Scene::Timer) {
+                TimerAlarmTab::Timer
+            } else {
+                TimerAlarmTab::Alarms
+            };
+            let w = build_timer_alarm_widget(
+                tab,
+                &timer,
+                Duration::from_secs(28),
+                alarms.list(),
+                None,
+                finish,
+                surface,
+                TimerAlarmCallbacks {
+                    on_back: Rc::new(|| {}),
+                    on_select_tab: Rc::new(|_| {}),
+                    on_start_timer: Rc::new(|_| {}),
+                    on_toggle_timer: Rc::new(|| {}),
+                    on_add_minute: Rc::new(|| {}),
+                    on_reset_timer: Rc::new(|| {}),
+                    on_stop_timer: Rc::new(|| {}),
+                    on_add_alarm: Rc::new(|_| {}),
+                    on_toggle_alarm: Rc::new(|_, _| {}),
+                    on_delete_alarm: Rc::new(|_| {}),
+                    on_snooze_alarm: Rc::new(|| {}),
+                    on_dismiss_alarm: Rc::new(|| {}),
+                },
+            );
+            outline.set_child(Some(&w));
+            outline.snap(Frame::panel(rect));
+        }
+        Scene::System => {
+            let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode);
+            let snap = fixture_system_snapshot();
+            let hw = fixture_hardware();
+            let w = build_system_widget(
+                Some(&snap),
+                &hw,
+                finish,
+                surface,
+                SystemCallbacks {
+                    on_back: Rc::new(|| {}),
+                    on_volume: Rc::new(|_| {}),
+                    on_brightness: Rc::new(|_| {}),
+                    on_power_profile: Rc::new(|_| {}),
+                    on_bluetooth_toggle: Rc::new(|_, _| {}),
+                    on_eject: Rc::new(|_| {}),
+                },
+            );
+            outline.set_child(Some(&w));
+            outline.snap(Frame::panel(rect));
+        }
+        Scene::Day => {
+            let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode);
+            let entries = fixture_calendar();
+            let clock = LocalClock::new("UTC", false);
+            let w = build_day_widget(
+                &entries,
+                FIXED_NOW,
+                &clock,
+                finish,
+                surface,
+                DayCallbacks {
+                    on_back: Rc::new(|| {}),
+                    on_open_settings: Rc::new(|| {}),
+                },
+            );
+            outline.set_child(Some(&w));
+            outline.snap(Frame::panel(rect));
+        }
+        Scene::Settings => unreachable!(),
     }
 
     overlay.add_overlay(&outline);
@@ -223,27 +703,24 @@ fn build_scene_widget(
         finish.slug(),
         surface_slug
     ));
-    (overlay, name)
+    (overlay.upcast(), name, ENVELOPE_W, ENVELOPE_H)
 }
 
 fn render_widget_2x(
     renderer: &gsk::CairoRenderer,
     widget: &impl IsA<gtk4::Widget>,
     dest: &PathBuf,
+    width: i32,
+    height: i32,
 ) -> Result<(), String> {
     let paintable = gtk4::WidgetPaintable::new(Some(widget));
     let snapshot = gtk4::Snapshot::new();
     snapshot.scale(SCALE, SCALE);
-    paintable.snapshot(&snapshot, f64::from(ENVELOPE_W), f64::from(ENVELOPE_H));
+    paintable.snapshot(&snapshot, f64::from(width), f64::from(height));
     let node = snapshot
         .to_node()
         .ok_or_else(|| format!("empty render node for {}", dest.display()))?;
-    let viewport = graphene::Rect::new(
-        0.0,
-        0.0,
-        ENVELOPE_W as f32 * SCALE,
-        ENVELOPE_H as f32 * SCALE,
-    );
+    let viewport = graphene::Rect::new(0.0, 0.0, width as f32 * SCALE, height as f32 * SCALE);
     let texture = renderer.render_texture(&node, Some(&viewport));
     texture
         .save_to_png(dest)
@@ -260,6 +737,8 @@ fn main() -> ExitCode {
         eprintln!("shots: cannot create {}: {err}", out_dir.display());
         return ExitCode::FAILURE;
     }
+
+    let scratch = tempfile::tempdir().expect("shots temp dir");
 
     // SAFETY: single-threaded, before GTK reads the environment.
     unsafe {
@@ -291,17 +770,20 @@ fn main() -> ExitCode {
     }
 
     let mut queue = Vec::new();
-    for scene in Scene::ALL {
+    for scene in Scene::ISLAND_ALL {
         for finish in Finish::ALL {
             for surface in [SurfaceMode::Glass, SurfaceMode::Solid] {
                 queue.push((scene, finish, surface));
             }
         }
     }
+    for finish in Finish::ALL {
+        queue.push((Scene::Settings, finish, SurfaceMode::Solid));
+    }
 
     let window = gtk4::Window::builder()
         .decorated(false)
-        .resizable(false)
+        .resizable(true)
         .default_width(ENVELOPE_W)
         .default_height(ENVELOPE_H)
         .build();
@@ -312,24 +794,28 @@ fn main() -> ExitCode {
     let main_loop = glib::MainLoop::new(None, false);
     queue.reverse();
     let queue_cell = Rc::new(RefCell::new(queue));
-    let current_file: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+    let current_job: Rc<RefCell<Option<(PathBuf, i32, i32)>>> = Rc::new(RefCell::new(None));
     let error_cell: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let ready_to_capture = Rc::new(RefCell::new(false));
+    let scratch_path = scratch.path().to_path_buf();
 
     let load_next = {
         let window = window.clone();
         let queue_cell = queue_cell.clone();
-        let current_file = current_file.clone();
+        let current_job = current_job.clone();
         let ready = ready_to_capture.clone();
         let out_dir = out_dir.clone();
+        let scratch_path = scratch_path.clone();
         Rc::new(move || -> bool {
             let next = queue_cell.borrow_mut().pop();
             let Some((scene, finish, surface)) = next else {
                 return false;
             };
-            let (widget, filename) = build_scene_widget(scene, finish, surface);
-            *current_file.borrow_mut() = Some(out_dir.join(filename));
+            let (widget, filename, w, h) =
+                build_scene_widget(scene, finish, surface, &scratch_path);
+            *current_job.borrow_mut() = Some((out_dir.join(filename), w, h));
             *ready.borrow_mut() = false;
+            window.set_default_size(w, h);
             window.set_child(Some(&widget));
             window.queue_resize();
             window.queue_draw();
@@ -345,7 +831,7 @@ fn main() -> ExitCode {
         let win_ref = window.clone();
         let loop_ref = main_loop.clone();
         let err_ref = error_cell.clone();
-        let file_ref = current_file.clone();
+        let job_ref = current_job.clone();
         let ready_ref = ready_to_capture.clone();
         let load_ref = load_next.clone();
         let renderer_rc = renderer_rc.clone();
@@ -353,7 +839,7 @@ fn main() -> ExitCode {
             let win_ref = win_ref.clone();
             let loop_ref = loop_ref.clone();
             let err_ref = err_ref.clone();
-            let file_ref = file_ref.clone();
+            let job_ref = job_ref.clone();
             let ready_ref = ready_ref.clone();
             let load_ref = load_ref.clone();
             let renderer_cb = renderer_rc.clone();
@@ -366,15 +852,14 @@ fn main() -> ExitCode {
                     return;
                 }
                 if !*ready_ref.borrow() {
-                    // Wait one painted frame after swapping scenes so every sub-widget allocates.
                     *ready_ref.borrow_mut() = true;
                     win_ref.queue_draw();
                     return;
                 }
-                let Some(dest) = file_ref.borrow_mut().take() else {
+                let Some((dest, w, h)) = job_ref.borrow_mut().take() else {
                     return;
                 };
-                if let Err(err) = render_widget_2x(&renderer_cb, &child, &dest) {
+                if let Err(err) = render_widget_2x(&renderer_cb, &child, &dest, w, h) {
                     *err_ref.borrow_mut() = Some(err);
                     win_ref.close();
                     loop_ref.quit();

@@ -1,6 +1,14 @@
+pub mod ai_usage;
+pub mod clipboard;
+pub mod day;
+pub mod emoji;
 pub mod launcher;
+pub mod now_playing;
 pub mod overview;
 pub mod pill;
+pub mod settings;
+pub mod system;
+pub mod timer_alarm;
 pub mod waiting;
 
 use gtk4::prelude::*;

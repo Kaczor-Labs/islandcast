@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -9,12 +10,20 @@ use islandcast_core::downloads_extras::inline::{Answer, Value};
 use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::launcher::palette::{Effect, Environment, Key, ListItem, Palette};
 use islandcast_core::launcher::shortcut::Modifiers;
+use islandcast_core::script_commands::ScriptCommand;
 use islandcast_linux::desktop::DesktopEntry;
+use islandcast_linux::hyprland::WindowCommand;
+use islandcast_linux::ipc::View as IpcView;
+use islandcast_linux::wayland_tools::Step;
 
 use crate::island::surface::SurfaceMode;
 use crate::launcher_model::{
-    CMD_OMARCHY_MENU, CMD_QUIT, CMD_WAITING, build_index, launch_spec_for_entry,
-    omarchy_menu_launch, spawn_detached,
+    CMD_AI_USAGE, CMD_ALARM, CMD_BRIGHTNESS_DOWN, CMD_BRIGHTNESS_UP, CMD_CAPTURE_SCREENSHOT,
+    CMD_CAPTURE_TEXT, CMD_CLIPBOARD, CMD_DAY, CMD_EMOJI, CMD_NOW_PLAYING, CMD_OMARCHY_MENU,
+    CMD_PICK_COLOR, CMD_POWER_BALANCED, CMD_POWER_PERFORMANCE, CMD_POWER_SAVER, CMD_QUIT,
+    CMD_SETTINGS, CMD_SYSTEM, CMD_TIMER, CMD_VOLUME_DOWN, CMD_VOLUME_MUTE, CMD_VOLUME_UP,
+    CMD_WAITING, build_index_with_scripts, launch_spec_for_entry, omarchy_menu_launch,
+    spawn_detached, window_command_for_id,
 };
 use crate::pages::apply_surface_classes;
 use crate::style::Finish;
@@ -22,12 +31,21 @@ use crate::style_tokens;
 
 pub const COMPACT_HEIGHT: i32 = 56;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LauncherOutcome {
     Stay,
     ResizeExpanded(bool),
     ClosePanel,
-    OpenWaiting,
+    OpenView(IpcView),
+    RunWindowCommand(WindowCommand),
+    CaptureText,
+    CaptureScreenshot,
+    PickColor,
+    Volume(Step),
+    Brightness(Step),
+    PowerProfile(String),
+    RunScript(PathBuf),
+    CopyText(String),
     QuitApp,
 }
 
@@ -43,6 +61,7 @@ pub struct LauncherView {
     primary_label: gtk4::Label,
     palette: Rc<RefCell<Palette>>,
     desktop_entries: Rc<RefCell<Vec<DesktopEntry>>>,
+    scripts: Rc<RefCell<Vec<ScriptCommand>>>,
     surface: SurfaceMode,
     suppress_query_signal: Rc<RefCell<bool>>,
 }
@@ -54,9 +73,20 @@ impl LauncherView {
         surface: SurfaceMode,
         on_outcome: Rc<dyn Fn(LauncherOutcome)>,
     ) -> Rc<Self> {
-        let index = build_index(&desktop_entries);
+        Self::with_scripts(desktop_entries, Vec::new(), finish, surface, on_outcome)
+    }
+
+    pub fn with_scripts(
+        desktop_entries: Vec<DesktopEntry>,
+        scripts: Vec<ScriptCommand>,
+        finish: Finish,
+        surface: SurfaceMode,
+        on_outcome: Rc<dyn Fn(LauncherOutcome)>,
+    ) -> Rc<Self> {
+        let index = build_index_with_scripts(&desktop_entries, &scripts);
         let palette = Rc::new(RefCell::new(Palette::new(index)));
         let desktop_entries = Rc::new(RefCell::new(desktop_entries));
+        let scripts = Rc::new(RefCell::new(scripts));
 
         let root = gtk4::Box::new(Orientation::Vertical, 0);
         root.add_css_class("island");
@@ -176,6 +206,7 @@ impl LauncherView {
             primary_label,
             palette,
             desktop_entries,
+            scripts,
             surface,
             suppress_query_signal: Rc::new(RefCell::new(false)),
         });
@@ -307,23 +338,48 @@ impl LauncherView {
                         }
                         outcome = LauncherOutcome::ClosePanel;
                     }
-                    CMD_WAITING => {
-                        outcome = LauncherOutcome::OpenWaiting;
+                    CMD_WAITING => outcome = LauncherOutcome::OpenView(IpcView::Waiting),
+                    CMD_CLIPBOARD => outcome = LauncherOutcome::OpenView(IpcView::Clipboard),
+                    CMD_EMOJI => outcome = LauncherOutcome::OpenView(IpcView::Emoji),
+                    CMD_AI_USAGE => outcome = LauncherOutcome::OpenView(IpcView::AiUsage),
+                    CMD_NOW_PLAYING => outcome = LauncherOutcome::OpenView(IpcView::NowPlaying),
+                    CMD_TIMER => outcome = LauncherOutcome::OpenView(IpcView::Timer),
+                    CMD_ALARM => outcome = LauncherOutcome::OpenView(IpcView::Alarm),
+                    CMD_SYSTEM => outcome = LauncherOutcome::OpenView(IpcView::System),
+                    CMD_DAY => outcome = LauncherOutcome::OpenView(IpcView::Day),
+                    CMD_SETTINGS => outcome = LauncherOutcome::OpenView(IpcView::Settings),
+                    CMD_CAPTURE_TEXT => outcome = LauncherOutcome::CaptureText,
+                    CMD_CAPTURE_SCREENSHOT => outcome = LauncherOutcome::CaptureScreenshot,
+                    CMD_PICK_COLOR => outcome = LauncherOutcome::PickColor,
+                    CMD_VOLUME_UP => outcome = LauncherOutcome::Volume(Step::Raise),
+                    CMD_VOLUME_DOWN => outcome = LauncherOutcome::Volume(Step::Lower),
+                    CMD_VOLUME_MUTE => outcome = LauncherOutcome::Volume(Step::MuteToggle),
+                    CMD_BRIGHTNESS_UP => outcome = LauncherOutcome::Brightness(Step::Raise),
+                    CMD_BRIGHTNESS_DOWN => outcome = LauncherOutcome::Brightness(Step::Lower),
+                    CMD_POWER_SAVER => {
+                        outcome = LauncherOutcome::PowerProfile("power-saver".to_owned());
                     }
-                    CMD_QUIT => {
-                        outcome = LauncherOutcome::QuitApp;
+                    CMD_POWER_BALANCED => {
+                        outcome = LauncherOutcome::PowerProfile("balanced".to_owned());
                     }
-                    _ => {
-                        outcome = LauncherOutcome::ClosePanel;
+                    CMD_POWER_PERFORMANCE => {
+                        outcome = LauncherOutcome::PowerProfile("performance".to_owned());
+                    }
+                    CMD_QUIT => outcome = LauncherOutcome::QuitApp,
+                    other => {
+                        if let Some(wcmd) = window_command_for_id(other) {
+                            outcome = LauncherOutcome::RunWindowCommand(wcmd);
+                        } else if let Some(script) =
+                            self.scripts.borrow().iter().find(|s| s.entry_id() == other)
+                        {
+                            outcome = LauncherOutcome::RunScript(script.path.clone());
+                        } else {
+                            outcome = LauncherOutcome::ClosePanel;
+                        }
                     }
                 },
                 Effect::Copy(text) => {
-                    if let Err(err) = islandcast_linux::wayland_tools::Tools::from_env()
-                        .copy(text.as_bytes(), None)
-                    {
-                        eprintln!("islandcast-ui: failed to copy to clipboard: {err}");
-                    }
-                    outcome = LauncherOutcome::ClosePanel;
+                    outcome = LauncherOutcome::CopyText(text);
                 }
                 Effect::Hide | Effect::HideAndPopToRoot => {
                     outcome = LauncherOutcome::ClosePanel;
@@ -519,6 +575,19 @@ fn row_icon_name(entry: &Entry) -> &'static str {
     match entry.id.as_str() {
         CMD_OMARCHY_MENU => "open-menu-symbolic",
         CMD_WAITING => "preferences-system-notifications-symbolic",
+        CMD_CLIPBOARD => "edit-paste-symbolic",
+        CMD_EMOJI => "face-smile-symbolic",
+        CMD_AI_USAGE => "utilities-system-monitor-symbolic",
+        CMD_NOW_PLAYING => "audio-x-generic-symbolic",
+        CMD_TIMER | CMD_ALARM => "alarm-symbolic",
+        CMD_SYSTEM => "computer-symbolic",
+        CMD_DAY => "x-office-calendar-symbolic",
+        CMD_SETTINGS => "emblem-system-symbolic",
+        CMD_CAPTURE_TEXT | CMD_CAPTURE_SCREENSHOT => "camera-photo-symbolic",
+        CMD_PICK_COLOR => "color-select-symbolic",
+        CMD_VOLUME_UP | CMD_VOLUME_DOWN | CMD_VOLUME_MUTE => "audio-volume-high-symbolic",
+        CMD_BRIGHTNESS_UP | CMD_BRIGHTNESS_DOWN => "display-brightness-symbolic",
+        CMD_POWER_SAVER | CMD_POWER_BALANCED | CMD_POWER_PERFORMANCE => "battery-good-symbolic",
         CMD_QUIT => "application-exit-symbolic",
         _ => match entry.kind {
             Kind::Application => "application-x-executable-symbolic",
