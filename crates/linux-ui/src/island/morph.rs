@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use glib::subclass::prelude::*;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
-use gtk4::{graphene, gsk};
+use gtk4::{gdk, graphene, gsk};
 use islandcast_core::island::spring::Morph;
 
 use crate::island::region::{ENVELOPE_H, ENVELOPE_W, RectInt};
@@ -131,6 +131,12 @@ mod imp {
         }
 
         fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+            // Keep the render tree non-empty so GTK still runs the Wayland frame commit and
+            // flushes wl_surface.set_input_region when the child is hidden (e.g. TopNotch Bare).
+            snapshot.append_color(
+                &gdk::RGBA::TRANSPARENT,
+                &graphene::Rect::new(0.0, 0.0, 1.0, 1.0),
+            );
             let Some(child) = self.child.borrow().clone() else {
                 return;
             };
@@ -334,5 +340,85 @@ fn set_class(widget: &gtk4::Widget, class: &str, on: bool) {
         widget.add_css_class(class);
     } else {
         widget.remove_css_class(class);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::island::region::LayoutMode;
+    use crate::island::surface::SurfaceMode;
+    use crate::pages::pill::{build_pill_for_activity, pill_rect_for_activity};
+    use crate::pages::test_support::{host, pump_until};
+    use crate::style::Finish;
+    use islandcast_core::island::Appearance;
+
+    fn snapshot_outline(win: &gtk4::Window, outline: &IslandOutline) -> Option<gsk::RenderNode> {
+        let snap = gtk4::Snapshot::new();
+        win.snapshot_child(outline, &snap);
+        snap.to_node()
+    }
+
+    fn wait_paint(win: &gtk4::Window) {
+        let clock = win.surface().expect("window surface").frame_clock();
+        let painted = Rc::new(Cell::new(false));
+        let flag = painted.clone();
+        let handler = clock.connect_after_paint(move |_| flag.set(true));
+        win.queue_draw();
+        assert!(pump_until(|| painted.get()));
+        clock.disconnect(handler);
+    }
+
+    #[gtk4::test]
+    fn hidden_or_empty_outline_still_emits_render_node() {
+        let outline = IslandOutline::new();
+        let win = host(&outline, ENVELOPE_W, ENVELOPE_H);
+
+        assert!(
+            snapshot_outline(&win, &outline).is_some(),
+            "outline with no child omitted a render node"
+        );
+
+        let pill = build_pill_for_activity(
+            None,
+            Finish::Graphite,
+            SurfaceMode::Solid,
+            false,
+            Some(180),
+            None,
+        );
+        assert!(!pill.is_visible());
+        let pill_rect = pill_rect_for_activity(
+            Appearance::linux_default(),
+            LayoutMode::TopNotch { notch_width: 180 },
+            None,
+        );
+        outline.set_child(Some(&pill));
+        outline.snap(Frame::pill(pill_rect));
+        wait_paint(&win);
+        assert!(
+            snapshot_outline(&win, &outline).is_some(),
+            "hidden top-notch pill omitted a render node"
+        );
+
+        outline.snap(Frame::from_rect(
+            RectInt {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            },
+            0.0,
+        ));
+        wait_paint(&win);
+        assert!(
+            snapshot_outline(&win, &outline).is_some(),
+            "zero-sized frame omitted a render node"
+        );
+
+        win.destroy();
     }
 }
