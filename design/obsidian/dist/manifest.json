@@ -1,8 +1,8 @@
 {
   "sha256": {
-    "dist/obsidian-thin.css": "94532101d154c30c29da19fd445865c5e11cb5267a42d0fee916a6871495855c",
-    "dist/obsidian-tokens.css": "ffe3afd8806825e3ac3b1a0c902c531b9ce7070c9ea1110325ce34b801f89316",
-    "tokens/obsidian-shadcn.css": "9aef46a5e53219217b56fcfe24ee626a0f8097587d8f7eb5b122e1faba3f73bf"
+    "dist/obsidian-thin.css": "acf3f4fb4ac25daa34da68a1ba28bb025c513be3da1a7a10f0fec44c75ceab97",
+    "dist/obsidian-tokens.css": "43019525cabee038510f030d0252b3d7e7a68947a818376328bc9348419618b5",
+    "tokens/obsidian-shadcn.css": "2cedcaf7bc6c2154e496102973de7b49454e233045cc7eb7704c66f2d7fdc1d7"
   },
-  "version": "2.2.1"
+  "version": "3.2.0"
 }

@@ -1,12 +1,12 @@
 /* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
- * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN 3.2.0 (CHANGELOG.md).
  * Semantic roles for the dark web profiles.
  */
 
-:root, [data-theme="dark"] {
+:root, [data-theme="dark"], [data-obsidian-finish="graphite"] {
   color-scheme: dark;
 
-  /* Surfaces — black ladder lit from above */
+  /* Surfaces — a graphite ladder lit from above: canvas, base, card, raised */
   --background: var(--gray-975);
   --card-low: var(--surface-2);
   --card: var(--surface-1);
@@ -16,9 +16,9 @@
   --input: var(--well);
   --well: var(--ground);
   --ground: var(--background);
-  --surface-1: #0d0e11;
-  --surface-2: #141519;
-  --surface-3: #1b1d22;
+  --surface-1: #101215;
+  --surface-2: #17191e;
+  --surface-3: #1b1d23;
   --surface-4: #24262c;
 
   /* Text — white with distance, never gray-mud */
@@ -43,7 +43,7 @@
   --accent-emphasis: var(--gray-0);
   --accent-foreground: var(--ground);
   --accent-dim: rgb(255 255 255 / 0.08);
-  --row-selected: rgb(255 255 255 / 0.39); /* the fill of a selected row on a solid page or card */
+  --row-selected: rgb(255 255 255 / 0.37); /* the fill of a selected row on a solid page or card */
   --accent-muted: var(--gray-200);
   --primary: var(--accent);
   --primary-foreground: var(--ground);
@@ -52,14 +52,14 @@
   --primary-pressed: #dcdcde;
 
   /* Elevation — depth from caught light + ink shadow for overlays */
-  --edge-light: inset 0 1px 0 rgb(255 255 255 / 0.06); /* @kind shadow */
-  --edge-light-strong: inset 0 1px 0 rgb(255 255 255 / 0.09); /* @kind shadow */
-  --edge-light-modal: inset 0 1px 0 rgb(255 255 255 / 0.13); /* @kind shadow */
+  --edge-light: inset 0 1px 0 rgb(255 255 255 / 0.08); /* @kind shadow */
+  --edge-light-strong: inset 0 1px 0 rgb(255 255 255 / 0.12); /* @kind shadow */
+  --edge-light-modal: inset 0 1px 0 rgb(255 255 255 / 0.16); /* @kind shadow */
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.40);
   --shadow-popover: 0 16px 48px rgb(0 0 0 / 0.60);
   --shadow-modal: 0 28px 90px rgb(0 0 0 / 0.72);
   --glow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 0 24px rgb(255 255 255 / 0.06);
-  --glow-top: radial-gradient(60% 40% at 50% 0%, rgb(120 150 210 / 0.06), transparent); /* @kind other */
+  --glow-top: radial-gradient(60% 40% at 50% 0%, rgb(255 255 255 / 0.05), transparent); /* @kind other */
 
   /* Washes */
   --hover-wash: rgb(255 255 255 / 0.04);

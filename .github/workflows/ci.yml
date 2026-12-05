@@ -99,6 +99,10 @@ jobs:
             extra_flag="--no-baseline"
           fi
           python3 native/Islandcast/Design/check-tokens.py $extra_flag
+      - name: Check GTK4 CSS generated from the OBSIDIAN export
+        run: |
+          python3 -B -m unittest design/gtk/test-generate-gtk-css.py
+          python3 -B design/gtk/generate-gtk-css.py --check
       - name: Run pinned ai-design-check UI rules
         env:
           AI_DESIGN_CHECK_COMMIT: 3e3fc0783148a2623b0cadcd0db27002d6a1839f
