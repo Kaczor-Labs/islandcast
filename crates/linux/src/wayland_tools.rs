@@ -285,14 +285,18 @@ impl Tools {
         }
     }
 
-    /// The command whose output `parse_volume` reads: `pactl`, else `wpctl`.
+    /// The command whose output `parse_volume` reads: `pactl`, else `wpctl`, in the C locale.
     ///
     /// # Errors
     ///
     /// Neither tool on `PATH`.
     pub fn volume_read_command(&self) -> io::Result<Command> {
-        self.command("pactl", &["get-sink-volume", "@DEFAULT_SINK@"])
-            .or_else(|_| self.command("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]))
+        let mut command = self
+            .command("pactl", &["get-sink-volume", "@DEFAULT_SINK@"])
+            .or_else(|_| self.command("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]))?;
+        // `pactl` translates its labels and a locale may write a decimal comma.
+        command.env("LC_ALL", "C");
+        Ok(command)
     }
 
     /// `omarchy-brightness-display`, which also shows Omarchy's overlay, else `brightnessctl`,

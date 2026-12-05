@@ -464,7 +464,8 @@ pub struct UdisksMount {
 }
 
 /// The mounted filesystems that pass core's eject rule, in name order. A block UDisks2 hints
-/// to ignore is left out; `HintSystem` marks it internal; the drive's `Removable` or
+/// to ignore is left out; `HintSystem` marks it internal or not, and without it only the
+/// drive's flags count; the drive's `Removable` or
 /// `Ejectable` makes it ejectable. The name is the label, else the mount folder's name.
 pub fn udisks_mounts(objects: &Objects) -> Vec<UdisksMount> {
     let mut mounts: Vec<UdisksMount> = objects
@@ -478,10 +479,12 @@ pub fn udisks_mounts(objects: &Objects) -> Vec<UdisksMount> {
                 .get(UDISKS_FILESYSTEM)?
                 .get("MountPoints")
                 .and_then(|value| match value.inner() {
-                    Value::Array(items) => items.iter().find_map(Value::as_bytestring),
+                    Value::Array(items) => items
+                        .iter()
+                        .filter_map(Value::as_bytestring)
+                        .find(|mount| !mount.is_empty()),
                     _ => None,
-                })
-                .filter(|mount| !mount.is_empty())?;
+                })?;
             let drive_path = text(block, "Drive");
             let drive = objects
                 .get(&drive_path)
@@ -508,7 +511,7 @@ pub fn udisks_mounts(objects: &Objects) -> Vec<UdisksMount> {
                 volume: Volume {
                     flags: VolumeFlags {
                         ejectable: Some(drive_flag("Removable") || drive_flag("Ejectable")),
-                        internal: Some(flag(block, "HintSystem")),
+                        internal: block.get("HintSystem").and_then(Value::as_bool),
                         local: Some(true),
                         root: Some(mount_point == "/"),
                     },

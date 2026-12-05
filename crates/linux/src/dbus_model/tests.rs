@@ -336,6 +336,47 @@ fn udisks_lists_mounted_removable_filesystems_only() {
 }
 
 #[test]
+fn udisks_needs_a_system_hint_or_a_removable_drive_and_skips_empty_mount_points() {
+    const DRIVES: &str = "/org/freedesktop/UDisks2/drives/";
+    let fixed: Interfaces = [(
+        "org.freedesktop.UDisks2.Drive".to_owned(),
+        props(vec![("Removable", Value::Bool(false))]),
+    )]
+    .into_iter()
+    .collect();
+    let mut unhinted = block(
+        &format!("{DRIVES}Fixed"),
+        false,
+        false,
+        "DATA",
+        &["/mnt/data"],
+    );
+    unhinted
+        .get_mut("org.freedesktop.UDisks2.Block")
+        .unwrap()
+        .remove("HintSystem");
+    let mut leading_empty = block(&format!("{DRIVES}Fixed"), false, false, "USB", &[]);
+    leading_empty.insert(
+        "org.freedesktop.UDisks2.Filesystem".to_owned(),
+        props(vec![(
+            "MountPoints",
+            Value::Array(vec![bytes(""), bytes("/run/media/u/USB")]),
+        )]),
+    );
+    let objects: Objects = [
+        (format!("{DRIVES}Fixed"), fixed),
+        ("/b/unhinted".to_owned(), unhinted),
+        ("/b/leading".to_owned(), leading_empty),
+    ]
+    .into_iter()
+    .collect();
+    let mounts = udisks_mounts(&objects);
+    assert_eq!(mounts.len(), 1);
+    assert_eq!(mounts[0].block, "/b/leading");
+    assert_eq!(mounts[0].volume.path, "/run/media/u/USB");
+}
+
+#[test]
 fn values_convert_between_numeric_types() {
     assert_eq!(Value::U32(7).as_i64(), Some(7));
     assert_eq!(Value::Byte(7).as_i64(), Some(7));

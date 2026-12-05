@@ -51,10 +51,7 @@ pub enum Choice {
 /// any `image/` type. `None` for Islandcast's own selection, a password manager's secret, or
 /// an offer with neither.
 pub fn choose(types: &[String]) -> Option<Choice> {
-    if types
-        .iter()
-        .any(|offered| offered == SELF_MARKER || offered == SECRET_HINT)
-    {
+    if types.iter().any(|offered| is_marker(offered)) {
         return None;
     }
     let find = |wanted: &[&str]| {
@@ -72,10 +69,143 @@ pub fn choose(types: &[String]) -> Option<Choice> {
         .or_else(|| {
             types
                 .iter()
-                .find(|offered| offered.starts_with("image/"))
+                .find(|offered| {
+                    offered
+                        .get(..6)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"))
+                })
                 .cloned()
         })
         .map(Choice::Image)
+}
+
+fn is_marker(mime: &str) -> bool {
+    mime.eq_ignore_ascii_case(SELF_MARKER) || mime.eq_ignore_ascii_case(SECRET_HINT)
+}
+
+/// Types kept per offer; a source offering more is cut off at this many. A marker is noted
+/// however late it comes.
+#[cfg(any(target_os = "linux", test))]
+const MAX_TYPES: usize = 64;
+/// Offers announced but not yet named by a selection event. Older ones are destroyed first.
+#[cfg(any(target_os = "linux", test))]
+const MAX_PENDING: usize = 16;
+
+/// What the watcher needs of an offer object.
+#[cfg(any(target_os = "linux", test))]
+trait OfferHandle {
+    type Key: PartialEq;
+    fn key(&self) -> Self::Key;
+    fn destroy(&self);
+}
+
+/// The types one offer announced.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Default)]
+struct Offered {
+    types: Vec<String>,
+    marked: bool,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Offered {
+    fn push(&mut self, mime: String) {
+        if is_marker(&mime) {
+            self.marked = true;
+        } else if self.types.len() < MAX_TYPES {
+            self.types.push(mime);
+        }
+    }
+
+    fn choice(&self) -> Option<Choice> {
+        if self.marked {
+            None
+        } else {
+            choose(&self.types)
+        }
+    }
+}
+
+/// The offers between `data_offer` and the selection events that name them. A compositor may
+/// announce several offers before naming any, for the clipboard and the primary selection
+/// alike, so a selection event takes only its own offer.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug)]
+struct Ledger<O> {
+    pending: Vec<(O, Offered)>,
+    /// The newest clipboard selection not yet taken: `Some(None)` when it was cleared.
+    selection: Option<Option<(O, Offered)>>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl<O> Default for Ledger<O> {
+    fn default() -> Self {
+        Self {
+            pending: Vec::new(),
+            selection: None,
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl<O: OfferHandle> Ledger<O> {
+    fn offered(&mut self, offer: O) {
+        if self.pending.len() >= MAX_PENDING {
+            self.pending.remove(0).0.destroy();
+        }
+        self.pending.push((offer, Offered::default()));
+    }
+
+    fn typed(&mut self, key: &O::Key, mime: String) {
+        if let Some((_, offered)) = self
+            .pending
+            .iter_mut()
+            .find(|(offer, _)| offer.key() == *key)
+        {
+            offered.push(mime);
+        }
+    }
+
+    fn take(&mut self, offer: O) -> (O, Offered) {
+        let key = offer.key();
+        match self
+            .pending
+            .iter()
+            .position(|(pending, _)| pending.key() == key)
+        {
+            Some(index) => self.pending.remove(index),
+            None => (offer, Offered::default()),
+        }
+    }
+
+    /// A clipboard selection replaces one not yet taken, whose offer is destroyed.
+    fn selected(&mut self, offer: Option<O>) {
+        let current = offer.map(|offer| self.take(offer));
+        if let Some((old, _)) = self.selection.take().flatten() {
+            old.destroy();
+        }
+        self.selection = Some(current);
+    }
+
+    /// The primary selection is not watched: its offer is destroyed at once.
+    fn primary(&mut self, offer: Option<O>) {
+        if let Some(offer) = offer {
+            self.take(offer).0.destroy();
+        }
+    }
+
+    fn take_selection(&mut self) -> Option<Option<(O, Offered)>> {
+        self.selection.take()
+    }
+
+    fn clear(&mut self) {
+        for (offer, _) in self.pending.drain(..) {
+            offer.destroy();
+        }
+        if let Some((offer, _)) = self.selection.take().flatten() {
+            offer.destroy();
+        }
+    }
 }
 
 /// The clip for a finished read; `None` when the source sent nothing. Text that is not UTF-8
@@ -145,7 +275,9 @@ impl Transfer {
                         std::mem::take(&mut self.bytes),
                     )));
                 }
-                Ok(read) if self.bytes.len() + read > self.limit => return Ok(Step::Oversized),
+                Ok(read) if read > self.limit.saturating_sub(self.bytes.len()) => {
+                    return Ok(Step::Oversized);
+                }
                 Ok(read) => self.bytes.extend_from_slice(&chunk[..read]),
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(Step::Pending),
@@ -166,7 +298,6 @@ pub use watcher::Watcher;
 
 #[cfg(target_os = "linux")]
 mod watcher {
-    use std::collections::HashMap;
     use std::io::{self, ErrorKind};
     use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 
@@ -186,10 +317,7 @@ mod watcher {
         zwlr_data_control_offer_v1 as wlr_offer,
     };
 
-    use super::{Clip, MAX_PAYLOAD, Step, Transfer, choose};
-
-    /// Types kept per offer; a source offering more is cut off at this many.
-    const MAX_TYPES: usize = 64;
+    use super::{Choice, Clip, Ledger, MAX_PAYLOAD, OfferHandle, Offered, Step, Transfer};
 
     #[derive(Clone, Debug)]
     enum Offer {
@@ -197,18 +325,13 @@ mod watcher {
         Wlr(wlr_offer::ZwlrDataControlOfferV1),
     }
 
-    impl Offer {
-        fn id(&self) -> ObjectId {
+    impl OfferHandle for Offer {
+        type Key = ObjectId;
+
+        fn key(&self) -> ObjectId {
             match self {
                 Self::Ext(offer) => offer.id(),
                 Self::Wlr(offer) => offer.id(),
-            }
-        }
-
-        fn receive(&self, mime: String, fd: BorrowedFd<'_>) {
-            match self {
-                Self::Ext(offer) => offer.receive(mime, fd),
-                Self::Wlr(offer) => offer.receive(mime, fd),
             }
         }
 
@@ -216,6 +339,15 @@ mod watcher {
             match self {
                 Self::Ext(offer) => offer.destroy(),
                 Self::Wlr(offer) => offer.destroy(),
+            }
+        }
+    }
+
+    impl Offer {
+        fn receive(&self, mime: String, fd: BorrowedFd<'_>) {
+            match self {
+                Self::Ext(offer) => offer.receive(mime, fd),
+                Self::Wlr(offer) => offer.receive(mime, fd),
             }
         }
     }
@@ -232,43 +364,12 @@ mod watcher {
         ext: Option<ext_manager::ExtDataControlManagerV1>,
         wlr: Option<wlr_manager::ZwlrDataControlManagerV1>,
         device: Option<Device>,
-        offers: HashMap<ObjectId, (Offer, Vec<String>)>,
-        /// The newest selection since the last drain: `Some(None)` when it was cleared.
-        selection: Option<Option<(Offer, Vec<String>)>>,
+        offers: Ledger<Offer>,
         unsupported: bool,
         finished: bool,
     }
 
     impl State {
-        fn offered(&mut self, offer: Offer) {
-            self.offers.insert(offer.id(), (offer, Vec::new()));
-        }
-
-        fn typed(&mut self, id: &ObjectId, mime: String) {
-            if let Some((_, types)) = self.offers.get_mut(id)
-                && types.len() < MAX_TYPES
-            {
-                types.push(mime);
-            }
-        }
-
-        /// Every offer but the new selection belongs to an older one and is destroyed.
-        fn selected(&mut self, offer: Option<Offer>) {
-            let current = offer.and_then(|offer| self.offers.remove(&offer.id()));
-            for (_, (old, _)) in self.offers.drain() {
-                old.destroy();
-            }
-            if let Some((old, _)) = self.selection.take().flatten() {
-                old.destroy();
-            }
-            self.selection = Some(current);
-        }
-
-        fn forget(&mut self, offer: &Offer) {
-            self.offers.remove(&offer.id());
-            offer.destroy();
-        }
-
         /// After the first sync every global is known, so `ext` can win over `wlr`.
         fn bind_device(&mut self, qh: &QueueHandle<Self>) {
             self.device = match (&self.seat, &self.ext, &self.wlr) {
@@ -343,10 +444,10 @@ mod watcher {
                     _: &QueueHandle<Self>,
                 ) {
                     match event {
-                        $device::Event::DataOffer { id } => state.offered($wrap(id)),
-                        $device::Event::Selection { id } => state.selected(id.map($wrap)),
-                        $device::Event::PrimarySelection { id: Some(id) } => {
-                            state.forget(&$wrap(id))
+                        $device::Event::DataOffer { id } => state.offers.offered($wrap(id)),
+                        $device::Event::Selection { id } => state.offers.selected(id.map($wrap)),
+                        $device::Event::PrimarySelection { id } => {
+                            state.offers.primary(id.map($wrap))
                         }
                         $device::Event::Finished => {
                             state.finished = true;
@@ -372,7 +473,7 @@ mod watcher {
                     _: &QueueHandle<Self>,
                 ) {
                     if let $offer::Event::Offer { mime_type } = event {
-                        state.typed(&offer.id(), mime_type);
+                        state.offers.typed(&offer.id(), mime_type);
                     }
                 }
             }
@@ -493,11 +594,12 @@ mod watcher {
             if self.state.finished {
                 return Err(io::Error::other("the data-control device was finished"));
             }
-            if let Some(selection) = self.state.selection.take() {
+            if let Some(selection) = self.state.offers.take_selection() {
                 self.transfer = None;
-                if let Some((offer, types)) = selection {
-                    self.transfer = self.receive(&offer, &types)?;
+                if let Some((offer, offered)) = selection {
+                    let transfer = self.receive(&offer, &offered);
                     offer.destroy();
+                    self.transfer = transfer?;
                 }
             }
             self.flush()?;
@@ -515,12 +617,12 @@ mod watcher {
             Ok(clips)
         }
 
-        fn receive(&self, offer: &Offer, types: &[String]) -> io::Result<Option<Transfer>> {
-            let Some(choice) = choose(types) else {
+        fn receive(&self, offer: &Offer, offered: &Offered) -> io::Result<Option<Transfer>> {
+            let Some(choice) = offered.choice() else {
                 return Ok(None);
             };
             let mime = match &choice {
-                super::Choice::Text(mime) | super::Choice::Image(mime) => mime.clone(),
+                Choice::Text(mime) | Choice::Image(mime) => mime.clone(),
             };
             let (read, write) = pipe_with(PipeFlags::CLOEXEC)?;
             // The request keeps its own copy of the write end until it is sent.
@@ -539,9 +641,7 @@ mod watcher {
 
     impl Drop for Watcher {
         fn drop(&mut self) {
-            for (_, (offer, _)) in self.state.offers.drain() {
-                offer.destroy();
-            }
+            self.state.offers.clear();
             match self.state.device.take() {
                 Some(Device::Ext(device)) => device.destroy(),
                 Some(Device::Wlr(device)) => device.destroy(),

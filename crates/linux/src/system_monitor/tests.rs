@@ -28,6 +28,18 @@ fn cpu_ticks_fold_irq_and_steal_into_system_and_iowait_into_idle() {
             idle: 3699 + 23,
         })
     );
+    let max = u64::MAX;
+    assert_eq!(
+        parse_cpu(&format!(
+            "cpu  {max} {max} {max} {max} {max} {max} {max} {max}\n"
+        )),
+        Some(CpuTicks {
+            user: u32::MAX,
+            nice: u32::MAX,
+            system: u32::MAX - 3,
+            idle: u32::MAX - 1,
+        })
+    );
     assert_eq!(parse_cpu("intr 1 2\n"), None);
     assert_eq!(parse_cpu("cpu  1 2\n"), None);
 }
@@ -69,6 +81,19 @@ fn a_process_keeps_a_name_with_parentheses_and_counts_ticks_and_pages() {
     );
     assert_eq!(parse_pid_stat("1234 (x S 1", 100, 4096), None);
     assert_eq!(parse_pid_stat("", 100, 4096), None);
+    assert_eq!(parse_pid_stat(PID_STAT, 0, 4096), None);
+    let huge = format!(
+        "9 (x) S 1 1 1 0 -1 0 0 0 0 0 {} 0 0 0 20 0 1 0 1 1 {} 0\n",
+        u64::MAX,
+        u64::MAX
+    );
+    let reading = parse_pid_stat(&huge, 1, 4096).unwrap();
+    assert_eq!(reading.cpu_time, Duration::from_secs(u64::MAX));
+    assert_eq!(reading.footprint, u64::MAX);
+    assert_eq!(
+        parse_pid_stat(&huge, 3, 4096).unwrap().cpu_time,
+        Duration::new(u64::MAX / 3, 0)
+    );
 }
 
 #[test]

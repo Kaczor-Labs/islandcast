@@ -26,6 +26,11 @@ struct Target {
     present: bool,
 }
 
+/// Tries per `arm` while levels keep changing under it.
+const MAX_ATTEMPTS: usize = 64;
+/// The descriptor of a folder that could not be watched; the kernel never hands it out.
+const UNARMED: i32 = -1;
+
 fn mask() -> WatchFlags {
     WatchFlags::CREATE
         | WatchFlags::DELETE
@@ -55,6 +60,9 @@ impl Watch {
     ///
     /// `dir` or its nearest existing parent is not a folder, or the watch limit is reached.
     pub fn add(&mut self, dir: &Path) -> io::Result<()> {
+        if dir.exists() && !dir.is_dir() {
+            return Err(io::Error::new(ErrorKind::NotADirectory, "not a folder"));
+        }
         let (wd, present) = self.arm(dir)?;
         self.targets.push(Target {
             path: dir.to_owned(),
@@ -64,32 +72,43 @@ impl Watch {
         Ok(())
     }
 
-    /// Watches `dir` or, while it is missing, its nearest existing parent. Retries when the
-    /// next level appeared between the check and the watch, so no creation is missed.
+    /// Watches `dir` or, while it is missing or not a folder, its nearest parent folder.
+    /// Looks again when a level appears, disappears or turns into a file between the check
+    /// and the watch, so no creation is missed and no race fails the call.
     fn arm(&self, dir: &Path) -> io::Result<(i32, bool)> {
         let mut passed = Vec::new();
-        let armed = loop {
-            let base = dir
-                .ancestors()
-                .find(|path| path.exists())
-                .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "no existing parent"))?;
-            let wd = inotify::add_watch(&self.fd, base, mask())?;
+        let mut armed = Err(io::Error::new(ErrorKind::NotFound, "no folder to watch"));
+        for _ in 0..MAX_ATTEMPTS {
+            let Some(base) = dir.ancestors().find(|path| path.is_dir()) else {
+                break;
+            };
+            let wd = match inotify::add_watch(&self.fd, base, mask()) {
+                Ok(wd) => wd,
+                Err(Errno::NOENT | Errno::NOTDIR) => continue,
+                Err(error) => {
+                    armed = Err(error.into());
+                    break;
+                }
+            };
             if base == dir {
-                break (wd, true);
+                armed = Ok((wd, true));
+                break;
             }
             let next = dir.ancestors().find(|path| path.parent() == Some(base));
-            if !next.is_some_and(Path::exists) {
-                break (wd, false);
+            if !next.is_some_and(Path::is_dir) {
+                armed = Ok((wd, false));
+                break;
             }
             passed.push(wd);
-        };
+        }
+        let kept = armed.as_ref().ok().map(|(wd, _)| *wd);
         // A parent left behind on the way down would wake the host for unrelated changes.
         for wd in passed {
-            if wd != armed.0 && self.targets.iter().all(|target| target.wd != wd) {
+            if Some(wd) != kept && self.targets.iter().all(|target| target.wd != wd) {
                 let _ = inotify::remove_watch(&self.fd, wd);
             }
         }
-        Ok(armed)
+        armed
     }
 
     /// The watched folders that changed since the last call, each once and in `add` order,
@@ -143,8 +162,13 @@ impl Watch {
     fn rearm(&mut self) -> io::Result<Vec<usize>> {
         let before: BTreeSet<i32> = self.targets.iter().map(|target| target.wd).collect();
         let mut appeared = Vec::new();
+        let mut failed = None;
         for index in 0..self.targets.len() {
-            let (wd, present) = self.arm(&self.targets[index].path)?;
+            // One folder that cannot be watched leaves the others armed.
+            let (wd, present) = self.arm(&self.targets[index].path).unwrap_or_else(|error| {
+                failed.get_or_insert(error);
+                (UNARMED, false)
+            });
             let target = &mut self.targets[index];
             if present != target.present {
                 appeared.push(index);
@@ -156,7 +180,7 @@ impl Watch {
             // A watch the kernel already dropped answers EINVAL; nothing is left to remove.
             let _ = inotify::remove_watch(&self.fd, *wd);
         }
-        Ok(appeared)
+        failed.map_or(Ok(appeared), Err)
     }
 }
 

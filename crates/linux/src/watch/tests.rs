@@ -59,3 +59,38 @@ fn a_file_is_refused() {
     fs::write(&file, "").unwrap();
     assert!(Watch::new().unwrap().add(&file).is_err());
 }
+
+#[test]
+fn a_folder_replaced_by_a_file_and_back_keeps_every_watch_alive() {
+    let (root, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let target = root.path().join("commands");
+    fs::create_dir(&target).unwrap();
+    let mut watch = Watch::new().unwrap();
+    watch.add(&target).unwrap();
+    watch.add(other.path()).unwrap();
+    fs::remove_dir(&target).unwrap();
+    fs::write(&target, "not a folder").unwrap();
+    assert_eq!(next(&mut watch), vec![target.clone()]);
+    fs::write(other.path().join("app.desktop"), "x").unwrap();
+    assert_eq!(next(&mut watch), vec![other.path().to_owned()]);
+    fs::remove_file(&target).unwrap();
+    fs::create_dir(&target).unwrap();
+    assert_eq!(next(&mut watch), vec![target.clone()]);
+    fs::write(target.join("hello.sh"), "").unwrap();
+    assert_eq!(next(&mut watch), vec![target]);
+}
+
+#[test]
+fn a_file_in_place_of_a_missing_parent_waits_for_a_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().join("islandcast");
+    let target = parent.join("commands");
+    let mut watch = Watch::new().unwrap();
+    watch.add(&target).unwrap();
+    fs::write(&parent, "a file").unwrap();
+    assert!(readable_within(&watch, 5_000));
+    assert!(watch.drain().unwrap().is_empty());
+    fs::remove_file(&parent).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    assert_eq!(next(&mut watch), vec![target]);
+}

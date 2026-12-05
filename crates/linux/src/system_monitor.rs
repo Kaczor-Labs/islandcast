@@ -30,8 +30,13 @@ pub fn parse_cpu(stat: &str) -> Option<CpuTicks> {
     Some(CpuTicks {
         user: ticks(field(0)),
         nice: ticks(field(1)),
-        system: ticks(field(2) + field(5) + field(6) + field(7)),
-        idle: ticks(field(3) + field(4)),
+        system: ticks(
+            field(2)
+                .wrapping_add(field(5))
+                .wrapping_add(field(6))
+                .wrapping_add(field(7)),
+        ),
+        idle: ticks(field(3).wrapping_add(field(4))),
     })
 }
 
@@ -90,7 +95,11 @@ pub fn parse_pid_stat(stat: &str, ticks_per_second: u64, page_size: u64) -> Opti
     Some(ProcessReading {
         pid: pid.trim().parse().ok()?,
         name: name.to_owned(),
-        cpu_time: Duration::from_secs_f64(ticks as f64 / ticks_per_second as f64),
+        cpu_time: Duration::new(
+            ticks / ticks_per_second,
+            (u128::from(ticks % ticks_per_second) * 1_000_000_000 / u128::from(ticks_per_second))
+                as u32,
+        ),
         footprint: number(21)?.saturating_mul(page_size),
     })
 }

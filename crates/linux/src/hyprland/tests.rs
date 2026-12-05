@@ -351,6 +351,9 @@ fn floating_windows_get_exact_geometry_inside_the_reserved_area() {
         steps(&[("resizewindowpixel", "exact 300 200,address:0xabc")])
     );
     assert_eq!(plan(WindowCommand::Region(Region::Third(3)), true), None);
+    for (width, height) in [(0, 10), (10, -1)] {
+        assert_eq!(plan(WindowCommand::ResizeTo { width, height }, true), None);
+    }
 }
 
 #[test]
@@ -398,8 +401,60 @@ fn a_rotated_monitor_swaps_its_logical_size() {
     };
     assert_eq!(usable_area(&rotated), (1920, 30, 1280, 770));
     assert_eq!(usable_area(&screen()), (1920, 30, 1280, 770));
+    let odd_scale = Monitor {
+        scale: f64::INFINITY,
+        ..screen()
+    };
+    assert_eq!(usable_area(&odd_scale), (1920, 30, 2560, 1570));
+    let far = Monitor {
+        x: i32::MAX,
+        width: i32::MAX,
+        scale: 1.0,
+        reserved: [10, 0, 0, 0],
+        ..screen()
+    };
+    assert_eq!(usable_area(&far), (i32::MAX, 0, i32::MAX - 10, 1600));
+    let wide = Client {
+        floating: true,
+        ..window(true)
+    };
+    assert!(window_plan(WindowCommand::Region(Region::Third(2)), &wide, &far).is_some());
     assert_eq!(
         window_plan(WindowCommand::Focus, &Client::default(), &screen()),
         None
+    );
+}
+
+#[test]
+fn run_plan_dispatches_in_order_and_stops_at_the_first_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = UnixListener::bind(dir.path().join(".socket.sock")).unwrap();
+    let server = thread::spawn(move || {
+        let mut seen = Vec::new();
+        for answer in ["ok", "Invalid dispatcher"] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 256];
+            let read = stream.read(&mut request).unwrap();
+            seen.push(String::from_utf8_lossy(&request[..read]).into_owned());
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+        seen
+    });
+    let plan = window_plan(
+        WindowCommand::Move(Direction::Up),
+        &window(false),
+        &screen(),
+    )
+    .unwrap();
+    let mut longer = plan.clone();
+    longer.push(("closewindow", "address:0xabc".to_owned()));
+    let error = Hyprland::new(dir.path()).run_plan(&longer).unwrap_err();
+    assert_eq!(error.to_string(), "Invalid dispatcher");
+    assert_eq!(
+        server.join().unwrap(),
+        vec![
+            "dispatch focuswindow address:0xabc",
+            "dispatch movewindow u"
+        ]
     );
 }

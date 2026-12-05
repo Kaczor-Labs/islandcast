@@ -51,6 +51,7 @@ mod tests {
         poll(&mut [PollFd::new(fd, PollFlags::IN)], None).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
     /// True when `fd` becomes readable within `millis`, so a broken test fails instead of hanging.
     pub(crate) fn readable_within(fd: &impl std::os::fd::AsFd, millis: i64) -> bool {
         use rustix::event::{PollFd, PollFlags, Timespec, poll};

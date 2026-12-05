@@ -254,24 +254,22 @@ pub enum Direction {
 /// The monitor's area outside the reserved bar space, in layout coordinates: x, y, width,
 /// height. Width and height are the mode divided by the scale, swapped for a quarter turn.
 pub fn usable_area(monitor: &Monitor) -> (i32, i32, i32, i32) {
-    let scale = if monitor.scale > 0.0 {
+    let scale = if monitor.scale.is_finite() && monitor.scale > 0.0 {
         monitor.scale
     } else {
         1.0
     };
-    let (mut width, mut height) = (
-        (f64::from(monitor.width) / scale).round() as i32,
-        (f64::from(monitor.height) / scale).round() as i32,
-    );
+    let logical = |pixels: i32| (f64::from(pixels) / scale).round() as i32;
+    let (mut width, mut height) = (logical(monitor.width), logical(monitor.height));
     if monitor.transform % 2 == 1 {
         (width, height) = (height, width);
     }
     let [left, top, right, bottom] = monitor.reserved;
     (
-        monitor.x + left,
-        monitor.y + top,
-        (width - left - right).max(1),
-        (height - top - bottom).max(1),
+        monitor.x.saturating_add(left),
+        monitor.y.saturating_add(top),
+        width.saturating_sub(left).saturating_sub(right).max(1),
+        height.saturating_sub(top).saturating_sub(bottom).max(1),
     )
 }
 
@@ -293,21 +291,24 @@ pub fn window_plan(
     let floating = |plan: Vec<(&'static str, String)>| window.floating.then_some(plan);
     match command {
         WindowCommand::MoveTo { x, y } => floating(vec![shift(x, y)]),
-        WindowCommand::ResizeTo { width, height } => floating(vec![resize(width, height)]),
+        WindowCommand::ResizeTo { width, height } if width > 0 && height > 0 => {
+            floating(vec![resize(width, height)])
+        }
+        WindowCommand::ResizeTo { .. } => None,
         WindowCommand::Center => floating(vec![shift(
-            ax + (aw - window.size[0]) / 2,
-            ay + (ah - window.size[1]) / 2,
+            ax.saturating_add(aw.saturating_sub(window.size[0]) / 2),
+            ay.saturating_add(ah.saturating_sub(window.size[1]) / 2),
         )]),
         WindowCommand::Region(region) => {
             let (x, y, w, h) = match region {
                 Region::LeftHalf => (ax, ay, aw / 2, ah),
-                Region::RightHalf => (ax + aw / 2, ay, aw - aw / 2, ah),
+                Region::RightHalf => (ax.saturating_add(aw / 2), ay, aw - aw / 2, ah),
                 Region::TopHalf => (ax, ay, aw, ah / 2),
-                Region::BottomHalf => (ax, ay + ah / 2, aw, ah - ah / 2),
+                Region::BottomHalf => (ax, ay.saturating_add(ah / 2), aw, ah - ah / 2),
                 Region::Third(index @ 0..=2) => {
-                    let edge = |i: i32| aw * i / 3;
+                    let edge = |i: i32| (i64::from(aw) * i64::from(i) / 3) as i32;
                     let i = i32::from(index);
-                    (ax + edge(i), ay, edge(i + 1) - edge(i), ah)
+                    (ax.saturating_add(edge(i)), ay, edge(i + 1) - edge(i), ah)
                 }
                 Region::Third(_) => return None,
             };

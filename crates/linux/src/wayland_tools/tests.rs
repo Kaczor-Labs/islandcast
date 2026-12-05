@@ -82,11 +82,18 @@ fn volume_falls_back_to_wpctl() {
 #[test]
 fn the_volume_read_prefers_pactl_and_parses_both_tools() {
     let (_dir, tools) = fake_path(&["pactl", "wpctl"]);
+    let c_locale = |command: &Command| {
+        command
+            .get_envs()
+            .any(|(key, value)| key == "LC_ALL" && value == Some("C".as_ref()))
+    };
+    assert!(c_locale(&tools.volume_read_command().unwrap()));
     assert_eq!(
         argv(&tools.volume_read_command().unwrap()),
         words("pactl", &["get-sink-volume", "@DEFAULT_SINK@"])
     );
     let (_dir, tools) = fake_path(&["wpctl"]);
+    assert!(c_locale(&tools.volume_read_command().unwrap()));
     assert_eq!(
         argv(&tools.volume_read_command().unwrap()),
         words("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])

@@ -99,9 +99,11 @@ impl Job {
     ///
     /// # Errors
     ///
-    /// The program cannot start, or the kernel refuses a pidfd or `epoll` descriptor.
+    /// A timeout past what `Instant` can hold, the program cannot start, or the kernel refuses a pidfd or `epoll` descriptor.
     pub fn spawn(mut command: Command, limits: Limits) -> io::Result<Self> {
-        let deadline = Instant::now() + limits.timeout;
+        let deadline = Instant::now()
+            .checked_add(limits.timeout)
+            .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "timeout too long"))?;
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
