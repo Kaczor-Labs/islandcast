@@ -183,3 +183,40 @@ fn universal_paste_uses_omarchy_and_falls_back_to_wtype() {
     assert!(tools.universal_paste(Some(&hyprland)).unwrap().is_some());
     server.join().unwrap();
 }
+
+#[test]
+fn screenshots_and_text_go_through_omarchy_4_6_capture_scripts() {
+    let (_dir, tools) = fake_path(&["omarchy-capture-screenshot", "omarchy-capture-text"]);
+    let shot = |area, output| argv(&tools.omarchy_screenshot_command(area, output).unwrap());
+    let script = "omarchy-capture-screenshot";
+    assert_eq!(
+        shot(ScreenshotArea::Region, ShotOutput::Save),
+        words(script, &["region", "save"])
+    );
+    assert_eq!(
+        shot(ScreenshotArea::Fullscreen, ShotOutput::Copy),
+        words(script, &["fullscreen", "copy"])
+    );
+    assert_eq!(
+        shot(ScreenshotArea::Smart, ShotOutput::Save),
+        words(script, &["smart", "save"])
+    );
+    assert_eq!(
+        shot(ScreenshotArea::Windows, ShotOutput::Copy),
+        words(script, &["windows", "copy"])
+    );
+    let text = tools.omarchy_text_command("eng+pol").unwrap();
+    assert_eq!(argv(&text), words("omarchy-capture-text", &[]));
+    assert_eq!(
+        text.get_envs().collect::<Vec<_>>(),
+        [(OsStr::new("OMARCHY_OCR_LANGS"), Some(OsStr::new("eng+pol")))]
+    );
+
+    // Without Omarchy 4.6 the host captures with `screenshot_region` and `recognize_region`.
+    let (_dir, bare) = fake_path(&["omarchy-cmd-screenshot", "grim", "slurp", "tesseract"]);
+    assert!(
+        bare.omarchy_screenshot_command(ScreenshotArea::Region, ShotOutput::Save)
+            .is_none()
+    );
+    assert!(bare.omarchy_text_command("eng").is_none());
+}

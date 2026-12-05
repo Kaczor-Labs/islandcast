@@ -101,6 +101,12 @@ fn blur_enabled_reads_the_option_and_refuses_an_unknown_one() {
     );
     assert!(!Hyprland::new(dir.path()).blur_enabled().unwrap());
     server.join().unwrap();
+    let (dir, server) = fake(
+        r#"{"option":"decoration:blur:enabled","bool":true,"set":true}"#,
+        "j/getoption decoration:blur:enabled",
+    );
+    assert!(Hyprland::new(dir.path()).blur_enabled().unwrap());
+    server.join().unwrap();
     let (dir, server) = fake("no such option", "j/getoption a:b");
     let error = Hyprland::new(dir.path()).get_option_int("a:b").unwrap_err();
     server.join().unwrap();
@@ -292,21 +298,16 @@ fn screen() -> Monitor {
     }
 }
 
-fn plan(command: WindowCommand, floating: bool) -> Option<Vec<(String, String)>> {
-    window_plan(command, &window(floating), &screen()).map(|steps| {
-        steps
-            .into_iter()
-            .map(|(dispatcher, args)| (dispatcher.to_owned(), args))
-            .collect()
-    })
+fn plan_in(mode: DispatchMode, command: WindowCommand, floating: bool) -> Option<Vec<String>> {
+    window_plan(command, &window(floating), &screen()).map(|plan| plan.commands(mode).unwrap())
 }
 
-fn steps(list: &[(&str, &str)]) -> Option<Vec<(String, String)>> {
-    Some(
-        list.iter()
-            .map(|(d, a)| ((*d).to_owned(), (*a).to_owned()))
-            .collect(),
-    )
+fn plan(command: WindowCommand, floating: bool) -> Option<Vec<String>> {
+    plan_in(DispatchMode::Legacy, command, floating)
+}
+
+fn steps(list: &[&str]) -> Option<Vec<String>> {
+    Some(list.iter().map(|step| format!("dispatch {step}")).collect())
 }
 
 #[test]
@@ -314,31 +315,31 @@ fn floating_windows_get_exact_geometry_inside_the_reserved_area() {
     assert_eq!(
         plan(WindowCommand::Region(Region::LeftHalf), true),
         steps(&[
-            ("resizewindowpixel", "exact 640 770,address:0xabc"),
-            ("movewindowpixel", "exact 1920 30,address:0xabc"),
+            "resizewindowpixel exact 640 770,address:0xabc",
+            "movewindowpixel exact 1920 30,address:0xabc",
         ])
     );
     assert_eq!(
         plan(WindowCommand::Region(Region::BottomHalf), true),
         steps(&[
-            ("resizewindowpixel", "exact 1280 385,address:0xabc"),
-            ("movewindowpixel", "exact 1920 415,address:0xabc"),
+            "resizewindowpixel exact 1280 385,address:0xabc",
+            "movewindowpixel exact 1920 415,address:0xabc",
         ])
     );
     assert_eq!(
         plan(WindowCommand::Region(Region::Third(1)), true),
         steps(&[
-            ("resizewindowpixel", "exact 427 770,address:0xabc"),
-            ("movewindowpixel", "exact 2346 30,address:0xabc"),
+            "resizewindowpixel exact 427 770,address:0xabc",
+            "movewindowpixel exact 2346 30,address:0xabc",
         ])
     );
     assert_eq!(
         plan(WindowCommand::Center, true),
-        steps(&[("movewindowpixel", "exact 2160 115,address:0xabc")])
+        steps(&["movewindowpixel exact 2160 115,address:0xabc"])
     );
     assert_eq!(
-        plan(WindowCommand::MoveTo { x: 5, y: 6 }, true),
-        steps(&[("movewindowpixel", "exact 5 6,address:0xabc")])
+        plan(WindowCommand::MoveTo { x: 5, y: -6 }, true),
+        steps(&["movewindowpixel exact 5 -6,address:0xabc"])
     );
     assert_eq!(
         plan(
@@ -348,7 +349,7 @@ fn floating_windows_get_exact_geometry_inside_the_reserved_area() {
             },
             true
         ),
-        steps(&[("resizewindowpixel", "exact 300 200,address:0xabc")])
+        steps(&["resizewindowpixel exact 300 200,address:0xabc"])
     );
     assert_eq!(plan(WindowCommand::Region(Region::Third(3)), true), None);
     for (width, height) in [(0, 10), (10, -1)] {
@@ -371,23 +372,126 @@ fn tiled_windows_get_the_nearest_dispatcher_and_no_exact_geometry() {
     }
     assert_eq!(
         plan(WindowCommand::Focus, false),
-        steps(&[("focuswindow", "address:0xabc")])
+        steps(&["focuswindow address:0xabc"])
     );
     assert_eq!(
         plan(WindowCommand::Move(Direction::Left), false),
-        steps(&[("focuswindow", "address:0xabc"), ("movewindow", "l")])
+        steps(&["focuswindow address:0xabc", "movewindow l"])
     );
     assert_eq!(
         plan(WindowCommand::Fullscreen, false),
-        steps(&[("focuswindow", "address:0xabc"), ("fullscreen", "0")])
+        steps(&["focuswindow address:0xabc", "fullscreen 0"])
     );
     assert_eq!(
         plan(WindowCommand::Close, true),
-        steps(&[("closewindow", "address:0xabc")])
+        steps(&["closewindow address:0xabc"])
     );
     assert_eq!(
         plan(WindowCommand::ToggleFloating, false),
-        steps(&[("togglefloating", "address:0xabc")])
+        steps(&["togglefloating address:0xabc"])
+    );
+}
+
+#[test]
+fn lua_mode_sends_hl_dsp_calls_with_the_window_in_a_table() {
+    let lua = |command, floating| plan_in(DispatchMode::Lua, command, floating);
+    assert_eq!(
+        lua(WindowCommand::Region(Region::LeftHalf), true),
+        steps(&[
+            r#"hl.dsp.window.resize({ window = "address:0xabc", x = 640, y = 770 })"#,
+            r#"hl.dsp.window.move({ window = "address:0xabc", x = 1920, y = 30 })"#,
+        ])
+    );
+    assert_eq!(
+        lua(WindowCommand::MoveTo { x: -5, y: 6 }, true),
+        steps(&[r#"hl.dsp.window.move({ window = "address:0xabc", x = -5, y = 6 })"#])
+    );
+    assert_eq!(
+        lua(WindowCommand::Center, true),
+        steps(&[r#"hl.dsp.window.move({ window = "address:0xabc", x = 2160, y = 115 })"#])
+    );
+    assert_eq!(
+        lua(WindowCommand::Focus, false),
+        steps(&[r#"hl.dsp.focus({ window = "address:0xabc" })"#])
+    );
+    assert_eq!(
+        lua(WindowCommand::Move(Direction::Down), false),
+        steps(&[
+            r#"hl.dsp.focus({ window = "address:0xabc" })"#,
+            r#"hl.dsp.window.move({ window = "address:0xabc", direction = "down" })"#,
+        ])
+    );
+    assert_eq!(
+        lua(WindowCommand::Fullscreen, false),
+        steps(&[
+            r#"hl.dsp.focus({ window = "address:0xabc" })"#,
+            r#"hl.dsp.window.fullscreen({ window = "address:0xabc", mode = "fullscreen", action = "toggle" })"#,
+        ])
+    );
+    assert_eq!(
+        lua(WindowCommand::Close, true),
+        steps(&[r#"hl.dsp.window.close({ window = "address:0xabc" })"#])
+    );
+    assert_eq!(
+        lua(WindowCommand::ToggleFloating, false),
+        steps(&[r#"hl.dsp.window.float({ window = "address:0xabc", action = "toggle" })"#])
+    );
+}
+
+#[test]
+fn window_addresses_are_checked_before_they_reach_either_dispatcher() {
+    let longest = format!("0x{}", "a".repeat(64));
+    let too_long = format!("0x{}", "a".repeat(65));
+    let missing = tempfile::tempdir().unwrap();
+    for bad in [
+        "0x",
+        "abc",
+        "0Xabc",
+        " 0xabc",
+        "0xabg",
+        "0xabc\"",
+        "0xabc\" })",
+        "0xabc;",
+        "0xabc,",
+        "0xabc\n",
+        "0xabc]",
+        too_long.as_str(),
+    ] {
+        let target = Client {
+            address: bad.into(),
+            ..window(true)
+        };
+        let plan = window_plan(WindowCommand::Close, &target, &screen()).unwrap();
+        for mode in [DispatchMode::Legacy, DispatchMode::Lua] {
+            assert_eq!(
+                plan.commands(mode).unwrap_err().kind(),
+                ErrorKind::InvalidInput,
+                "{bad:?}"
+            );
+        }
+        // No socket exists: refusing before connecting proves the check comes first.
+        let hyprland = Hyprland::new(missing.path());
+        assert_eq!(
+            hyprland.focus_window(bad).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            hyprland.run_plan(&plan).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+    }
+    let target = Client {
+        address: longest.clone(),
+        ..window(true)
+    };
+    assert_eq!(
+        window_plan(WindowCommand::Close, &target, &screen())
+            .unwrap()
+            .commands(DispatchMode::Lua)
+            .unwrap(),
+        [format!(
+            r#"dispatch hl.dsp.window.close({{ window = "address:{longest}" }})"#
+        )]
     );
 }
 
@@ -425,36 +529,93 @@ fn a_rotated_monitor_swaps_its_logical_size() {
     );
 }
 
-#[test]
-fn run_plan_dispatches_in_order_and_stops_at_the_first_refusal() {
+/// A `.socket.sock` that takes one connection per exchange, checks each request and answers.
+fn serve(
+    exchanges: Vec<(&'static str, &'static str)>,
+) -> (tempfile::TempDir, thread::JoinHandle<()>) {
     let dir = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(dir.path().join(".socket.sock")).unwrap();
     let server = thread::spawn(move || {
-        let mut seen = Vec::new();
-        for answer in ["ok", "Invalid dispatcher"] {
+        for (expect, answer) in exchanges {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0_u8; 256];
+            let mut request = [0_u8; 512];
             let read = stream.read(&mut request).unwrap();
-            seen.push(String::from_utf8_lossy(&request[..read]).into_owned());
+            assert_eq!(String::from_utf8_lossy(&request[..read]), expect);
             stream.write_all(answer.as_bytes()).unwrap();
         }
-        seen
     });
-    let plan = window_plan(
+    (dir, server)
+}
+
+const NO_OP: &str = "dispatch hl.dsp.no_op()";
+
+#[test]
+fn dispatch_mode_is_lua_only_when_the_no_op_probe_answers_ok() {
+    let (dir, server) = serve(vec![
+        (NO_OP, "ok"),
+        (NO_OP, "Invalid dispatcher"),
+        (
+            NO_OP,
+            r#"error: 3 [string "return hl.dispatch(...)"]:1: ')' expected near '...'"#,
+        ),
+    ]);
+    let hyprland = Hyprland::new(dir.path());
+    assert_eq!(hyprland.dispatch_mode().unwrap(), DispatchMode::Lua);
+    assert_eq!(hyprland.dispatch_mode().unwrap(), DispatchMode::Legacy);
+    assert_eq!(hyprland.dispatch_mode().unwrap(), DispatchMode::Legacy);
+    server.join().unwrap();
+    let error = Hyprland::new(tempfile::tempdir().unwrap().path())
+        .dispatch_mode()
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+}
+
+#[test]
+fn focus_window_speaks_the_mode_hyprland_answers_in() {
+    let (dir, server) = serve(vec![
+        (NO_OP, "ok"),
+        (
+            r#"dispatch hl.dsp.focus({ window = "address:0x5a1" })"#,
+            "ok",
+        ),
+        (NO_OP, "Invalid dispatcher"),
+        ("dispatch focuswindow address:0x5a1", "ok"),
+    ]);
+    let hyprland = Hyprland::new(dir.path());
+    hyprland.focus_window("0x5a1").unwrap();
+    hyprland.focus_window("0x5a1").unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn run_plan_dispatches_in_order_and_stops_at_the_first_refusal() {
+    let mut longer = window_plan(
         WindowCommand::Move(Direction::Up),
         &window(false),
         &screen(),
     )
     .unwrap();
-    let mut longer = plan.clone();
-    longer.push(("closewindow", "address:0xabc".to_owned()));
+    longer.steps.push(WindowStep::Close);
+    let (dir, server) = serve(vec![
+        (NO_OP, "Invalid dispatcher"),
+        ("dispatch focuswindow address:0xabc", "ok"),
+        ("dispatch movewindow u", "Invalid dispatcher"),
+    ]);
     let error = Hyprland::new(dir.path()).run_plan(&longer).unwrap_err();
     assert_eq!(error.to_string(), "Invalid dispatcher");
-    assert_eq!(
-        server.join().unwrap(),
-        vec![
-            "dispatch focuswindow address:0xabc",
-            "dispatch movewindow u"
-        ]
-    );
+    server.join().unwrap();
+    let fullscreen = window_plan(WindowCommand::Fullscreen, &window(false), &screen()).unwrap();
+    let (dir, server) = serve(vec![
+        (NO_OP, "ok"),
+        (
+            r#"dispatch hl.dsp.focus({ window = "address:0xabc" })"#,
+            "ok",
+        ),
+        (
+            r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xabc", mode = "fullscreen", action = "toggle" })"#,
+            "ok",
+        ),
+    ]);
+    Hyprland::new(dir.path()).run_plan(&fullscreen).unwrap();
+    server.join().unwrap();
 }

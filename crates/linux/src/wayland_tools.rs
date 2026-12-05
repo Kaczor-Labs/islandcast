@@ -5,7 +5,9 @@
 //!
 //! Volume, brightness and the paste keystroke are built as a `Command` for the host to run as
 //! a `process::Job`: Omarchy's own scripts when they are installed, so its overlay shows the
-//! change, else `wpctl`, `brightnessctl` and `wtype`.
+//! change, else `wpctl`, `brightnessctl` and `wtype`. Screenshots and Capture Text go through
+//! Omarchy 4.6's `omarchy-capture-screenshot` and `omarchy-capture-text` the same way, else
+//! `slurp`, `grim` and `tesseract` here.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind, Write};
@@ -79,6 +81,25 @@ pub fn ocr_language(dirs: &[PathBuf]) -> &'static str {
     } else {
         "eng"
     }
+}
+
+/// What `omarchy-capture-screenshot` lets the user pick, in its own words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenshotArea {
+    /// A free region with windows and monitors hinted; a click takes the one under it.
+    Smart,
+    Region,
+    /// A monitor or window rectangle.
+    Windows,
+    /// The focused monitor, without a pick.
+    Fullscreen,
+}
+
+/// Where `omarchy-capture-screenshot` puts the shot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShotOutput {
+    Copy,
+    Save,
 }
 
 /// The `PATH` the tools are looked up on.
@@ -200,6 +221,34 @@ impl Tools {
     ///
     /// A tool is missing or fails, or `slurp` prints no region.
     pub fn recognize_region(&self, language: &str) -> io::Result<Option<String>> {
+        let Some(png) = self.screenshot_region()? else {
+            return Ok(None);
+        };
+        let read = self.run(
+            "tesseract",
+            &[
+                OsStr::new("stdin"),
+                OsStr::new("stdout"),
+                OsStr::new("-l"),
+                OsStr::new(language),
+            ],
+            Some(&png),
+        )?;
+        if !read.status.success() {
+            return Err(failure("tesseract", &read));
+        }
+        Ok(Some(
+            String::from_utf8_lossy(&read.stdout).trim().to_owned(),
+        ))
+    }
+
+    /// The PNG of a region the user selects with `slurp`, captured by `grim`. `None` when the
+    /// selection is cancelled.
+    ///
+    /// # Errors
+    ///
+    /// A tool is missing or fails, or `slurp` prints no region.
+    pub fn screenshot_region(&self) -> io::Result<Option<Vec<u8>>> {
         let selected = self.run("slurp", &[], None)?;
         if !selected.status.success() {
             return Ok(None);
@@ -219,22 +268,38 @@ impl Tools {
         if !still.status.success() || still.stdout.is_empty() {
             return Err(failure("grim", &still));
         }
-        let read = self.run(
-            "tesseract",
-            &[
-                OsStr::new("stdin"),
-                OsStr::new("stdout"),
-                OsStr::new("-l"),
-                OsStr::new(language),
-            ],
-            Some(&still.stdout),
-        )?;
-        if !read.status.success() {
-            return Err(failure("tesseract", &read));
-        }
-        Ok(Some(
-            String::from_utf8_lossy(&read.stdout).trim().to_owned(),
-        ))
+        Ok(Some(still.stdout))
+    }
+
+    /// `omarchy-capture-screenshot <area> <copy|save>`, which hands the shot to Omasnap with
+    /// its notification. `None` without Omarchy 4.6, whose older `omarchy-cmd-screenshot` is
+    /// gone; the host then captures with `screenshot_region`.
+    pub fn omarchy_screenshot_command(
+        &self,
+        area: ScreenshotArea,
+        output: ShotOutput,
+    ) -> Option<Command> {
+        let area = match area {
+            ScreenshotArea::Smart => "smart",
+            ScreenshotArea::Region => "region",
+            ScreenshotArea::Windows => "windows",
+            ScreenshotArea::Fullscreen => "fullscreen",
+        };
+        let output = match output {
+            ShotOutput::Copy => "copy",
+            ShotOutput::Save => "save",
+        };
+        self.command("omarchy-capture-screenshot", &[area, output])
+            .ok()
+    }
+
+    /// `omarchy-capture-text`, which reads a region the user selects in `language` (its
+    /// `OMARCHY_OCR_LANGS`), puts the text on the clipboard and notifies; it prints nothing.
+    /// `None` without Omarchy 4.6; the host then calls `recognize_region`.
+    pub fn omarchy_text_command(&self, language: &str) -> Option<Command> {
+        let mut command = self.command("omarchy-capture-text", &[]).ok()?;
+        command.env("OMARCHY_OCR_LANGS", language);
+        Some(command)
     }
 
     /// `recognize_region` in the default language of `ocr_language`.

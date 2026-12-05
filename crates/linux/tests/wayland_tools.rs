@@ -110,6 +110,17 @@ fn recognize_region_pipes_grim_into_tesseract() {
 }
 
 #[test]
+fn screenshot_region_is_the_grim_png_of_the_slurp_selection() {
+    assert_eq!(
+        tools("ok").screenshot_region().unwrap().as_deref(),
+        Some(&b"PNGDATA"[..])
+    );
+    assert_eq!(tools("empty").screenshot_region().unwrap(), None);
+    let error = tools("bad").screenshot_region().unwrap_err();
+    assert!(error.to_string().contains("no output found"), "{error}");
+}
+
+#[test]
 fn recognize_region_moves_payloads_over_the_pipe_buffer() {
     let text = tools("big").recognize_region("eng").unwrap().unwrap();
     assert_eq!(text.len(), 200_000);
