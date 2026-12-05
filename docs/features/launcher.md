@@ -4,7 +4,7 @@ Click the pill or press Control–Option–Command–Shift–Space and the pill 
 
 The launcher is based on Tinycast, with a window that grows out of the island pill and shrinks back into it. [Tinycast source](https://github.com/abue-ammar/tinycast)
 
-Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the matcher every search shares), `native/Islandcast/Launcher` (the view), `native/Islandcast/Island` (the grow and shrink), `crates/mac/src/applications.rs`, `symbols.rs`, `system_actions.rs` and `shortcut.rs` (macOS).
+Code: `crates/core/src/launcher` (the rules), `crates/core/src/fuzzy.rs` (the matcher every search shares), `native/Islandcast/Launcher` (the macOS view), `crates/linux-ui/src/pages/launcher.rs` and `crates/linux-ui/src/launcher_model.rs` (the Linux GTK4 launcher), `native/Islandcast/Island` (the macOS grow and shrink), `crates/mac/src/applications.rs`, `symbols.rs`, `system_actions.rs` and `shortcut.rs` (macOS).
 
 The native launcher uses the core palette for rows, keys and effects. The IME owns marked text and its keys while a composition is active. Search and action-menu filtering keep the last committed query during composition. Committing inserts or replaces the marked range and publishes the resulting query once. A key that commits an IME candidate never activates a launcher result. Dismissing the panel discards pending composition.
 
@@ -65,3 +65,7 @@ Scheduler delays make wall-clock p99 unsuitable for the shared CI gate.
 ## Native host
 
 The native launcher sends accepted calculator results to the core history store and shows them in Calculator History. Chaining updates the query without copying. Reset Ranking clears learned entries through core and persists the resulting ranking file. Native clipboard, emoji and text item views share the launcher editor and keep the original paste target while they are open.
+
+## Linux host
+
+The Linux launcher (`crates/linux-ui`) scans visible desktop entries through `islandcast_linux::desktop::scan` and lists an **Omarchy Menu** command running `omarchy-menu toggle root` so `SUPER + SPACE` can open Islandcast while keeping Omarchy's root menu one command away. Applications launch through `uwsm-app --` when available, falling back to `systemd-run --user --scope --`. Inside the panel, chords use `Ctrl` (`Ctrl+1..0`, `Ctrl+K`, `Ctrl+W`, `Ctrl+N/P/F/B`) rather than `Super`, because Hyprland intercepts `Super` chords globally.

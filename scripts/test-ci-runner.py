@@ -215,9 +215,9 @@ class WorkflowRunnerTest(unittest.TestCase):
                       steps["Archive native app"])
 
 
-FULL = {"changes", "linux", "facade-address-sanitizer", "macos", "macos-archive", "cargo-deny",
+FULL = {"changes", "linux", "linux-ui", "facade-address-sanitizer", "macos", "macos-archive", "cargo-deny",
         "gitleaks"}
-LIGHT = FULL - {"facade-address-sanitizer", "macos", "macos-archive"}
+LIGHT = FULL - {"linux-ui", "facade-address-sanitizer", "macos", "macos-archive"}
 
 
 class DocsOnlyScopeTest(unittest.TestCase):
@@ -294,6 +294,8 @@ class DocsOnlyScopeTest(unittest.TestCase):
         cases = {
             ("native/Islandcast/Island/IslandPanel.swift",): {"native_changed": "true"},
             ("docs/features/island.md", "native/README.md"): {"native_changed": "true"},
+            ("crates/linux-ui/src/main.rs",): {"linux_ui_changed": "true"},
+            ("design/gtk/obsidian-gtk.css",): {"linux_ui_changed": "true"},
             ("README.md",): {"docs_only": "true"},
             ("crates/core/src/lib.rs",): {},
             ("docs/native/notes.md",): {"docs_only": "true"},

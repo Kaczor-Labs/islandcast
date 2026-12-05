@@ -27,6 +27,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
       native_changed: ${{ steps.classify.outputs.native_changed }}
+      linux_ui_changed: ${{ steps.classify.outputs.linux_ui_changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -44,9 +45,11 @@ jobs:
           [[ -s "$RUNNER_TEMP/changed-paths" ]] || exit 0
           docs_only=true
           native_changed=false
+          linux_ui_changed=false
           while IFS= read -r -d '' path; do
             case "$path" in
               native/*) docs_only=false native_changed=true ;;
+              crates/linux-ui/*|design/gtk/*) docs_only=false linux_ui_changed=true ;;
               # Rust tests embed these documents with include_str!.
               AGENTS.md|docs/not-planned.md) docs_only=false ;;
               .*) docs_only=false ;;
@@ -58,6 +61,7 @@ jobs:
           done < "$RUNNER_TEMP/changed-paths"
           if [[ "$docs_only" == true ]]; then echo "docs_only=true" >> "$GITHUB_OUTPUT"; fi
           if [[ "$native_changed" == true ]]; then echo "native_changed=true" >> "$GITHUB_OUTPUT"; fi
+          if [[ "$linux_ui_changed" == true ]]; then echo "linux_ui_changed=true" >> "$GITHUB_OUTPUT"; fi
 
   linux:
     timeout-minutes: 15
@@ -126,7 +130,9 @@ jobs:
           python3 -B scripts/repo-guards.py
       - run: bash crates/facade/tests/check-contract.sh
       - run: cargo clippy -p islandcast-core -p islandcast-facade -p islandcast-linux --all-targets --locked -- -D warnings
-      - run: cargo test -p islandcast-core -p islandcast-facade -p islandcast-linux --locked -- --show-output
+      # The GTK crate without its feature: proves the gate keeps hosts without GTK green.
+      - run: cargo clippy -p islandcast-linux-ui --all-targets --locked -- -D warnings
+      - run: cargo test -p islandcast-core -p islandcast-facade -p islandcast-linux -p islandcast-linux-ui --locked -- --show-output
       - run: cargo build -p islandcast-facade --locked
       - run: bash crates/facade/tests/check-symbols.sh
       - run: bash crates/facade/tests/check-symbol-mutations.sh
@@ -136,6 +142,61 @@ jobs:
       # macOS job runs.
       - run: rustup target add aarch64-apple-darwin
       - run: cargo clippy -p islandcast-mac --all-targets --target aarch64-apple-darwin --locked -- -D warnings
+
+  linux-ui:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    timeout-minutes: 20
+    runs-on: ubuntu-26.04
+    env:
+      GSK_RENDERER: cairo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Only pushes to the default branches save the Cargo cache. Pull requests restore it and
+      # never write it, so a pull request cannot change what later runs build from.
+      - name: Restore and save Cargo cache
+        if: github.event_name == 'push'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-linux-ui-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-linux-ui-
+      - name: Restore Cargo cache
+        if: github.event_name != 'push'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-linux-ui-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-linux-ui-
+      - name: Install GTK4, layer-shell and a headless compositor
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libgtk4-layer-shell-dev weston fonts-noto-core fonts-jetbrains-mono
+      - run: cargo clippy -p islandcast-linux-ui --features gtk --all-targets --locked -- -D warnings
+      - run: cargo test -p islandcast-linux-ui --features gtk --locked
+      - run: cargo build -p islandcast-linux-ui --features gtk --release --locked
+      - run: bash crates/linux-ui/tests/check-linkage.sh target/release/islandcast-ui
+      - name: Render UI snapshots
+        run: bash crates/linux-ui/tests/shots.sh "$RUNNER_TEMP/linux-snapshots"
+      - name: Upload Linux UI snapshots
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.linux_ui_changed == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-ui-snapshots
+          path: ${{ runner.temp }}/linux-snapshots/*.png
+          if-no-files-found: error
+          retention-days: 14
 
   facade-address-sanitizer:
     needs: changes

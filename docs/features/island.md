@@ -11,13 +11,13 @@ The Island settings page stores `islandAppearance` in settings.json. Unknown or 
 - **Resting pill opacity**: the tint's alpha. Subtle 0.45, Balanced 0.60 (default), Solid 0.82.
 - **Reset to Defaults** restores all three.
 
-On Linux the default display placement is Primary display (`Appearance::linux_default`), so a laptop alone shows the pill at first start. Linux writes all three fields, so the placement never reads back as the macOS default.
+On Linux the default display placement is Primary display (`Appearance::linux_default`), so a laptop alone shows the pill at first start. Linux writes all three fields, so the placement never reads back as the macOS default. Linux does not apply resting pill opacity: the glass pill uses the finish's `glass-bar` tint as exported so contrast meets 4.5:1 over bright backdrops, and the solid fallback uses `glass-bar-solid` and `glass-pane-solid`.
 
 On a built-in display the pill hangs just below the menu bar, clear of the camera housing. Activity can widen the pill but never narrow it below the chosen size. A change moves the pill at once, from a task of its own.
 
 The native shell uses the display placement and size from core and responds to AppKit display changes. One nonactivating panel provides the resting pill and the launcher. Settings can become key in its own titled window. The pill uses native glass on macOS 26 and newer. It uses a solid surface on older systems and when Reduce Transparency or Increase Contrast is on.
 
-Code: `native/Islandcast/Island` (native panel and event handlers), `crates/core/src/island` (placement, activity priority, the `Esc` stack in `nav.rs` and the morph curve in `spring.rs`).
+Code: `native/Islandcast/Island` (native panel and event handlers), `crates/linux-ui/src/island` (GTK4 + `gtk4-layer-shell` envelope, input region, focus grab, spring morph and glass/solid surface selection), `crates/core/src/island` (placement, activity priority, the `Esc` stack in `nav.rs` and the morph curve in `spring.rs`).
 
 `Nav` is the open panel's `Esc` stack for every host. One `Esc` closes an open action menu, else clears the Launcher's search, else folds its list into the bar, else returns a full page to the Overview or Launcher that opened it, else closes the panel. A page opened straight from the pill or a command closes on `Esc`. Returning to the Launcher brings back the search that opened the page. Jumping between pages keeps the first origin. Opening the Overview or the Launcher starts it at rest.
 

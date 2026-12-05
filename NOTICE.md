@@ -13,5 +13,6 @@ Islandcast ports code to Rust from the projects below. Each ported file starts w
 | [Aural](https://github.com/mihail-antonov/aural) | MIT | Sound features |
 | [RemoveMacAI](https://github.com/omlahore/RemoveMacAI) | MIT | Mac settings |
 | [rust-llm-quota](https://github.com/conao3/rust-llm-quota) | Apache-2.0 | AI Usage: the quota calls to each agent's CLI and their parsers |
+| [hyprland-protocols](https://github.com/hyprwm/hyprland-protocols) | BSD-3-Clause | `hyprland-focus-grab-v1` protocol interface definition for Linux outside-click dismissal |
 
 The text of each MIT or Apache-2.0 licence is added to `licenses/` with the first file ported from that project.

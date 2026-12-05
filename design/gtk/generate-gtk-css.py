@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 OBSIDIAN = HERE.parent / "obsidian"
 DIST = "dist/obsidian-tokens.css"
 OUT = HERE / "obsidian-gtk.css"
+TOKENS_OUT = HERE.parent.parent / "crates" / "linux-ui" / "src" / "style_tokens.rs"
 FINISHES = ("graphite", "liquid", "noir")
 FINISH_COLORS = (
     "background", "surface-1", "surface-2", "surface-3", "surface-4", "border", "border-strong", "border-subtle",
@@ -37,8 +38,16 @@ TEXT_SIZES = ("xs", "sm", "base", "md", "lg", "xl", "2xl", "3xl")
 WEIGHTS = ("regular", "medium", "semibold", "bold")
 TRACKING = ("tighter", "tight", "snug", "normal", "wide", "wider")
 ICONS = ("icon-size", "icon-size-lg", "icon-size-xl")
-DIMENSIONS = ("space-half", "space-1", "space-2", "space-3", "radius-sm", "radius", "radius-lg", "radius-island",
-              "radius-pill", "meter-h", "row-min-dense", "control-h", *("text-" + s for s in TEXT_SIZES), *ICONS)
+DIMENSIONS = ("space-half", "space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7", "space-8",
+              "radius-sm", "radius", "radius-lg", "radius-xl", "radius-island", "radius-pill",
+              "control-h-sm", "control-h", "control-h-lg", "row-min", "row-min-dense", "target-min",
+              "meter-h", *("text-" + s for s in TEXT_SIZES), *ICONS)
+RUST_TOKENS = (
+    "space-half", "space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7", "space-8",
+    "radius-sm", "radius", "radius-lg", "radius-xl", "radius-pill", "radius-island",
+    "control-h-sm", "control-h", "control-h-lg", "row-min", "row-min-dense", "target-min", "meter-h",
+    "icon-size", "icon-size-lg", "icon-size-xl",
+)
 # The token's first family, then families an Arch or Omarchy desktop ships, then the generic family.
 SANS_FALLBACK = ('"Inter"', '"Noto Sans"', "sans-serif")
 MONO_FALLBACK = ('"JetBrainsMono Nerd Font"', "monospace")
@@ -225,6 +234,10 @@ def generate(dist: str) -> str:
         lifts[finish] = {n: capped_shadow(value(tables[finish], n), n) for n in ("glass-lift-rest", "glass-lift-open")}
         out.append("\n/* Finish: %s */\n" % finish)
         out += ["@define-color obsidian_%s_%s %s;\n" % (finish, n.replace("-", "_"), gtk_color(c)) for n, c in colors.items()]
+    out.append("\n/* Root window resets */\n")
+    out.append(rule("window.ic-envelope", "background-color: transparent", "background-image: none",
+                    "box-shadow: none", "border: none"))
+    out.append(rule("window.ic-settings", "background-image: none", "box-shadow: none"))
     out.append("\n/* Type */\n")
     out.append(rule(",\n".join(".obsidian-" + f for f in FINISHES),
                     "font-family: %s" % ", ".join((sans.group(1), *SANS_FALLBACK)), "font-size: %dpx" % dim["text-base"]))
@@ -297,7 +310,26 @@ def generate(dist: str) -> str:
                     "border-radius: %dpx" % dim["radius-pill"], "background-color: @obsidian_foreground_strong"))
     for state, hue in (("ok", "green"), ("warning", "yellow"), ("critical", "red")):
         out.append(rule("progressbar.usage-bar.%s.horizontal > trough > progress" % state, "background-color: @obsidian_%s" % hue))
+    out.append("\n/* Cairo settled shadow cap and morph reset */\n")
+    out.append(rule(".cairo-renderer .bar-tint,\n.cairo-renderer.bar-tint",
+                    "box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.28)"))
+    out.append(rule(".cairo-renderer .pane-tint,\n.cairo-renderer.pane-tint",
+                    "box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.28)"))
+    out.append(rule(".morphing,\n.obsidian-graphite .morphing,\n.obsidian-liquid .morphing,\n.obsidian-noir .morphing",
+                    "box-shadow: none"))
     out.append("\n/* Controls */\n")
+    out.append(rule("entry.ic-search", "background-color: transparent", "background-image: none",
+                    "border: none", "box-shadow: none", "color: @obsidian_foreground_strong",
+                    "min-height: %dpx" % dim["control-h-lg"], "padding: 0 %dpx" % dim["space-2"]))
+    out.append(rule("list.launcher,\nlist.launcher > row", "background-color: transparent",
+                    "background-image: none", "border: none", "box-shadow: none"))
+    out.append(rule("button.ic-ghost", "background-color: transparent", "background-image: none",
+                    "border: none", "box-shadow: none", "color: @obsidian_foreground",
+                    "border-radius: %dpx" % dim["radius"], "padding: %dpx %dpx" % (dim["space-1"], dim["space-2"])))
+    out.append(rule("button.ic-ghost:hover", "background-color: @obsidian_glass_hover",
+                    "color: @obsidian_foreground_strong"))
+    out.append(rule("button.ic-ghost:active", "background-color: @obsidian_glass_pressed",
+                    "color: @obsidian_foreground_strong"))
     out.append(rule("button.primary", "background-color: @obsidian_primary", "color: @obsidian_primary_foreground",
                     "border-radius: %dpx" % dim["radius"]))
     out.append(rule("button.primary:active", "background-color: @obsidian_primary_pressed"))
@@ -308,25 +340,55 @@ def generate(dist: str) -> str:
     return "".join(out)
 
 
+def generate_rust_tokens(dist: str) -> str:
+    tables = read_dist(dist)
+    base = tables[FINISHES[0]]
+    version = re.search(r"OBSIDIAN (\d+\.\d+\.\d+)", dist)
+    if not version:
+        raise TokenError("%s has no OBSIDIAN version stamp" % DIST)
+    dim = {n: px(value(base, n), n) for n in RUST_TOKENS}
+    lines = [
+        "// Generated by design/gtk/generate-gtk-css.py from OBSIDIAN %s; do not edit.\n" % version.group(1),
+        "#![allow(dead_code)]\n\n",
+    ]
+    for name in RUST_TOKENS:
+        const_name = name.upper().replace("-", "_")
+        lines.append("pub const %s: i32 = %d;\n" % (const_name, dim[name]))
+    return "".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="exit 1 when the output file differs")
     parser.add_argument("--obsidian", type=Path, default=OBSIDIAN, help="the exported design/obsidian folder")
     parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--tokens-out", type=Path, default=None,
+                        help="generated Rust scalar tokens path (defaults to crates/linux-ui/src/style_tokens.rs when --out is default)")
     args = parser.parse_args(argv)
+    tokens_out = args.tokens_out if args.tokens_out is not None else (TOKENS_OUT if args.out == OUT else None)
     try:
         dist = (args.obsidian / DIST).read_text(encoding="utf-8")
     except OSError as err:
         raise TokenError("cannot read the export: %s" % err)
     css = generate(dist)
+    rust_tokens = generate_rust_tokens(dist) if tokens_out is not None else None
     if args.check:
         current = args.out.read_text(encoding="utf-8") if args.out.exists() else None
         if current != css:
             print("generate-gtk-css: %s drifts from design/obsidian; run design/gtk/generate-gtk-css.py" % args.out.name,
                   file=sys.stderr)
             return 1
+        if tokens_out is not None:
+            current_tokens = tokens_out.read_text(encoding="utf-8") if tokens_out.exists() else None
+            if current_tokens != rust_tokens:
+                print("generate-gtk-css: %s drifts from design/obsidian; run design/gtk/generate-gtk-css.py" % tokens_out.name,
+                      file=sys.stderr)
+                return 1
         return 0
     args.out.write_text(css, encoding="utf-8")
+    if tokens_out is not None and rust_tokens is not None:
+        tokens_out.parent.mkdir(parents=True, exist_ok=True)
+        tokens_out.write_text(rust_tokens, encoding="utf-8")
     return 0
 
 

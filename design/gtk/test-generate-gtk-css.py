@@ -24,8 +24,8 @@ SANS = '"Instrument Sans", "Inter", "Noto Sans", sans-serif'
 MONO = '"JetBrains Mono", "JetBrainsMono Nerd Font", monospace'
 SHADOW_MAX = 0.28
 # Properties GTK4's CSS parser accepts that this file may use.
-GTK_PROPERTIES = {"background-color", "border", "border-radius", "border-spacing", "box-shadow", "color",
-                  "min-height", "min-width", "opacity", "outline", "outline-offset", "padding", "font-family",
+GTK_PROPERTIES = {"background-color", "background-image", "border", "border-radius", "border-spacing", "box-shadow",
+                  "color", "min-height", "min-width", "opacity", "outline", "outline-offset", "padding", "font-family",
                   "font-size", "font-weight", "letter-spacing", "font-feature-settings", "-gtk-icon-size"}
 DEFINE = re.compile(r"^@define-color (\w+) (.+);$", re.M)
 COLOR = re.compile(r"^(?:#[0-9a-f]{6}|rgba\((\d{1,3}), (\d{1,3}), (\d{1,3}), (0?\.\d+|1|0)\))$")
@@ -300,6 +300,23 @@ class GenerateGtkCssTest(unittest.TestCase):
             self.assertIn(old, dist)
             with self.assertRaises(SystemExit):
                 gen.generate(dist.replace(old, new, 1))
+
+
+    def test_rust_tokens_and_envelope_resets(self) -> None:
+        self.assertEqual(self.decl("window.ic-envelope", "background-color"), "transparent")
+        self.assertEqual(self.decl("window.ic-envelope", "background-image"), "none")
+        self.assertEqual(self.decl(".morphing", "box-shadow"), "none")
+        self.assertEqual(self.decl(".cairo-renderer .pane-tint", "box-shadow"), "0 8px 16px -6px rgba(0, 0, 0, 0.28)")
+        tokens_path = HERE.parent.parent / "crates" / "linux-ui" / "src" / "style_tokens.rs"
+        self.assertTrue(tokens_path.exists())
+        self.assertEqual(tokens_path.read_text(encoding="utf-8"), gen.generate_rust_tokens(self.dist()))
+        with tempfile.TemporaryDirectory() as tmp:
+            out_css = Path(tmp) / "out.css"
+            out_rs = Path(tmp) / "tokens.rs"
+            self.assertEqual(run("--out", str(out_css), "--tokens-out", str(out_rs)).returncode, 0)
+            self.assertEqual(run("--check", "--out", str(out_css), "--tokens-out", str(out_rs)).returncode, 0)
+            out_rs.write_text("// drifted\n", encoding="utf-8")
+            self.assertEqual(run("--check", "--out", str(out_css), "--tokens-out", str(out_rs)).returncode, 1)
 
 
 if __name__ == "__main__":
