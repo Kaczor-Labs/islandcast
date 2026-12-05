@@ -23,6 +23,7 @@ pub const ROW_MIN: i32 = 52;
 pub const ROW_MIN_DENSE: i32 = 36;
 pub const TARGET_MIN: i32 = 24;
 pub const METER_H: i32 = 6;
+pub const DOT_SIZE: i32 = 7;
 pub const ICON_SIZE: i32 = 14;
 pub const ICON_SIZE_LG: i32 = 16;
 pub const ICON_SIZE_XL: i32 = 28;

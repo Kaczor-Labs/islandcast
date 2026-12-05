@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gtk4::prelude::*;
 use gtk4::{Align, Orientation, PolicyType, SelectionMode};
 use islandcast_core::downloads_extras::inline::{Answer, Value};
+use islandcast_core::launcher::index::{Entry, Kind};
 use islandcast_core::launcher::palette::{Effect, Environment, Key, ListItem, Palette};
 use islandcast_core::launcher::shortcut::Modifiers;
 use islandcast_linux::desktop::DesktopEntry;
@@ -33,9 +34,11 @@ pub enum LauncherOutcome {
 pub struct LauncherView {
     pub root: gtk4::Box,
     pub entry: gtk4::Entry,
+    top_sep: gtk4::Separator,
     list_scroll: gtk4::ScrolledWindow,
     list_box: gtk4::ListBox,
     actions_box: gtk4::Box,
+    bottom_sep: gtk4::Separator,
     footer: gtk4::Box,
     primary_label: gtk4::Label,
     palette: Rc<RefCell<Palette>>,
@@ -62,17 +65,41 @@ impl LauncherView {
         root.set_vexpand(true);
         apply_surface_classes(&root, finish, surface, false);
 
+        // Single consistent 16px horizontal rail across search bar, results, and footer.
+        let search_bar = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+        search_bar.set_margin_start(style_tokens::SPACE_4);
+        search_bar.set_margin_end(style_tokens::SPACE_4);
+        search_bar.set_margin_top(style_tokens::SPACE_2);
+        search_bar.set_margin_bottom(style_tokens::SPACE_2);
+        search_bar.set_valign(Align::Center);
+
+        let search_icon = gtk4::Image::from_icon_name("system-search-symbolic");
+        search_icon.add_css_class("icon-size-lg");
+        search_icon.add_css_class("text-secondary");
+        search_icon.set_valign(Align::Center);
+        search_bar.append(&search_icon);
+
         let entry = gtk4::Entry::new();
         entry.add_css_class("ic-search");
         entry.add_css_class("text-md");
         entry.set_placeholder_text(Some("Search apps, commands, or calculate…"));
         entry.set_hexpand(true);
-        root.append(&entry);
+        entry.set_valign(Align::Center);
+        search_bar.append(&entry);
+        root.append(&search_bar);
+
+        let top_sep = gtk4::Separator::new(Orientation::Horizontal);
+        top_sep.set_visible(false);
+        root.append(&top_sep);
 
         let list_box = gtk4::ListBox::new();
         list_box.set_selection_mode(SelectionMode::None);
-        list_box.add_css_class("launcher");
+        list_box.add_css_class("ic-launcher-list");
         list_box.set_hexpand(true);
+        list_box.set_margin_start(style_tokens::SPACE_2);
+        list_box.set_margin_end(style_tokens::SPACE_2);
+        list_box.set_margin_top(style_tokens::SPACE_1);
+        list_box.set_margin_bottom(style_tokens::SPACE_1);
 
         let list_scroll = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Never)
@@ -86,22 +113,28 @@ impl LauncherView {
 
         let actions_box = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
         actions_box.add_css_class("bento-tile");
-        actions_box.set_margin_start(style_tokens::SPACE_2);
-        actions_box.set_margin_end(style_tokens::SPACE_2);
+        actions_box.set_margin_start(style_tokens::SPACE_3);
+        actions_box.set_margin_end(style_tokens::SPACE_3);
         actions_box.set_margin_bottom(style_tokens::SPACE_2);
         actions_box.set_visible(false);
         root.append(&actions_box);
 
+        let bottom_sep = gtk4::Separator::new(Orientation::Horizontal);
+        bottom_sep.set_visible(false);
+        root.append(&bottom_sep);
+
         let footer = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
-        footer.set_margin_start(style_tokens::SPACE_3);
-        footer.set_margin_end(style_tokens::SPACE_3);
-        footer.set_margin_top(style_tokens::SPACE_1);
-        footer.set_margin_bottom(style_tokens::SPACE_1);
+        footer.set_margin_start(style_tokens::SPACE_4);
+        footer.set_margin_end(style_tokens::SPACE_4);
+        footer.set_margin_top(style_tokens::SPACE_2);
+        footer.set_margin_bottom(style_tokens::SPACE_2);
+        footer.set_valign(Align::Center);
         footer.set_visible(false);
 
         let primary_label = gtk4::Label::new(Some("Open Application"));
         primary_label.set_hexpand(true);
         primary_label.set_halign(Align::Start);
+        primary_label.set_valign(Align::Center);
         primary_label.add_css_class("text-xs");
         primary_label.add_css_class("text-secondary");
 
@@ -110,10 +143,12 @@ impl LauncherView {
         ret_cap.add_css_class("mono");
         ret_cap.add_css_class("text-xs");
         ret_cap.add_css_class("text-secondary");
+        ret_cap.set_valign(Align::Center);
 
         let act_hint = gtk4::Label::new(Some("Actions"));
         act_hint.add_css_class("text-xs");
         act_hint.add_css_class("text-secondary");
+        act_hint.set_valign(Align::Center);
         act_hint.set_margin_start(style_tokens::SPACE_2);
 
         let act_cap = gtk4::Label::new(Some("Ctrl+K"));
@@ -121,6 +156,7 @@ impl LauncherView {
         act_cap.add_css_class("mono");
         act_cap.add_css_class("text-xs");
         act_cap.add_css_class("text-secondary");
+        act_cap.set_valign(Align::Center);
 
         footer.append(&primary_label);
         footer.append(&ret_cap);
@@ -131,9 +167,11 @@ impl LauncherView {
         let view = Rc::new(Self {
             root,
             entry,
+            top_sep,
             list_scroll,
             list_box,
             actions_box,
+            bottom_sep,
             footer,
             primary_label,
             palette,
@@ -291,7 +329,9 @@ impl LauncherView {
 
         let palette = self.palette.borrow();
         let compact = palette.is_compact();
+        self.top_sep.set_visible(!compact);
         self.list_scroll.set_visible(!compact);
+        self.bottom_sep.set_visible(!compact);
         self.footer.set_visible(!compact);
         if compact {
             self.actions_box.set_visible(false);
@@ -320,7 +360,7 @@ impl LauncherView {
                     lbl.add_css_class("text-secondary");
                     lbl.set_margin_top(style_tokens::SPACE_2);
                     lbl.set_margin_bottom(style_tokens::SPACE_1);
-                    lbl.set_margin_start(style_tokens::SPACE_3);
+                    lbl.set_margin_start(style_tokens::SPACE_2);
                     let row_widget = gtk4::ListBoxRow::new();
                     row_widget.set_activatable(false);
                     row_widget.set_selectable(false);
@@ -343,11 +383,18 @@ impl LauncherView {
                         if row == selected {
                             box_row.add_css_class("cursor");
                         }
+                        let icon = gtk4::Image::from_icon_name("accessories-calculator-symbolic");
+                        icon.add_css_class("icon-size-lg");
+                        icon.add_css_class("text-secondary");
+                        icon.set_valign(Align::Center);
+                        box_row.append(&icon);
+
                         let lbl = gtk4::Label::new(Some(&text));
                         lbl.add_css_class("text-xl");
                         lbl.add_css_class("fw-semibold");
                         lbl.add_css_class("text-strong");
                         lbl.add_css_class("numeric");
+                        lbl.set_valign(Align::Center);
                         box_row.append(&lbl);
 
                         let row_widget = gtk4::ListBoxRow::new();
@@ -364,8 +411,15 @@ impl LauncherView {
                         box_row.add_css_class("cursor");
                     }
 
+                    let icon = gtk4::Image::from_icon_name(row_icon_name(item_entry));
+                    icon.add_css_class("icon-size-lg");
+                    icon.add_css_class("text-secondary");
+                    icon.set_valign(Align::Center);
+                    box_row.append(&icon);
+
                     let title = gtk4::Label::new(Some(&item_entry.name));
                     title.set_halign(Align::Start);
+                    title.set_valign(Align::Center);
                     title.add_css_class("text-base");
                     title.add_css_class("fw-medium");
                     title.add_css_class("text-strong");
@@ -375,13 +429,10 @@ impl LauncherView {
                         let sub_lbl = gtk4::Label::new(Some(sub));
                         sub_lbl.set_hexpand(true);
                         sub_lbl.set_halign(Align::Start);
+                        sub_lbl.set_valign(Align::Center);
                         sub_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
                         sub_lbl.add_css_class("text-sm");
-                        sub_lbl.add_css_class(if row == selected {
-                            "text-strong"
-                        } else {
-                            "text-secondary"
-                        });
+                        sub_lbl.add_css_class("text-secondary");
                         box_row.append(&sub_lbl);
                     } else {
                         title.set_hexpand(true);
@@ -389,11 +440,8 @@ impl LauncherView {
 
                     let kind = gtk4::Label::new(Some(item_entry.kind_label()));
                     kind.add_css_class("text-xs");
-                    kind.add_css_class(if row == selected {
-                        "text-strong"
-                    } else {
-                        "text-secondary"
-                    });
+                    kind.add_css_class("text-secondary");
+                    kind.set_valign(Align::Center);
                     box_row.append(&kind);
 
                     if let Some(digit) = slot {
@@ -401,6 +449,7 @@ impl LauncherView {
                         cap.add_css_class("keycap");
                         cap.add_css_class("mono");
                         cap.add_css_class("text-xs");
+                        cap.set_valign(Align::Center);
                         box_row.append(&cap);
                     }
 
@@ -472,6 +521,22 @@ impl LauncherView {
         } else {
             self.actions_box.set_visible(false);
         }
+    }
+}
+
+fn row_icon_name(entry: &Entry) -> &'static str {
+    match entry.id.as_str() {
+        CMD_OMARCHY_MENU => "open-menu-symbolic",
+        CMD_WAITING => "preferences-system-notifications-symbolic",
+        CMD_QUIT => "application-exit-symbolic",
+        _ => match entry.kind {
+            Kind::Application => "application-x-executable-symbolic",
+            Kind::SystemAction => "system-run-symbolic",
+            Kind::Command => "utilities-terminal-symbolic",
+            Kind::WindowCommand => "view-grid-symbolic",
+            Kind::Quicklink => "emblem-web-symbolic",
+            Kind::Snippet => "document-edit-symbolic",
+        },
     }
 }
 

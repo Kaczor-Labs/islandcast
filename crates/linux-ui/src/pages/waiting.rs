@@ -45,9 +45,12 @@ pub fn build_waiting_widget(
     header.set_margin_top(style_tokens::SPACE_3);
     header.set_margin_start(style_tokens::SPACE_3);
     header.set_margin_end(style_tokens::SPACE_3);
+    header.set_valign(Align::Center);
 
-    let back = gtk4::Button::with_label("←");
+    let back = gtk4::Button::from_icon_name("go-previous-symbolic");
     back.add_css_class("ic-ghost");
+    back.add_css_class("icon-size-lg");
+    back.set_valign(Align::Center);
     back.set_tooltip_text(Some("Back"));
     let on_back = callbacks.on_back.clone();
     back.connect_clicked(move |_| on_back());
@@ -56,6 +59,7 @@ pub fn build_waiting_widget(
     let title = gtk4::Label::new(Some("Waiting"));
     title.set_hexpand(true);
     title.set_halign(Align::Start);
+    title.set_valign(Align::Center);
     title.add_css_class("text-lg");
     title.add_css_class("fw-semibold");
     title.add_css_class("text-strong");
@@ -65,6 +69,7 @@ pub fn build_waiting_widget(
         let clear = gtk4::Button::with_label("Clear All");
         clear.add_css_class("ic-ghost");
         clear.add_css_class("text-sm");
+        clear.set_valign(Align::Center);
         let on_clear = callbacks.on_clear_all.clone();
         clear.connect_clicked(move |_| on_clear());
         header.append(&clear);
@@ -96,10 +101,11 @@ pub fn build_waiting_widget(
         list.append(&empty_box);
     } else {
         for entry in board.entries() {
-            let card = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
+            let card = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_2);
             card.add_css_class("bento-tile");
 
             let top = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+            top.set_valign(Align::Center);
             let id_for_dismiss = entry.id.clone();
 
             match &entry.item {
@@ -116,6 +122,7 @@ pub fn build_waiting_widget(
                     let title_lbl = gtk4::Label::new(Some(title));
                     title_lbl.set_hexpand(true);
                     title_lbl.set_halign(Align::Start);
+                    title_lbl.set_valign(Align::Center);
                     title_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
                     title_lbl.add_css_class("text-base");
                     title_lbl.add_css_class("fw-semibold");
@@ -126,6 +133,7 @@ pub fn build_waiting_widget(
                         let open = gtk4::Button::with_label("Open");
                         open.add_css_class("primary");
                         open.add_css_class("text-xs");
+                        open.set_valign(Align::Center);
                         let url_owned = url.to_owned();
                         open.connect_clicked(move |_| {
                             let _ = spawn_detached(&LaunchSpec {
@@ -159,6 +167,7 @@ pub fn build_waiting_widget(
                     let title_lbl = gtk4::Label::new(Some(title));
                     title_lbl.set_hexpand(true);
                     title_lbl.set_halign(Align::Start);
+                    title_lbl.set_valign(Align::Center);
                     title_lbl.add_css_class("text-base");
                     title_lbl.add_css_class("fw-semibold");
                     title_lbl.add_css_class("text-strong");
@@ -168,6 +177,8 @@ pub fn build_waiting_widget(
                     pct.add_css_class("text-sm");
                     pct.add_css_class("numeric");
                     pct.add_css_class("text-strong");
+                    pct.set_valign(Align::Center);
+                    pct.set_margin_end(style_tokens::SPACE_1);
                     top.append(&pct);
 
                     top.append(&make_dismiss_button(
@@ -179,6 +190,8 @@ pub fn build_waiting_widget(
                     let bar = gtk4::ProgressBar::new();
                     bar.add_css_class("usage-bar");
                     bar.add_css_class("ok");
+                    bar.set_margin_top(style_tokens::SPACE_1);
+                    bar.set_margin_bottom(style_tokens::SPACE_1);
                     bar.set_fraction(fraction.clamp(0.0, 1.0));
                     bar.set_show_text(false);
                     card.append(&bar);
@@ -189,6 +202,7 @@ pub fn build_waiting_widget(
                         d.set_wrap(true);
                         d.add_css_class("text-sm");
                         d.add_css_class("text-secondary");
+                        d.add_css_class("numeric");
                         card.append(&d);
                     }
                 }
@@ -203,6 +217,7 @@ pub fn build_waiting_widget(
                     let title_lbl = gtk4::Label::new(Some(title));
                     title_lbl.set_hexpand(true);
                     title_lbl.set_halign(Align::Start);
+                    title_lbl.set_valign(Align::Center);
                     title_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
                     title_lbl.add_css_class("text-base");
                     title_lbl.add_css_class("fw-semibold");
@@ -242,10 +257,12 @@ pub fn build_waiting_widget(
 }
 
 fn make_tone_badge(label: &str, tone: Tone) -> gtk4::Label {
-    let badge = gtk4::Label::new(Some(label));
+    let badge = gtk4::Label::new(Some(&label.to_ascii_uppercase()));
     badge.add_css_class("badge");
     badge.add_css_class("text-xs");
     badge.add_css_class("fw-semibold");
+    badge.add_css_class("tracking-wide");
+    badge.set_valign(Align::Center);
     match tone {
         Tone::Success => badge.add_css_class("ok"),
         Tone::Warning => badge.add_css_class("warning"),
@@ -259,6 +276,7 @@ fn make_dismiss_button(id: String, on_dismiss: Rc<dyn Fn(String)>) -> gtk4::Butt
     let btn = gtk4::Button::with_label("Dismiss");
     btn.add_css_class("ic-ghost");
     btn.add_css_class("text-xs");
+    btn.set_valign(Align::Center);
     btn.connect_clicked(move |_| on_dismiss(id.clone()));
     btn
 }

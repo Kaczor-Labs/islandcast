@@ -25,8 +25,8 @@ MONO = '"JetBrains Mono", "JetBrainsMono Nerd Font", monospace'
 SHADOW_MAX = 0.28
 # Properties GTK4's CSS parser accepts that this file may use.
 GTK_PROPERTIES = {"background-color", "background-image", "border", "border-radius", "border-spacing", "box-shadow",
-                  "color", "min-height", "min-width", "opacity", "outline", "outline-offset", "padding", "font-family",
-                  "font-size", "font-weight", "letter-spacing", "font-feature-settings", "-gtk-icon-size"}
+                  "color", "margin", "min-height", "min-width", "opacity", "outline", "outline-offset", "padding",
+                  "font-family", "font-size", "font-weight", "letter-spacing", "font-feature-settings", "-gtk-icon-size"}
 DEFINE = re.compile(r"^@define-color (\w+) (.+);$", re.M)
 COLOR = re.compile(r"^(?:#[0-9a-f]{6}|rgba\((\d{1,3}), (\d{1,3}), (\d{1,3}), (0?\.\d+|1|0)\))$")
 RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
@@ -306,7 +306,8 @@ class GenerateGtkCssTest(unittest.TestCase):
         self.assertEqual(self.decl("window.ic-envelope", "background-color"), "transparent")
         self.assertEqual(self.decl("window.ic-envelope", "background-image"), "none")
         self.assertEqual(self.decl(".morphing", "box-shadow"), "none")
-        self.assertEqual(self.decl(".cairo-renderer .pane-tint", "box-shadow"), "0 8px 16px -6px rgba(0, 0, 0, 0.28)")
+        self.assertEqual(self.decl(".cairo-renderer .pane-tint", "box-shadow"),
+                         "0 8px 16px -6px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_graphite_edge_light_strong")
         tokens_path = HERE.parent.parent / "crates" / "linux-ui" / "src" / "style_tokens.rs"
         self.assertTrue(tokens_path.exists())
         self.assertEqual(tokens_path.read_text(encoding="utf-8"), gen.generate_rust_tokens(self.dist()))
@@ -317,6 +318,53 @@ class GenerateGtkCssTest(unittest.TestCase):
             self.assertEqual(run("--check", "--out", str(out_css), "--tokens-out", str(out_rs)).returncode, 0)
             out_rs.write_text("// drifted\n", encoding="utf-8")
             self.assertEqual(run("--check", "--out", str(out_css), "--tokens-out", str(out_rs)).returncode, 1)
+
+    def test_visual_qa_v1_through_v11_css_contract(self) -> None:
+        # V1: primary CTA strips GTK Default:dark gradient/border/shadow and defines :hover
+        self.assertEqual(self.decl("button.primary", "background-image"), "none")
+        self.assertEqual(self.decl("button.primary", "border"), "none")
+        self.assertEqual(self.decl("button.primary", "box-shadow"), "none")
+        self.assertEqual(self.decl("button.primary", "min-height"), "28px")
+        self.assertEqual(self.decl("button.primary:hover", "background-color"), "@obsidian_primary_pressed")
+        # V2: solid-row supports .cursor and .destructive.cursor
+        self.assertEqual(self.decl(".solid-row.cursor", "background-color"), "@obsidian_row_selected")
+        self.assertEqual(self.decl(".solid-row.destructive.cursor", "background-color"), "@obsidian_red_dim")
+        # V3: progressbar strips Default:dark blue border and gradient
+        for sel in ("progressbar.usage-bar.horizontal > trough",
+                    "progressbar.usage-bar.horizontal > trough > progress"):
+            self.assertEqual(self.decl(sel, "border"), "none", sel)
+            self.assertEqual(self.decl(sel, "background-image"), "none", sel)
+            self.assertEqual(self.decl(sel, "box-shadow"), "none", sel)
+            self.assertEqual(self.decl(sel, "padding"), "0", sel)
+        # V5: keycap chrome has surface fill, border, and min-height
+        self.assertEqual(self.decl(".keycap", "background-color"), "@obsidian_active_wash")
+        self.assertEqual(self.decl(".keycap", "min-height"), "18px")
+        for finish in FINISHES:
+            self.assertEqual(self.decl(".obsidian-%s .keycap" % finish, "border"),
+                             "1px solid @obsidian_%s_border_strong" % finish)
+        # V6: tint surfaces layer inset top-edge light with drop shadow
+        for finish in FINISHES:
+            self.assertIn("inset 0 1px 0 @obsidian_%s_edge_light" % finish,
+                          self.decl(".obsidian-%s .bar-tint" % finish, "box-shadow"))
+            self.assertIn("inset 0 1px 0 @obsidian_%s_edge_light_strong" % finish,
+                          self.decl(".obsidian-%s .pane-tint" % finish, "box-shadow"))
+        # V7: launcher list and placeholder resets
+        self.assertEqual(self.decl("list.ic-launcher-list > row", "padding"), "0")
+        self.assertEqual(self.decl("list.ic-launcher-list > row", "margin"), "0")
+        self.assertEqual(self.decl("entry.ic-search placeholder", "color"), "@obsidian_muted_foreground")
+        # V8: translucent bento tiles on glass panes + status dots
+        for finish in FINISHES:
+            self.assertEqual(self.decl(".obsidian-%s .pane-tint .bento-tile" % finish, "background-color"),
+                             "@obsidian_hover_wash")
+        self.assertEqual(self.decl(".status-dot", "min-width"), "7px")
+        self.assertEqual(self.decl(".status-dot.warning", "background-color"), "@obsidian_yellow")
+        # V10: bare pill min-height 24px vs active pill min-height 32px
+        self.assertEqual(self.decl(".pill", "min-height"), "24px")
+        self.assertEqual(self.decl(".pill.active", "min-height"), "32px")
+        # V11: overlay scrollbar, overshoot/undershoot, and search focus outline suppression
+        self.assertEqual(self.decl("scrollbar > range > trough > slider", "min-width"), "4px")
+        self.assertEqual(self.decl("overshoot", "background-image"), "none")
+        self.assertEqual(self.decl("entry.ic-search:focus:focus-visible", "outline"), "none")
 
 
 if __name__ == "__main__":

@@ -136,12 +136,17 @@ mod imp {
             if frame.width <= 0.0 || frame.height <= 0.0 {
                 return;
             }
-            let bounds = graphene::Rect::new(frame.x, frame.y, frame.width, frame.height);
-            let max_r = (frame.width.min(frame.height) / 2.0).max(0.0);
-            let rounded = gsk::RoundedRect::from_rect(bounds, frame.radius.min(max_r));
-            snapshot.push_rounded_clip(&rounded);
-            self.obj().snapshot_child(&child, snapshot);
-            snapshot.pop();
+            if self.anim.borrow().is_some() {
+                let bounds = graphene::Rect::new(frame.x, frame.y, frame.width, frame.height);
+                let max_r = (frame.width.min(frame.height) / 2.0).max(0.0);
+                let rounded = gsk::RoundedRect::from_rect(bounds, frame.radius.min(max_r));
+                snapshot.push_rounded_clip(&rounded);
+                self.obj().snapshot_child(&child, snapshot);
+                snapshot.pop();
+            } else {
+                // Settled: let the child's own border-radius and lift box-shadow draw into BLEED.
+                self.obj().snapshot_child(&child, snapshot);
+            }
         }
     }
 }

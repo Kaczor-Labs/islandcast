@@ -24,9 +24,9 @@ pub fn pill_rect(appearance: Appearance, mode: LayoutMode, badge: Option<&Badge>
         return centered_rect(base_w, base_h, mode);
     };
     let label = badge.label();
-    let approx_w = 48 + (label.chars().count() as i32) * 8;
+    let approx_w = 88 + (label.chars().count() as i32) * 8;
     let width = even_ceil(f64::from(
-        approx_w.clamp(base_w.max(140), ACTIVE_PILL_MAX_W),
+        approx_w.clamp(base_w.max(168), ACTIVE_PILL_MAX_W),
     ));
     centered_rect(width, ACTIVE_PILL_HEIGHT.max(base_h), mode)
 }
@@ -50,6 +50,7 @@ pub fn build_pill_widget(
     apply_surface_classes(&root, finish, surface, true);
 
     if let Some(badge) = badge {
+        root.add_css_class("active");
         let row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
         row.set_hexpand(true);
         row.set_halign(Align::Center);
@@ -63,6 +64,8 @@ pub fn build_pill_widget(
         tag_label.add_css_class("badge");
         tag_label.add_css_class("text-xs");
         tag_label.add_css_class("fw-semibold");
+        tag_label.add_css_class("tracking-wide");
+        tag_label.set_valign(Align::Center);
         match badge {
             Badge::Alerts(_) => tag_label.add_css_class("warning"),
             Badge::Progress { .. } => tag_label.add_css_class("ok"),
@@ -79,6 +82,7 @@ pub fn build_pill_widget(
         text.add_css_class("fw-medium");
         text.add_css_class("text-strong");
         text.add_css_class("numeric");
+        text.set_valign(Align::Center);
         text.set_ellipsize(gtk4::pango::EllipsizeMode::End);
 
         row.append(&tag_label);

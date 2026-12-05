@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{Align, Orientation};
-use islandcast_core::ipc::{Board, Item};
+use islandcast_core::ipc::{Board, Item, Tone};
 
 use crate::island::surface::SurfaceMode;
 use crate::pages::apply_surface_classes;
@@ -31,16 +31,18 @@ pub fn build_overview_widget(
     grid.set_column_spacing(style_tokens::SPACE_3 as u32);
     grid.set_hexpand(true);
     grid.set_vexpand(true);
-    grid.set_margin_top(style_tokens::SPACE_3);
-    grid.set_margin_start(style_tokens::SPACE_3);
-    grid.set_margin_end(style_tokens::SPACE_3);
+    // Concentric outer inset: 26px island radius - 14px inset = 12px tile radius.
+    let concentric_inset = style_tokens::RADIUS_ISLAND - style_tokens::RADIUS_LG;
+    grid.set_margin_top(concentric_inset);
+    grid.set_margin_start(concentric_inset);
+    grid.set_margin_end(concentric_inset);
 
     let waiting_tile = build_waiting_tile(board, on_open_tile.clone());
     let ai_tile = build_placeholder_tile(
         "2",
         "AI Usage",
         "Agent quotas",
-        "Quota bars arrive in L5.",
+        "No quota data yet",
         on_open_tile.clone(),
         2,
     );
@@ -48,7 +50,7 @@ pub fn build_overview_widget(
         "3",
         "Day",
         "Agenda & weather",
-        "Calendar and weather arrive in L5.",
+        "No events today",
         on_open_tile.clone(),
         3,
     );
@@ -56,7 +58,7 @@ pub fn build_overview_widget(
         "4",
         "System",
         "Machine health",
-        "Live CPU, memory and disks arrive in L5.",
+        "Telemetry offline",
         on_open_tile,
         4,
     );
@@ -73,21 +75,27 @@ pub fn build_overview_widget(
     footer.set_margin_end(style_tokens::SPACE_4);
     footer.set_margin_bottom(style_tokens::SPACE_3);
     footer.set_halign(Align::Center);
+    footer.set_valign(Align::Center);
 
-    for (cap, desc) in [
+    let hints = [
         ("1–4", "Open tile"),
         ("A–Z", "Search launcher"),
         ("Esc", "Close"),
-    ] {
+    ];
+    for (idx, (cap, desc)) in hints.iter().enumerate() {
         let key = gtk4::Label::new(Some(cap));
         key.add_css_class("keycap");
         key.add_css_class("mono");
         key.add_css_class("text-xs");
         key.add_css_class("text-strong");
+        key.set_valign(Align::Center);
         let hint = gtk4::Label::new(Some(desc));
         hint.add_css_class("text-xs");
         hint.add_css_class("text-secondary");
-        hint.set_margin_end(style_tokens::SPACE_3);
+        hint.set_valign(Align::Center);
+        if idx + 1 < hints.len() {
+            hint.set_margin_end(style_tokens::SPACE_3);
+        }
         footer.append(&key);
         footer.append(&hint);
     }
@@ -102,22 +110,47 @@ fn build_waiting_tile(board: &Board, on_open_tile: Rc<dyn Fn(u8)>) -> gtk4::Box 
     tile.set_hexpand(true);
     tile.set_vexpand(true);
 
-    let header = tile_header("Waiting", "1");
+    let header = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+    header.set_valign(Align::Center);
+
+    let title_lbl = gtk4::Label::new(Some("Waiting"));
+    title_lbl.set_halign(Align::Start);
+    title_lbl.set_valign(Align::Center);
+    title_lbl.add_css_class("text-md");
+    title_lbl.add_css_class("fw-semibold");
+    title_lbl.add_css_class("text-strong");
+    header.append(&title_lbl);
+
     let count = board.len();
     let count_badge = gtk4::Label::new(Some(&if count == 0 {
-        "Clear".to_owned()
+        "CLEAR".to_owned()
     } else {
         format!("{count}")
     }));
     count_badge.add_css_class("badge");
     count_badge.add_css_class("text-xs");
+    count_badge.add_css_class("fw-semibold");
+    count_badge.add_css_class("tracking-wide");
     count_badge.add_css_class("numeric");
+    count_badge.set_valign(Align::Center);
     count_badge.add_css_class(if board.alert_count() > 0 {
         "warning"
     } else {
         "ok"
     });
     header.append(&count_badge);
+
+    let spacer = gtk4::Box::new(Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    header.append(&spacer);
+
+    let cap = gtk4::Label::new(Some("1"));
+    cap.add_css_class("keycap");
+    cap.add_css_class("mono");
+    cap.add_css_class("text-xs");
+    cap.add_css_class("text-secondary");
+    cap.set_valign(Align::Center);
+    header.append(&cap);
     tile.append(&header);
 
     if board.is_empty() {
@@ -128,20 +161,38 @@ fn build_waiting_tile(board: &Board, on_open_tile: Rc<dyn Fn(u8)>) -> gtk4::Box 
         tile.append(&empty);
     } else {
         for entry in board.entries().take(3) {
-            let line = match &entry.item {
-                Item::Alert { source, title, .. } => format!("{source}: {title}"),
+            let (line, dot_class) = match &entry.item {
+                Item::Alert {
+                    source,
+                    title,
+                    tone,
+                    ..
+                } => (format!("{source}: {title}"), tone_dot_class(*tone)),
                 Item::Progress {
                     title, fraction, ..
-                } => format!("{title} · {:.0}%", fraction * 100.0),
-                Item::Notice { title, .. } => title.clone(),
+                } => (format!("{title} · {:.0}%", fraction * 100.0), Some("ok")),
+                Item::Notice { title, tone, .. } => (title.clone(), tone_dot_class(*tone)),
             };
+            let row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+            row.set_valign(Align::Center);
+
+            let dot = gtk4::Box::new(Orientation::Horizontal, 0);
+            dot.add_css_class("status-dot");
+            if let Some(cls) = dot_class {
+                dot.add_css_class(cls);
+            }
+            dot.set_valign(Align::Center);
+            row.append(&dot);
+
             let label = gtk4::Label::new(Some(&line));
             label.set_halign(Align::Start);
+            label.set_valign(Align::Center);
             label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
             label.add_css_class("text-sm");
             label.add_css_class("text-strong");
             label.add_css_class("numeric");
-            tile.append(&label);
+            row.append(&label);
+            tile.append(&row);
         }
     }
 
@@ -190,9 +241,11 @@ fn build_placeholder_tile(
 
 fn tile_header(title: &str, shortcut: &str) -> gtk4::Box {
     let header = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+    header.set_valign(Align::Center);
     let label = gtk4::Label::new(Some(title));
     label.set_hexpand(true);
     label.set_halign(Align::Start);
+    label.set_valign(Align::Center);
     label.add_css_class("text-md");
     label.add_css_class("fw-semibold");
     label.add_css_class("text-strong");
@@ -202,8 +255,18 @@ fn tile_header(title: &str, shortcut: &str) -> gtk4::Box {
     cap.add_css_class("mono");
     cap.add_css_class("text-xs");
     cap.add_css_class("text-secondary");
+    cap.set_valign(Align::Center);
 
     header.append(&label);
     header.append(&cap);
     header
+}
+
+fn tone_dot_class(tone: Tone) -> Option<&'static str> {
+    match tone {
+        Tone::Success => Some("ok"),
+        Tone::Warning => Some("warning"),
+        Tone::Danger => Some("critical"),
+        Tone::Neutral => None,
+    }
 }
