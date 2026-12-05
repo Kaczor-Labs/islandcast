@@ -8,6 +8,7 @@ pub mod island;
 pub mod launcher_model;
 pub mod settings_store;
 pub mod sources;
+pub mod style;
 pub mod style_tokens;
 pub mod timer_alarm;
 
@@ -17,5 +18,3 @@ pub mod app;
 pub mod dbus;
 #[cfg(all(target_os = "linux", feature = "gtk"))]
 pub mod pages;
-#[cfg(all(target_os = "linux", feature = "gtk"))]
-pub mod style;
