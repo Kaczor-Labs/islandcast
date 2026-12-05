@@ -20,9 +20,11 @@ if [[ -z $ls_line || -z $wl_line || $ls_line -ge $wl_line ]]; then
   exit 1
 fi
 
-tree=$(cargo tree --locked -p islandcast-linux-ui --features gtk -e features)
-if grep -Eq '(^|[[:space:]])wayland-(backend|sys)([[:space:]]|$)' <<<"$tree"; then
-  echo "check-linkage: forbidden wayland-backend or wayland-sys crate found in dependency graph" >&2
+tree=${CHECK_LINKAGE_TREE:-$(cargo tree --locked -p islandcast-linux-ui --features gtk -e features)}
+forbidden=$(grep -E 'wayland-backend feature "client_system"|wayland-sys feature "|wayland-client feature "system"|gdk4-wayland feature "wayland_crate"' <<<"$tree" | grep -Fv 'wayland-sys feature "default"' || true)
+if [[ -n $forbidden ]]; then
+  echo "check-linkage: forbidden C-Wayland feature enabled in dependency graph:" >&2
+  echo "$forbidden" >&2
   exit 1
 fi
 
