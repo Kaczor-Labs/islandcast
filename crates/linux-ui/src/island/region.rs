@@ -5,6 +5,7 @@ use crate::style_tokens;
 pub const PANEL_MAX_W: i32 = 750;
 pub const PANEL_MAX_H: i32 = 475;
 pub const BLEED: i32 = 24;
+pub const NOTCH_CLEARANCE: i32 = 32;
 pub const GAP_FLOATING: i32 = style_tokens::SPACE_2;
 pub const ENVELOPE_W: i32 = PANEL_MAX_W + 2 * BLEED;
 pub const ENVELOPE_H: i32 = GAP_FLOATING + PANEL_MAX_H + BLEED;

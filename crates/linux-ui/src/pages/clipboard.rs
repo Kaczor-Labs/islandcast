@@ -9,11 +9,15 @@ use islandcast_linux::data_control::SELF_MARKER;
 
 use crate::clipboard_store::{ClipItem, ClipKind, ClipboardStore, format_bytes};
 use crate::island::surface::SurfaceMode;
-use crate::pages::{apply_surface_classes, make_badge, make_color_swatch, make_keycap};
+use crate::pages::{
+    apply_surface_classes, format_return_keycap, make_badge, make_color_swatch, make_keycap,
+    scroll_widget_into_view,
+};
 use crate::style::Finish;
 use crate::style_tokens;
 
 const MAX_PREVIEW_CHARS: usize = 8_000;
+const MAX_LIST_ROWS: usize = 200;
 
 const FILTERS: [(TypeFilter, &str); 5] = [
     (TypeFilter::All, "All"),
@@ -33,6 +37,8 @@ pub struct ClipboardView {
     pub root: gtk4::Box,
     pub entry: gtk4::Entry,
     list_box: gtk4::ListBox,
+    list_scroll: gtk4::ScrolledWindow,
+    rendered_rows: RefCell<Vec<gtk4::ListBoxRow>>,
     preview_box: gtk4::Box,
     count_label: gtk4::Label,
     chip_buttons: Vec<(TypeFilter, gtk4::Button)>,
@@ -75,6 +81,7 @@ impl ClipboardView {
         let entry = gtk4::Entry::new();
         entry.add_css_class("ic-search");
         entry.add_css_class("text-md");
+        entry.add_css_class("fw-regular");
         entry.set_placeholder_text(Some("Search clipboard history…"));
         entry.set_hexpand(true);
         entry.set_valign(Align::Center);
@@ -146,7 +153,11 @@ impl ClipboardView {
         footer.set_margin_bottom(style_tokens::SPACE_2);
         footer.set_halign(Align::Center);
         footer.set_valign(Align::Center);
-        for (cap, desc) in [("Return", "Paste"), ("↑/↓", "Select"), ("Esc", "Back")] {
+        for (cap, desc) in [
+            (format_return_keycap(), "Paste"),
+            ("↑/↓", "Select"),
+            ("Esc", "Back"),
+        ] {
             let k = make_keycap(cap);
             let d = gtk4::Label::new(Some(desc));
             d.add_css_class("text-xs");
@@ -162,6 +173,8 @@ impl ClipboardView {
             root,
             entry,
             list_box,
+            list_scroll,
+            rendered_rows: RefCell::new(Vec::new()),
             preview_box,
             count_label,
             chip_buttons,
@@ -197,6 +210,7 @@ impl ClipboardView {
                     }
                     v.filter.set(chosen);
                     v.selected_idx.set(0);
+                    v.list_scroll.vadjustment().set_value(0.0);
                     v.render();
                 }
             });
@@ -206,6 +220,7 @@ impl ClipboardView {
         view.entry.connect_changed(move |_| {
             if let Some(v) = view_chg.upgrade() {
                 v.selected_idx.set(0);
+                v.list_scroll.vadjustment().set_value(0.0);
                 v.render();
             }
         });
@@ -222,16 +237,40 @@ impl ClipboardView {
     }
 
     pub fn move_selection(self: &Rc<Self>, delta: isize) {
-        let len = self.filtered_ids.borrow().len();
+        let len = self.filtered_ids.borrow().len().min(MAX_LIST_ROWS);
         if len == 0 {
             return;
         }
         let cur = self.selected_idx.get() as isize;
         let next = (cur + delta).clamp(0, (len - 1) as isize) as usize;
         if next != self.selected_idx.get() {
-            self.selected_idx.set(next);
-            self.render();
+            self.select(next);
         }
+    }
+
+    /// Moves the `.cursor` class to row `idx`, refreshes the preview and scrolls the row into view.
+    fn select(self: &Rc<Self>, idx: usize) {
+        self.selected_idx.set(idx);
+        let rows = self.rendered_rows.borrow();
+        if rows.is_empty() {
+            drop(rows);
+            self.render();
+            return;
+        }
+        for (i, row) in rows.iter().enumerate() {
+            if let Some(inner) = row.child() {
+                if i == idx {
+                    inner.add_css_class("cursor");
+                } else {
+                    inner.remove_css_class("cursor");
+                }
+            }
+        }
+        if let Some(row) = rows.get(idx) {
+            scroll_widget_into_view(&self.list_scroll, &self.list_box, row);
+        }
+        drop(rows);
+        self.render_preview();
     }
 
     pub fn activate_selected(&self) {
@@ -255,9 +294,7 @@ impl ClipboardView {
         while let Some(c) = self.list_box.first_child() {
             self.list_box.remove(&c);
         }
-        while let Some(c) = self.preview_box.first_child() {
-            self.preview_box.remove(&c);
-        }
+        self.rendered_rows.borrow_mut().clear();
 
         let query = self.entry.text().to_string();
         let kind = self.filter.get();
@@ -294,18 +331,12 @@ impl ClipboardView {
             row.set_activatable(false);
             row.set_child(Some(&empty));
             self.list_box.append(&row);
-
-            let ph = gtk4::Label::new(Some("Nothing selected"));
-            ph.add_css_class("text-sm");
-            ph.add_css_class("text-secondary");
-            ph.set_vexpand(true);
-            ph.set_valign(Align::Center);
-            ph.set_halign(Align::Center);
-            self.preview_box.append(&ph);
+            drop(store);
+            self.render_preview();
             return;
         }
 
-        for (idx, item) in matches.iter().take(60).enumerate() {
+        for (idx, item) in matches.iter().take(MAX_LIST_ROWS).enumerate() {
             let box_row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
             box_row.add_css_class("launcher-row");
             box_row.add_css_class(row_cls);
@@ -348,11 +379,11 @@ impl ClipboardView {
             let view_click = Rc::downgrade(self);
             click.connect_released(move |_, n_press, _, _| {
                 if let Some(v) = view_click.upgrade() {
-                    v.selected_idx.set(idx);
                     if n_press >= 2 {
+                        v.selected_idx.set(idx);
                         v.activate_selected();
                     } else {
-                        v.render();
+                        v.select(idx);
                     }
                 }
             });
@@ -361,10 +392,30 @@ impl ClipboardView {
             let row_widget = gtk4::ListBoxRow::new();
             row_widget.set_child(Some(&box_row));
             self.list_box.append(&row_widget);
+            self.rendered_rows.borrow_mut().push(row_widget);
         }
+        drop(store);
+        self.render_preview();
+    }
 
-        // Render preview pane for selected item
-        if let Some(item) = matches.get(sel) {
+    fn render_preview(self: &Rc<Self>) {
+        while let Some(c) = self.preview_box.first_child() {
+            self.preview_box.remove(&c);
+        }
+        let Some(item) = self.selected_item() else {
+            let ph = gtk4::Label::new(Some("Nothing selected"));
+            ph.add_css_class("text-sm");
+            ph.add_css_class("text-secondary");
+            ph.set_vexpand(true);
+            ph.set_valign(Align::Center);
+            ph.set_halign(Align::Center);
+            self.preview_box.append(&ph);
+            return;
+        };
+        let item = &item;
+        let store = self.store.borrow();
+        let blobs_dir = store.blobs_dir();
+        {
             let actions = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_1);
             actions.set_valign(Align::Center);
             let paste_btn = gtk4::Button::with_label("Paste");
@@ -526,4 +577,51 @@ pub fn copy_bytes_with_self_marker(display: &gdk::Display, mime: &str, bytes: Ve
     };
     let union = gdk::ContentProvider::new_union(&providers);
     display.clipboard().set_content(Some(&union)).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::test_support::{host, pump_until};
+    use islandcast_linux::data_control::Clip;
+
+    #[gtk4::test]
+    fn arrow_keys_scroll_the_selected_clip_into_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ClipboardStore::open_at(dir.path().join("clip"), 100, 30, 1_000_000);
+        for i in 0..40 {
+            store.push_clip(Clip::Text(format!("clip number {i:02}")), 1_000_000 + i);
+        }
+        let view = ClipboardView::new(
+            Rc::new(RefCell::new(store)),
+            Finish::Graphite,
+            SurfaceMode::Solid,
+            ClipboardCallbacks {
+                on_back: Rc::new(|| {}),
+                on_paste_item: Rc::new(|_| {}),
+                on_mutated: Rc::new(|| {}),
+            },
+        );
+        let win = host(&view.root, 750, 320);
+        let scroll = view
+            .list_box
+            .ancestor(gtk4::ScrolledWindow::static_type())
+            .and_downcast::<gtk4::ScrolledWindow>()
+            .expect("clip list scroller");
+        let adj = scroll.vadjustment();
+        assert!(pump_until(|| adj.page_size() > 0.0));
+        for _ in 0..20 {
+            view.move_selection(1);
+        }
+        assert!(
+            pump_until(|| adj.value() > 0.0),
+            "Down x20 left the clip list at the top"
+        );
+        let scrolled = adj.value();
+        for _ in 0..20 {
+            view.move_selection(-1);
+        }
+        assert!(pump_until(|| adj.value() < scrolled));
+        win.destroy();
+    }
 }

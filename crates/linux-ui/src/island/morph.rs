@@ -66,6 +66,7 @@ mod imp {
         pub(super) layout_frame: Cell<Frame>,
         pub(super) anim: RefCell<Option<Anim>>,
         pub(super) tick_id: RefCell<Option<gtk4::TickCallbackId>>,
+        pub(super) flat_top: Cell<bool>,
     }
 
     impl Default for IslandOutline {
@@ -83,6 +84,7 @@ mod imp {
                 layout_frame: Cell::new(initial),
                 anim: RefCell::new(None),
                 tick_id: RefCell::new(None),
+                flat_top: Cell::new(false),
             }
         }
     }
@@ -139,7 +141,14 @@ mod imp {
             if self.anim.borrow().is_some() {
                 let bounds = graphene::Rect::new(frame.x, frame.y, frame.width, frame.height);
                 let max_r = (frame.width.min(frame.height) / 2.0).max(0.0);
-                let rounded = gsk::RoundedRect::from_rect(bounds, frame.radius.min(max_r));
+                let r = frame.radius.min(max_r);
+                let rounded = if self.flat_top.get() {
+                    let corner = graphene::Size::new(r, r);
+                    let zero = graphene::Size::zero();
+                    gsk::RoundedRect::new(bounds, zero, zero, corner, corner)
+                } else {
+                    gsk::RoundedRect::from_rect(bounds, r)
+                };
                 snapshot.push_rounded_clip(&rounded);
                 self.obj().snapshot_child(&child, snapshot);
                 snapshot.pop();
@@ -174,12 +183,24 @@ impl IslandOutline {
         if let Some(w) = widget {
             let w = w.as_ref().clone();
             w.set_parent(self);
+            set_class(&w, TOP_NOTCH_CLASS, imp.flat_top.get());
             if imp.tick_id.borrow().is_some() {
                 w.add_css_class("morphing");
             }
             *imp.child.borrow_mut() = Some(w);
         }
         self.queue_allocate();
+        self.queue_draw();
+    }
+
+    /// Docks the outline at the top edge: square top corners while morphing and `.top-notch` on
+    /// every child so pages keep clear of the notch strip.
+    pub fn set_flat_top(&self, flat: bool) {
+        let imp = self.imp();
+        imp.flat_top.set(flat);
+        if let Some(child) = imp.child.borrow().as_ref() {
+            set_class(child, TOP_NOTCH_CLASS, flat);
+        }
         self.queue_draw();
     }
 
@@ -303,5 +324,15 @@ impl IslandOutline {
 impl Default for IslandOutline {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+const TOP_NOTCH_CLASS: &str = "top-notch";
+
+fn set_class(widget: &gtk4::Widget, class: &str, on: bool) {
+    if on {
+        widget.add_css_class(class);
+    } else {
+        widget.remove_css_class(class);
     }
 }

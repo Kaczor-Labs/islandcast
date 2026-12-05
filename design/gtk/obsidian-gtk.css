@@ -110,7 +110,6 @@ window.ic-settings {
 .obsidian-graphite,
 .obsidian-liquid,
 .obsidian-noir {
-  font-family: "Instrument Sans", "Inter", "Noto Sans", sans-serif;
   font-size: 13px;
 }
 
@@ -179,7 +178,7 @@ window.ic-settings {
 .keycap,
 .obsidian-graphite .keycap,
 .obsidian-graphite.keycap {
-  border: 1px solid @obsidian_graphite_border_strong;
+  border: 1px solid @obsidian_graphite_border;
 }
 .badge,
 .obsidian-graphite .badge,
@@ -304,7 +303,7 @@ scale > trough,
 }
 .obsidian-liquid .keycap,
 .obsidian-liquid.keycap {
-  border: 1px solid @obsidian_liquid_border_strong;
+  border: 1px solid @obsidian_liquid_border;
 }
 .obsidian-liquid .badge,
 .obsidian-liquid.badge {
@@ -418,7 +417,7 @@ scale > trough,
 }
 .obsidian-noir .keycap,
 .obsidian-noir.keycap {
-  border: 1px solid @obsidian_noir_border_strong;
+  border: 1px solid @obsidian_noir_border;
 }
 .obsidian-noir .badge,
 .obsidian-noir.badge {
@@ -496,10 +495,12 @@ scale > trough,
   color: @obsidian_glass_muted_foreground;
 }
 .glass-row.cursor .text-secondary,
-.glass-row.cursor .text-muted,
+.glass-row.cursor .text-muted {
+  color: @obsidian_foreground_strong;
+}
 .solid-row.cursor .text-secondary,
 .solid-row.cursor .text-muted {
-  color: @obsidian_foreground_strong;
+  color: @obsidian_glass_muted_foreground;
 }
 .text-xs {
   font-size: 11px;
@@ -556,7 +557,7 @@ scale > trough,
   letter-spacing: 0.10em;
 }
 .mono {
-  font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", monospace;
+  font-family: monospace;
   font-feature-settings: "tnum" 1;
 }
 .numeric {
@@ -754,14 +755,29 @@ selection {
 }
 .launcher-row {
   border-radius: 8px;
-  padding: 4px 8px;
+  padding: 6px 10px;
+  min-height: 36px;
+}
+.launcher-icon-tile {
+  min-width: 28px;
   min-height: 28px;
+  border-radius: 7px;
+  background-color: @obsidian_hover_wash;
 }
 .keycap {
   background-color: @obsidian_active_wash;
-  border-radius: 4px;
-  padding: 1px 6px;
-  min-height: 18px;
+  border-radius: 5px;
+  padding: 0 6px;
+  min-width: 22px;
+  min-height: 20px;
+}
+.island.top-notch,
+.launcher.top-notch {
+  border-radius: 0 0 26px 26px;
+  padding: 32px 0 0 0;
+}
+.pill.top-notch {
+  border-radius: 0 0 14px 14px;
 }
 
 /* AI Usage bar */
@@ -847,12 +863,7 @@ entry.ic-search {
 entry.ic-search placeholder,
 entry.ic-search > text > placeholder {
   color: @obsidian_muted_foreground;
-  opacity: 1;
-}
-.pane-tint entry.ic-search placeholder,
-.pane-tint entry.ic-search > text > placeholder {
-  color: @obsidian_glass_muted_foreground;
-  opacity: 1;
+  opacity: 0.78;
 }
 list.ic-launcher-list,
 list.launcher {
@@ -1119,6 +1130,27 @@ progressbar:disabled {
   outline: 2px solid @obsidian_ring;
   outline-offset: 1px;
 }
-entry.ic-search:focus:focus-visible {
+entry.ic-search,
+entry.ic-search:focus,
+entry.ic-search:focus-within,
+entry.ic-search:focus-visible,
+entry.ic-search:focus:focus-visible,
+entry.ic-search > text,
+entry.ic-search > text:focus,
+entry.ic-search > text:focus-visible,
+entry.ic-search > text:focus:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border: none;
+}
+entry.ic-input:focus-within,
+entry.ic-input > text,
+entry.ic-input > text:focus,
+entry.ic-input > text:focus-visible,
+entry.ic-input > text:focus:focus-visible {
+  outline: none;
+}
+list.ic-launcher-list > row:focus,
+list.ic-launcher-list > row:focus-visible {
   outline: none;
 }

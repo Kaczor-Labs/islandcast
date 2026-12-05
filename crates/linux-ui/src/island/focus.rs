@@ -30,10 +30,32 @@ pub enum PanelAction {
     MoveRight,
     MoveLeft,
     Refresh,
+    OpenSettings,
 }
 
 pub fn route_key(nav: &mut Nav, key: PanelKey, mods: KeyModifiers) -> PanelAction {
-    if mods.super_key || nav.view() == View::Closed {
+    if nav.view() == View::Closed {
+        return PanelAction::Ignored;
+    }
+    // Cmd chords arrive as Ctrl through a Super-to-Ctrl remap or as raw Super; digits and Emacs
+    // keys stay Ctrl-only so Super+digit keeps switching workspaces.
+    if (mods.ctrl || mods.super_key) && !mods.alt {
+        let primary = match key {
+            PanelKey::Char(',') => Some(PanelAction::OpenSettings),
+            PanelKey::Char('w' | 'W') => Some(PanelAction::ClosePanel),
+            PanelKey::Char('r' | 'R') => Some(PanelAction::Refresh),
+            PanelKey::Char('k' | 'K') => Some(match nav.view() {
+                View::Launcher => PanelAction::ToggleLauncherActions,
+                View::Overview | View::Page { .. } => PanelAction::OpenLauncherWithChar(None),
+                View::Closed => PanelAction::Ignored,
+            }),
+            _ => None,
+        };
+        if let Some(action) = primary {
+            return action;
+        }
+    }
+    if mods.super_key {
         return PanelAction::Ignored;
     }
     if key == PanelKey::Escape && !mods.ctrl && !mods.alt {
@@ -41,12 +63,6 @@ pub fn route_key(nav: &mut Nav, key: PanelKey, mods: KeyModifiers) -> PanelActio
     }
     if mods.ctrl && !mods.alt {
         return match key {
-            PanelKey::Char('w' | 'W') => PanelAction::ClosePanel,
-            PanelKey::Char('k' | 'K') => match nav.view() {
-                View::Launcher => PanelAction::ToggleLauncherActions,
-                View::Overview | View::Page { .. } => PanelAction::OpenLauncherWithChar(None),
-                View::Closed => PanelAction::Ignored,
-            },
             PanelKey::Char(d @ '1'..='4') => match nav.view() {
                 View::Launcher => PanelAction::LauncherFavorite(d),
                 View::Overview | View::Page { .. } => PanelAction::OpenTile((d as u8) - b'0'),
@@ -59,7 +75,6 @@ pub fn route_key(nav: &mut Nav, key: PanelKey, mods: KeyModifiers) -> PanelActio
             PanelKey::Char('p' | 'P') => PanelAction::MoveUp,
             PanelKey::Char('f' | 'F') => PanelAction::MoveRight,
             PanelKey::Char('b' | 'B') => PanelAction::MoveLeft,
-            PanelKey::Char('r' | 'R') => PanelAction::Refresh,
             _ => PanelAction::Ignored,
         };
     }
@@ -77,6 +92,8 @@ pub fn route_key(nav: &mut Nav, key: PanelKey, mods: KeyModifiers) -> PanelActio
 pub enum CloseReason {
     User,
     OutsideClick,
+    /// The panel closes to hand focus to one of Islandcast's own windows, such as Settings.
+    InternalWindow,
 }
 
 pub fn should_restore_focus(reason: CloseReason) -> bool {
@@ -161,6 +178,9 @@ pub fn gdk_to_panel_key(
     };
     if keyval == gtk4::gdk::Key::Escape {
         return Some((PanelKey::Escape, mods));
+    }
+    if keyval == gtk4::gdk::Key::comma {
+        return Some((PanelKey::Char(','), mods));
     }
     keyval.to_unicode().map(|ch| (PanelKey::Char(ch), mods))
 }
@@ -255,9 +275,79 @@ mod tests {
     }
 
     #[test]
+    fn primary_modifier_accepts_ctrl_or_super_for_panel_chords() {
+        let ctrl = KeyModifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let sup = KeyModifiers {
+            super_key: true,
+            ..Default::default()
+        };
+        let mut nav = Nav::default();
+        nav.open_overview();
+        for mods in [ctrl, sup] {
+            assert_eq!(
+                route_key(&mut nav, PanelKey::Char(','), mods),
+                PanelAction::OpenSettings
+            );
+            assert_eq!(
+                route_key(&mut nav, PanelKey::Char('K'), mods),
+                PanelAction::OpenLauncherWithChar(None)
+            );
+            assert_eq!(
+                route_key(&mut nav, PanelKey::Char('w'), mods),
+                PanelAction::ClosePanel
+            );
+            assert_eq!(
+                route_key(&mut nav, PanelKey::Char('r'), mods),
+                PanelAction::Refresh
+            );
+        }
+        assert_eq!(
+            route_key(&mut nav, PanelKey::Char('2'), sup),
+            PanelAction::Ignored,
+            "Super+digit stays with the compositor's workspace bindings"
+        );
+        assert_eq!(
+            route_key(&mut nav, PanelKey::Char('f'), sup),
+            PanelAction::Ignored
+        );
+        nav.open_launcher();
+        assert_eq!(
+            route_key(&mut nav, PanelKey::Char('k'), sup),
+            PanelAction::ToggleLauncherActions
+        );
+        assert_eq!(
+            route_key(&mut nav, PanelKey::Char('n'), sup),
+            PanelAction::Ignored
+        );
+        assert_eq!(
+            route_key(&mut nav, PanelKey::Char(','), ctrl),
+            PanelAction::OpenSettings
+        );
+        assert_eq!(
+            route_key(
+                &mut nav,
+                PanelKey::Char(','),
+                KeyModifiers {
+                    ctrl: true,
+                    alt: true,
+                    super_key: false
+                }
+            ),
+            PanelAction::Ignored
+        );
+    }
+
+    #[test]
     fn outside_click_skips_focus_restore() {
         assert!(should_restore_focus(CloseReason::User));
         assert!(!should_restore_focus(CloseReason::OutsideClick));
+        assert!(
+            !should_restore_focus(CloseReason::InternalWindow),
+            "opening Settings must keep focus on the Settings window"
+        );
     }
 
     #[test]

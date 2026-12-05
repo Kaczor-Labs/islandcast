@@ -9,7 +9,10 @@ use islandcast_core::emoji::{
 
 use crate::emoji_store::{ALL_TONES, EmojiState};
 use crate::island::surface::SurfaceMode;
-use crate::pages::{apply_surface_classes, make_color_swatch, make_keycap};
+use crate::pages::{
+    apply_surface_classes, format_return_keycap, make_color_swatch, make_keycap,
+    scroll_widget_into_view,
+};
 use crate::style::Finish;
 use crate::style_tokens;
 
@@ -45,6 +48,8 @@ pub struct EmojiView {
     pub root: gtk4::Box,
     pub entry: gtk4::Entry,
     sections_box: gtk4::Box,
+    scroll: gtk4::ScrolledWindow,
+    rendered_cells: RefCell<Vec<gtk4::Label>>,
     footer_glyph: gtk4::Label,
     footer_name: gtk4::Label,
     tone_buttons: Vec<(Tone, gtk4::Button)>,
@@ -179,7 +184,7 @@ impl EmojiView {
         footer.append(&pin_cap);
         footer.append(&pin_lbl);
 
-        let ret_cap = make_keycap("Return");
+        let ret_cap = make_keycap(format_return_keycap());
         let ret_lbl = gtk4::Label::new(Some("Paste"));
         ret_lbl.add_css_class("text-xs");
         ret_lbl.add_css_class("text-secondary");
@@ -192,6 +197,8 @@ impl EmojiView {
             root,
             entry,
             sections_box,
+            scroll,
+            rendered_cells: RefCell::new(Vec::new()),
             footer_glyph,
             footer_name,
             tone_buttons,
@@ -236,6 +243,7 @@ impl EmojiView {
                     }
                     v.filter.set(chosen);
                     v.selected_idx.set(0);
+                    v.scroll.vadjustment().set_value(0.0);
                     v.render();
                 }
             });
@@ -245,6 +253,7 @@ impl EmojiView {
         view.entry.connect_changed(move |_| {
             if let Some(v) = v_chg.upgrade() {
                 v.selected_idx.set(0);
+                v.scroll.vadjustment().set_value(0.0);
                 v.render();
             }
         });
@@ -280,8 +289,31 @@ impl EmojiView {
         if let Some(idx) = next
             && idx < total
         {
-            self.selected_idx.set(idx);
+            self.select(idx);
+        }
+    }
+
+    fn select(self: &Rc<Self>, idx: usize) {
+        self.selected_idx.set(idx);
+        let cells = self.rendered_cells.borrow();
+        if cells.len() != self.flat_items.borrow().len() {
+            drop(cells);
             self.render();
+            return;
+        }
+        for (i, cell) in cells.iter().enumerate() {
+            if i == idx {
+                cell.add_css_class("cursor");
+            } else {
+                cell.remove_css_class("cursor");
+            }
+        }
+        if let Some(cell) = cells.get(idx) {
+            scroll_widget_into_view(&self.scroll, &self.sections_box, cell);
+        }
+        if let Some((_, disp, name)) = self.flat_items.borrow().get(idx) {
+            self.footer_glyph.set_text(disp);
+            self.footer_name.set_text(name);
         }
     }
 
@@ -296,6 +328,7 @@ impl EmojiView {
         while let Some(c) = self.sections_box.first_child() {
             self.sections_box.remove(&c);
         }
+        self.rendered_cells.borrow_mut().clear();
 
         let query = self.entry.text().to_string();
         let st = self.state.borrow();
@@ -393,6 +426,7 @@ impl EmojiView {
                 });
                 cell.add_controller(right_click);
                 flow.append(&cell);
+                self.rendered_cells.borrow_mut().push(cell);
             }
             self.sections_box.append(&flow);
         }

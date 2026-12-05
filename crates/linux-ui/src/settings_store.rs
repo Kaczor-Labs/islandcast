@@ -144,42 +144,159 @@ impl SurfacePreference {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IslandMode {
     #[default]
-    Floating,
+    Auto,
     TopNotch,
+    Floating,
 }
 
 impl IslandMode {
-    pub const ALL: [Self; 2] = [Self::Floating, Self::TopNotch];
+    pub const ALL: [Self; 3] = [Self::Auto, Self::TopNotch, Self::Floating];
 
     pub fn slug(self) -> &'static str {
         match self {
-            Self::Floating => "floating",
+            Self::Auto => "auto",
             Self::TopNotch => "top-notch",
+            Self::Floating => "floating",
         }
     }
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Floating => "Floating",
+            Self::Auto => "Auto",
             Self::TopNotch => "Top Notch",
+            Self::Floating => "Floating",
         }
     }
 
     pub fn from_slug(s: &str) -> Self {
         match s {
             "top-notch" => Self::TopNotch,
-            _ => Self::Floating,
+            "floating" => Self::Floating,
+            _ => Self::Auto,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShortcutStyle {
+    #[default]
+    Auto,
+    Mac,
+    Linux,
+}
+
+impl ShortcutStyle {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Mac, Self::Linux];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Mac => "mac",
+            Self::Linux => "linux",
         }
     }
 
-    pub fn layout_mode(self, notch_width: i32) -> LayoutMode {
+    pub fn title(self) -> &'static str {
         match self {
-            Self::Floating => LayoutMode::Floating,
-            Self::TopNotch => LayoutMode::TopNotch {
-                notch_width: notch_width.clamp(80, 360),
-            },
+            Self::Auto => "Auto",
+            Self::Mac => "⌘ (macOS)",
+            Self::Linux => "Ctrl (Linux)",
         }
     }
+
+    pub fn from_slug(s: &str) -> Self {
+        match s {
+            "mac" => Self::Mac,
+            "linux" => Self::Linux,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn use_mac(self, detected: bool) -> bool {
+        match self {
+            Self::Auto => detected,
+            Self::Mac => true,
+            Self::Linux => false,
+        }
+    }
+}
+
+fn identifier_generation(model: &str, prefix: &str) -> Option<u32> {
+    let rest = &model[model.find(prefix)? + prefix.len()..];
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    rest[digits.len()..]
+        .starts_with(',')
+        .then(|| digits.parse().ok())
+        .flatten()
+}
+
+/// Whether a device-tree model or DMI product name names an Apple laptop with a camera notch.
+pub fn model_has_notch(model: &str) -> bool {
+    let lower = model.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|t| !t.is_empty())
+        .collect();
+    let year = |from: u32| {
+        tokens
+            .iter()
+            .filter_map(|t| t.parse::<u32>().ok())
+            .any(|y| (from..=2030).contains(&y))
+    };
+    if lower.contains("macbook air") {
+        return tokens
+            .iter()
+            .any(|t| matches!(*t, "m2" | "m3" | "m4" | "m5"))
+            || year(2022);
+    }
+    if lower.contains("macbook pro") {
+        return (lower.contains("14-inch") || lower.contains("16-inch")) && year(2021);
+    }
+    identifier_generation(&lower, "macbookair").is_some_and(|n| n >= 11)
+        || identifier_generation(&lower, "macbookpro").is_some_and(|n| n >= 18)
+}
+
+pub fn detect_hardware_notch() -> bool {
+    [
+        "/sys/firmware/devicetree/base/model",
+        "/sys/class/dmi/id/product_name",
+    ]
+    .iter()
+    .filter_map(|path| fs::read_to_string(path).ok())
+    .any(|text| model_has_notch(text.trim_matches(|c: char| c == '\0' || c.is_whitespace())))
+}
+
+/// Whether Hyprland bindings remap Super chords to Ctrl for apps, as a macOS-style keyboard does.
+pub fn bindings_use_macos_style(bindings_lua: &str) -> bool {
+    bindings_lua.lines().any(|line| {
+        let code = line.split("--").next().unwrap_or_default();
+        let code = code
+            .split('#')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        code.contains("mac_app_key")
+            || ((code.contains("sendshortcut") || code.contains("send_key_state"))
+                && code.contains("ctrl"))
+    })
+}
+
+pub fn detect_macos_shortcuts() -> bool {
+    let absolute = |v: std::ffi::OsString| Some(PathBuf::from(v)).filter(|p| p.is_absolute());
+    let candidates = [
+        std::env::var_os("XDG_CONFIG_HOME")
+            .and_then(absolute)
+            .map(|d| d.join("hypr/bindings.lua")),
+        std::env::var_os("HOME")
+            .and_then(absolute)
+            .map(|h| h.join(".config/hypr/bindings.lua")),
+    ];
+    candidates
+        .iter()
+        .flatten()
+        .filter_map(|path| fs::read_to_string(path).ok())
+        .any(|text| bindings_use_macos_style(&text))
+        || detect_hardware_notch()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -220,6 +337,7 @@ pub struct AppSettings {
     pub surface: SurfacePreference,
     pub island_mode: IslandMode,
     pub notch_width: i32,
+    pub shortcut_style: ShortcutStyle,
     pub renderer: RendererChoice,
     pub dim_resting_pill: bool,
     pub preferred_monitor: Option<String>,
@@ -233,8 +351,9 @@ impl Default for AppSettings {
         Self {
             finish: Finish::Graphite,
             surface: SurfacePreference::Auto,
-            island_mode: IslandMode::Floating,
+            island_mode: IslandMode::Auto,
             notch_width: 180,
+            shortcut_style: ShortcutStyle::Auto,
             renderer: RendererChoice::Cairo,
             dim_resting_pill: false,
             preferred_monitor: None,
@@ -246,8 +365,15 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    pub fn layout_mode(&self) -> LayoutMode {
-        self.island_mode.layout_mode(self.notch_width)
+    pub fn resolved_layout_mode(&self, built_in_monitor: bool, hardware_notch: bool) -> LayoutMode {
+        let notch = LayoutMode::TopNotch {
+            notch_width: self.notch_width.clamp(80, 360),
+        };
+        match self.island_mode {
+            IslandMode::Auto if built_in_monitor && hardware_notch => notch,
+            IslandMode::Auto | IslandMode::Floating => LayoutMode::Floating,
+            IslandMode::TopNotch => notch,
+        }
     }
 
     pub fn to_json_value(&self) -> Value {
@@ -257,6 +383,7 @@ impl AppSettings {
             "surface": self.surface.slug(),
             "island_mode": self.island_mode.slug(),
             "notch_width": self.notch_width.clamp(80, 360),
+            "shortcut_style": self.shortcut_style.slug(),
             "renderer": self.renderer.slug(),
             "dim_resting_pill": self.dim_resting_pill,
             "preferred_monitor": self.preferred_monitor,
@@ -285,6 +412,9 @@ impl AppSettings {
         }
         if let Some(n) = obj.get("notch_width").and_then(Value::as_i64) {
             settings.notch_width = (n as i32).clamp(80, 360);
+        }
+        if let Some(s) = obj.get("shortcut_style").and_then(Value::as_str) {
+            settings.shortcut_style = ShortcutStyle::from_slug(s);
         }
         if let Some(s) = obj.get("renderer").and_then(Value::as_str) {
             settings.renderer = RendererChoice::from_slug(s);
@@ -432,6 +562,7 @@ mod tests {
             surface: SurfacePreference::Solid,
             island_mode: IslandMode::TopNotch,
             notch_width: 210,
+            shortcut_style: ShortcutStyle::Mac,
             renderer: RendererChoice::Ngl,
             dim_resting_pill: true,
             preferred_monitor: Some("eDP-1".into()),
@@ -475,5 +606,91 @@ mod tests {
         assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
         #[cfg(all(target_os = "linux", feature = "gtk"))]
         assert_eq!(non_gtk_o_nofollow(), libc::O_NOFOLLOW);
+    }
+
+    #[test]
+    fn island_mode_auto_resolves_notch_only_on_notched_built_in_panel() {
+        let mut s = AppSettings::default();
+        assert_eq!(s.island_mode, IslandMode::Auto);
+        let notch = LayoutMode::TopNotch { notch_width: 180 };
+        assert_eq!(s.resolved_layout_mode(true, true), notch);
+        assert_eq!(s.resolved_layout_mode(false, true), LayoutMode::Floating);
+        assert_eq!(s.resolved_layout_mode(true, false), LayoutMode::Floating);
+        s.island_mode = IslandMode::TopNotch;
+        s.notch_width = 9999;
+        assert_eq!(
+            s.resolved_layout_mode(false, false),
+            LayoutMode::TopNotch { notch_width: 360 }
+        );
+        s.island_mode = IslandMode::Floating;
+        assert_eq!(s.resolved_layout_mode(true, true), LayoutMode::Floating);
+        for mode in IslandMode::ALL {
+            assert_eq!(IslandMode::from_slug(mode.slug()), mode);
+        }
+        assert_eq!(
+            AppSettings::from_json_str(r#"{"island_mode":"floating"}"#).island_mode,
+            IslandMode::Floating
+        );
+        assert_eq!(
+            AppSettings::from_json_str(r#"{"island_mode":"bogus"}"#).island_mode,
+            IslandMode::Auto
+        );
+    }
+
+    #[test]
+    fn notched_apple_models_are_detected() {
+        for model in [
+            "Apple MacBook Air (13-inch, M4, 2025)",
+            "Apple MacBook Air (15-inch, M3, 2024)",
+            "Apple MacBook Air (13-inch, M2, 2022)",
+            "MacBookAir11,1",
+            "Apple MacBook Pro (14-inch, M1 Pro, 2021)",
+            "Apple MacBook Pro (16-inch, M3 Max, 2023)",
+            "MacBookPro18,3",
+        ] {
+            assert!(model_has_notch(model), "{model}");
+        }
+        for model in [
+            "ThinkPad X1 Carbon Gen 11",
+            "Apple MacBook Pro (13-inch, M1, 2020)",
+            "Apple MacBook Air (M1, 2020)",
+            "MacBookAir10,1",
+            "MacBookPro17,1",
+            "Apple MacBook Pro (16-inch, 2019)",
+            "",
+        ] {
+            assert!(!model_has_notch(model), "{model}");
+        }
+    }
+
+    #[test]
+    fn shortcut_style_round_trips_and_detects_mac_bindings() {
+        assert_eq!(AppSettings::default().shortcut_style, ShortcutStyle::Auto);
+        for style in ShortcutStyle::ALL {
+            assert_eq!(ShortcutStyle::from_slug(style.slug()), style);
+        }
+        assert_eq!(
+            AppSettings::from_json_str(r#"{"shortcut_style":"linux"}"#).shortcut_style,
+            ShortcutStyle::Linux
+        );
+        assert_eq!(
+            AppSettings::from_json_str("{}").shortcut_style,
+            ShortcutStyle::Auto
+        );
+        assert!(ShortcutStyle::Auto.use_mac(true));
+        assert!(!ShortcutStyle::Auto.use_mac(false));
+        assert!(ShortcutStyle::Mac.use_mac(false));
+        assert!(!ShortcutStyle::Linux.use_mac(true));
+
+        assert!(bindings_use_macos_style(
+            "local mac = require(\"omarchy.mac_app_key\")\nmac.bind(\"C\")\n"
+        ));
+        assert!(bindings_use_macos_style(
+            "hl.bind(\"SUPER + C\", hl.dsp.sendshortcut(\"CTRL\", \"C\"))\n"
+        ));
+        assert!(!bindings_use_macos_style(
+            "-- mac_app_key disabled\nhl.bind(\"SUPER + RETURN\", hl.dsp.exec(\"alacritty\"))\n"
+        ));
+        assert!(!bindings_use_macos_style(""));
     }
 }

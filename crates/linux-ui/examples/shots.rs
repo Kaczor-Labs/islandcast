@@ -46,7 +46,9 @@ use islandcast_linux_ui::pages::emoji::{EmojiCallbacks, EmojiView};
 use islandcast_linux_ui::pages::launcher::{COMPACT_HEIGHT, LauncherOutcome, LauncherView};
 use islandcast_linux_ui::pages::now_playing::{NowPlayingCallbacks, build_now_playing_widget};
 use islandcast_linux_ui::pages::overview::{OverviewData, build_overview_with_data};
-use islandcast_linux_ui::pages::pill::{build_pill_widget, pill_rect};
+use islandcast_linux_ui::pages::pill::{
+    PillActivity, build_pill_for_activity, build_pill_widget, pill_rect, pill_rect_for_activity,
+};
 use islandcast_linux_ui::pages::settings::{
     SETTINGS_HEIGHT, SETTINGS_WIDTH, SettingsCallbacks, SettingsSection, build_settings_content,
 };
@@ -68,6 +70,8 @@ enum Scene {
     Overview2x2,
     LauncherEmpty,
     LauncherResults,
+    LauncherTopNotch,
+    PillTopNotch,
     Waiting,
     Clipboard,
     Emoji,
@@ -81,12 +85,14 @@ enum Scene {
 }
 
 impl Scene {
-    const ISLAND_ALL: [Self; 14] = [
+    const ISLAND_ALL: [Self; 16] = [
         Self::PillBare,
         Self::PillActivePush,
         Self::Overview2x2,
         Self::LauncherEmpty,
         Self::LauncherResults,
+        Self::LauncherTopNotch,
+        Self::PillTopNotch,
         Self::Waiting,
         Self::Clipboard,
         Self::Emoji,
@@ -105,6 +111,8 @@ impl Scene {
             Self::Overview2x2 => "overview-2x2",
             Self::LauncherEmpty => "launcher-empty",
             Self::LauncherResults => "launcher-results",
+            Self::LauncherTopNotch => "launcher-top-notch",
+            Self::PillTopNotch => "pill-top-notch",
             Self::Waiting => "waiting",
             Self::Clipboard => "clipboard",
             Self::Emoji => "emoji",
@@ -408,6 +416,14 @@ fn fixture_calendar() -> Vec<CalendarEntry> {
     ]
 }
 
+/// Focuses `entry` once `root` maps so a focus-ring regression shows in the capture.
+fn focus_on_map(root: &gtk4::Box, entry: &gtk4::Entry) {
+    let entry = entry.clone();
+    root.connect_map(move |_| {
+        entry.grab_focus();
+    });
+}
+
 fn build_scene_widget(
     scene: Scene,
     finish: Finish,
@@ -504,6 +520,7 @@ fn build_scene_widget(
             let rect = centered_rect(PANEL_MAX_W, COMPACT_HEIGHT, mode);
             let launcher =
                 LauncherView::new(fixture_desktop_entries(), finish, surface, noop_outcome);
+            focus_on_map(&launcher.root, &launcher.entry);
             outline.set_child(Some(&launcher.root));
             outline.snap(Frame::panel(rect));
         }
@@ -516,8 +533,34 @@ fn build_scene_widget(
                 noop_outcome.clone(),
             );
             launcher.set_query_text("o", &noop_outcome);
+            focus_on_map(&launcher.root, &launcher.entry);
             outline.set_child(Some(&launcher.root));
             outline.snap(Frame::panel(rect));
+        }
+        Scene::LauncherTopNotch => {
+            let notch = LayoutMode::TopNotch { notch_width: 180 };
+            let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, notch);
+            let launcher = LauncherView::new(
+                fixture_desktop_entries(),
+                finish,
+                surface,
+                noop_outcome.clone(),
+            );
+            launcher.set_query_text("o", &noop_outcome);
+            focus_on_map(&launcher.root, &launcher.entry);
+            outline.set_flat_top(true);
+            outline.set_child(Some(&launcher.root));
+            outline.snap(Frame::panel(rect));
+        }
+        Scene::PillTopNotch => {
+            let notch = LayoutMode::TopNotch { notch_width: 180 };
+            let activity = PillActivity::Timer("04:59".into());
+            let rect = pill_rect_for_activity(appearance, notch, Some(&activity));
+            let w =
+                build_pill_for_activity(Some(&activity), finish, surface, false, Some(180), None);
+            outline.set_flat_top(true);
+            outline.set_child(Some(&w));
+            outline.snap(Frame::pill(rect));
         }
         Scene::Waiting => {
             let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode);
@@ -588,6 +631,7 @@ fn build_scene_widget(
                 FIXED_NOW,
                 finish,
                 surface,
+                false,
                 AiUsageCallbacks {
                     on_back: Rc::new(|| {}),
                     on_refresh: Rc::new(|| {}),
