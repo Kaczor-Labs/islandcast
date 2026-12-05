@@ -16,6 +16,9 @@ use crate::settings_store::atomic_write_private;
 pub const MAX_IMAGE_BLOB_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_IMAGE_BLOBS: usize = 64;
 pub const MAX_HISTORY_FILE_BYTES: u64 = 8 * 1024 * 1024;
+/// Serialized JSON budget strictly under `MAX_HISTORY_FILE_BYTES` so `save()` never writes a
+/// history file that `load()` would reject on restart.
+pub const MAX_HISTORY_SAVE_BYTES: usize = 6 * 1024 * 1024;
 
 fn unix_now_secs() -> i64 {
     SystemTime::now()
@@ -130,6 +133,7 @@ pub struct ClipboardStore {
     next_id: u64,
     max_items: usize,
     retention_days: u32,
+    max_save_bytes: usize,
 }
 
 impl ClipboardStore {
@@ -157,6 +161,7 @@ impl ClipboardStore {
             next_id: 1,
             max_items: max_items.clamp(20, 2000),
             retention_days,
+            max_save_bytes: MAX_HISTORY_SAVE_BYTES,
         };
         store.load();
         let before = store.items.len();
@@ -165,6 +170,11 @@ impl ClipboardStore {
             let _ = store.save();
         }
         store
+    }
+
+    #[cfg(test)]
+    fn set_save_budget_for_test(&mut self, max_save_bytes: usize) {
+        self.max_save_bytes = max_save_bytes;
     }
 
     pub fn set_limits(&mut self, max_items: usize, retention_days: u32, now_unix: i64) {
@@ -378,6 +388,42 @@ impl ClipboardStore {
         for item in removed {
             self.remove_blob(&item);
         }
+        self.prune_to_save_budget();
+    }
+
+    /// Evicts oldest unpinned entries first (and oldest pinned entries only if pins alone exceed
+    /// `self.max_save_bytes`) so serialized `history.json` always stays below `MAX_HISTORY_FILE_BYTES`.
+    fn prune_to_save_budget(&mut self) {
+        let budget = self.max_save_bytes;
+        let worst_case: usize = self
+            .items
+            .iter()
+            .map(|it| match &it.kind {
+                ClipKind::Text(t) => 256 + t.len().saturating_mul(6),
+                ClipKind::Image { .. } => 384,
+            })
+            .sum::<usize>()
+            .saturating_add(64);
+        if worst_case <= budget {
+            return;
+        }
+        while !self.items.is_empty() {
+            let Ok(encoded) = serialize_history_items(&self.items) else {
+                break;
+            };
+            if encoded.len() <= budget {
+                break;
+            }
+            // Items are sorted pinned-first, newest-first; evict the oldest unpinned entry first,
+            // falling back to the oldest pinned entry only if pinned entries alone exceed budget.
+            let evict_idx = self
+                .items
+                .iter()
+                .rposition(|it| !it.pinned)
+                .unwrap_or(self.items.len() - 1);
+            let removed = self.items.remove(evict_idx);
+            self.remove_blob(&removed);
+        }
     }
 
     fn remove_blob(&self, item: &ClipItem) {
@@ -486,38 +532,41 @@ impl ClipboardStore {
         let Some(history_path) = self.history_path() else {
             return Ok(());
         };
-        let items: Vec<Value> = self
-            .items
-            .iter()
-            .map(|item| match &item.kind {
-                ClipKind::Text(text) => json!({
-                    "id": item.id,
-                    "kind": "text",
-                    "text": text,
-                    "fingerprint": item.fingerprint,
-                    "copied_at": item.copied_at,
-                    "pinned": item.pinned,
-                }),
-                ClipKind::Image {
-                    mime,
-                    blob_file,
-                    size_bytes,
-                } => json!({
-                    "id": item.id,
-                    "kind": "image",
-                    "mime": mime,
-                    "blob_file": blob_file,
-                    "size_bytes": size_bytes,
-                    "fingerprint": item.fingerprint,
-                    "copied_at": item.copied_at,
-                    "pinned": item.pinned,
-                }),
-            })
-            .collect();
-        let body = serde_json::to_vec_pretty(&json!({ "version": 1, "items": items }))
-            .map_err(|err| io::Error::other(err.to_string()))?;
+        let body = serialize_history_items(&self.items)?;
         atomic_write_private(&history_path, &body)
     }
+}
+
+fn serialize_history_items(items: &[ClipItem]) -> io::Result<Vec<u8>> {
+    let encoded: Vec<Value> = items
+        .iter()
+        .map(|item| match &item.kind {
+            ClipKind::Text(text) => json!({
+                "id": item.id,
+                "kind": "text",
+                "text": text,
+                "fingerprint": item.fingerprint,
+                "copied_at": item.copied_at,
+                "pinned": item.pinned,
+            }),
+            ClipKind::Image {
+                mime,
+                blob_file,
+                size_bytes,
+            } => json!({
+                "id": item.id,
+                "kind": "image",
+                "mime": mime,
+                "blob_file": blob_file,
+                "size_bytes": size_bytes,
+                "fingerprint": item.fingerprint,
+                "copied_at": item.copied_at,
+                "pinned": item.pinned,
+            }),
+        })
+        .collect();
+    serde_json::to_vec_pretty(&json!({ "version": 1, "items": encoded }))
+        .map_err(|err| io::Error::other(err.to_string()))
 }
 
 #[cfg(test)]
@@ -608,5 +657,58 @@ mod tests {
         assert_eq!(reloaded.items().len(), 2);
         assert!(reloaded.items().iter().any(|i| i.pinned));
         assert!(reloaded.items().iter().any(|i| i.copied_at == 1_000_000));
+    }
+
+    #[test]
+    fn clipboard_store_save_budget_prevents_oversized_history_wipe_and_preserves_pins() {
+        const { assert!(MAX_HISTORY_SAVE_BYTES < MAX_HISTORY_FILE_BYTES as usize) };
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ClipboardStore::open_at(dir.path().to_path_buf(), 500, 30, 10_000);
+        store.set_save_budget_for_test(32 * 1024);
+
+        assert!(store.push_clip(Clip::Text("keep-me-pinned".into()), 1_000));
+        let pin_id = store.items()[0].id;
+        assert!(store.toggle_pin(pin_id));
+
+        // Add an older unpinned image blob so we also verify evicted blobs are cleaned from disk.
+        assert!(store.push_clip(
+            Clip::Image {
+                mime: "image/png".into(),
+                bytes: vec![0x89, b'P', b'N', b'G', 9, 9, 9],
+            },
+            1_500
+        ));
+        let evicted_blob = match &store.items()[1].kind {
+            ClipKind::Image { blob_file, .. } => store.blobs_dir().join(blob_file),
+            _ => unreachable!(),
+        };
+        assert!(evicted_blob.exists());
+
+        // Push 10 unique ~8 KiB text items (~80 KiB > 32 KiB budget).
+        let pad = "x".repeat(8_000);
+        for idx in 0..10_u32 {
+            let payload = format!("{idx:04}-{pad}");
+            assert!(store.push_clip(Clip::Text(payload), 2_000 + i64::from(idx)));
+        }
+
+        let file_len = fs::metadata(dir.path().join("history.json")).unwrap().len();
+        assert!(
+            file_len <= 32 * 1024,
+            "history.json ({file_len} B) must stay within configured save budget"
+        );
+        assert!(
+            !evicted_blob.exists(),
+            "evicted image blob must be removed from disk"
+        );
+
+        let reloaded = ClipboardStore::open_at(dir.path().to_path_buf(), 500, 30, 10_000);
+        assert!(
+            !reloaded.items().is_empty(),
+            "reopening history.json must not wipe clipboard history"
+        );
+        assert!(
+            reloaded.items().iter().any(|i| i.pinned),
+            "pinned item must survive save-budget pruning"
+        );
     }
 }

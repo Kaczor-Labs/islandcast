@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use gtk4::gdk;
 use gtk4::prelude::*;
@@ -18,8 +18,23 @@ use crate::style_tokens;
 
 const MAX_ALBUM_ART_BYTES: u64 = 8 * 1024 * 1024;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ArtCacheKey {
+    url: String,
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+fn art_cache_key(url: &str, meta: &fs::Metadata) -> ArtCacheKey {
+    ArtCacheKey {
+        url: url.to_owned(),
+        modified: meta.modified().ok(),
+        len: meta.len(),
+    }
+}
+
 thread_local! {
-    static ART_CACHE: RefCell<Option<(String, gdk::Texture)>> = const { RefCell::new(None) };
+    static ART_CACHE: RefCell<Option<(ArtCacheKey, gdk::Texture)>> = const { RefCell::new(None) };
 }
 
 pub struct NowPlayingCallbacks {
@@ -302,15 +317,6 @@ fn load_local_art(url: &str) -> Option<gdk::Texture> {
     if url.is_empty() {
         return None;
     }
-    if let Some(cached) = ART_CACHE.with(|cache| {
-        cache
-            .borrow()
-            .as_ref()
-            .filter(|(u, _)| u == url)
-            .map(|(_, tex)| tex.clone())
-    }) {
-        return Some(cached);
-    }
     let raw_path = url.strip_prefix("file://")?;
     let decoded = percent_decode_path(raw_path);
     let path = Path::new(&decoded);
@@ -318,9 +324,19 @@ fn load_local_art(url: &str) -> Option<gdk::Texture> {
     if !path.is_absolute() || !meta.is_file() || meta.len() > MAX_ALBUM_ART_BYTES {
         return None;
     }
+    let key = art_cache_key(url, &meta);
+    if let Some(cached) = ART_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|(k, _)| *k == key)
+            .map(|(_, tex)| tex.clone())
+    }) {
+        return Some(cached);
+    }
     let tex = gdk::Texture::from_filename(path).ok()?;
     ART_CACHE.with(|cache| {
-        *cache.borrow_mut() = Some((url.to_owned(), tex.clone()));
+        *cache.borrow_mut() = Some((key, tex.clone()));
     });
     Some(tex)
 }
@@ -343,4 +359,24 @@ fn percent_decode_path(input: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::art_cache_key;
+    use std::fs;
+
+    #[test]
+    fn album_art_cache_key_invalidates_when_file_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let cover = dir.path().join("cover.png");
+        fs::write(&cover, b"first-cover-bytes").unwrap();
+        let url = format!("file://{}", cover.display());
+        let k1 = art_cache_key(&url, &fs::metadata(&cover).unwrap());
+
+        // Overwrite the same fixed path with different content length: cache key must change.
+        fs::write(&cover, b"second-cover-with-longer-payload").unwrap();
+        let k2 = art_cache_key(&url, &fs::metadata(&cover).unwrap());
+        assert_ne!(k1, k2);
+    }
 }

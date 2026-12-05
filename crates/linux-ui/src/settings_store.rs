@@ -4,10 +4,47 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
-const O_NOFOLLOW_FLAG: i32 = 0o100_000;
-#[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
-const O_NOFOLLOW_FLAG: i32 = 0o400_000;
+#[cfg(all(target_os = "linux", feature = "gtk"))]
+const O_NOFOLLOW_FLAG: i32 = libc::O_NOFOLLOW;
+
+#[cfg(not(all(target_os = "linux", feature = "gtk")))]
+const O_NOFOLLOW_FLAG: i32 = non_gtk_o_nofollow();
+
+#[allow(dead_code)]
+const fn non_gtk_o_nofollow() -> i32 {
+    #[cfg(target_os = "macos")]
+    {
+        0x0100
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+        )
+    ))]
+    {
+        0o100_000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+        ))
+    ))]
+    {
+        0o400_000
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        0
+    }
+}
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -436,5 +473,7 @@ mod tests {
             "atomic_write_private must refuse symlink target"
         );
         assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+        #[cfg(all(target_os = "linux", feature = "gtk"))]
+        assert_eq!(non_gtk_o_nofollow(), libc::O_NOFOLLOW);
     }
 }

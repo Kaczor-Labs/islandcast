@@ -41,6 +41,8 @@ struct Inner {
     hardware_watching: bool,
     mpris_players: BTreeMap<String, MprisState>,
     mpris_owners: BTreeMap<String, String>,
+    unknown_mpris_senders: BTreeMap<String, Instant>,
+    mpris_discovery_in_flight: bool,
     active_mpris: Option<String>,
     hardware: HardwareSnapshot,
     bluez_devices: BTreeMap<String, BluezDevice>,
@@ -63,6 +65,8 @@ impl DbusHost {
             hardware_watching: false,
             mpris_players: BTreeMap::new(),
             mpris_owners: BTreeMap::new(),
+            unknown_mpris_senders: BTreeMap::new(),
+            mpris_discovery_in_flight: false,
             active_mpris: None,
             hardware: HardwareSnapshot::default(),
             bluez_devices: BTreeMap::new(),
@@ -285,6 +289,7 @@ fn attach_session_bus(inner: &Rc<RefCell<Inner>>, conn: gio::DBusConnection) {
                         st.mpris_owners.remove(&old_owner);
                     }
                     st.mpris_owners.retain(|_, v| v != &name);
+                    st.unknown_mpris_senders.remove(&new_owner);
                     st.mpris_owners.insert(new_owner, name.clone());
                 }
                 fetch_mpris_props(&inner_names, &conn_names, name);
@@ -329,8 +334,20 @@ fn attach_session_bus(inner: &Rc<RefCell<Inner>>, conn: gio::DBusConnection) {
                     fetch_mpris_position(&inner_props, &conn_props, bus_name);
                 }
             } else {
+                let in_flight = st.mpris_discovery_in_flight;
+                let trigger = should_discover_unknown_sender(
+                    &mut st.unknown_mpris_senders,
+                    in_flight,
+                    sender,
+                    now,
+                );
+                if trigger {
+                    st.mpris_discovery_in_flight = true;
+                }
                 drop(st);
-                discover_mpris_players(&inner_props, &conn_props);
+                if trigger {
+                    discover_mpris_players(&inner_props, &conn_props);
+                }
             }
         },
     );
@@ -379,6 +396,7 @@ fn attach_session_bus(inner: &Rc<RefCell<Inner>>, conn: gio::DBusConnection) {
 }
 
 fn discover_mpris_players(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnection) {
+    inner.borrow_mut().mpris_discovery_in_flight = true;
     let inner_cb = inner.clone();
     let conn_cb = conn.clone();
     conn.call(
@@ -392,6 +410,7 @@ fn discover_mpris_players(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnection
         2000,
         gio::Cancellable::NONE,
         move |res| {
+            inner_cb.borrow_mut().mpris_discovery_in_flight = false;
             let Ok(reply) = res else {
                 return;
             };
@@ -478,6 +497,38 @@ fn fetch_mpris_position(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnection, 
             cb(current);
         },
     );
+}
+
+const UNKNOWN_SENDER_CACHE_TTL: Duration = Duration::from_secs(30);
+const UNKNOWN_SENDER_CACHE_CAP: usize = 64;
+
+pub(crate) fn should_discover_unknown_sender(
+    cache: &mut BTreeMap<String, Instant>,
+    in_flight: bool,
+    sender: &str,
+    now: Instant,
+) -> bool {
+    if in_flight || sender.is_empty() {
+        return false;
+    }
+    if let Some(&last) = cache.get(sender)
+        && now.saturating_duration_since(last) < UNKNOWN_SENDER_CACHE_TTL
+    {
+        return false;
+    }
+    if cache.len() >= UNKNOWN_SENDER_CACHE_CAP {
+        cache.retain(|_, &mut ts| now.saturating_duration_since(ts) < UNKNOWN_SENDER_CACHE_TTL);
+        if cache.len() >= UNKNOWN_SENDER_CACHE_CAP
+            && let Some(oldest_key) = cache
+                .iter()
+                .min_by_key(|(_, ts)| **ts)
+                .map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest_key);
+        }
+    }
+    cache.insert(sender.to_owned(), now);
+    true
 }
 
 pub(crate) fn resolve_mpris_sender(
@@ -1166,5 +1217,35 @@ mod tests {
         );
         assert!(need_fetch);
         assert_eq!(entry.player.position, Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn unknown_sender_rediscovery_coalesces_and_caches_negatively() {
+        let mut cache = BTreeMap::new();
+        let t0 = Instant::now();
+        // First unknown sender triggers one discovery.
+        assert!(should_discover_unknown_sender(
+            &mut cache, false, ":1.77", t0
+        ));
+        // Repeated signals while in-flight or inside TTL are suppressed (no rediscovery storm).
+        assert!(!should_discover_unknown_sender(
+            &mut cache,
+            true,
+            ":1.88",
+            t0 + Duration::from_millis(50)
+        ));
+        assert!(!should_discover_unknown_sender(
+            &mut cache,
+            false,
+            ":1.77",
+            t0 + Duration::from_secs(5)
+        ));
+        // After TTL expires, discovery may run again.
+        assert!(should_discover_unknown_sender(
+            &mut cache,
+            false,
+            ":1.77",
+            t0 + UNKNOWN_SENDER_CACHE_TTL
+        ));
     }
 }

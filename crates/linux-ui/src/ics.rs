@@ -88,6 +88,11 @@ pub fn ics_file_fingerprint(paths: &[String]) -> BTreeMap<PathBuf, (Option<Syste
 }
 
 fn read_bounded_ics(path: &Path) -> Option<String> {
+    // Check `stat(2)` BEFORE `open(2)` so a FIFO named pipe (`.ics`) never blocks the event loop.
+    let pre_meta = fs::metadata(path).ok()?;
+    if !pre_meta.is_file() || pre_meta.len() > MAX_ICS_BYTES {
+        return None;
+    }
     let file = fs::File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > MAX_ICS_BYTES {
@@ -126,6 +131,7 @@ pub fn load_calendar_entries(paths: &[String], local_offset_secs: i32) -> Vec<Ca
             for dir_entry in read.flatten() {
                 let p = dir_entry.path();
                 if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ics"))
+                    && p.is_file()
                     && let Some(text) = read_bounded_ics(&p)
                 {
                     entries.extend(parse_ics(&text, local_offset_secs));
@@ -411,5 +417,22 @@ END:VCALENDAR\r\n";
         f.set_len(MAX_ICS_BYTES + 1).unwrap();
         let entries = load_calendar_entries(&[big.to_string_lossy().into_owned()], 0);
         assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn fifo_named_pipe_is_skipped_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("blocked.ics");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo available on unix");
+        assert!(status.success());
+
+        // Both direct path and directory scan must skip the FIFO via stat(2) without calling open(2).
+        let direct = load_calendar_entries(&[fifo.to_string_lossy().into_owned()], 0);
+        let via_dir = load_calendar_entries(&[dir.path().to_string_lossy().into_owned()], 0);
+        assert!(direct.is_empty());
+        assert!(via_dir.is_empty());
     }
 }

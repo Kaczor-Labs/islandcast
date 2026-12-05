@@ -205,7 +205,7 @@ impl TimerAlarmState {
 
     pub fn next_timer_tick(&mut self, clock: &impl AlarmClock) -> Option<Duration> {
         let tnow = self.timer_now(clock);
-        self.timer.next_tick(tnow)
+        self.timer.next_tick(tnow).filter(|d| !d.is_zero())
     }
 
     pub fn save_alarms(&self) -> io::Result<()> {
@@ -264,5 +264,23 @@ mod tests {
         let reloaded = TimerAlarmState::open(path, &clock);
         assert_eq!(reloaded.alarms.list().len(), 1);
         assert_eq!(reloaded.alarms.list()[0].id(), id);
+    }
+
+    #[test]
+    fn next_timer_tick_never_returns_zero_duration_at_expiry_boundary() {
+        let clock = FakeClock(Cell::new(1_700_000_000));
+        let mut state = TimerAlarmState::open_optional(None, &clock);
+        let spec: TimerSpec = "5s Tea".parse().unwrap();
+        state.start_timer(spec, &clock);
+        assert_eq!(state.next_timer_tick(&clock), Some(Duration::from_secs(1)));
+
+        // Advance right to the expiry boundary without calling advance(): must NEVER return 0ms!
+        clock.0.set(1_700_000_005);
+        assert_ne!(
+            state.next_timer_tick(&clock),
+            Some(Duration::ZERO),
+            "next_timer_tick must never arm a 0ms spin loop at expiry"
+        );
+        assert_eq!(state.next_timer_tick(&clock), None);
     }
 }

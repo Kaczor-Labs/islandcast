@@ -176,6 +176,11 @@ def pairs() -> list[tuple[str, tuple[str, ...], float]]:
         ("foreground-strong", "hover-wash"), ("glass-muted-foreground", "hover-wash"),
         ("glass-muted-foreground", "glass-hover"), ("foreground-strong", "glass-cursor"),
         ("foreground-strong", "glass-pressed"), ("glass-destructive", "glass-destructive-wash"))]
+    # V12: entry.ic-input placeholder inside .bento-tile and neutral .badge inside .bento-tile on glass & solid.
+    out += [("foreground-strong", ("#white", "glass-pane", "hover-wash", "hover-wash"), TEXT_MIN)]
+    out += [("glass-muted-foreground", ("glass-pane-solid", "hover-wash", "hover-wash"), TEXT_MIN)]
+    out += [("foreground-strong", ("#white", "glass-pane", "hover-wash", "active-wash"), TEXT_MIN)]
+    out += [("foreground-strong", ("glass-pane-solid", "hover-wash", "active-wash"), TEXT_MIN)]
     out += [(ink, ("glass-pane-solid", wash), TEXT_MIN) for ink, wash in (
         ("foreground-strong", "glass-cursor"), ("foreground", "glass-cursor"),
         ("glass-muted-foreground", "glass-cursor"), ("glass-destructive", "glass-destructive-wash"),
@@ -200,6 +205,14 @@ def check_contrast(finish: str, colors: dict[str, tuple]) -> None:
         ratio = contrast(colors[ink], stack, colors["background"])
         if ratio < minimum:
             raise TokenError("%s: %s over %s is %.2f:1, needs %s:1" % (finish, ink, " and ".join(layers), ratio, minimum))
+    # V1: recessed progressbar trough rim (border-strong) must remain visibly distinct over solid & glass tiles.
+    for ground_name, stack in (
+        ("solid-tile", [colors["glass-pane-solid"], colors["hover-wash"]]),
+        ("glass-tile", [colors["glass-pane"], colors["hover-wash"]]),
+    ):
+        rim_ratio = contrast(colors["border-strong"], stack, colors["background"])
+        if rim_ratio < 1.25:
+            raise TokenError("%s: trough border-strong over %s is %.2f:1, needs 1.25:1" % (finish, ground_name, rim_ratio))
 
 
 def scoped(finish: str, selector: str) -> str:
@@ -278,8 +291,12 @@ def generate(dist: str) -> str:
             ".obsidian-%s .pane-solid progressbar.usage-bar.horizontal > trough,\n"
             ".obsidian-%s.pane-solid progressbar.usage-bar.horizontal > trough,\n"
             ".obsidian-%s .pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,\n"
-            ".obsidian-%s.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough"
-            % (finish, finish, finish, finish),
+            ".obsidian-%s.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,\n"
+            ".obsidian-%s .pane-tint progressbar.usage-bar.horizontal > trough,\n"
+            ".obsidian-%s.pane-tint progressbar.usage-bar.horizontal > trough,\n"
+            ".obsidian-%s .pane-tint .bento-tile progressbar.usage-bar.horizontal > trough,\n"
+            ".obsidian-%s.pane-tint .bento-tile progressbar.usage-bar.horizontal > trough"
+            % ((finish,) * 8),
             "background-color: %s" % c("surface-1"),
             "border: 1px solid %s" % c("border-strong")))
         out.append(rule(scoped(finish, "popover > contents"), "background-color: %s" % c("surface-2"),
@@ -339,7 +356,7 @@ def generate(dist: str) -> str:
     out.append(rule(".solid-row.destructive.cursor",
                     "background-color: @obsidian_glass_destructive_wash", "color: @obsidian_glass_destructive"))
     out.append("\n/* Badges and status dots */\n")
-    out.append(rule(".badge", "background-color: @obsidian_active_wash", "color: @obsidian_foreground",
+    out.append(rule(".badge", "background-color: @obsidian_active_wash", "color: @obsidian_foreground_strong",
                     "border-radius: %dpx" % dim["radius-pill"],
                     "padding: %dpx 7px" % dim["space-half"]))
     for state, hue in (("ok", "green"), ("warning", "yellow"), ("critical", "red")):
@@ -403,6 +420,8 @@ def generate(dist: str) -> str:
                     "min-height: %dpx" % dim["control-h-lg"], "padding: 0"))
     out.append(rule("entry.ic-search placeholder,\nentry.ic-search > text > placeholder",
                     "color: @obsidian_muted_foreground", "opacity: 1"))
+    out.append(rule(".pane-tint entry.ic-search placeholder,\n.pane-tint entry.ic-search > text > placeholder",
+                    "color: @obsidian_glass_muted_foreground", "opacity: 1"))
     out.append(rule("list.ic-launcher-list,\nlist.launcher", "background-color: transparent",
                     "background-image: none", "border: none", "box-shadow: none", "padding: 0"))
     out.append(rule("list.ic-launcher-list > row,\nlist.launcher > row", "background-color: transparent",
@@ -453,7 +472,9 @@ def generate(dist: str) -> str:
                     "color: @obsidian_foreground_strong", "min-height: 22px", "padding: 2px 10px"))
     out.append(rule("entry.ic-input:focus-within", "border: 1px solid @obsidian_ring"))
     out.append(rule("entry.ic-input placeholder,\nentry.ic-input > text > placeholder",
-                    "color: @obsidian_muted_foreground", "opacity: 1"))
+                    "color: @obsidian_glass_muted_foreground", "opacity: 1"))
+    out.append(rule(".pane-tint entry.ic-input placeholder,\n.pane-tint entry.ic-input > text > placeholder",
+                    "color: @obsidian_foreground_strong", "opacity: 1"))
     out.append(rule("dropdown > button", "background-color: @obsidian_hover_wash", "background-image: none",
                     "box-shadow: none", "border-radius: %dpx" % dim["radius"],
                     "color: @obsidian_foreground_strong", "min-height: 22px", "padding: 2px 10px"))
@@ -483,7 +504,7 @@ def generate(dist: str) -> str:
                     "border: none", "box-shadow: none", "border-radius: %dpx" % dim["radius-pill"],
                     "min-width: 14px", "min-height: 14px"))
     out.append(rule(".emoji-cell", "border-radius: %dpx" % dim["radius"], "padding: 0",
-                    "min-width: 40px", "min-height: 40px", "font-size: 20px"))
+                    "min-width: 46px", "min-height: 46px", "font-size: 18px"))
     out.append(rule(".ic-swatch", "border-radius: %dpx" % dim["radius-sm"],
                     "min-width: 16px", "min-height: 16px"))
     out.append(rule(

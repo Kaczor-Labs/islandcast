@@ -363,7 +363,7 @@ impl EmojiView {
                 let cell = gtk4::Label::new(Some(&display));
                 cell.add_css_class("emoji-cell");
                 cell.add_css_class(row_cls);
-                cell.set_size_request(40, 40);
+                cell.set_size_request(46, 46);
                 cell.set_halign(Align::Center);
                 cell.set_valign(Align::Center);
                 cell.set_tooltip_text(Some(&name));

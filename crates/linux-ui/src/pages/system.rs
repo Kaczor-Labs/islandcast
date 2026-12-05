@@ -116,7 +116,7 @@ pub fn build_system_view(
     surface: SurfaceMode,
     callbacks: SystemCallbacks,
 ) -> SystemView {
-    let root = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_2);
+    let root = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
     root.add_css_class("island");
     root.set_hexpand(true);
     root.set_vexpand(true);
@@ -124,7 +124,7 @@ pub fn build_system_view(
 
     // Header
     let header = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
-    header.set_margin_top(style_tokens::SPACE_3);
+    header.set_margin_top(style_tokens::SPACE_2);
     header.set_margin_start(style_tokens::SPACE_3);
     header.set_margin_end(style_tokens::SPACE_3);
     header.set_valign(Align::Center);
@@ -168,16 +168,16 @@ pub fn build_system_view(
     }
     root.append(&header);
 
-    let content = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_2);
+    let content = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
     content.set_margin_start(style_tokens::SPACE_3);
     content.set_margin_end(style_tokens::SPACE_3);
-    content.set_margin_bottom(style_tokens::SPACE_3);
+    content.set_margin_bottom(style_tokens::SPACE_2);
 
     // 1. Live CPU / RAM / Disk / Net grid
     let metrics_grid = gtk4::Grid::new();
     metrics_grid.set_column_homogeneous(true);
     metrics_grid.set_column_spacing(style_tokens::SPACE_2 as u32);
-    metrics_grid.set_row_spacing(style_tokens::SPACE_2 as u32);
+    metrics_grid.set_row_spacing(style_tokens::SPACE_1 as u32);
 
     let (cpu_text, cpu_frac) = snapshot
         .and_then(|s| s.cpu)
@@ -226,7 +226,7 @@ pub fn build_system_view(
     content.append(&metrics_grid);
 
     // 2. Volume, Brightness & Power Profile controls
-    let hw_card = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_2);
+    let hw_card = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
     hw_card.add_css_class("bento-tile");
 
     let av_row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
@@ -318,14 +318,14 @@ pub fn build_system_view(
     proc_heading.add_css_class("fw-semibold");
     proc_heading.add_css_class("text-secondary");
     proc_card.append(&proc_heading);
-    let proc_list = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
+    let proc_list = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_HALF);
     proc_card.append(&proc_list);
     populate_process_rows(&proc_card, &proc_list, snapshot);
     content.append(&proc_card);
 
     // 4. Bluetooth devices (BlueZ)
     if !hardware.bluetooth_devices.is_empty() {
-        let bt_card = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
+        let bt_card = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_HALF);
         bt_card.add_css_class("bento-tile");
         let h = gtk4::Label::new(Some("Bluetooth"));
         h.set_halign(Align::Start);

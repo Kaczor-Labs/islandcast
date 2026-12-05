@@ -199,7 +199,11 @@ progressbar.usage-bar.horizontal > trough,
 .obsidian-graphite .pane-solid progressbar.usage-bar.horizontal > trough,
 .obsidian-graphite.pane-solid progressbar.usage-bar.horizontal > trough,
 .obsidian-graphite .pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,
-.obsidian-graphite.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough {
+.obsidian-graphite.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,
+.obsidian-graphite .pane-tint progressbar.usage-bar.horizontal > trough,
+.obsidian-graphite.pane-tint progressbar.usage-bar.horizontal > trough,
+.obsidian-graphite .pane-tint .bento-tile progressbar.usage-bar.horizontal > trough,
+.obsidian-graphite.pane-tint .bento-tile progressbar.usage-bar.horizontal > trough {
   background-color: @obsidian_graphite_surface_1;
   border: 1px solid @obsidian_graphite_border_strong;
 }
@@ -317,7 +321,11 @@ scale > trough,
 .obsidian-liquid .pane-solid progressbar.usage-bar.horizontal > trough,
 .obsidian-liquid.pane-solid progressbar.usage-bar.horizontal > trough,
 .obsidian-liquid .pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,
-.obsidian-liquid.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough {
+.obsidian-liquid.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,
+.obsidian-liquid .pane-tint progressbar.usage-bar.horizontal > trough,
+.obsidian-liquid.pane-tint progressbar.usage-bar.horizontal > trough,
+.obsidian-liquid .pane-tint .bento-tile progressbar.usage-bar.horizontal > trough,
+.obsidian-liquid.pane-tint .bento-tile progressbar.usage-bar.horizontal > trough {
   background-color: @obsidian_liquid_surface_1;
   border: 1px solid @obsidian_liquid_border_strong;
 }
@@ -427,7 +435,11 @@ scale > trough,
 .obsidian-noir .pane-solid progressbar.usage-bar.horizontal > trough,
 .obsidian-noir.pane-solid progressbar.usage-bar.horizontal > trough,
 .obsidian-noir .pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,
-.obsidian-noir.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough {
+.obsidian-noir.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,
+.obsidian-noir .pane-tint progressbar.usage-bar.horizontal > trough,
+.obsidian-noir.pane-tint progressbar.usage-bar.horizontal > trough,
+.obsidian-noir .pane-tint .bento-tile progressbar.usage-bar.horizontal > trough,
+.obsidian-noir.pane-tint .bento-tile progressbar.usage-bar.horizontal > trough {
   background-color: @obsidian_noir_surface_1;
   border: 1px solid @obsidian_noir_border_strong;
 }
@@ -622,7 +634,7 @@ selection {
 /* Badges and status dots */
 .badge {
   background-color: @obsidian_active_wash;
-  color: @obsidian_foreground;
+  color: @obsidian_foreground_strong;
   border-radius: 9999px;
   padding: 2px 7px;
 }
@@ -837,6 +849,11 @@ entry.ic-search > text > placeholder {
   color: @obsidian_muted_foreground;
   opacity: 1;
 }
+.pane-tint entry.ic-search placeholder,
+.pane-tint entry.ic-search > text > placeholder {
+  color: @obsidian_glass_muted_foreground;
+  opacity: 1;
+}
 list.ic-launcher-list,
 list.launcher {
   background-color: transparent;
@@ -975,7 +992,12 @@ entry.ic-input:focus-within {
 }
 entry.ic-input placeholder,
 entry.ic-input > text > placeholder {
-  color: @obsidian_muted_foreground;
+  color: @obsidian_glass_muted_foreground;
+  opacity: 1;
+}
+.pane-tint entry.ic-input placeholder,
+.pane-tint entry.ic-input > text > placeholder {
+  color: @obsidian_foreground_strong;
   opacity: 1;
 }
 dropdown > button {
@@ -1066,9 +1088,9 @@ scale > trough > slider {
 .emoji-cell {
   border-radius: 8px;
   padding: 0;
-  min-width: 40px;
-  min-height: 40px;
-  font-size: 20px;
+  min-width: 46px;
+  min-height: 46px;
+  font-size: 18px;
 }
 .ic-swatch {
   border-radius: 4px;

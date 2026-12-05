@@ -430,10 +430,11 @@ impl IslandApp {
             self.window.set_input_region(rects);
         }
         if matches!(activity, Some(PillActivity::Timer(_))) {
-            let next_tick = self
-                .timer_alarm
-                .borrow_mut()
-                .next_timer_tick(&SystemAlarmClock);
+            let next_tick = guard_pill_tick_delay(
+                self.timer_alarm
+                    .borrow_mut()
+                    .next_timer_tick(&SystemAlarmClock),
+            );
             let app_weak = Rc::downgrade(self);
             self.pill_tick_timer.arm(next_tick, move || {
                 if let Some(app) = app_weak.upgrade()
@@ -2124,6 +2125,10 @@ fn unix_now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+fn guard_pill_tick_delay(raw: Option<Duration>) -> Option<Duration> {
+    raw.filter(|d| !d.is_zero())
+}
+
 fn finish_close_restore_then_paste<R, P>(
     should_restore: bool,
     captured_window: Option<String>,
@@ -2178,7 +2183,9 @@ pub fn check_nav_view(view: NavView) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::finish_close_restore_then_paste;
+    use std::time::Duration;
+
+    use super::{finish_close_restore_then_paste, guard_pill_tick_delay};
 
     #[test]
     fn universal_paste_runs_strictly_after_focus_restore() {
@@ -2194,5 +2201,15 @@ mod tests {
             || order.borrow_mut().push("paste"),
         );
         assert_eq!(*order.borrow(), vec!["restore", "paste"]);
+    }
+
+    #[test]
+    fn pill_tick_guard_drops_zero_duration_to_prevent_spin() {
+        assert_eq!(guard_pill_tick_delay(None), None);
+        assert_eq!(guard_pill_tick_delay(Some(Duration::ZERO)), None);
+        assert_eq!(
+            guard_pill_tick_delay(Some(Duration::from_millis(500))),
+            Some(Duration::from_millis(500))
+        );
     }
 }
