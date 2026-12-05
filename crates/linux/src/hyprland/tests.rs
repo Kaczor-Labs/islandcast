@@ -267,3 +267,139 @@ fn events_refuse_a_complete_line_over_the_limit_and_recover() {
     assert_eq!(seen, [Event::Workspace { name: "3".into() }]);
     writer.join().unwrap().unwrap();
 }
+
+fn window(floating: bool) -> Client {
+    Client {
+        address: "0xabc".into(),
+        floating,
+        at: [100, 100],
+        size: [800, 600],
+        monitor: 1,
+        ..Client::default()
+    }
+}
+
+fn screen() -> Monitor {
+    Monitor {
+        id: 1,
+        width: 2560,
+        height: 1600,
+        x: 1920,
+        y: 0,
+        scale: 2.0,
+        reserved: [0, 30, 0, 0],
+        ..Monitor::default()
+    }
+}
+
+fn plan(command: WindowCommand, floating: bool) -> Option<Vec<(String, String)>> {
+    window_plan(command, &window(floating), &screen()).map(|steps| {
+        steps
+            .into_iter()
+            .map(|(dispatcher, args)| (dispatcher.to_owned(), args))
+            .collect()
+    })
+}
+
+fn steps(list: &[(&str, &str)]) -> Option<Vec<(String, String)>> {
+    Some(
+        list.iter()
+            .map(|(d, a)| ((*d).to_owned(), (*a).to_owned()))
+            .collect(),
+    )
+}
+
+#[test]
+fn floating_windows_get_exact_geometry_inside_the_reserved_area() {
+    assert_eq!(
+        plan(WindowCommand::Region(Region::LeftHalf), true),
+        steps(&[
+            ("resizewindowpixel", "exact 640 770,address:0xabc"),
+            ("movewindowpixel", "exact 1920 30,address:0xabc"),
+        ])
+    );
+    assert_eq!(
+        plan(WindowCommand::Region(Region::BottomHalf), true),
+        steps(&[
+            ("resizewindowpixel", "exact 1280 385,address:0xabc"),
+            ("movewindowpixel", "exact 1920 415,address:0xabc"),
+        ])
+    );
+    assert_eq!(
+        plan(WindowCommand::Region(Region::Third(1)), true),
+        steps(&[
+            ("resizewindowpixel", "exact 427 770,address:0xabc"),
+            ("movewindowpixel", "exact 2346 30,address:0xabc"),
+        ])
+    );
+    assert_eq!(
+        plan(WindowCommand::Center, true),
+        steps(&[("movewindowpixel", "exact 2160 115,address:0xabc")])
+    );
+    assert_eq!(
+        plan(WindowCommand::MoveTo { x: 5, y: 6 }, true),
+        steps(&[("movewindowpixel", "exact 5 6,address:0xabc")])
+    );
+    assert_eq!(
+        plan(
+            WindowCommand::ResizeTo {
+                width: 300,
+                height: 200
+            },
+            true
+        ),
+        steps(&[("resizewindowpixel", "exact 300 200,address:0xabc")])
+    );
+    assert_eq!(plan(WindowCommand::Region(Region::Third(3)), true), None);
+}
+
+#[test]
+fn tiled_windows_get_the_nearest_dispatcher_and_no_exact_geometry() {
+    for command in [
+        WindowCommand::Region(Region::RightHalf),
+        WindowCommand::Center,
+        WindowCommand::MoveTo { x: 0, y: 0 },
+        WindowCommand::ResizeTo {
+            width: 1,
+            height: 1,
+        },
+    ] {
+        assert_eq!(plan(command, false), None);
+    }
+    assert_eq!(
+        plan(WindowCommand::Focus, false),
+        steps(&[("focuswindow", "address:0xabc")])
+    );
+    assert_eq!(
+        plan(WindowCommand::Move(Direction::Left), false),
+        steps(&[("focuswindow", "address:0xabc"), ("movewindow", "l")])
+    );
+    assert_eq!(
+        plan(WindowCommand::Fullscreen, false),
+        steps(&[("focuswindow", "address:0xabc"), ("fullscreen", "0")])
+    );
+    assert_eq!(
+        plan(WindowCommand::Close, true),
+        steps(&[("closewindow", "address:0xabc")])
+    );
+    assert_eq!(
+        plan(WindowCommand::ToggleFloating, false),
+        steps(&[("togglefloating", "address:0xabc")])
+    );
+}
+
+#[test]
+fn a_rotated_monitor_swaps_its_logical_size() {
+    let rotated = Monitor {
+        width: 1600,
+        height: 2560,
+        transform: 1,
+        ..screen()
+    };
+    assert_eq!(usable_area(&rotated), (1920, 30, 1280, 770));
+    assert_eq!(usable_area(&screen()), (1920, 30, 1280, 770));
+    assert_eq!(
+        window_plan(WindowCommand::Focus, &Client::default(), &screen()),
+        None
+    );
+}

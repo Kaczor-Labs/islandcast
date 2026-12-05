@@ -196,6 +196,137 @@ impl Hyprland {
             refused => Err(io::Error::other(refused.to_owned())),
         }
     }
+
+    /// Runs the dispatches of a `window_plan` in order, stopping at the first refusal.
+    ///
+    /// # Errors
+    ///
+    /// As for `dispatch`.
+    pub fn run_plan(&self, plan: &[(&str, String)]) -> io::Result<()> {
+        plan.iter()
+            .try_for_each(|(dispatcher, args)| self.dispatch(dispatcher, args))
+    }
+}
+
+/// A Launcher window command against one captured window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowCommand {
+    /// Floating only: the top-left corner in layout coordinates.
+    MoveTo {
+        x: i32,
+        y: i32,
+    },
+    /// Floating only: the size in logical pixels.
+    ResizeTo {
+        width: i32,
+        height: i32,
+    },
+    /// Floating only: a share of the monitor's area outside the bars.
+    Region(Region),
+    /// Floating only: centred in that area at its current size.
+    Center,
+    Focus,
+    /// Tiled layouts: swaps with the neighbour in that direction.
+    Move(Direction),
+    Fullscreen,
+    Close,
+    ToggleFloating,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Region {
+    LeftHalf,
+    RightHalf,
+    TopHalf,
+    BottomHalf,
+    /// The first, second or third column: 0, 1 or 2.
+    Third(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// The monitor's area outside the reserved bar space, in layout coordinates: x, y, width,
+/// height. Width and height are the mode divided by the scale, swapped for a quarter turn.
+pub fn usable_area(monitor: &Monitor) -> (i32, i32, i32, i32) {
+    let scale = if monitor.scale > 0.0 {
+        monitor.scale
+    } else {
+        1.0
+    };
+    let (mut width, mut height) = (
+        (f64::from(monitor.width) / scale).round() as i32,
+        (f64::from(monitor.height) / scale).round() as i32,
+    );
+    if monitor.transform % 2 == 1 {
+        (width, height) = (height, width);
+    }
+    let [left, top, right, bottom] = monitor.reserved;
+    (
+        monitor.x + left,
+        monitor.y + top,
+        (width - left - right).max(1),
+        (height - top - bottom).max(1),
+    )
+}
+
+/// The dispatches for `command` on `window`, which sits on `monitor`, in order. `None` for a
+/// window without an address, an exact geometry command on a tiled window, or a fourth third.
+pub fn window_plan(
+    command: WindowCommand,
+    window: &Client,
+    monitor: &Monitor,
+) -> Option<Vec<(&'static str, String)>> {
+    if window.address.is_empty() {
+        return None;
+    }
+    let target = format!("address:{}", window.address);
+    let resize = |w: i32, h: i32| ("resizewindowpixel", format!("exact {w} {h},{target}"));
+    let shift = |x: i32, y: i32| ("movewindowpixel", format!("exact {x} {y},{target}"));
+    let focus = || ("focuswindow", target.clone());
+    let (ax, ay, aw, ah) = usable_area(monitor);
+    let floating = |plan: Vec<(&'static str, String)>| window.floating.then_some(plan);
+    match command {
+        WindowCommand::MoveTo { x, y } => floating(vec![shift(x, y)]),
+        WindowCommand::ResizeTo { width, height } => floating(vec![resize(width, height)]),
+        WindowCommand::Center => floating(vec![shift(
+            ax + (aw - window.size[0]) / 2,
+            ay + (ah - window.size[1]) / 2,
+        )]),
+        WindowCommand::Region(region) => {
+            let (x, y, w, h) = match region {
+                Region::LeftHalf => (ax, ay, aw / 2, ah),
+                Region::RightHalf => (ax + aw / 2, ay, aw - aw / 2, ah),
+                Region::TopHalf => (ax, ay, aw, ah / 2),
+                Region::BottomHalf => (ax, ay + ah / 2, aw, ah - ah / 2),
+                Region::Third(index @ 0..=2) => {
+                    let edge = |i: i32| aw * i / 3;
+                    let i = i32::from(index);
+                    (ax + edge(i), ay, edge(i + 1) - edge(i), ah)
+                }
+                Region::Third(_) => return None,
+            };
+            floating(vec![resize(w, h), shift(x, y)])
+        }
+        WindowCommand::Focus => Some(vec![focus()]),
+        WindowCommand::Move(direction) => {
+            let side = match direction {
+                Direction::Left => "l",
+                Direction::Right => "r",
+                Direction::Up => "u",
+                Direction::Down => "d",
+            };
+            Some(vec![focus(), ("movewindow", side.to_owned())])
+        }
+        WindowCommand::Fullscreen => Some(vec![focus(), ("fullscreen", "0".to_owned())]),
+        WindowCommand::Close => Some(vec![("closewindow", target.clone())]),
+        WindowCommand::ToggleFloating => Some(vec![("togglefloating", target.clone())]),
+    }
 }
 
 /// One event from `.socket2.sock`. Window addresses carry the `0x` that `j/clients` uses.
