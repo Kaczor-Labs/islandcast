@@ -184,7 +184,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev libgtk4-layer-shell-dev weston fonts-noto-core fonts-jetbrains-mono
       - run: cargo clippy -p islandcast-linux-ui --features gtk --all-targets --locked -- -D warnings
-      - run: cargo test -p islandcast-linux-ui --features gtk --locked
+      - run: bash crates/linux-ui/tests/with-weston.sh cargo test -p islandcast-linux-ui --features gtk --locked
       - run: cargo build -p islandcast-linux-ui --features gtk --release --locked
       - run: bash crates/linux-ui/tests/check-linkage.sh target/release/islandcast-ui
       - name: Render UI snapshots

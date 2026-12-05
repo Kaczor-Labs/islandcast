@@ -24,9 +24,9 @@ pub fn pill_rect(appearance: Appearance, mode: LayoutMode, badge: Option<&Badge>
         return centered_rect(base_w, base_h, mode);
     };
     let label = badge.label();
-    let approx_w = 88 + (label.chars().count() as i32) * 8;
+    let approx_w = 84 + (label.chars().count() as i32) * 8;
     let width = even_ceil(f64::from(
-        approx_w.clamp(base_w.max(168), ACTIVE_PILL_MAX_W),
+        approx_w.clamp(base_w.max(132), ACTIVE_PILL_MAX_W),
     ));
     centered_rect(width, ACTIVE_PILL_HEIGHT.max(base_h), mode)
 }
@@ -100,6 +100,7 @@ pub fn build_pill_widget(
             menu_model.append(Some("Quit Islandcast"), Some("pill.quit"));
             let popover = gtk4::PopoverMenu::from_model(Some(&menu_model));
             popover.set_parent(&root);
+            let grab_for_click = cb.grab.clone();
             attach_popover_to_grab(&popover, cb.grab);
 
             let actions = gio::SimpleActionGroup::new();
@@ -113,6 +114,7 @@ pub fn build_pill_widget(
             right.set_button(3);
             let pop_ref = popover.clone();
             right.connect_released(move |_, _, x, y| {
+                pop_ref.set_autohide(grab_for_click.borrow().is_none());
                 pop_ref.set_pointing_to(Some(&gtk4::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
                 pop_ref.popup();
             });

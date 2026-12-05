@@ -91,27 +91,9 @@ mod tests {
 
     #[test]
     fn obsidian_gtk_css_loads_without_parsing_errors() {
-        if gtk4::init().is_err() {
-            // Skip only if no Wayland/X11 display is reachable in an isolated headless environment
-            // where gtk::CssProvider cannot initialize. On CI (weston) and live sessions this runs.
-            let provider = gtk4::CssProvider::new();
-            let errors: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-            let errors_cb = errors.clone();
-            provider.connect_parsing_error(move |_, section, error| {
-                errors_cb.borrow_mut().push(format!(
-                    "{}: {}",
-                    section.start_location().lines() + 1,
-                    error
-                ));
-            });
-            provider.load_from_string(OBSIDIAN_CSS);
-            assert!(
-                errors.borrow().is_empty(),
-                "CSS parse errors: {:?}",
-                errors.borrow()
-            );
-            return;
-        }
+        gtk4::init().expect(
+            "GTK needs a Wayland display: run through crates/linux-ui/tests/with-weston.sh",
+        );
         let (_provider, errors) = build_obsidian_provider();
         assert!(
             errors.is_empty(),

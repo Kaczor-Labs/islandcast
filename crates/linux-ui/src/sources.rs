@@ -2,17 +2,22 @@ use std::io::{self, ErrorKind};
 
 use islandcast_linux::hyprland::{Event as HyprEvent, Events as HyprEvents};
 
-/// Drains all ready Hyprland events. On `InvalidData` (an overlong line), immediately re-drains
-/// so any events already parsed into `Events::ready` are delivered without waiting for new data.
+/// Drains ready Hyprland events. On `InvalidData` (an overlong line), retries at most once per
+/// wake so events already parsed into `Events::ready` are delivered immediately without letting a
+/// continuous flood of overlong lines monopolize the event loop.
 pub fn drain_hyprland_events(events: &mut HyprEvents) -> io::Result<Vec<HyprEvent>> {
     let mut out = Vec::new();
+    let mut retried = false;
     loop {
         match events.drain() {
             Ok(batch) => {
                 out.extend(batch);
                 return Ok(out);
             }
-            Err(error) if error.kind() == ErrorKind::InvalidData => continue,
+            Err(error) if error.kind() == ErrorKind::InvalidData && !retried => {
+                retried = true;
+                continue;
+            }
             Err(error) => return Err(error),
         }
     }
@@ -23,6 +28,7 @@ pub mod glib_sources {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::ffi::{c_int, c_uint, c_void};
+    use std::io;
     use std::os::fd::{AsRawFd, RawFd};
     use std::rc::Rc;
     use std::time::{Duration, Instant};
@@ -62,11 +68,15 @@ pub mod glib_sources {
             cond: c_uint,
             data: *mut c_void,
         ) -> c_int {
+            // SAFETY: `data` was allocated as `Box<RefCell<F>>` in `unix_fd_add_local` and stays
+            // alive until GLib invokes `destroy::<F>` on the same main-context thread.
             let func = unsafe { &*(data as *const RefCell<F>) };
+            // SAFETY: `cond` is a valid `GIOCondition` bitmask passed by GLib.
             let cond = unsafe { IOCondition::from_glib(cond) };
             (func.borrow_mut())(fd, cond).into_glib()
         }
         unsafe extern "C" fn destroy<F>(data: *mut c_void) {
+            // SAFETY: GLib calls `destroy` exactly once with the pointer produced by `Box::into_raw`.
             unsafe {
                 let _ = Box::<RefCell<F>>::from_raw(data as *mut RefCell<F>);
             }
@@ -76,6 +86,8 @@ pub mod glib_sources {
             .acquire()
             .expect("default GLib MainContext owned by another thread");
         let raw = Box::into_raw(Box::new(RefCell::new(func))).cast::<c_void>();
+        // SAFETY: `g_unix_fd_add_full` registers `trampoline::<F>` with matching `destroy::<F>`
+        // on the default GLib `MainContext` (acquired above) and returns a valid non-zero source ID.
         unsafe {
             let id = g_unix_fd_add_full(
                 glib::ffi::G_PRIORITY_DEFAULT,
@@ -96,10 +108,13 @@ pub mod glib_sources {
         unsafe extern "C" fn trampoline<F: FnMut() -> ControlFlow + 'static>(
             data: *mut c_void,
         ) -> c_int {
+            // SAFETY: `data` was allocated as `Box<RefCell<F>>` in `unix_signal_add_local` and
+            // stays alive until GLib invokes `destroy::<F>` on the same main-context thread.
             let func = unsafe { &*(data as *const RefCell<F>) };
             (func.borrow_mut())().into_glib()
         }
         unsafe extern "C" fn destroy<F>(data: *mut c_void) {
+            // SAFETY: GLib calls `destroy` exactly once with the pointer produced by `Box::into_raw`.
             unsafe {
                 let _ = Box::<RefCell<F>>::from_raw(data as *mut RefCell<F>);
             }
@@ -109,6 +124,8 @@ pub mod glib_sources {
             .acquire()
             .expect("default GLib MainContext owned by another thread");
         let raw = Box::into_raw(Box::new(RefCell::new(func))).cast::<c_void>();
+        // SAFETY: `g_unix_signal_add_full` registers `trampoline::<F>` with matching `destroy::<F>`
+        // on the default GLib `MainContext` (acquired above) and returns a valid non-zero source ID.
         unsafe {
             let id = g_unix_signal_add_full(
                 glib::ffi::G_PRIORITY_DEFAULT,
@@ -125,6 +142,8 @@ pub mod glib_sources {
 
     struct IpcLoopState {
         server: Server,
+        listener_source: Option<SourceId>,
+        listener_paused: bool,
         client_sources: HashMap<RawFd, SourceId>,
         deadline_timer: Option<SourceId>,
         handler: RequestHandler,
@@ -132,7 +151,6 @@ pub mod glib_sources {
 
     /// Holds active GLib source IDs for the IPC server and removes them cleanly on drop.
     pub struct IpcWatcher {
-        listener_source: Option<SourceId>,
         state: Rc<RefCell<IpcLoopState>>,
     }
 
@@ -141,32 +159,25 @@ pub mod glib_sources {
             server: Server,
             handler: impl Fn(Request) -> Result<Option<String>, String> + 'static,
         ) -> Self {
-            let listener_fd = server.as_raw_fd();
             let state = Rc::new(RefCell::new(IpcLoopState {
                 server,
+                listener_source: None,
+                listener_paused: false,
                 client_sources: HashMap::new(),
                 deadline_timer: None,
                 handler: Rc::new(handler),
             }));
-            let state_cb = state.clone();
-            let listener_source =
-                unix_fd_add_local(listener_fd, IOCondition::IN, move |_fd, _cond| {
-                    accept_clients(&state_cb);
-                    ControlFlow::Continue
-                });
-            Self {
-                listener_source: Some(listener_source),
-                state,
-            }
+            arm_listener(&state);
+            Self { state }
         }
     }
 
     impl Drop for IpcWatcher {
         fn drop(&mut self) {
-            if let Some(id) = self.listener_source.take() {
+            let mut st = self.state.borrow_mut();
+            if let Some(id) = st.listener_source.take() {
                 id.remove();
             }
-            let mut st = self.state.borrow_mut();
             if let Some(id) = st.deadline_timer.take() {
                 id.remove();
             }
@@ -176,15 +187,47 @@ pub mod glib_sources {
         }
     }
 
-    fn accept_clients(state: &Rc<RefCell<IpcLoopState>>) {
+    fn arm_listener(state: &Rc<RefCell<IpcLoopState>>) {
+        let listener_fd = state.borrow().server.as_raw_fd();
+        let state_cb = state.clone();
+        let id = unix_fd_add_local(listener_fd, IOCondition::IN, move |_fd, _cond| {
+            accept_clients(&state_cb)
+        });
+        let mut st = state.borrow_mut();
+        if let Some(old) = st.listener_source.replace(id) {
+            old.remove();
+        }
+        st.listener_paused = false;
+    }
+
+    fn maybe_resume_listener(state: &Rc<RefCell<IpcLoopState>>) {
+        let paused = state.borrow().listener_paused;
+        if paused {
+            arm_listener(state);
+        }
+    }
+
+    fn accept_clients(state: &Rc<RefCell<IpcLoopState>>) -> ControlFlow {
         let accepted = {
             let mut st = state.borrow_mut();
-            st.server.accept().unwrap_or_default()
+            match st.server.accept() {
+                Ok(fds) => fds,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    return ControlFlow::Continue;
+                }
+                Err(err) => {
+                    eprintln!("islandcast-ui: IPC accept failed, pausing listener: {err}");
+                    st.listener_source = None;
+                    st.listener_paused = true;
+                    return ControlFlow::Break;
+                }
+            }
         };
         for fd in accepted {
             watch_client(state, fd, Interest::Read);
         }
         arm_client_deadline(state);
+        ControlFlow::Continue
     }
 
     fn watch_client(state: &Rc<RefCell<IpcLoopState>>, fd: RawFd, interest: Interest) {
@@ -209,6 +252,7 @@ pub mod glib_sources {
                 None => {
                     state_cb.borrow_mut().client_sources.remove(&client_fd);
                     arm_client_deadline(&state_cb);
+                    maybe_resume_listener(&state_cb);
                     ControlFlow::Break
                 }
             }
@@ -238,6 +282,7 @@ pub mod glib_sources {
                 st.deadline_timer = None;
                 st.server.expire(Instant::now())
             };
+            let had_expired = !expired.is_empty();
             {
                 let mut st = state_cb.borrow_mut();
                 for fd in expired {
@@ -247,6 +292,9 @@ pub mod glib_sources {
                 }
             }
             arm_client_deadline(&state_cb);
+            if had_expired {
+                maybe_resume_listener(&state_cb);
+            }
         });
         state.borrow_mut().deadline_timer = Some(id);
     }
@@ -284,14 +332,16 @@ pub mod glib_sources {
 
     /// Watches Hyprland's `.socket2.sock` without polling and dispatches parsed events.
     pub struct HyprlandWatcher {
-        source: Option<SourceId>,
+        source: Rc<RefCell<Option<SourceId>>>,
     }
 
     impl HyprlandWatcher {
         pub fn start(events: HyprEvents, on_events: impl Fn(Vec<HyprEvent>) + 'static) -> Self {
             let fd = events.as_raw_fd();
             let events = Rc::new(RefCell::new(events));
-            let source = unix_fd_add_local(
+            let source_slot: Rc<RefCell<Option<SourceId>>> = Rc::new(RefCell::new(None));
+            let source_cb = source_slot.clone();
+            let id = unix_fd_add_local(
                 fd,
                 IOCondition::IN | IOCondition::HUP | IOCondition::ERR,
                 move |_fd, _cond| match drain_hyprland_events(&mut events.borrow_mut()) {
@@ -301,18 +351,27 @@ pub mod glib_sources {
                         }
                         ControlFlow::Continue
                     }
-                    Err(_) => ControlFlow::Break,
+                    Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+                        eprintln!("islandcast-ui: dropped overlong Hyprland event line: {err}");
+                        ControlFlow::Continue
+                    }
+                    Err(err) => {
+                        eprintln!("islandcast-ui: Hyprland event watcher stopped: {err}");
+                        source_cb.borrow_mut().take();
+                        ControlFlow::Break
+                    }
                 },
             );
+            *source_slot.borrow_mut() = Some(id);
             Self {
-                source: Some(source),
+                source: source_slot,
             }
         }
     }
 
     impl Drop for HyprlandWatcher {
         fn drop(&mut self) {
-            if let Some(id) = self.source.take() {
+            if let Some(id) = self.source.borrow_mut().take() {
                 id.remove();
             }
         }
@@ -344,7 +403,6 @@ mod tests {
         writer.write_all(&payload).unwrap();
         writer.flush().unwrap();
 
-        // Poll/loop until the kernel delivers the bytes to our nonblocking client.
         let mut received = Vec::new();
         for _ in 0..10 {
             received.extend(drain_hyprland_events(&mut events).unwrap());
@@ -362,5 +420,64 @@ mod tests {
                 }
             ]
         );
+    }
+
+    #[cfg(all(target_os = "linux", feature = "gtk"))]
+    #[test]
+    fn hyprland_watcher_eof_break_then_drop_does_not_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join(".socket2.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let events = Events::connect(dir.path()).unwrap();
+        let (writer, _) = listener.accept().unwrap();
+        drop(writer); // Immediate EOF on .socket2.sock
+
+        let watcher = super::glib_sources::HyprlandWatcher::start(events, |_| {});
+        let ctx = glib::MainContext::default();
+        for _ in 0..20 {
+            if !ctx.iteration(false) {
+                break;
+            }
+        }
+        // Dropping after the callback returned ControlFlow::Break must not panic in SourceId::remove.
+        drop(watcher);
+    }
+
+    #[test]
+    fn invalid_data_retry_is_bounded_to_one_per_wake() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join(".socket2.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let mut events = Events::connect(dir.path()).unwrap();
+        let (mut writer, _) = listener.accept().unwrap();
+
+        let mut payload = Vec::new();
+        for _ in 0..2 {
+            payload.extend(std::iter::repeat_n(b'y', MAX_EVENT_LINE + 64));
+            payload.push(b'\n');
+        }
+        payload.extend_from_slice(b"configreloaded>>\n");
+        writer.write_all(&payload).unwrap();
+        writer.flush().unwrap();
+
+        // First call retries once after the first overlong line, then returns InvalidData on the
+        // second overlong line instead of looping unboundedly.
+        let first = drain_hyprland_events(&mut events);
+        assert!(
+            matches!(first, Err(ref e) if e.kind() == std::io::ErrorKind::InvalidData),
+            "expected bounded InvalidData after 1 retry, got {first:?}"
+        );
+        // Next wake drains the valid event cleanly.
+        let mut received = Vec::new();
+        for _ in 0..10 {
+            if let Ok(batch) = drain_hyprland_events(&mut events) {
+                received.extend(batch);
+                if !received.is_empty() {
+                    break;
+                }
+            }
+            std::thread::yield_now();
+        }
+        assert_eq!(received, vec![Event::ConfigReloaded]);
     }
 }

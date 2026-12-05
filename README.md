@@ -78,7 +78,7 @@ python3 -B -m unittest design/gtk/test-generate-gtk-css.py
 python3 -B design/gtk/generate-gtk-css.py --check
 # On Linux with GTK4 and gtk4-layer-shell headers installed:
 cargo clippy -p islandcast-linux-ui --features gtk --all-targets --locked -- -D warnings
-cargo test -p islandcast-linux-ui --features gtk --locked
+bash crates/linux-ui/tests/with-weston.sh cargo test -p islandcast-linux-ui --features gtk --locked
 cargo build --release --locked -p islandcast-linux-ui --features gtk
 bash crates/linux-ui/tests/check-linkage.sh target/release/islandcast-ui
 python3 native/Islandcast/Design/check-tokens.py

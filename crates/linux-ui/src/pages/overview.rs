@@ -167,7 +167,10 @@ fn build_waiting_tile(board: &Board, on_open_tile: Rc<dyn Fn(u8)>) -> gtk4::Box 
                     title,
                     tone,
                     ..
-                } => (format!("{source}: {title}"), tone_dot_class(*tone)),
+                } => (
+                    format!("{}: {title}", source.to_ascii_uppercase()),
+                    tone_dot_class(*tone),
+                ),
                 Item::Progress {
                     title, fraction, ..
                 } => (format!("{title} · {:.0}%", fraction * 100.0), Some("ok")),

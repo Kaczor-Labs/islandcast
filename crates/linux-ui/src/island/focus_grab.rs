@@ -1,9 +1,14 @@
-// Protocol interface definitions derived from hyprland-protocols
+// Protocol interface definitions derived from hyprwm/hyprland-protocols
 // (https://github.com/hyprwm/hyprland-protocols),
-// protocols/hyprland-focus-grab-v1.xml, BSD-3-Clause (see NOTICE.md).
+// protocols/hyprland-focus-grab-v1.xml,
+// commit e06482e0e611130cd1929f75e8c1cf679e57d161,
+// Copyright © 2024 outfoxxed / Copyright (c) 2022, Hypr Development,
+// BSD-3-Clause (see NOTICE.md and licenses/hyprland-protocols-BSD-3-Clause.txt).
 //
 // Spoken over GTK's own Wayland connection via raw pointers and dlopen(RTLD_NOLOAD) so no
 // workspace crate links libwayland-client directly or enables gdk4-wayland/wayland_crate.
+// Performs a single private-queue roundtrip at startup to discover and bind the global, then
+// attaches the manager proxy to GTK's default queue so grab events dispatch on GTK's main loop.
 
 use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -90,15 +95,27 @@ struct WaylandApi {
 
 // SAFETY: WaylandApi holds only immutable function pointers and static interface descriptors.
 unsafe impl Sync for WaylandApi {}
+// SAFETY: WaylandApi holds only immutable function pointers and static interface descriptors.
 unsafe impl Send for WaylandApi {}
 
 static API: OnceLock<Result<WaylandApi, String>> = OnceLock::new();
 
+/// Loads a symbol from `libwayland-client.so.0` and reinterprets its address as `T`.
+///
+/// # Safety
+/// - `handle` must be a valid shared-object handle returned by `libc::dlopen`.
+/// - `T` must be a pointer or `extern "C" fn` type whose ABI matches the exported symbol `name`.
 unsafe fn load_sym<T>(handle: *mut c_void, name: &CStr) -> Result<T, String> {
+    const {
+        assert!(std::mem::size_of::<T>() == std::mem::size_of::<*mut c_void>());
+    }
+    // SAFETY: Caller guarantees `handle` is a valid dlopen handle and `name` is NUL-terminated.
     let ptr = unsafe { libc::dlsym(handle, name.as_ptr()) };
     if ptr.is_null() {
         return Err(format!("dlsym({name:?}) returned null"));
     }
+    // SAFETY: Compile-time assert guarantees `T` has pointer size; caller guarantees `T` matches
+    // the ABI of the non-null symbol address returned by `dlsym`.
     Ok(unsafe { std::mem::transmute_copy(&ptr) })
 }
 
@@ -107,98 +124,107 @@ fn cstr_leak(s: &str) -> *const c_char {
 }
 
 fn api() -> Result<&'static WaylandApi, String> {
-    API.get_or_init(|| unsafe {
+    API.get_or_init(|| {
         let lib_name = c"libwayland-client.so.0";
-        let handle = libc::dlopen(lib_name.as_ptr(), libc::RTLD_NOLOAD | libc::RTLD_LAZY);
+        // SAFETY: `RTLD_NOLOAD | RTLD_LAZY` looks up the already-loaded libwayland-client.so.0
+        // handle without loading new libraries or running constructors.
+        let handle =
+            unsafe { libc::dlopen(lib_name.as_ptr(), libc::RTLD_NOLOAD | libc::RTLD_LAZY) };
         if handle.is_null() {
             return Err("libwayland-client.so.0 not loaded".into());
         }
 
-        let wl_registry_interface: *const WlInterface = load_sym(handle, c"wl_registry_interface")?;
-        let wl_surface_interface: *const WlInterface = load_sym(handle, c"wl_surface_interface")?;
+        // SAFETY: `handle` is a valid handle to libwayland-client.so.0 and the requested symbols
+        // are stable C ABI exports (`wl_interface` descriptors and `wl_proxy`/`wl_display` calls).
+        unsafe {
+            let wl_registry_interface: *const WlInterface =
+                load_sym(handle, c"wl_registry_interface")?;
+            let wl_surface_interface: *const WlInterface =
+                load_sym(handle, c"wl_surface_interface")?;
 
-        let surface_types = Box::leak(Box::new([wl_surface_interface])).as_ptr();
-        let empty_types = Box::leak(Box::new([ptr::null::<WlInterface>()])).as_ptr();
+            let surface_types = Box::leak(Box::new([wl_surface_interface])).as_ptr();
+            let empty_types = Box::leak(Box::new([ptr::null::<WlInterface>()])).as_ptr();
 
-        let grab_methods = Box::leak(Box::new([
-            WlMessage {
-                name: cstr_leak("add_surface"),
-                signature: cstr_leak("o"),
-                types: surface_types,
-            },
-            WlMessage {
-                name: cstr_leak("remove_surface"),
-                signature: cstr_leak("o"),
-                types: surface_types,
-            },
-            WlMessage {
-                name: cstr_leak("commit"),
+            let grab_methods = Box::leak(Box::new([
+                WlMessage {
+                    name: cstr_leak("add_surface"),
+                    signature: cstr_leak("o"),
+                    types: surface_types,
+                },
+                WlMessage {
+                    name: cstr_leak("remove_surface"),
+                    signature: cstr_leak("o"),
+                    types: surface_types,
+                },
+                WlMessage {
+                    name: cstr_leak("commit"),
+                    signature: cstr_leak(""),
+                    types: empty_types,
+                },
+                WlMessage {
+                    name: cstr_leak("destroy"),
+                    signature: cstr_leak(""),
+                    types: empty_types,
+                },
+            ]))
+            .as_ptr();
+            let grab_events = Box::leak(Box::new([WlMessage {
+                name: cstr_leak("cleared"),
                 signature: cstr_leak(""),
                 types: empty_types,
-            },
-            WlMessage {
-                name: cstr_leak("destroy"),
-                signature: cstr_leak(""),
-                types: empty_types,
-            },
-        ]))
-        .as_ptr();
-        let grab_events = Box::leak(Box::new([WlMessage {
-            name: cstr_leak("cleared"),
-            signature: cstr_leak(""),
-            types: empty_types,
-        }]))
-        .as_ptr();
+            }]))
+            .as_ptr();
 
-        let grab_interface: *const WlInterface = Box::leak(Box::new(WlInterface {
-            name: cstr_leak("hyprland_focus_grab_v1"),
-            version: 1,
-            method_count: 4,
-            methods: grab_methods,
-            event_count: 1,
-            events: grab_events,
-        }));
+            let grab_interface: *const WlInterface = Box::leak(Box::new(WlInterface {
+                name: cstr_leak("hyprland_focus_grab_v1"),
+                version: 1,
+                method_count: 4,
+                methods: grab_methods,
+                event_count: 1,
+                events: grab_events,
+            }));
 
-        let create_grab_types = Box::leak(Box::new([grab_interface])).as_ptr();
-        let mgr_methods = Box::leak(Box::new([
-            WlMessage {
-                name: cstr_leak("create_grab"),
-                signature: cstr_leak("n"),
-                types: create_grab_types,
-            },
-            WlMessage {
-                name: cstr_leak("destroy"),
-                signature: cstr_leak(""),
-                types: empty_types,
-            },
-        ]))
-        .as_ptr();
+            let create_grab_types = Box::leak(Box::new([grab_interface])).as_ptr();
+            let mgr_methods = Box::leak(Box::new([
+                WlMessage {
+                    name: cstr_leak("create_grab"),
+                    signature: cstr_leak("n"),
+                    types: create_grab_types,
+                },
+                WlMessage {
+                    name: cstr_leak("destroy"),
+                    signature: cstr_leak(""),
+                    types: empty_types,
+                },
+            ]))
+            .as_ptr();
 
-        let mgr_interface: *const WlInterface = Box::leak(Box::new(WlInterface {
-            name: cstr_leak("hyprland_focus_grab_manager_v1"),
-            version: 1,
-            method_count: 2,
-            methods: mgr_methods,
-            event_count: 0,
-            events: ptr::null(),
-        }));
+            let mgr_interface: *const WlInterface = Box::leak(Box::new(WlInterface {
+                name: cstr_leak("hyprland_focus_grab_manager_v1"),
+                version: 1,
+                method_count: 2,
+                methods: mgr_methods,
+                event_count: 0,
+                events: ptr::null(),
+            }));
 
-        Ok(WaylandApi {
-            wl_proxy_marshal_array_flags: load_sym(handle, c"wl_proxy_marshal_array_flags")?,
-            wl_proxy_add_listener: load_sym(handle, c"wl_proxy_add_listener")?,
-            wl_proxy_destroy: load_sym(handle, c"wl_proxy_destroy")?,
-            wl_proxy_get_version: load_sym(handle, c"wl_proxy_get_version")?,
-            wl_proxy_create_wrapper: load_sym(handle, c"wl_proxy_create_wrapper")?,
-            wl_proxy_wrapper_destroy: load_sym(handle, c"wl_proxy_wrapper_destroy")?,
-            wl_proxy_set_queue: load_sym(handle, c"wl_proxy_set_queue")?,
-            wl_display_create_queue: load_sym(handle, c"wl_display_create_queue")?,
-            wl_event_queue_destroy: load_sym(handle, c"wl_event_queue_destroy")?,
-            wl_display_roundtrip_queue: load_sym(handle, c"wl_display_roundtrip_queue")?,
-            wl_display_flush: load_sym(handle, c"wl_display_flush")?,
-            wl_registry_interface,
-            mgr_interface,
-            grab_interface,
-        })
+            Ok(WaylandApi {
+                wl_proxy_marshal_array_flags: load_sym(handle, c"wl_proxy_marshal_array_flags")?,
+                wl_proxy_add_listener: load_sym(handle, c"wl_proxy_add_listener")?,
+                wl_proxy_destroy: load_sym(handle, c"wl_proxy_destroy")?,
+                wl_proxy_get_version: load_sym(handle, c"wl_proxy_get_version")?,
+                wl_proxy_create_wrapper: load_sym(handle, c"wl_proxy_create_wrapper")?,
+                wl_proxy_wrapper_destroy: load_sym(handle, c"wl_proxy_wrapper_destroy")?,
+                wl_proxy_set_queue: load_sym(handle, c"wl_proxy_set_queue")?,
+                wl_display_create_queue: load_sym(handle, c"wl_display_create_queue")?,
+                wl_event_queue_destroy: load_sym(handle, c"wl_event_queue_destroy")?,
+                wl_display_roundtrip_queue: load_sym(handle, c"wl_display_roundtrip_queue")?,
+                wl_display_flush: load_sym(handle, c"wl_display_flush")?,
+                wl_registry_interface,
+                mgr_interface,
+                grab_interface,
+            })
+        }
     })
     .as_ref()
     .map_err(Clone::clone)
@@ -219,8 +245,12 @@ extern "C" fn on_registry_global(
     if interface.is_null() {
         return;
     }
+    // SAFETY: Wayland guarantees `interface` is a valid NUL-terminated UTF-8 C string for the
+    // duration of the `wl_registry.global` callback.
     let iface = unsafe { CStr::from_ptr(interface) };
     if iface.to_bytes() == b"hyprland_focus_grab_manager_v1" {
+        // SAFETY: `data` points to the live stack-allocated `RegistrySearch` passed to
+        // `wl_proxy_add_listener` and dispatched synchronously during `wl_display_roundtrip_queue`.
         let state = unsafe { &mut *(data as *mut RegistrySearch) };
         state.global_name = Some(name);
         state.global_version = version;
@@ -243,6 +273,8 @@ extern "C" fn on_grab_cleared(data: *mut c_void, _grab: *mut c_void) {
     if data.is_null() {
         return;
     }
+    // SAFETY: `data` is the boxed `GrabCallbackData` owned by `FocusGrab`; it remains valid until
+    // `FocusGrab::drop` destroys the Wayland proxy on the same GTK main thread before freeing it.
     let cb = unsafe { &*(data as *const GrabCallbackData) };
     let alive = cb.alive.clone();
     let on_cleared = cb.on_cleared.clone();
@@ -258,31 +290,39 @@ static GRAB_LISTENER: FocusGrabListener = FocusGrabListener {
 };
 
 pub struct FocusGrabManager {
-    display: NonNull<c_void>,
+    display: gdk::Display,
     proxy: NonNull<c_void>,
 }
 
 pub struct FocusGrab {
-    display: NonNull<c_void>,
+    display: gdk::Display,
     proxy: NonNull<c_void>,
     callback: *mut GrabCallbackData,
+}
+
+fn wl_display_raw(display: &gdk::Display) -> Option<NonNull<c_void>> {
+    display.downcast_ref::<WaylandDisplay>()?.wl_display_raw()
 }
 
 impl FocusGrabManager {
     /// Binds `hyprland_focus_grab_manager_v1` if running under Hyprland; returns `None` elsewhere.
     pub fn from_display(display: &gdk::Display) -> Option<Self> {
-        let wl_display = display.downcast_ref::<WaylandDisplay>()?.wl_display_raw()?;
-        Self::bind(wl_display).ok()
+        Self::bind(display.clone()).ok()
     }
 
-    pub fn bind(display: NonNull<c_void>) -> Result<Self, String> {
+    pub fn bind(display: gdk::Display) -> Result<Self, String> {
+        let wl_display =
+            wl_display_raw(&display).ok_or_else(|| "not a Wayland display".to_owned())?;
         let a = api()?;
+        // SAFETY: `wl_display` is owned by the strong `gdk::Display` kept alive for this call and
+        // stored in `Self`. All temporary objects (`queue`, `wrapper`, `reg`) are destroyed before
+        // returning, and `search` lives on the stack across `wl_display_roundtrip_queue`.
         unsafe {
-            let queue = (a.wl_display_create_queue)(display.as_ptr());
+            let queue = (a.wl_display_create_queue)(wl_display.as_ptr());
             if queue.is_null() {
                 return Err("wl_display_create_queue returned null".into());
             }
-            let wrapper = (a.wl_proxy_create_wrapper)(display.as_ptr());
+            let wrapper = (a.wl_proxy_create_wrapper)(wl_display.as_ptr());
             if wrapper.is_null() {
                 (a.wl_event_queue_destroy)(queue);
                 return Err("wl_proxy_create_wrapper returned null".into());
@@ -308,12 +348,18 @@ impl FocusGrabManager {
                 global_name: None,
                 global_version: 0,
             };
-            (a.wl_proxy_add_listener)(
+            let reg_rc = (a.wl_proxy_add_listener)(
                 reg,
                 (&raw const REGISTRY_LISTENER).cast::<*const c_void>(),
                 (&raw mut search).cast::<c_void>(),
             );
-            let rt = (a.wl_display_roundtrip_queue)(display.as_ptr(), queue);
+            if reg_rc != 0 {
+                (a.wl_proxy_destroy)(reg);
+                (a.wl_proxy_wrapper_destroy)(wrapper);
+                (a.wl_event_queue_destroy)(queue);
+                return Err(format!("wl_proxy_add_listener(registry) failed: {reg_rc}"));
+            }
+            let rt = (a.wl_display_roundtrip_queue)(wl_display.as_ptr(), queue);
             if rt < 0 {
                 (a.wl_proxy_destroy)(reg);
                 (a.wl_proxy_wrapper_destroy)(wrapper);
@@ -362,6 +408,9 @@ impl FocusGrabManager {
 
     pub fn create_grab<F: Fn() + 'static>(&self, on_cleared: F) -> Result<FocusGrab, String> {
         let a = api()?;
+        // SAFETY: `self.proxy` is a live `hyprland_focus_grab_manager_v1` proxy bound to
+        // `self.display`. On failure to attach the listener, `callback` and the new grab proxy are
+        // both cleaned up before returning.
         unsafe {
             let mut args = [WlArgument { o: ptr::null_mut() }];
             let grab = (a.wl_proxy_marshal_array_flags)(
@@ -397,7 +446,7 @@ impl FocusGrabManager {
                 return Err(format!("wl_proxy_add_listener failed: {rc}"));
             }
             Ok(FocusGrab {
-                display: self.display,
+                display: self.display.clone(),
                 proxy,
                 callback,
             })
@@ -408,6 +457,8 @@ impl FocusGrabManager {
 impl Drop for FocusGrabManager {
     fn drop(&mut self) {
         if let Ok(a) = api() {
+            // SAFETY: `self.proxy` is owned by `self` and destroyed once here; `self.display`
+            // keeps the underlying `wl_display` alive for the flush.
             unsafe {
                 (a.wl_proxy_marshal_array_flags)(
                     self.proxy.as_ptr(),
@@ -417,7 +468,9 @@ impl Drop for FocusGrabManager {
                     WL_MARSHAL_FLAG_DESTROY,
                     ptr::null_mut(),
                 );
-                let _ = (a.wl_display_flush)(self.display.as_ptr());
+                if let Some(wl_display) = wl_display_raw(&self.display) {
+                    let _ = (a.wl_display_flush)(wl_display.as_ptr());
+                }
             }
         }
     }
@@ -426,6 +479,8 @@ impl Drop for FocusGrabManager {
 impl FocusGrab {
     pub fn add_surface(&self, wl_surface: NonNull<c_void>) -> Result<(), String> {
         let a = api()?;
+        // SAFETY: `self.proxy` is a live `hyprland_focus_grab_v1` proxy and `wl_surface` is a
+        // valid Wayland surface proxy from the same display.
         unsafe {
             let mut args = [WlArgument {
                 o: wl_surface.as_ptr(),
@@ -444,6 +499,8 @@ impl FocusGrab {
 
     pub fn remove_surface(&self, wl_surface: NonNull<c_void>) -> Result<(), String> {
         let a = api()?;
+        // SAFETY: `self.proxy` is a live `hyprland_focus_grab_v1` proxy and `wl_surface` is a
+        // valid Wayland surface proxy from the same display.
         unsafe {
             let mut args = [WlArgument {
                 o: wl_surface.as_ptr(),
@@ -472,6 +529,8 @@ impl FocusGrab {
 
     pub fn commit(&self) -> Result<(), String> {
         let a = api()?;
+        // SAFETY: `self.proxy` is a live `hyprland_focus_grab_v1` proxy and `self.display` keeps
+        // the underlying `wl_display` alive across the flush.
         unsafe {
             (a.wl_proxy_marshal_array_flags)(
                 self.proxy.as_ptr(),
@@ -481,7 +540,9 @@ impl FocusGrab {
                 0,
                 ptr::null_mut(),
             );
-            let _ = (a.wl_display_flush)(self.display.as_ptr());
+            if let Some(wl_display) = wl_display_raw(&self.display) {
+                let _ = (a.wl_display_flush)(wl_display.as_ptr());
+            }
         }
         Ok(())
     }
@@ -489,10 +550,13 @@ impl FocusGrab {
 
 impl Drop for FocusGrab {
     fn drop(&mut self) {
+        // SAFETY: `self.callback` is owned uniquely by `self` until freed at the end of `drop`.
         unsafe {
             (*self.callback).alive.set(false);
         }
         if let Ok(a) = api() {
+            // SAFETY: `self.proxy` is destroyed once here on the GTK main thread before freeing
+            // `self.callback`, preventing any further Wayland callbacks from reading `callback`.
             unsafe {
                 (a.wl_proxy_marshal_array_flags)(
                     self.proxy.as_ptr(),
@@ -502,9 +566,13 @@ impl Drop for FocusGrab {
                     WL_MARSHAL_FLAG_DESTROY,
                     ptr::null_mut(),
                 );
-                let _ = (a.wl_display_flush)(self.display.as_ptr());
+                if let Some(wl_display) = wl_display_raw(&self.display) {
+                    let _ = (a.wl_display_flush)(wl_display.as_ptr());
+                }
             }
         }
+        // SAFETY: `self.callback` was allocated with `Box::into_raw` in `create_grab` and the
+        // listener proxy has been destroyed above.
         unsafe {
             let _ = Box::from_raw(self.callback);
         }

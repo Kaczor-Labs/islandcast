@@ -96,7 +96,7 @@ pub fn omarchy_menu_launch() -> LaunchSpec {
     }
 }
 
-pub fn spawn_detached(spec: &LaunchSpec) -> io::Result<()> {
+pub fn spawn_detached(spec: &LaunchSpec) -> io::Result<u32> {
     let Some((program, args)) = spec.argv.split_first() else {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty argv"));
     };
@@ -108,8 +108,11 @@ pub fn spawn_detached(spec: &LaunchSpec) -> io::Result<()> {
     if let Some(dir) = &spec.working_dir {
         cmd.current_dir(dir);
     }
-    let _child = cmd.spawn()?;
-    Ok(())
+    let child = cmd.spawn()?;
+    let pid = child.id();
+    #[cfg(all(target_os = "linux", feature = "gtk"))]
+    glib::child_watch_add_local(glib::Pid(pid as i32), |_, _| {});
+    Ok(pid)
 }
 
 #[cfg(test)]
@@ -182,5 +185,52 @@ mod tests {
         assert_eq!(spec.argv[2], "--scope");
         assert_eq!(spec.argv[3], "--");
         assert_eq!(spec.argv[4], "my-app");
+    }
+
+    #[cfg(all(target_os = "linux", feature = "gtk"))]
+    #[test]
+    fn spawn_detached_reaps_exited_child_via_glib() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use std::time::Duration;
+
+        let spec = LaunchSpec {
+            argv: vec![OsString::from("/bin/true")],
+            working_dir: None,
+        };
+        let pid = spawn_detached(&spec).expect("spawn /bin/true") as libc::pid_t;
+
+        let timed_out = Rc::new(Cell::new(false));
+        let timed_out_cb = timed_out.clone();
+        let guard = glib::timeout_add_local_once(Duration::from_millis(500), move || {
+            timed_out_cb.set(true);
+        });
+
+        let ctx = glib::MainContext::default();
+        let mut reaped = false;
+        while !timed_out.get() {
+            // SAFETY: kill(pid, 0) checks process existence without sending a signal or reaping.
+            let alive = unsafe { libc::kill(pid, 0) };
+            if alive == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                reaped = true;
+                break;
+            }
+            ctx.iteration(true);
+        }
+        if !timed_out.get() {
+            guard.remove();
+        }
+        if !reaped {
+            // Clean up zombie before failing so the test runner stays clean.
+            let mut status: libc::c_int = 0;
+            // SAFETY: pid is a child spawned by this test and not yet reaped.
+            unsafe {
+                libc::waitpid(pid, &mut status, 0);
+            }
+        }
+        assert!(
+            reaped,
+            "exited child {pid} was not reaped by GLib child watch"
+        );
     }
 }

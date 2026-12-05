@@ -16,9 +16,6 @@ A Dynamic Island for macOS: a Rust core under a native SwiftUI and AppKit app bu
 - Put a rule in `core` when it can be tested without a screen. `core` builds on Linux.
 - Code in `core` that uses SQLite sits behind `#[cfg(feature = "storage")]`. `mac` builds `core` without that feature.
 - In Rust, only `mac` calls macOS. Its public functions take and return plain Rust types, so no other crate imports objc2.
-- In Rust, only `linux` and `linux-ui` call Linux. Only `linux-ui` links C libraries (GTK4, `gtk4-layer-shell`, behind `--features gtk`); `linux` event sources expose descriptors and start no thread or timer.
-- No crate in the workspace links `libwayland-client` directly or enables `wayland-backend/client_system`, `wayland-sys/client` or `gdk4-wayland/wayland_crate`; `crates/linux-ui/tests/check-linkage.sh` enforces it.
-- The Linux interface reads `design/gtk/obsidian-gtk.css` and `crates/linux-ui/src/style_tokens.rs`, both written by `design/gtk/generate-gtk-css.py`; never edit them by hand.
 
 ## Native app
 
@@ -54,7 +51,7 @@ A Dynamic Island for macOS: a Rust core under a native SwiftUI and AppKit app bu
 - A worktree made for one task has its own `target`. Delete that `target` when the task's pull request is pushed and its checks have run locally.
 - The minimum is macOS 14: `.cargo/config.toml` and the native app's deployment target name the same version.
 - The macOS job runs on our own Macs. A pull request from a fork gets a GitHub-hosted Mac, so outside code never runs on our machines; keep that condition.
-- CI uses plain workflow steps. The macOS jobs check what only a Mac builds: the macOS adapter and the native app. Three exceptions, each pinned to a commit SHA: the hosted Linux jobs cache Cargo, saved only on a push and restored read-only in a pull request so a pull request never writes the cache, a pull request that changes `native/` uploads its UI snapshots as an artifact for review, and a pull request that changes `crates/linux-ui/` or `design/gtk/` uploads its Linux UI snapshots as an artifact for review.
+- CI uses plain workflow steps. The macOS jobs check what only a Mac builds: the macOS adapter and the native app. Two exceptions, each pinned to a commit SHA: the hosted Linux jobs cache Cargo, saved only on a push and restored read-only in a pull request so a pull request never writes the cache, and a pull request that changes `native/` uploads its UI snapshots as an artifact for review.
 - Run what the README's Develop section lists before pushing.
 - Where `cargo-gc` is installed, build through it so `target` stops growing: `cargo gc build`, `cargo gc clippy`, `cargo gc test --no-run`. Run the tests with plain `cargo test`: `cargo gc test` reads the test program's output as Cargo's log and can remove units still in use.
 

@@ -176,6 +176,11 @@ def pairs() -> list[tuple[str, tuple[str, ...], float]]:
         ("foreground-strong", "hover-wash"), ("glass-muted-foreground", "hover-wash"),
         ("glass-muted-foreground", "glass-hover"), ("foreground-strong", "glass-cursor"),
         ("foreground-strong", "glass-pressed"), ("glass-destructive", "glass-destructive-wash"))]
+    out += [(ink, ("glass-pane-solid", wash), TEXT_MIN) for ink, wash in (
+        ("foreground-strong", "glass-cursor"), ("foreground", "glass-cursor"),
+        ("glass-muted-foreground", "glass-cursor"), ("glass-destructive", "glass-destructive-wash"),
+        ("foreground-strong", "hover-wash"), ("foreground", "hover-wash"),
+        ("muted-foreground", "hover-wash"))]
     out += [("foreground-strong", (bg, "row-selected"), TEXT_MIN) for bg in ("surface-1", "surface-2")]
     out += [(hue, (bg, hue + "-dim"), TEXT_MIN) for hue in ("green", "yellow", "red") for bg in ("surface-1", "surface-2")]
     out += [("primary-foreground", (fill,), TEXT_MIN) for fill in ("primary", "primary-pressed")]
@@ -257,9 +262,12 @@ def generate(dist: str) -> str:
                             "color: @obsidian_foreground_strong"))
         out.append(rule(scoped(finish, ".bento-tile"), "background-color: %s" % c("surface-2"),
                         "border: 1px solid %s" % c("border"), "box-shadow: inset 0 1px 0 %s" % c("edge-light")))
-        out.append(rule(".obsidian-%s .pane-tint .bento-tile,\n.obsidian-%s.pane-tint .bento-tile" % (finish, finish),
-                        "background-color: @obsidian_hover_wash", "border: 1px solid %s" % c("border"),
-                        "box-shadow: inset 0 1px 0 %s" % c("edge-light")))
+        out.append(rule(
+            ".obsidian-%s .pane-tint .bento-tile,\n.obsidian-%s.pane-tint .bento-tile,\n"
+            ".obsidian-%s .pane-solid .bento-tile,\n.obsidian-%s.pane-solid .bento-tile"
+            % (finish, finish, finish, finish),
+            "background-color: @obsidian_hover_wash", "border: 1px solid %s" % c("border"),
+            "box-shadow: inset 0 1px 0 %s" % c("edge-light")))
         out.append(rule(scoped(finish, ".keycap"), "border: 1px solid %s" % c("border-strong")))
         out.append(rule(scoped(finish, "separator"), "background-color: %s" % c("glass-rule"), "min-width: 1px", "min-height: 1px"))
         out.append(rule(scoped(finish, "progressbar.usage-bar.horizontal > trough"), "background-color: %s" % c("surface-4")))
@@ -291,10 +299,14 @@ def generate(dist: str) -> str:
     out.append(rule(".solid-row", "border-radius: %dpx" % dim["radius"]))
     out.append(rule(".solid-row:hover", "background-color: @obsidian_hover_wash"))
     out.append(rule(".solid-row:active", "background-color: @obsidian_active_wash"))
-    out.append(rule(".solid-row:selected,\n.solid-row.cursor", "background-color: @obsidian_row_selected",
+    out.append(rule(".solid-row:selected", "background-color: @obsidian_row_selected",
                     "color: @obsidian_foreground_strong"))
-    out.append(rule(".solid-row.destructive:selected,\n.solid-row.destructive.cursor",
+    out.append(rule(".solid-row.cursor", "background-color: @obsidian_glass_cursor",
+                    "color: @obsidian_foreground_strong"))
+    out.append(rule(".solid-row.destructive:selected",
                     "background-color: @obsidian_red_dim", "color: @obsidian_red"))
+    out.append(rule(".solid-row.destructive.cursor",
+                    "background-color: @obsidian_glass_destructive_wash", "color: @obsidian_glass_destructive"))
     out.append("\n/* Badges and status dots */\n")
     out.append(rule(".badge", "border-radius: %dpx" % dim["radius-pill"],
                     "padding: %dpx 7px" % dim["space-half"]))
@@ -308,7 +320,7 @@ def generate(dist: str) -> str:
     out.append("\n/* Shapes and spacing */\n")
     out.append(rule(".pill", "border-radius: %dpx" % dim["radius-pill"],
                     "padding: 0", "min-height: %dpx" % dim["target-min"]))
-    out.append(rule(".pill.active", "padding: %dpx 14px %dpx 6px" % (dim["space-1"], dim["space-1"]),
+    out.append(rule(".pill.active", "padding: %dpx %dpx" % (dim["space-1"], dim["space-3"]),
                     "min-height: %dpx" % dim["control-h"]))
     out.append(rule(".island", "border-radius: %dpx" % dim["radius-island"]))
     out.append(rule(".bento", "border-spacing: 0", "padding: 0"))
@@ -316,7 +328,8 @@ def generate(dist: str) -> str:
     out.append(rule(".launcher", "border-radius: %dpx" % dim["radius-island"], "padding: 0",
                     "border-spacing: 0"))
     out.append(rule(".launcher-row", "border-radius: %dpx" % dim["radius"],
-                    "padding: 6px %dpx" % dim["space-2"], "min-height: %dpx" % dim["row-min-dense"]))
+                    "padding: %dpx %dpx" % (dim["space-1"], dim["space-2"]),
+                    "min-height: %dpx" % dim["control-h-sm"]))
     out.append(rule(".keycap", "background-color: @obsidian_active_wash",
                     "border-radius: %dpx" % dim["radius-sm"], "padding: 1px 6px", "min-height: 18px"))
     out.append("\n/* AI Usage bar */\n")
@@ -349,7 +362,8 @@ def generate(dist: str) -> str:
     out.append(rule("entry.ic-search", "background-color: transparent", "background-image: none",
                     "border: none", "box-shadow: none", "color: @obsidian_foreground_strong",
                     "min-height: %dpx" % dim["control-h-lg"], "padding: 0"))
-    out.append(rule("entry.ic-search placeholder", "color: @obsidian_muted_foreground"))
+    out.append(rule("entry.ic-search placeholder,\nentry.ic-search > text > placeholder",
+                    "color: @obsidian_muted_foreground", "opacity: 1"))
     out.append(rule("list.ic-launcher-list,\nlist.launcher", "background-color: transparent",
                     "background-image: none", "border: none", "box-shadow: none", "padding: 0"))
     out.append(rule("list.ic-launcher-list > row,\nlist.launcher > row", "background-color: transparent",
@@ -371,7 +385,7 @@ def generate(dist: str) -> str:
     out.append(rule("button.primary", "background-color: @obsidian_primary", "background-image: none",
                     "border: none", "box-shadow: none", "color: @obsidian_primary_foreground",
                     "border-radius: %dpx" % dim["radius"],
-                    "padding: %dpx %dpx" % (dim["space-1"], dim["space-3"]),
+                    "padding: 0 %dpx" % dim["space-3"],
                     "min-height: %dpx" % dim["control-h-sm"], "font-weight: 600"))
     out.append(rule("button.primary:hover", "background-color: @obsidian_primary_pressed"))
     out.append(rule("button.primary:active", "background-color: @obsidian_primary_pressed"))

@@ -136,10 +136,12 @@ pub fn build_waiting_widget(
                         open.set_valign(Align::Center);
                         let url_owned = url.to_owned();
                         open.connect_clicked(move |_| {
-                            let _ = spawn_detached(&LaunchSpec {
+                            if let Err(err) = spawn_detached(&LaunchSpec {
                                 argv: vec![OsString::from("xdg-open"), OsString::from(&url_owned)],
                                 working_dir: None,
-                            });
+                            }) {
+                                eprintln!("islandcast-ui: failed to spawn xdg-open: {err}");
+                            }
                         });
                         top.append(&open);
                     }

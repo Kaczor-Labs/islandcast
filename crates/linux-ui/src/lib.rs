@@ -1,5 +1,6 @@
 pub mod island;
 pub mod launcher_model;
+#[deny(clippy::undocumented_unsafe_blocks)]
 pub mod sources;
 pub mod style_tokens;
 

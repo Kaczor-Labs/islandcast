@@ -320,22 +320,24 @@ class GenerateGtkCssTest(unittest.TestCase):
             self.assertEqual(run("--check", "--out", str(out_css), "--tokens-out", str(out_rs)).returncode, 1)
 
     def test_visual_qa_v1_through_v11_css_contract(self) -> None:
-        # V1: primary CTA strips GTK Default:dark gradient/border/shadow and defines :hover
+        # V1 + V14: primary CTA strips GTK Default:dark chrome, 28px total height (content-box)
         self.assertEqual(self.decl("button.primary", "background-image"), "none")
         self.assertEqual(self.decl("button.primary", "border"), "none")
         self.assertEqual(self.decl("button.primary", "box-shadow"), "none")
+        self.assertEqual(self.decl("button.primary", "padding"), "0 12px")
         self.assertEqual(self.decl("button.primary", "min-height"), "28px")
         self.assertEqual(self.decl("button.primary:hover", "background-color"), "@obsidian_primary_pressed")
-        # V2: solid-row supports .cursor and .destructive.cursor
-        self.assertEqual(self.decl(".solid-row.cursor", "background-color"), "@obsidian_row_selected")
-        self.assertEqual(self.decl(".solid-row.destructive.cursor", "background-color"), "@obsidian_red_dim")
-        # V3: progressbar strips Default:dark blue border and gradient
+        # V2 + V12: solid-row.cursor uses glass-cursor (0.16 white) so secondary text stays >= 4.5:1
+        self.assertEqual(self.decl(".solid-row.cursor", "background-color"), "@obsidian_glass_cursor")
+        self.assertEqual(self.decl(".solid-row.destructive.cursor", "background-color"), "@obsidian_glass_destructive_wash")
+        # V3: progressbar strips Default:dark blue border, gradient, and negative margin
         for sel in ("progressbar.usage-bar.horizontal > trough",
                     "progressbar.usage-bar.horizontal > trough > progress"):
             self.assertEqual(self.decl(sel, "border"), "none", sel)
             self.assertEqual(self.decl(sel, "background-image"), "none", sel)
             self.assertEqual(self.decl(sel, "box-shadow"), "none", sel)
             self.assertEqual(self.decl(sel, "padding"), "0", sel)
+            self.assertEqual(self.decl(sel, "margin"), "0", sel)
         # V5: keycap chrome has surface fill, border, and min-height
         self.assertEqual(self.decl(".keycap", "background-color"), "@obsidian_active_wash")
         self.assertEqual(self.decl(".keycap", "min-height"), "18px")
@@ -348,23 +350,39 @@ class GenerateGtkCssTest(unittest.TestCase):
                           self.decl(".obsidian-%s .bar-tint" % finish, "box-shadow"))
             self.assertIn("inset 0 1px 0 @obsidian_%s_edge_light_strong" % finish,
                           self.decl(".obsidian-%s .pane-tint" % finish, "box-shadow"))
-        # V7: launcher list and placeholder resets
+        # V7 + V13 + V14: launcher list resets, 36px dense rows (28 + 4 + 4), placeholder opacity 1
+        self.assertEqual(self.decl(".launcher-row", "padding"), "4px 8px")
+        self.assertEqual(self.decl(".launcher-row", "min-height"), "28px")
         self.assertEqual(self.decl("list.ic-launcher-list > row", "padding"), "0")
         self.assertEqual(self.decl("list.ic-launcher-list > row", "margin"), "0")
         self.assertEqual(self.decl("entry.ic-search placeholder", "color"), "@obsidian_muted_foreground")
-        # V8: translucent bento tiles on glass panes + status dots
+        self.assertEqual(self.decl("entry.ic-search placeholder", "opacity"), "1")
+        # V8 + V15: elevated translucent bento tiles on both glass and solid panes + status dots
         for finish in FINISHES:
             self.assertEqual(self.decl(".obsidian-%s .pane-tint .bento-tile" % finish, "background-color"),
                              "@obsidian_hover_wash")
+            self.assertEqual(self.decl(".obsidian-%s .pane-solid .bento-tile" % finish, "background-color"),
+                             "@obsidian_hover_wash")
         self.assertEqual(self.decl(".status-dot", "min-width"), "7px")
         self.assertEqual(self.decl(".status-dot.warning", "background-color"), "@obsidian_yellow")
-        # V10: bare pill min-height 24px vs active pill min-height 32px
+        # V10: bare pill min-height 24px vs active pill symmetric padding
         self.assertEqual(self.decl(".pill", "min-height"), "24px")
         self.assertEqual(self.decl(".pill.active", "min-height"), "32px")
+        self.assertEqual(self.decl(".pill.active", "padding"), "4px 12px")
         # V11: overlay scrollbar, overshoot/undershoot, and search focus outline suppression
         self.assertEqual(self.decl("scrollbar > range > trough > slider", "min-width"), "4px")
         self.assertEqual(self.decl("overshoot", "background-image"), "none")
         self.assertEqual(self.decl("entry.ic-search:focus:focus-visible", "outline"), "none")
+
+    def test_v12_solid_cursor_secondary_text_contrast_is_gated(self) -> None:
+        # Must gate glass-muted-foreground over glass-pane-solid + glass-cursor at >= 4.5:1
+        checked_pairs = gen.pairs()
+        self.assertIn(("glass-muted-foreground", ("glass-pane-solid", "glass-cursor"), 4.5), checked_pairs)
+        self.assertIn(("foreground-strong", ("glass-pane-solid", "glass-cursor"), 4.5), checked_pairs)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.export(tmp, "--glass-cursor: rgb(255 255 255 / 0.16);", "--glass-cursor: rgb(255 255 255 / 0.37);")
+            result = run("--obsidian", str(root), "--out", str(Path(tmp) / "out.css"))
+            self.assertNotEqual(result.returncode, 0, "0.37 white cursor must fail AA for secondary text on solid pane")
 
 
 if __name__ == "__main__":

@@ -75,7 +75,7 @@ impl LauncherView {
 
         let search_icon = gtk4::Image::from_icon_name("system-search-symbolic");
         search_icon.add_css_class("icon-size-lg");
-        search_icon.add_css_class("text-secondary");
+        search_icon.add_css_class("text-muted");
         search_icon.set_valign(Align::Center);
         search_bar.append(&search_icon);
 
@@ -180,9 +180,12 @@ impl LauncherView {
             suppress_query_signal: Rc::new(RefCell::new(false)),
         });
 
-        let view_changed = view.clone();
+        let view_changed = Rc::downgrade(&view);
         let outcome_changed = on_outcome.clone();
         view.entry.connect_changed(move |ent| {
+            let Some(view_changed) = view_changed.upgrade() else {
+                return;
+            };
             if *view_changed.suppress_query_signal.borrow() {
                 return;
             }
@@ -196,11 +199,13 @@ impl LauncherView {
             }
         });
 
-        let view_activate = view.clone();
+        let view_activate = Rc::downgrade(&view);
         let outcome_activate = on_outcome.clone();
         view.entry.connect_activate(move |_| {
-            let outcome = view_activate.activate_selection();
-            outcome_activate(outcome);
+            if let Some(view_activate) = view_activate.upgrade() {
+                let outcome = view_activate.activate_selection();
+                outcome_activate(outcome);
+            }
         });
 
         view.render(&on_outcome);
@@ -211,7 +216,7 @@ impl LauncherView {
         self.palette.borrow().is_compact()
     }
 
-    pub fn set_query_text(&self, text: &str, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
+    pub fn set_query_text(self: &Rc<Self>, text: &str, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
         *self.suppress_query_signal.borrow_mut() = true;
         self.entry.set_text(text);
         self.entry.set_position(-1);
@@ -220,21 +225,21 @@ impl LauncherView {
         self.render(on_outcome);
     }
 
-    pub fn clear_query(&self, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
+    pub fn clear_query(self: &Rc<Self>, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
         self.set_query_text("", on_outcome);
     }
 
-    pub fn fold_list(&self, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
+    pub fn fold_list(self: &Rc<Self>, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
         self.palette.borrow_mut().opened();
         self.render(on_outcome);
     }
 
-    pub fn close_menu(&self, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
+    pub fn close_menu(self: &Rc<Self>, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
         self.palette.borrow_mut().close_menu();
         self.render(on_outcome);
     }
 
-    pub fn toggle_actions(&self, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
+    pub fn toggle_actions(self: &Rc<Self>, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
         let running = HashSet::new();
         let env = current_env(&running);
         self.palette.borrow_mut().toggle_actions(env);
@@ -242,7 +247,7 @@ impl LauncherView {
     }
 
     pub fn handle_key(
-        &self,
+        self: &Rc<Self>,
         key: Key,
         modifiers: Modifiers,
         on_outcome: &Rc<dyn Fn(LauncherOutcome)>,
@@ -270,6 +275,13 @@ impl LauncherView {
         self.perform_effects(effects)
     }
 
+    pub fn click_row(&self, row: usize) -> LauncherOutcome {
+        let running = HashSet::new();
+        let env = current_env(&running);
+        let effects = self.palette.borrow_mut().click_row(row, env);
+        self.perform_effects(effects)
+    }
+
     fn perform_effects(&self, effects: Vec<Effect>) -> LauncherOutcome {
         let mut outcome = LauncherOutcome::Stay;
         let path = std::env::var_os("PATH");
@@ -282,14 +294,17 @@ impl LauncherView {
                         .iter()
                         .find(|entry| entry.id == id)
                         && let Some(spec) = launch_spec_for_entry(entry, path.as_deref())
+                        && let Err(err) = spawn_detached(&spec)
                     {
-                        let _ = spawn_detached(&spec);
+                        eprintln!("islandcast-ui: failed to launch {id}: {err}");
                     }
                     outcome = LauncherOutcome::ClosePanel;
                 }
                 Effect::RunCommand(cmd) => match cmd.as_str() {
                     CMD_OMARCHY_MENU => {
-                        let _ = spawn_detached(&omarchy_menu_launch());
+                        if let Err(err) = spawn_detached(&omarchy_menu_launch()) {
+                            eprintln!("islandcast-ui: failed to spawn omarchy-menu: {err}");
+                        }
                         outcome = LauncherOutcome::ClosePanel;
                     }
                     CMD_WAITING => {
@@ -303,8 +318,11 @@ impl LauncherView {
                     }
                 },
                 Effect::Copy(text) => {
-                    let _ = islandcast_linux::wayland_tools::Tools::from_env()
-                        .copy(text.as_bytes(), None);
+                    if let Err(err) = islandcast_linux::wayland_tools::Tools::from_env()
+                        .copy(text.as_bytes(), None)
+                    {
+                        eprintln!("islandcast-ui: failed to copy to clipboard: {err}");
+                    }
                     outcome = LauncherOutcome::ClosePanel;
                 }
                 Effect::Hide | Effect::HideAndPopToRoot => {
@@ -319,7 +337,7 @@ impl LauncherView {
         outcome
     }
 
-    pub fn render(&self, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
+    pub fn render(self: &Rc<Self>, on_outcome: &Rc<dyn Fn(LauncherOutcome)>) {
         while let Some(child) = self.list_box.first_child() {
             self.list_box.remove(&child);
         }
@@ -455,40 +473,13 @@ impl LauncherView {
 
                     let click = gtk4::GestureClick::new();
                     click.set_button(1);
-                    let palette_click = self.palette.clone();
-                    let desktop_click = self.desktop_entries.clone();
+                    let view_click = Rc::downgrade(self);
                     let outcome_click = on_outcome.clone();
                     click.connect_released(move |_, _, _, _| {
-                        let running = HashSet::new();
-                        let env = current_env(&running);
-                        let effects = palette_click.borrow_mut().click_row(row, env);
-                        let path = std::env::var_os("PATH");
-                        for effect in effects {
-                            match effect {
-                                Effect::Launch(id) => {
-                                    if let Some(de) =
-                                        desktop_click.borrow().iter().find(|e| e.id == id)
-                                        && let Some(spec) =
-                                            launch_spec_for_entry(de, path.as_deref())
-                                    {
-                                        let _ = spawn_detached(&spec);
-                                    }
-                                    outcome_click(LauncherOutcome::ClosePanel);
-                                }
-                                Effect::RunCommand(cmd) if cmd == CMD_OMARCHY_MENU => {
-                                    let _ = spawn_detached(&omarchy_menu_launch());
-                                    outcome_click(LauncherOutcome::ClosePanel);
-                                }
-                                Effect::RunCommand(cmd) if cmd == CMD_WAITING => {
-                                    outcome_click(LauncherOutcome::OpenWaiting);
-                                }
-                                Effect::RunCommand(cmd) if cmd == CMD_QUIT => {
-                                    outcome_click(LauncherOutcome::QuitApp);
-                                }
-                                Effect::Hide | Effect::HideAndPopToRoot => {
-                                    outcome_click(LauncherOutcome::ClosePanel);
-                                }
-                                _ => {}
+                        if let Some(view) = view_click.upgrade() {
+                            let outcome = view.click_row(row);
+                            if outcome != LauncherOutcome::Stay {
+                                outcome_click(outcome);
                             }
                         }
                     });

@@ -15,7 +15,8 @@ use islandcast_linux::hyprland::{self, Event as HyprEvent};
 use islandcast_linux::ipc::{Control, Request, Server, View as IpcView};
 
 use crate::island::focus::{
-    PanelAction, capture_active_window, gdk_to_panel_key, restore_active_window, route_key,
+    CloseReason, PanelAction, capture_active_window, gdk_to_panel_key, restore_active_window,
+    route_key, should_restore_focus,
 };
 use crate::island::focus_grab::{FocusGrab, FocusGrabManager};
 use crate::island::morph::{Frame, IslandOutline};
@@ -183,11 +184,19 @@ impl IslandApp {
         };
 
         let callbacks = if badge.is_some() {
-            let app_open = self.clone();
-            let app_quit = self.clone();
+            let app_open = Rc::downgrade(self);
+            let app_quit = Rc::downgrade(self);
             Some(PillCallbacks {
-                on_open_waiting: Rc::new(move || app_open.open_waiting(false)),
-                on_quit: Rc::new(move || app_quit.gtk_app.quit()),
+                on_open_waiting: Rc::new(move || {
+                    if let Some(app) = app_open.upgrade() {
+                        app.open_waiting(false);
+                    }
+                }),
+                on_quit: Rc::new(move || {
+                    if let Some(app) = app_quit.upgrade() {
+                        app.gtk_app.quit();
+                    }
+                }),
                 grab: self.active_grab.clone(),
             })
         } else {
@@ -227,7 +236,7 @@ impl IslandApp {
             if let Some(app) = app_weak.upgrade()
                 && app.page.get() != ActivePage::Closed
             {
-                app.close_panel();
+                app.close_panel(CloseReason::OutsideClick);
             }
         }) && grab.add_surface_from_gdk(&surface).is_ok()
             && grab.commit().is_ok()
@@ -256,14 +265,16 @@ impl IslandApp {
         let target = self.panel_rect_for(ActivePage::Overview, false);
         let from = self.current_panel_rect.get();
 
-        let app_tile = self.clone();
+        let app_tile = Rc::downgrade(self);
         let widget = build_overview_widget(
             &self.board.borrow(),
             self.finish.get(),
             self.surface.get(),
             Rc::new(move |tile| {
-                if tile == 1 {
-                    app_tile.open_waiting(true);
+                if tile == 1
+                    && let Some(app) = app_tile.upgrade()
+                {
+                    app.open_waiting(true);
                 }
             }),
         );
@@ -279,15 +290,17 @@ impl IslandApp {
         self.apply_region_for_state(edge_state, target, Some(from));
         widget.grab_focus();
 
-        let app_settled = self.clone();
+        let app_settled = Rc::downgrade(self);
         self.outline.start(
             Frame::panel(target),
             Some(Frame::panel(target)),
             Morph::Grow,
             true,
             move || {
-                if app_settled.page.get() == ActivePage::Overview {
-                    app_settled.apply_region_for_state(IslandState::Open, target, None);
+                if let Some(app) = app_settled.upgrade()
+                    && app.page.get() == ActivePage::Overview
+                {
+                    app.apply_region_for_state(IslandState::Open, target, None);
                 }
             },
         );
@@ -303,9 +316,11 @@ impl IslandApp {
             }
         }
         let entries = scan_visible_desktop_entries();
-        let app_outcome = self.clone();
+        let app_outcome = Rc::downgrade(self);
         let on_outcome: Rc<dyn Fn(LauncherOutcome)> = Rc::new(move |outcome| {
-            app_outcome.handle_launcher_outcome(outcome);
+            if let Some(app) = app_outcome.upgrade() {
+                app.handle_launcher_outcome(outcome);
+            }
         });
         let launcher = LauncherView::new(
             entries,
@@ -333,16 +348,18 @@ impl IslandApp {
         };
         self.apply_region_for_state(edge_state, target, Some(from));
 
-        let app_settled = self.clone();
+        let app_settled = Rc::downgrade(self);
         self.outline.start(
             Frame::panel(target),
             Some(Frame::panel(target)),
             Morph::Grow,
             true,
             move || {
-                if app_settled.page.get() == ActivePage::Launcher {
-                    app_settled.apply_region_for_state(IslandState::Open, target, None);
-                    if let Some(l) = app_settled.launcher_view.borrow().as_ref() {
+                if let Some(app) = app_settled.upgrade()
+                    && app.page.get() == ActivePage::Launcher
+                {
+                    app.apply_region_for_state(IslandState::Open, target, None);
+                    if let Some(l) = app.launcher_view.borrow().as_ref() {
                         l.entry.grab_focus();
                     }
                 }
@@ -371,35 +388,45 @@ impl IslandApp {
         };
         self.apply_region_for_state(edge_state, target, Some(from));
 
-        let app_settled = self.clone();
+        let app_settled = Rc::downgrade(self);
         self.outline.start(
             Frame::panel(target),
             Some(Frame::panel(target)),
             Morph::Grow,
             true,
             move || {
-                if app_settled.page.get() == ActivePage::Waiting {
-                    app_settled.apply_region_for_state(IslandState::Open, target, None);
+                if let Some(app) = app_settled.upgrade()
+                    && app.page.get() == ActivePage::Waiting
+                {
+                    app.apply_region_for_state(IslandState::Open, target, None);
                 }
             },
         );
     }
 
     fn mount_waiting_widget(self: &Rc<Self>) {
-        let app_back = self.clone();
-        let app_dismiss = self.clone();
-        let app_clear = self.clone();
+        let app_back = Rc::downgrade(self);
+        let app_dismiss = Rc::downgrade(self);
+        let app_clear = Rc::downgrade(self);
         let widget = build_waiting_widget(
             &self.board.borrow(),
             self.finish.get(),
             self.surface.get(),
             WaitingCallbacks {
-                on_back: Rc::new(move || app_back.step_esc()),
+                on_back: Rc::new(move || {
+                    if let Some(app) = app_back.upgrade() {
+                        app.step_esc();
+                    }
+                }),
                 on_dismiss: Rc::new(move |id| {
-                    app_dismiss.apply_push(PushEvent::Clear { id });
+                    if let Some(app) = app_dismiss.upgrade() {
+                        app.apply_push(PushEvent::Clear { id });
+                    }
                 }),
                 on_clear_all: Rc::new(move || {
-                    app_clear.apply_push(PushEvent::ClearAll);
+                    if let Some(app) = app_clear.upgrade() {
+                        app.apply_push(PushEvent::ClearAll);
+                    }
                 }),
             },
         );
@@ -421,37 +448,46 @@ impl IslandApp {
         self.current_panel_rect.set(target);
         self.apply_region_for_state(IslandState::Resizing, target, Some(from));
         let morph = if expanded { Morph::Grow } else { Morph::Shrink };
-        let app_settled = self.clone();
+        let app_settled = Rc::downgrade(self);
         self.outline.start(
             Frame::panel(target),
             Some(Frame::panel(target)),
             morph,
             true,
             move || {
-                if app_settled.page.get() == ActivePage::Launcher {
-                    app_settled.apply_region_for_state(IslandState::Open, target, None);
+                if let Some(app) = app_settled.upgrade()
+                    && app.page.get() == ActivePage::Launcher
+                {
+                    app.apply_region_for_state(IslandState::Open, target, None);
                 }
             },
         );
     }
 
-    fn close_panel(self: &Rc<Self>) {
+    fn close_panel(self: &Rc<Self>, reason: CloseReason) {
         if self.page.get() == ActivePage::Closed {
             return;
         }
         self.nav.borrow_mut().close();
         self.drop_focus_grab();
+        if !should_restore_focus(reason) {
+            *self.captured_window.borrow_mut() = None;
+        }
         let from = self.current_panel_rect.get();
         let pill_r = self.current_pill_rect();
         self.page.set(ActivePage::Closed);
         self.apply_region_for_state(IslandState::Shrinking, pill_r, Some(from));
 
-        let app_settled = self.clone();
+        let app_settled = Rc::downgrade(self);
         self.outline
             .start(Frame::pill(pill_r), None, Morph::Shrink, true, move || {
-                if app_settled.page.get() == ActivePage::Closed {
-                    app_settled.mount_collapsed_pill(true);
-                    if let Some(addr) = app_settled.captured_window.borrow_mut().take() {
+                if let Some(app) = app_settled.upgrade()
+                    && app.page.get() == ActivePage::Closed
+                {
+                    app.mount_collapsed_pill(true);
+                    if should_restore_focus(reason)
+                        && let Some(addr) = app.captured_window.borrow_mut().take()
+                    {
                         restore_active_window(&addr);
                     }
                 }
@@ -462,7 +498,7 @@ impl IslandApp {
         match outcome {
             LauncherOutcome::Stay => {}
             LauncherOutcome::ResizeExpanded(expanded) => self.resize_launcher(expanded),
-            LauncherOutcome::ClosePanel => self.close_panel(),
+            LauncherOutcome::ClosePanel => self.close_panel(CloseReason::User),
             LauncherOutcome::OpenWaiting => self.open_waiting(true),
             LauncherOutcome::QuitApp => self.gtk_app.quit(),
         }
@@ -474,9 +510,11 @@ impl IslandApp {
     }
 
     fn apply_esc(self: &Rc<Self>, step: Esc) {
-        let app_outcome = self.clone();
+        let app_outcome = Rc::downgrade(self);
         let on_outcome: Rc<dyn Fn(LauncherOutcome)> = Rc::new(move |o| {
-            app_outcome.handle_launcher_outcome(o);
+            if let Some(app) = app_outcome.upgrade() {
+                app.handle_launcher_outcome(o);
+            }
         });
         match step {
             Esc::Ignored => {}
@@ -498,7 +536,7 @@ impl IslandApp {
             }
             Esc::Back(Root::Overview) => self.open_overview(),
             Esc::Back(Root::Launcher) => self.open_launcher(None),
-            Esc::ClosePanel => self.close_panel(),
+            Esc::ClosePanel => self.close_panel(CloseReason::User),
         }
     }
 
@@ -534,14 +572,16 @@ impl IslandApp {
         match self.page.get() {
             ActivePage::Closed => self.mount_collapsed_pill(false),
             ActivePage::Overview => {
-                let app_tile = self.clone();
+                let app_tile = Rc::downgrade(self);
                 let widget = build_overview_widget(
                     &self.board.borrow(),
                     self.finish.get(),
                     self.surface.get(),
                     Rc::new(move |tile| {
-                        if tile == 1 {
-                            app_tile.open_waiting(true);
+                        if tile == 1
+                            && let Some(app) = app_tile.upgrade()
+                        {
+                            app.open_waiting(true);
                         }
                     }),
                 );
@@ -559,7 +599,7 @@ impl IslandApp {
                 Ok(None)
             }
             Request::Control(Control::Close {}) => {
-                self.close_panel();
+                self.close_panel(CloseReason::User);
                 Ok(None)
             }
             Request::Control(Control::Open { view }) => self.open_ipc_view(view),
@@ -571,7 +611,7 @@ impl IslandApp {
                         | (ActivePage::Waiting, IpcView::Waiting)
                 );
                 if same {
-                    self.close_panel();
+                    self.close_panel(CloseReason::User);
                     Ok(None)
                 } else {
                     self.open_ipc_view(view)
@@ -629,8 +669,11 @@ impl IslandApp {
     fn install_key_controller(self: &Rc<Self>) {
         let controller = gtk4::EventControllerKey::new();
         controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        let app = self.clone();
+        let app_weak = Rc::downgrade(self);
         controller.connect_key_pressed(move |_, keyval, _, state| {
+            let Some(app) = app_weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
             if app.page.get() == ActivePage::Closed {
                 return glib::Propagation::Proceed;
             }
@@ -645,9 +688,12 @@ impl IslandApp {
                 if let Some(lkey) = direct
                     && let Some(launcher) = app.launcher_view.borrow().clone()
                 {
-                    let app_cb = app.clone();
-                    let on_outcome: Rc<dyn Fn(LauncherOutcome)> =
-                        Rc::new(move |o| app_cb.handle_launcher_outcome(o));
+                    let app_cb = Rc::downgrade(&app);
+                    let on_outcome: Rc<dyn Fn(LauncherOutcome)> = Rc::new(move |o| {
+                        if let Some(a) = app_cb.upgrade() {
+                            a.handle_launcher_outcome(o);
+                        }
+                    });
                     let outcome =
                         launcher.handle_key(lkey, LauncherModifiers::default(), &on_outcome);
                     app.handle_launcher_outcome(outcome);
@@ -677,7 +723,7 @@ impl IslandApp {
                     glib::Propagation::Stop
                 }
                 PanelAction::ClosePanel => {
-                    app.close_panel();
+                    app.close_panel(CloseReason::User);
                     glib::Propagation::Stop
                 }
                 PanelAction::OpenTile(1) => {
@@ -691,9 +737,12 @@ impl IslandApp {
                 }
                 PanelAction::ToggleLauncherActions => {
                     if let Some(launcher) = app.launcher_view.borrow().clone() {
-                        let app_cb = app.clone();
-                        let on_outcome: Rc<dyn Fn(LauncherOutcome)> =
-                            Rc::new(move |o| app_cb.handle_launcher_outcome(o));
+                        let app_cb = Rc::downgrade(&app);
+                        let on_outcome: Rc<dyn Fn(LauncherOutcome)> = Rc::new(move |o| {
+                            if let Some(a) = app_cb.upgrade() {
+                                a.handle_launcher_outcome(o);
+                            }
+                        });
                         launcher.toggle_actions(&on_outcome);
                         let is_open = app.nav.borrow().menu_open();
                         if is_open {
@@ -706,9 +755,12 @@ impl IslandApp {
                 }
                 PanelAction::LauncherFavorite(digit) => {
                     if let Some(launcher) = app.launcher_view.borrow().clone() {
-                        let app_cb = app.clone();
-                        let on_outcome: Rc<dyn Fn(LauncherOutcome)> =
-                            Rc::new(move |o| app_cb.handle_launcher_outcome(o));
+                        let app_cb = Rc::downgrade(&app);
+                        let on_outcome: Rc<dyn Fn(LauncherOutcome)> = Rc::new(move |o| {
+                            if let Some(a) = app_cb.upgrade() {
+                                a.handle_launcher_outcome(o);
+                            }
+                        });
                         let outcome = launcher.handle_key(
                             LauncherKey::Character(digit),
                             LauncherModifiers {
@@ -733,9 +785,12 @@ impl IslandApp {
                             PanelAction::MoveLeft => LauncherKey::Left,
                             _ => unreachable!(),
                         };
-                        let app_cb = app.clone();
-                        let on_outcome: Rc<dyn Fn(LauncherOutcome)> =
-                            Rc::new(move |o| app_cb.handle_launcher_outcome(o));
+                        let app_cb = Rc::downgrade(&app);
+                        let on_outcome: Rc<dyn Fn(LauncherOutcome)> = Rc::new(move |o| {
+                            if let Some(a) = app_cb.upgrade() {
+                                a.handle_launcher_outcome(o);
+                            }
+                        });
                         let outcome =
                             launcher.handle_key(lkey, LauncherModifiers::default(), &on_outcome);
                         app.handle_launcher_outcome(outcome);

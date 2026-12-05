@@ -16,7 +16,7 @@ pub struct IslandWindow {
     pub window: gtk4::Window,
     current_region: Rc<RefCell<Vec<RectInt>>>,
     unexpected_resizes: Rc<Cell<usize>>,
-    appearance: Cell<Appearance>,
+    appearance: Rc<Cell<Appearance>>,
     layout_mode: Cell<LayoutMode>,
 }
 
@@ -71,7 +71,7 @@ impl IslandWindow {
             window,
             current_region,
             unexpected_resizes,
-            appearance: Cell::new(appearance),
+            appearance: Rc::new(Cell::new(appearance)),
             layout_mode: Cell::new(LayoutMode::Floating),
         };
         this.bind_target_monitor();
@@ -119,7 +119,7 @@ impl IslandWindow {
         };
         let monitors = display.monitors();
         let window = self.window.clone();
-        let appearance = self.appearance.get();
+        let appearance = self.appearance.clone();
         monitors.connect_items_changed(move |list, _, _, _| {
             let mut gdk_monitors = Vec::new();
             let mut core_displays = Vec::new();
@@ -141,7 +141,7 @@ impl IslandWindow {
                     gdk_monitors.push(mon);
                 }
             }
-            match select_monitor_index(&core_displays, appearance)
+            match select_monitor_index(&core_displays, appearance.get())
                 .and_then(|idx| gdk_monitors.get(idx))
             {
                 Some(mon) => {

@@ -71,6 +71,16 @@ pub fn route_key(nav: &mut Nav, key: PanelKey, mods: KeyModifiers) -> PanelActio
     PanelAction::Ignored
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseReason {
+    User,
+    OutsideClick,
+}
+
+pub fn should_restore_focus(reason: CloseReason) -> bool {
+    matches!(reason, CloseReason::User)
+}
+
 pub fn hyprland_client() -> Option<Hyprland> {
     let sig = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
@@ -103,8 +113,9 @@ pub fn restore_active_window(captured: &str) {
     }
 }
 
-/// Configures `popover` to coexist with `hyprland-focus-grab-v1`: disables competing `xdg_popup`
-/// seat grabs (`autohide = false`) and registers/unregisters the popup `wl_surface` on map/unmap.
+/// Configures `popover` to coexist with `hyprland-focus-grab-v1`: enables `autohide` when no
+/// focus grab is active, and disables competing `xdg_popup` seat grabs while whitelisting the
+/// popup `wl_surface` on map/unmap whenever a grab is active.
 #[cfg(all(target_os = "linux", feature = "gtk"))]
 pub fn attach_popover_to_grab(
     popover: &gtk4::PopoverMenu,
@@ -112,7 +123,7 @@ pub fn attach_popover_to_grab(
 ) {
     use gtk4::prelude::{NativeExt, PopoverExt, WidgetExt};
 
-    popover.set_autohide(false);
+    popover.set_autohide(grab.borrow().is_none());
     let grab_map = grab.clone();
     popover.connect_map(move |pop| {
         if let Some(surface) = pop.surface()
@@ -235,5 +246,11 @@ mod tests {
             route_key(&mut nav, PanelKey::Char('w'), ctrl),
             PanelAction::ClosePanel
         );
+    }
+
+    #[test]
+    fn outside_click_skips_focus_restore() {
+        assert!(should_restore_focus(CloseReason::User));
+        assert!(!should_restore_focus(CloseReason::OutsideClick));
     }
 }
