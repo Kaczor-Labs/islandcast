@@ -33,6 +33,7 @@ The pill sits at the top centre of the first external display, with its bottom e
 - `downloads_extras` in core and mac holds download queues, launcher extras (the calculator among them) and iPhone backup preferences.
 - `ipc` in core and mac, with the native app's `PushBoard`: [pushes from local tools](docs/features/push-ipc.md) over a Unix socket, `islandcast push`, and the Waiting page.
 - `crates/mac`: everything that touches macOS, through objc2.
+- `crates/linux`: [the Linux platform](docs/features/linux-platform.md) for Hyprland: desktop entries, Hyprland IPC, the island socket and the `islandcast` command, Wayland tools and Omarchy state.
 - `native/HotReload`: [dev-only hot reload](docs/hot-reload.md) of Swift edits in a separate Debug build; the standard app never uses it.
 - `native/Tests/ViewSnapshot.swift`: renders the native pill, launcher and Settings offscreen as 2x PNG files, for looking at a visible change.
 - `crates/core/src/url_cleaner`: [the URL cleaner](docs/features/url-cleaner.md), which strips tracking parameters for the Clean URL command.

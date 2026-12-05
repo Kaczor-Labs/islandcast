@@ -688,6 +688,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "islandcast-linux"
+version = "0.1.0"
+dependencies = [
+ "islandcast-core",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "islandcast-mac"
 version = "0.1.0"
 dependencies = [
