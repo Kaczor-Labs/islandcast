@@ -787,6 +787,7 @@ fn run_window_queue(
             };
             let (widget, filename, w, h) =
                 build_scene_widget(scene, finish, surface, &scratch_owned);
+            widget.set_can_target(false);
             *current_job.borrow_mut() = Some((out_dir_owned.join(filename), w, h));
             *ready.borrow_mut() = false;
             window.set_child(Some(&widget));

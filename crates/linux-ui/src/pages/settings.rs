@@ -634,14 +634,14 @@ fn build_section_page(
             page.append(&card);
         }
         SettingsSection::Shortcuts => {
-            let card = setting_group("Omarchy 4.6 & Panel Keybindings (D4)");
+            let card = setting_group("Omarchy 4.6 & Panel Keybindings");
             let bindings = [
-                ("SUPER + SPACE", "Toggle Launcher"),
-                ("SUPER + ALT + I", "Toggle Overview"),
-                ("SUPER + ALT + M", "Open Omarchy Root Menu"),
-                ("SUPER + CTRL + V", "Toggle Clipboard History"),
-                ("SUPER + CTRL + E", "Toggle Emoji Picker"),
-                ("SUPER + CTRL + X", "Toggle AI Usage"),
+                ("Super + Space", "Toggle Launcher"),
+                ("Super + Alt + I", "Toggle Overview"),
+                ("Super + Alt + M", "Open Omarchy Root Menu"),
+                ("Super + Ctrl + V", "Toggle Clipboard History"),
+                ("Super + Ctrl + E", "Toggle Emoji Picker"),
+                ("Super + Ctrl + X", "Toggle AI Usage"),
                 ("Ctrl + 1..4", "Open Overview tile 1–4"),
                 ("Ctrl + K", "Launcher Actions / Jump to Launcher"),
                 ("Ctrl + R", "Refresh AI Usage"),
