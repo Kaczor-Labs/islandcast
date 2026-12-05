@@ -305,7 +305,7 @@ def linux_sample(pid, proc="/proc"):
                         key, _, value = line.partition(":")
                         if key in ("voluntary_ctxt_switches", "nonvoluntary_ctxt_switches"):
                             switches += int(value)
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 continue
         memory = {}
         with open(os.path.join(base, "smaps_rollup")) as file:
@@ -402,13 +402,13 @@ def measure_linux(args, machine):
     for folder in (".config", ".local/share", ".local/state", ".cache"):
         os.makedirs(os.path.join(home, folder))
     os.mkdir(os.path.join(home, "run"), 0o700)
-    with open(os.path.join(home, "app.log"), "w") as log_file:
-        process = subprocess.Popen([args.binary], env=linux_env(home, os.environ), stdout=log_file,
-                                   stderr=log_file, start_new_session=True)
-    pid = process.pid
-    log(f"bare: pid {pid}, settling {args.settle} s")
+    pid = None
     runs = []
     try:
+        with open(os.path.join(home, "app.log"), "w") as log_file:
+            pid = subprocess.Popen([args.binary], env=linux_env(home, os.environ), stdout=log_file,
+                                   stderr=log_file, start_new_session=True).pid
+        log(f"bare: pid {pid}, settling {args.settle} s")
         time.sleep(args.settle)
         for n in range(args.runs):
             idle = linux_cpu_idle_pct()
@@ -426,7 +426,8 @@ def measure_linux(args, machine):
             runs.append(run)
             log(f"bare: run {n + 1}: {json.dumps(run)}")
     finally:
-        stop("islandcast", pid, None)
+        if pid is not None:
+            stop("islandcast", pid, None)
         shutil.rmtree(home, ignore_errors=True)
     mean = lambda key: sum(r[key] for r in runs) / len(runs) if runs else None
     highest = lambda key: None if not runs or any(r[key] is None for r in runs) else max(r[key] for r in runs)
@@ -530,6 +531,8 @@ def main(argv=None):
     parser.add_argument("--trace-pid", type=int, help="process to attach the trace to")
     parser.add_argument("--trace-seconds", type=int, default=10, help="trace length in seconds (default 10)")
     args = parser.parse_args(argv)
+    if args.duration <= 0 or args.runs <= 0 or args.settle < 0:
+        parser.error("--duration and --runs must be positive and --settle not negative")
     if args.linux:
         if args.app != "islandcast" or args.config or args.trace_hitches is not None or args.trace_pid is not None:
             parser.error("--linux measures Islandcast's bare config only: no --app tinycast, --config or tracing")

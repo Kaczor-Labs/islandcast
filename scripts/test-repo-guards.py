@@ -72,7 +72,13 @@ class RepoGuardsTest(unittest.TestCase):
                 f"{allowed}\n"
                 "// glib::timeout_add_local(delay, tick) and add_tick_callback( are named in a comment.\n"
                 "const NOTE: &str = \"widget.add_tick_callback(f)\";\n"
-                "fn i() { glib::timeout_add_local_full(delay, tick); }\n",
+                "fn i() { glib::timeout_add_local_full(delay, tick); }\n"
+                "fn j() { glib::timeout_add_seconds_full(1, tick); }\n"
+                "fn k() { let _ = glib::interval_stream_seconds(1); }\n"
+                "async fn l() { glib::timeout_future(delay).await; }\n"
+                "async fn m() { glib::timeout_future_seconds(1).await; }\n"
+                "fn n() { let _ = glib::timeout_source_new(delay, None, Priority::DEFAULT, tick); }\n"
+                "fn o() { let _ = glib::timeout_source_new_seconds(1, None, Priority::DEFAULT, tick); }\n",
                 encoding="utf-8",
             )
             subprocess.run(["git", "add", "ui.rs"], cwd=root, check=True)
@@ -81,7 +87,7 @@ class RepoGuardsTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(
                 [line.split(": ", 1)[0] for line in result.stderr.splitlines()],
-                [f"ui.rs:{line}" for line in [*range(1, 9), 12]],
+                [f"ui.rs:{line}" for line in [*range(1, 9), *range(12, 19)]],
             )
 
     def test_rejects_unused_wake_allowlist_entries(self):

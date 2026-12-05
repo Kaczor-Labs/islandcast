@@ -5,34 +5,63 @@
 # because Omarchy numbers those panels by position.
 set -euo pipefail
 
-plugins=(omarchy.clipboard omarchy.emojis omarchy.agents)
+# Shell plugins are off while disabledPlugins lists them; omarchy.agents is a bar widget, on while a
+# bar.layout section lists it, as a string or as {"id": …}.
+shell_plugins=(omarchy.clipboard omarchy.emojis)
 state="${XDG_STATE_HOME:-$HOME/.local/state}/islandcast/omarchy-shell-before.json"
+layout='type == "object" and ((.bar // {}) | type == "object")
+  and ((.bar.layout // {}) | type == "object") and ((.disabledPlugins // []) | type == "array")'
+# "<section> <index>" when the saved layout lists omarchy.agents, "default" without a saved layout
+# (Omarchy shows it unless disabledPlugins lists it), nothing when it was off.
+# shellcheck disable=SC2016 # a jq program: $i is jq's, not the shell's
+agents_place='if .bar.layout == null then
+    (if (.disabledPlugins // []) | index("omarchy.agents") then empty else "default" end)
+  else
+    [.bar.layout | to_entries[] | select(.value | type == "array")
+      | (.value | map(if type == "string" then . elif type == "object" then .id else null end)
+        | index("omarchy.agents")) as $i
+      | select($i != null) | "\(.key) \($i)"] | first // empty
+  end'
 
-case ${1:-} in
-  "" | --undo) ;;
-  *) echo "usage: islandcast-omarchy-setup [--undo]" >&2; exit 2 ;;
+usage() {
+  echo "usage: islandcast-omarchy-setup [--undo]" >&2
+  exit 2
+}
+(($# <= 1)) || usage
+case ${1-} in
+  "") (($# == 0)) || usage ;;
+  --undo) ;;
+  *) usage ;;
 esac
+command -v jq >/dev/null || { echo "islandcast-omarchy-setup: needs jq" >&2; exit 1; }
 
 omarchy-shell shell ping >/dev/null
 
-if [[ ${1:-} == --undo ]]; then
+if [[ ${1-} == --undo ]]; then
   if [[ ! -e $state ]]; then
     echo "islandcast-omarchy-setup: nothing to undo" >&2
     exit 0
   fi
-  agents=""
-  for plugin in "${plugins[@]}"; do
-    # A plugin that was off before the first run stays off.
-    if ! jq -e --arg id "$plugin" '(.disabledPlugins // []) | index($id)' "$state" >/dev/null; then
-      omarchy plugin enable "$plugin"
-      [[ $plugin == omarchy.agents ]] && agents=1
-    fi
+  # Read everything before changing anything, so a broken snapshot changes nothing.
+  if ! jq -e "$layout" "$state" >/dev/null 2>&1; then
+    echo "islandcast-omarchy-setup: $state is not a saved shell layout; nothing changed" >&2
+    exit 1
+  fi
+  enable=()
+  for plugin in "${shell_plugins[@]}"; do
+    off=$(jq --arg id "$plugin" '(.disabledPlugins // []) | index($id) != null' "$state")
+    [[ $off == false ]] && enable+=("$plugin")
   done
-  # enable puts the widget in centerEnd; the saved layout holds its old place.
-  place=$(jq -r '(.bar.layout // {}) | to_entries[]
-    | (.value | map(.id) | index("omarchy.agents")) as $i | select($i != null) | "\(.key) \($i)"' "$state" | head -n 1)
-  if [[ -n $agents && -n $place ]]; then
-    omarchy bar move omarchy.agents --section "${place% *}" --index "${place#* }"
+  place=$(jq -r "$agents_place" "$state")
+  for plugin in "${enable[@]}"; do
+    omarchy plugin enable "$plugin"
+  done
+  if [[ -n $place ]]; then
+    omarchy plugin enable omarchy.agents
+    # enable puts the widget in centerEnd; the saved layout holds its old place.
+    if [[ $place != default ]]; then
+      omarchy bar move omarchy.agents --section "${place% *}" --index "${place#* }"
+    fi
   fi
   rm -f "$state"
   exit 0
@@ -41,9 +70,14 @@ fi
 mkdir -p "${state%/*}"
 if [[ ! -e $state ]]; then
   # The layout before the first run; later runs keep it.
+  trap 'rm -f "$state.tmp"' EXIT
   omarchy-shell shell listShellConfig >"$state.tmp"
+  if ! jq -e "$layout" "$state.tmp" >/dev/null 2>&1; then
+    echo "islandcast-omarchy-setup: omarchy-shell gave no shell layout; nothing changed" >&2
+    exit 1
+  fi
   mv "$state.tmp" "$state"
 fi
-for plugin in "${plugins[@]}"; do
+for plugin in "${shell_plugins[@]}" omarchy.agents; do
   omarchy plugin disable "$plugin"
 done

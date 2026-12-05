@@ -2,15 +2,16 @@
 -- bindings.lua loads it with dofile; looknfeel.lua may load it again for M.glass().
 local M = {}
 
--- Rules and the start handler register once, however often the file is loaded.
+-- No compositor fade or slide: the island animates itself.
+hl.layer_rule({ match = { namespace = "^islandcast$" }, no_anim = true, animation = "none" })
+
+-- Settings is an ordinary window; float it in the middle of the screen.
+hl.window_rule({ match = { title = "^Islandcast Settings$" }, float = true, center = true })
+
+-- The rules above load again with every config load. The start handler registers once, however
+-- often the file is loaded.
 if not _G.islandcast_started then
   _G.islandcast_started = true
-
-  -- No compositor fade or slide: the island animates itself.
-  hl.layer_rule({ match = { namespace = "^islandcast$" }, no_anim = true, animation = "none" })
-
-  -- Settings is an ordinary window; float it in the middle of the screen.
-  hl.window_rule({ match = { title = "^Islandcast Settings$" }, float = true, center = true })
 
   -- Hand the session's Wayland variables to systemd first, then start. One command, in order:
   -- a unit started before the variables arrive would have no display to open.

@@ -2,6 +2,7 @@ import configparser
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -20,7 +21,10 @@ SNAPSHOT = {
 STUB = """#!/usr/bin/env bash
 echo "${0##*/} $*" >>"$STUB_LOG"
 [[ ${STUB_FAIL:-} == "${0##*/}" ]] && exit 1
-[[ "${0##*/} $*" == "omarchy-shell shell listShellConfig" ]] && cat "$STUB_SNAPSHOT"
+if [[ "${0##*/} $*" == "omarchy-shell shell listShellConfig" ]]; then
+  cat "$STUB_SNAPSHOT"
+  [[ ${STUB_FAIL:-} == omarchy-shell-list ]] && exit 1
+fi
 exit 0
 """
 
@@ -77,21 +81,88 @@ class OmarchySetupTest(unittest.TestCase):
         self.assertEqual((result.returncode, calls), (0, ["omarchy-shell shell ping"]))
         self.assertIn("nothing to undo", result.stderr)
 
+    def undo_from(self, snapshot):
+        self.state.parent.mkdir(parents=True, exist_ok=True)
+        self.state.write_text(snapshot if isinstance(snapshot, str) else json.dumps(snapshot))
+        return self.run_setup("--undo")
+
     def test_undo_leaves_off_what_was_off_before(self):
-        self.snapshot.write_text(json.dumps({**SNAPSHOT, "bar": {"layout": {"right": []}},
-                                             "disabledPlugins": ["omarchy.emojis", "omarchy.agents"]}))
-        self.assertEqual(self.run_setup()[0].returncode, 0)
-        result, calls = self.run_setup("--undo")
+        # omarchy.agents is a bar widget: it is on only while a bar.layout section lists it.
+        result, calls = self.undo_from({**SNAPSHOT, "bar": {"layout": {"right": [{"id": "omarchy.tray"}]}},
+                                        "disabledPlugins": ["omarchy.emojis"]})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls, ["omarchy-shell shell ping", "omarchy plugin enable omarchy.clipboard"])
+        self.assertFalse(self.state.exists())
+
+    def test_undo_finds_the_widget_as_a_string_entry(self):
+        result, calls = self.undo_from({"bar": {"layout": {"center": ["omarchy.clock"],
+                                                           "right": ["omarchy.tray", 7, {"other": 1}, "omarchy.agents"]}}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-2:], ["omarchy plugin enable omarchy.agents",
+                                      "omarchy bar move omarchy.agents --section right --index 3"])
+
+    def test_undo_without_a_saved_layout_enables_the_widget_where_omarchy_puts_it(self):
+        result, calls = self.undo_from({"disabledPlugins": []})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-1], "omarchy plugin enable omarchy.agents")
+
+    def test_a_broken_snapshot_changes_nothing(self):
+        for snapshot in ("not json", "[]", json.dumps({"bar": "top"})):
+            with self.subTest(snapshot=snapshot):
+                result, calls = self.undo_from(snapshot)
+                self.assertEqual((result.returncode, calls), (1, ["omarchy-shell shell ping"]), result.stderr)
+                self.assertTrue(self.state.exists())
+        self.state.unlink()
+        self.snapshot.write_text("not json")
+        result, calls = self.run_setup()
+        self.assertEqual((result.returncode, calls),
+                         (1, ["omarchy-shell shell ping", "omarchy-shell shell listShellConfig"]), result.stderr)
+        self.assertEqual(list(self.state.parent.iterdir()), [])
 
     def test_refuses_without_a_running_shell_or_with_a_bad_argument(self):
         result, calls = self.run_setup(STUB_FAIL="omarchy-shell")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["omarchy-shell shell ping"])
         self.assertFalse(self.state.exists())
-        result, calls = self.run_setup("--undo-all")
-        self.assertEqual((result.returncode, calls), (2, []))
+        for args in (["--undo-all"], ["--undo", "--extra"], ["", "--undo"]):
+            with self.subTest(args=args):
+                result, calls = self.run_setup(*args)
+                self.assertEqual((result.returncode, calls), (2, []))
+        result, calls = self.run_setup(STUB_FAIL="omarchy-shell-list")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(list(self.state.parent.iterdir()), [], "no snapshot and no partial file")
+
+
+class HyprlandTest(unittest.TestCase):
+    def test_rules_load_every_time_and_only_the_start_handler_once(self):
+        lua = (HERE / "hypr" / "islandcast.lua").read_text()
+        guard = lua.index("if not _G.islandcast_started then")
+        block = lua[guard:lua.index("\nend\n", guard)]
+        self.assertIn('hl.on("hyprland.start"', block)
+        self.assertNotIn("_rule(", block)
+        self.assertIn('hl.layer_rule({ match = { namespace = "^islandcast$" }, no_anim = true, animation = "none" })',
+                      lua[:guard])
+        self.assertIn("hl.window_rule(", lua[:guard])
+        self.assertIn('"dbus-update-activation-environment --systemd WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE"\n'
+                      '      .. " XDG_CURRENT_DESKTOP && systemctl --user start islandcast.service"', block)
+        blur = lua[lua.index("blur = {") + len("blur = {"):lua.index("} } })")]
+        self.assertEqual(re.findall(r"(\w+) = ", blur), [
+            "enabled", "size", "passes", "new_optimizations", "xray", "contrast", "brightness", "noise", "vibrancy",
+            "vibrancy_darkness", "popups"])
+        self.assertIn('hl.layer_rule({ match = { namespace = "^islandcast$" }, blur = true, ignore_alpha = 0.3 })', lua)
+
+    def test_bindings_follow_the_owner_decisions(self):
+        lines = (HERE / "hypr" / "bindings.example.lua").read_text().splitlines()
+        for line in (
+            'dofile("/usr/share/islandcast/hypr/islandcast.lua")',
+            'o.rebind("SUPER + SPACE", "Islandcast launcher", "islandcast toggle launcher")',
+            'o.bind("SUPER + ALT + M", "Omarchy menu", { menu = "root" })',
+            'o.bind("SUPER + ALT + I", "Islandcast overview", "islandcast toggle overview")',
+            'o.rebind("SUPER + CTRL + V", "Clipboard history", "islandcast toggle clipboard")',
+            'o.rebind("SUPER + CTRL + E", "Emoji picker", "islandcast toggle emoji")',
+            'o.rebind("SUPER + CTRL + X", "AI usage", "islandcast toggle ai-usage")',
+        ):
+            self.assertIn(line, lines)
 
 
 class ServiceTest(unittest.TestCase):

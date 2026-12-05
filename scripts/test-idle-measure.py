@@ -148,6 +148,34 @@ class LinuxProcTest(unittest.TestCase):
             self.assertEqual(idle.linux_sample(4242, root),
                              {"cpu_ticks": 12, "ctxt_switches": 16, "rss_kb": 51200, "pss_kb": 40960})
 
+    def test_sample_skips_a_thread_that_exits_mid_read(self):
+        with tempfile.TemporaryDirectory() as root:
+            fake_proc(root)
+            gone = str(Path(root) / "4242" / "task" / "4243" / "status")
+            real_open = open
+
+            def flaky_open(path, *args, **kwargs):
+                if str(path) == gone:
+                    raise ProcessLookupError(3, "No such process")
+                return real_open(path, *args, **kwargs)
+
+            with mock.patch.object(idle, "open", flaky_open, create=True):
+                self.assertEqual(idle.linux_sample(4242, root),
+                                 {"cpu_ticks": 12, "ctxt_switches": 4, "rss_kb": 51200, "pss_kb": 40960})
+
+    def test_a_missing_binary_leaves_no_folder_behind(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root) / "home"
+            home.mkdir()
+            args = mock.MagicMock(binary=str(Path(root) / "absent"), settle=0, runs=1, duration=1, build="x")
+            with mock.patch.object(idle.tempfile, "mkdtemp", return_value=str(home)), \
+                    mock.patch.object(idle, "running", return_value=[]), \
+                    mock.patch.object(idle, "stop") as stop, self.assertRaises(FileNotFoundError), \
+                    redirect_stderr(StringIO()):
+                idle.measure_linux(args, {})
+            self.assertFalse(home.exists())
+            stop.assert_not_called()
+
     def test_sample_of_an_exited_process_is_none(self):
         with tempfile.TemporaryDirectory() as root:
             self.assertIsNone(idle.linux_sample(4242, root))
@@ -247,6 +275,17 @@ class LinuxMainTest(unittest.TestCase):
                                   "--idle-wakeups-limit-per-min", "2"])
         self.assertEqual(result, 0)
         self.assertEqual(measure.call_args.args[0].binary, "target/release/islandcast-ui")
+
+    def test_rejects_runs_and_durations_that_measure_nothing(self):
+        for argv in (["--linux", "--duration", "0"], ["--linux", "--runs", "0"], ["--binary", "x", "--duration", "-1"],
+                     ["--linux", "--settle", "-1"]):
+            with self.subTest(argv=argv), mock.patch.object(idle, "measure_linux") as measure, \
+                    mock.patch.object(idle, "measure") as mac, self.assertRaises(SystemExit) as raised, \
+                    redirect_stderr(StringIO()):
+                idle.main(argv)
+            self.assertEqual(raised.exception.code, 2)
+            measure.assert_not_called()
+            mac.assert_not_called()
 
     def test_linux_rejects_mac_only_options(self):
         for argv in (["--linux", "--app", "tinycast"], ["--linux", "--config", "history-on"],
