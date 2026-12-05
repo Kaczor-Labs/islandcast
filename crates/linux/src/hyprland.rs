@@ -1,5 +1,10 @@
 //! Hyprland's two sockets in `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE`: requests on
 //! `.socket.sock`, one per connection, and the event lines `EVENT>>DATA` on `.socket2.sock`.
+//!
+//! Under a Lua configuration (`hyprland.lua`, as Omarchy 4.6 ships with Hyprland 0.57),
+//! `.socket.sock` reads `dispatch <expr>` as `return hl.dispatch(<expr>)`, so the legacy
+//! `dispatch focuswindow address:0x…` is a Lua syntax error there. `dispatch_mode` asks which
+//! of the two Hyprland speaks, and window commands are worded for it.
 
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Read, Write};
@@ -177,7 +182,10 @@ impl Hyprland {
             .map(|value| value != 0)
     }
 
-    /// Runs `dispatch <dispatcher> <args>`, such as `("workspace", "2")`.
+    /// Runs `dispatch <dispatcher> <args>`, such as `("workspace", "2")`, word for word. Under
+    /// a Lua configuration Hyprland evaluates the line as Lua, so both are trusted constants
+    /// such as `o.universal_paste`, never outside input. Window commands go through
+    /// `focus_window` and `run_plan`, which check the address and word it for the mode.
     ///
     /// # Errors
     ///
@@ -191,20 +199,161 @@ impl Hyprland {
         } else {
             format!("dispatch {dispatcher} {args}")
         };
-        match self.request(&command)?.trim() {
+        self.send(&command)
+    }
+
+    /// `Lua` when `dispatch hl.dsp.no_op()` answers `ok`, which only a Lua configuration does;
+    /// a legacy one answers `Invalid dispatcher`.
+    ///
+    /// # Errors
+    ///
+    /// `request`'s errors.
+    pub fn dispatch_mode(&self) -> io::Result<DispatchMode> {
+        Ok(if self.request("dispatch hl.dsp.no_op()")?.trim() == "ok" {
+            DispatchMode::Lua
+        } else {
+            DispatchMode::Legacy
+        })
+    }
+
+    fn send(&self, command: &str) -> io::Result<()> {
+        match self.request(command)?.trim() {
             "ok" => Ok(()),
             refused => Err(io::Error::other(refused.to_owned())),
         }
     }
 
-    /// Runs the dispatches of a `window_plan` in order, stopping at the first refusal.
+    /// Focuses the window at `address`, such as `0x5a1`, in the mode Hyprland speaks.
     ///
     /// # Errors
     ///
-    /// As for `dispatch`.
-    pub fn run_plan(&self, plan: &[(&str, String)]) -> io::Result<()> {
-        plan.iter()
-            .try_for_each(|(dispatcher, args)| self.dispatch(dispatcher, args))
+    /// `InvalidInput` for an address that is not `0x` and 1 to 64 hex digits, checked before
+    /// anything is sent, then as for `dispatch_mode` and `dispatch`.
+    pub fn focus_window(&self, address: &str) -> io::Result<()> {
+        let plan = WindowPlan {
+            address: address.to_owned(),
+            steps: vec![WindowStep::Focus],
+        };
+        self.run_plan(&plan)
+    }
+
+    /// Runs a `window_plan` in the mode Hyprland speaks, in order, stopping at the first
+    /// refusal.
+    ///
+    /// # Errors
+    ///
+    /// As for `WindowPlan::commands`, checked before anything is sent, then as for
+    /// `dispatch_mode` and `dispatch`.
+    pub fn run_plan(&self, plan: &WindowPlan) -> io::Result<()> {
+        window_selector(&plan.address)?;
+        let commands = plan.commands(self.dispatch_mode()?)?;
+        commands.iter().try_for_each(|command| self.send(command))
+    }
+}
+
+/// How `.socket.sock` reads `dispatch`: Hyprland's own words, or a Lua expression under a Lua
+/// configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DispatchMode {
+    Legacy,
+    Lua,
+}
+
+/// `address:0x…` for a window address of `0x` and 1 to 64 hex digits. Anything else could
+/// break out of a Lua string or add a legacy argument, so it is refused.
+fn window_selector(address: &str) -> io::Result<String> {
+    address
+        .strip_prefix("0x")
+        .filter(|hex| (1..=64).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|_| format!("address:{address}"))
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "bad window address"))
+}
+
+/// One dispatch against a plan's window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowStep {
+    Focus,
+    /// The top-left corner in layout coordinates.
+    MoveTo {
+        x: i32,
+        y: i32,
+    },
+    ResizeTo {
+        width: i32,
+        height: i32,
+    },
+    /// Swaps the focused tiled window with its neighbour.
+    Move(Direction),
+    /// Toggles fullscreen on the focused window.
+    Fullscreen,
+    Close,
+    ToggleFloating,
+}
+
+/// The dispatches for one Launcher window command, against the window at `address`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowPlan {
+    pub address: String,
+    pub steps: Vec<WindowStep>,
+}
+
+impl WindowPlan {
+    /// The `.socket.sock` lines for `mode`, in order.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for an address that is not `0x` and 1 to 64 hex digits.
+    pub fn commands(&self, mode: DispatchMode) -> io::Result<Vec<String>> {
+        let target = window_selector(&self.address)?;
+        let window = format!(r#"window = "{target}""#);
+        let side = |direction| match direction {
+            Direction::Left => ("l", "left"),
+            Direction::Right => ("r", "right"),
+            Direction::Up => ("u", "up"),
+            Direction::Down => ("d", "down"),
+        };
+        let line = |step: &WindowStep| match (mode, *step) {
+            (DispatchMode::Legacy, WindowStep::Focus) => format!("focuswindow {target}"),
+            (DispatchMode::Legacy, WindowStep::MoveTo { x, y }) => {
+                format!("movewindowpixel exact {x} {y},{target}")
+            }
+            (DispatchMode::Legacy, WindowStep::ResizeTo { width, height }) => {
+                format!("resizewindowpixel exact {width} {height},{target}")
+            }
+            (DispatchMode::Legacy, WindowStep::Move(direction)) => {
+                format!("movewindow {}", side(direction).0)
+            }
+            (DispatchMode::Legacy, WindowStep::Fullscreen) => "fullscreen 0".to_owned(),
+            (DispatchMode::Legacy, WindowStep::Close) => format!("closewindow {target}"),
+            (DispatchMode::Legacy, WindowStep::ToggleFloating) => {
+                format!("togglefloating {target}")
+            }
+            (DispatchMode::Lua, WindowStep::Focus) => format!("hl.dsp.focus({{ {window} }})"),
+            (DispatchMode::Lua, WindowStep::MoveTo { x, y }) => {
+                format!("hl.dsp.window.move({{ {window}, x = {x}, y = {y} }})")
+            }
+            (DispatchMode::Lua, WindowStep::ResizeTo { width, height }) => {
+                format!("hl.dsp.window.resize({{ {window}, x = {width}, y = {height} }})")
+            }
+            (DispatchMode::Lua, WindowStep::Move(direction)) => format!(
+                r#"hl.dsp.window.move({{ {window}, direction = "{}" }})"#,
+                side(direction).1
+            ),
+            (DispatchMode::Lua, WindowStep::Fullscreen) => format!(
+                r#"hl.dsp.window.fullscreen({{ {window}, mode = "fullscreen", action = "toggle" }})"#
+            ),
+            (DispatchMode::Lua, WindowStep::Close) => {
+                format!("hl.dsp.window.close({{ {window} }})")
+            }
+            (DispatchMode::Lua, WindowStep::ToggleFloating) => {
+                format!(r#"hl.dsp.window.float({{ {window}, action = "toggle" }})"#)
+            }
+        };
+        Ok(self
+            .steps
+            .iter()
+            .map(|step| format!("dispatch {}", line(step)))
+            .collect())
     }
 }
 
@@ -275,21 +424,20 @@ pub fn usable_area(monitor: &Monitor) -> (i32, i32, i32, i32) {
 
 /// The dispatches for `command` on `window`, which sits on `monitor`, in order. `None` for a
 /// window without an address, an exact geometry command on a tiled window, or a fourth third.
+/// The address is checked when the plan is worded, by `WindowPlan::commands`.
 pub fn window_plan(
     command: WindowCommand,
     window: &Client,
     monitor: &Monitor,
-) -> Option<Vec<(&'static str, String)>> {
+) -> Option<WindowPlan> {
     if window.address.is_empty() {
         return None;
     }
-    let target = format!("address:{}", window.address);
-    let resize = |w: i32, h: i32| ("resizewindowpixel", format!("exact {w} {h},{target}"));
-    let shift = |x: i32, y: i32| ("movewindowpixel", format!("exact {x} {y},{target}"));
-    let focus = || ("focuswindow", target.clone());
+    let resize = |width, height| WindowStep::ResizeTo { width, height };
+    let shift = |x, y| WindowStep::MoveTo { x, y };
     let (ax, ay, aw, ah) = usable_area(monitor);
-    let floating = |plan: Vec<(&'static str, String)>| window.floating.then_some(plan);
-    match command {
+    let floating = |plan: Vec<WindowStep>| window.floating.then_some(plan);
+    let steps = match command {
         WindowCommand::MoveTo { x, y } => floating(vec![shift(x, y)]),
         WindowCommand::ResizeTo { width, height } if width > 0 && height > 0 => {
             floating(vec![resize(width, height)])
@@ -314,20 +462,18 @@ pub fn window_plan(
             };
             floating(vec![resize(w, h), shift(x, y)])
         }
-        WindowCommand::Focus => Some(vec![focus()]),
+        WindowCommand::Focus => Some(vec![WindowStep::Focus]),
         WindowCommand::Move(direction) => {
-            let side = match direction {
-                Direction::Left => "l",
-                Direction::Right => "r",
-                Direction::Up => "u",
-                Direction::Down => "d",
-            };
-            Some(vec![focus(), ("movewindow", side.to_owned())])
+            Some(vec![WindowStep::Focus, WindowStep::Move(direction)])
         }
-        WindowCommand::Fullscreen => Some(vec![focus(), ("fullscreen", "0".to_owned())]),
-        WindowCommand::Close => Some(vec![("closewindow", target.clone())]),
-        WindowCommand::ToggleFloating => Some(vec![("togglefloating", target.clone())]),
-    }
+        WindowCommand::Fullscreen => Some(vec![WindowStep::Focus, WindowStep::Fullscreen]),
+        WindowCommand::Close => Some(vec![WindowStep::Close]),
+        WindowCommand::ToggleFloating => Some(vec![WindowStep::ToggleFloating]),
+    }?;
+    Some(WindowPlan {
+        address: window.address.clone(),
+        steps,
+    })
 }
 
 /// One event from `.socket2.sock`. Window addresses carry the `0x` that `j/clients` uses.
