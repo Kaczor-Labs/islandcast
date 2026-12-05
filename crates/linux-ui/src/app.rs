@@ -1723,7 +1723,7 @@ impl IslandApp {
             IpcView::Day => self.open_day(from_open_panel),
             IpcView::Settings => {
                 if self.page.get() != ActivePage::Closed {
-                    self.close_panel(CloseReason::User);
+                    self.close_panel(CloseReason::InternalWindow);
                 }
                 self.open_settings_window();
             }

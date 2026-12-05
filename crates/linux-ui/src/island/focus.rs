@@ -92,6 +92,8 @@ pub fn route_key(nav: &mut Nav, key: PanelKey, mods: KeyModifiers) -> PanelActio
 pub enum CloseReason {
     User,
     OutsideClick,
+    /// The panel closes to hand focus to one of Islandcast's own windows, such as Settings.
+    InternalWindow,
 }
 
 pub fn should_restore_focus(reason: CloseReason) -> bool {
@@ -342,6 +344,10 @@ mod tests {
     fn outside_click_skips_focus_restore() {
         assert!(should_restore_focus(CloseReason::User));
         assert!(!should_restore_focus(CloseReason::OutsideClick));
+        assert!(
+            !should_restore_focus(CloseReason::InternalWindow),
+            "opening Settings must keep focus on the Settings window"
+        );
     }
 
     #[test]
