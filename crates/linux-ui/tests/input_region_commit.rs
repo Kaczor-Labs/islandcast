@@ -38,7 +38,11 @@ fn pump_until(done: impl Fn() -> bool) -> bool {
 
 fn drain_events_and_flush(display: &gdk::Display, phase: &str) {
     let ctx = glib::MainContext::default();
-    while ctx.iteration(false) {}
+    for _ in 0..64 {
+        if !ctx.iteration(false) {
+            break;
+        }
+    }
     display.flush();
     let _ = std::io::stderr().flush();
     eprintln!("IC_PHASE:{phase}");
@@ -209,10 +213,6 @@ fn top_notch_hidden_pill_commits_empty_wayland_input_region() {
         }
 
         if let Some((_, args)) = parse_method_args(line, "get_xdg_surface")
-            && let Some(surf) = args.split(',').nth(1)
-        {
-            main_surface = Some(normalize_wl_id(surf));
-        } else if let Some((_, args)) = parse_method_args(line, "get_layer_surface")
             && let Some(surf) = args.split(',').nth(1)
         {
             main_surface = Some(normalize_wl_id(surf));
