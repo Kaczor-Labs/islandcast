@@ -35,8 +35,11 @@ pub mod glib_sources {
 
     use glib::translate::{FromGlib, IntoGlib};
     use glib::{ControlFlow, IOCondition, MainContext, SourceId};
+    use islandcast_linux::data_control::{Clip, Watcher as DataControlWatcher};
     use islandcast_linux::hyprland::{Event as HyprEvent, Events as HyprEvents};
     use islandcast_linux::ipc::{Interest, Request, Server};
+    use islandcast_linux::process::{Finished, Job};
+    use islandcast_linux::watch::Watch;
 
     use super::drain_hyprland_events;
 
@@ -398,6 +401,228 @@ pub mod glib_sources {
                 id.remove();
             }
         }
+    }
+
+    /// Watches the Wayland data-control epoll FD with zero polling and emits completed clips.
+    pub struct ClipboardWatcher {
+        source: Rc<RefCell<Option<SourceId>>>,
+    }
+
+    impl ClipboardWatcher {
+        pub fn start(watcher: DataControlWatcher, on_clips: impl Fn(Vec<Clip>) + 'static) -> Self {
+            let fd = watcher.as_raw_fd();
+            let watcher = Rc::new(RefCell::new(watcher));
+            let source_slot: Rc<RefCell<Option<SourceId>>> = Rc::new(RefCell::new(None));
+            let source_cb = source_slot.clone();
+            let id = unix_fd_add_local(
+                fd,
+                IOCondition::IN | IOCondition::HUP | IOCondition::ERR,
+                move |_fd, _cond| match watcher.borrow_mut().drain() {
+                    Ok(clips) => {
+                        if !clips.is_empty() {
+                            on_clips(clips);
+                        }
+                        ControlFlow::Continue
+                    }
+                    Err(err) => {
+                        eprintln!("islandcast-ui: clipboard watcher stopped: {err}");
+                        source_cb.borrow_mut().take();
+                        ControlFlow::Break
+                    }
+                },
+            );
+            *source_slot.borrow_mut() = Some(id);
+            Self {
+                source: source_slot,
+            }
+        }
+    }
+
+    impl Drop for ClipboardWatcher {
+        fn drop(&mut self) {
+            if let Some(id) = self.source.borrow_mut().take() {
+                id.remove();
+            }
+        }
+    }
+
+    /// Watches an inotify `Watch` FD with zero polling and emits changed folder paths.
+    pub struct DirWatcher {
+        source: Rc<RefCell<Option<SourceId>>>,
+    }
+
+    impl DirWatcher {
+        pub fn start(watch: Watch, on_changed: impl Fn(Vec<std::path::PathBuf>) + 'static) -> Self {
+            let fd = watch.as_raw_fd();
+            let watch = Rc::new(RefCell::new(watch));
+            let source_slot: Rc<RefCell<Option<SourceId>>> = Rc::new(RefCell::new(None));
+            let source_cb = source_slot.clone();
+            let id = unix_fd_add_local(
+                fd,
+                IOCondition::IN | IOCondition::HUP | IOCondition::ERR,
+                move |_fd, _cond| match watch.borrow_mut().drain() {
+                    Ok(paths) => {
+                        if !paths.is_empty() {
+                            on_changed(paths);
+                        }
+                        ControlFlow::Continue
+                    }
+                    Err(err) => {
+                        eprintln!("islandcast-ui: dir watcher stopped: {err}");
+                        source_cb.borrow_mut().take();
+                        ControlFlow::Break
+                    }
+                },
+            );
+            *source_slot.borrow_mut() = Some(id);
+            Self {
+                source: source_slot,
+            }
+        }
+    }
+
+    impl Drop for DirWatcher {
+        fn drop(&mut self) {
+            if let Some(id) = self.source.borrow_mut().take() {
+                id.remove();
+            }
+        }
+    }
+
+    type JobCallback = Box<dyn FnOnce(io::Result<Finished>)>;
+
+    /// Runs one `islandcast_linux::process::Job` on its epoll FD with a single deadline timeout.
+    pub struct JobHandle {
+        source: Rc<RefCell<Option<SourceId>>>,
+        timeout: Rc<ExpiryTimer>,
+    }
+
+    impl JobHandle {
+        pub fn start(job: Job, on_done: impl FnOnce(io::Result<Finished>) + 'static) -> Self {
+            let fd = job.as_raw_fd();
+            let wait = job.deadline().saturating_duration_since(Instant::now());
+            let job_slot = Rc::new(RefCell::new(Some(job)));
+            let source_slot: Rc<RefCell<Option<SourceId>>> = Rc::new(RefCell::new(None));
+            let timeout = Rc::new(ExpiryTimer::default());
+            let cb_slot: Rc<RefCell<Option<JobCallback>>> =
+                Rc::new(RefCell::new(Some(Box::new(on_done))));
+
+            let job_fd = job_slot.clone();
+            let src_fd = source_slot.clone();
+            let timeout_fd = timeout.clone();
+            let cb_fd = cb_slot.clone();
+            let id = unix_fd_add_local(
+                fd,
+                IOCondition::IN | IOCondition::HUP | IOCondition::ERR,
+                move |_fd, _cond| {
+                    let result = {
+                        let mut guard = job_fd.borrow_mut();
+                        match guard.as_mut() {
+                            Some(j) => j.drain(),
+                            None => return ControlFlow::Break,
+                        }
+                    };
+                    match result {
+                        Ok(None) => ControlFlow::Continue,
+                        Ok(Some(finished)) => {
+                            job_fd.borrow_mut().take();
+                            src_fd.borrow_mut().take();
+                            timeout_fd.arm(None, || {});
+                            if let Some(cb) = cb_fd.borrow_mut().take() {
+                                cb(Ok(finished));
+                            }
+                            ControlFlow::Break
+                        }
+                        Err(err) => {
+                            job_fd.borrow_mut().take();
+                            src_fd.borrow_mut().take();
+                            timeout_fd.arm(None, || {});
+                            if let Some(cb) = cb_fd.borrow_mut().take() {
+                                cb(Err(err));
+                            }
+                            ControlFlow::Break
+                        }
+                    }
+                },
+            );
+            *source_slot.borrow_mut() = Some(id);
+
+            let job_to = job_slot;
+            let src_to = source_slot.clone();
+            let cb_to = cb_slot;
+            timeout.arm(Some(wait), move || {
+                if let Some(src) = src_to.borrow_mut().take() {
+                    src.remove();
+                }
+                if let Some(job) = job_to.borrow_mut().take() {
+                    let res = job.kill();
+                    if let Some(cb) = cb_to.borrow_mut().take() {
+                        cb(res);
+                    }
+                }
+            });
+
+            Self {
+                source: source_slot,
+                timeout,
+            }
+        }
+    }
+
+    impl Drop for JobHandle {
+        fn drop(&mut self) {
+            if let Some(id) = self.source.borrow_mut().take() {
+                id.remove();
+            }
+            self.timeout.arm(None, || {});
+        }
+    }
+
+    /// 1-second UI tick driven ONLY while a page is visible. Reuses `ExpiryTimer` and stops
+    /// immediately on `stop()` or `Drop` so zero wakes happen at rest.
+    #[derive(Default)]
+    pub struct VisibleTicker {
+        timer: Rc<ExpiryTimer>,
+        active: Rc<RefCell<bool>>,
+    }
+
+    impl VisibleTicker {
+        pub fn start(&self, interval: Duration, on_tick: impl Fn() + 'static) {
+            self.stop();
+            *self.active.borrow_mut() = true;
+            let cb: Rc<dyn Fn()> = Rc::new(on_tick);
+            schedule_next_tick(self.timer.clone(), self.active.clone(), interval, cb);
+        }
+
+        pub fn stop(&self) {
+            *self.active.borrow_mut() = false;
+            self.timer.arm(None, || {});
+        }
+    }
+
+    impl Drop for VisibleTicker {
+        fn drop(&mut self) {
+            self.stop();
+        }
+    }
+
+    fn schedule_next_tick(
+        timer: Rc<ExpiryTimer>,
+        active: Rc<RefCell<bool>>,
+        interval: Duration,
+        cb: Rc<dyn Fn()>,
+    ) {
+        let timer_next = timer.clone();
+        let active_next = active.clone();
+        timer.arm(Some(interval), move || {
+            if !*active_next.borrow() {
+                return;
+            }
+            cb();
+            if *active_next.borrow() {
+                schedule_next_tick(timer_next, active_next, interval, cb);
+            }
+        });
     }
 }
 

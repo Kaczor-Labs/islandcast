@@ -18,6 +18,7 @@ pub struct IslandWindow {
     unexpected_resizes: Rc<Cell<usize>>,
     appearance: Rc<Cell<Appearance>>,
     layout_mode: Cell<LayoutMode>,
+    preferred_monitor: Rc<RefCell<Option<String>>>,
 }
 
 impl IslandWindow {
@@ -73,9 +74,19 @@ impl IslandWindow {
             unexpected_resizes,
             appearance: Rc::new(Cell::new(appearance)),
             layout_mode: Cell::new(LayoutMode::Floating),
+            preferred_monitor: Rc::new(RefCell::new(None)),
         };
         this.bind_target_monitor();
         this
+    }
+
+    pub fn set_layout_mode(&self, mode: LayoutMode) {
+        self.layout_mode.set(mode);
+    }
+
+    pub fn set_preferred_monitor(&self, connector: Option<String>) {
+        *self.preferred_monitor.borrow_mut() = connector;
+        self.bind_target_monitor();
     }
 
     pub fn bind_target_monitor(&self) -> bool {
@@ -102,6 +113,15 @@ impl IslandWindow {
                 });
                 gdk_monitors.push(mon);
             }
+        }
+        let pref = self.preferred_monitor.borrow().clone();
+        if let Some(wanted) = pref.as_deref()
+            && let Some(mon) = gdk_monitors
+                .iter()
+                .find(|m| m.connector().as_deref() == Some(wanted))
+        {
+            self.window.set_monitor(Some(mon));
+            return true;
         }
         let target = select_monitor_index(&core_displays, self.appearance.get());
         match target.and_then(|idx| gdk_monitors.get(idx)) {

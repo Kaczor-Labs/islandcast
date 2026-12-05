@@ -36,3 +36,22 @@ fn version_flag_exits_0_without_display() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("islandcast-ui"), "stdout={stdout}");
 }
+
+#[test]
+fn help_flag_exits_0_and_bad_renderer_exits_2() {
+    let bin = env!("CARGO_BIN_EXE_islandcast-ui");
+    let help = Command::new(bin)
+        .arg("--help")
+        .env("WAYLAND_DISPLAY", "")
+        .output()
+        .expect("run islandcast-ui --help");
+    assert_eq!(help.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--renderer"));
+
+    let bad = Command::new(bin)
+        .args(["--renderer", "vulkan"])
+        .env("WAYLAND_DISPLAY", "")
+        .output()
+        .expect("run islandcast-ui --renderer vulkan");
+    assert_eq!(bad.status.code(), Some(2));
+}

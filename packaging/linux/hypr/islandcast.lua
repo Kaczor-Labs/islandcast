@@ -33,7 +33,7 @@ function M.glass()
       contrast = 1.0, brightness = 0.75, noise = 0.01, vibrancy = 0.35, vibrancy_darkness = 0.35, popups = true,
     } } })
   end
-  hl.layer_rule({ match = { namespace = "^islandcast$" }, blur = true, ignore_alpha = 0.3 })
+  hl.layer_rule({ match = { namespace = "^islandcast$" }, blur = true, ignore_alpha = 0.2 })
 end
 
 return M

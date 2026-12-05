@@ -389,6 +389,46 @@ def generate(dist: str) -> str:
                     "min-height: %dpx" % dim["control-h-sm"], "font-weight: 600"))
     out.append(rule("button.primary:hover", "background-color: @obsidian_primary_pressed"))
     out.append(rule("button.primary:active", "background-color: @obsidian_primary_pressed"))
+    out.append(rule("button.ic-chip", "background-color: @obsidian_hover_wash", "background-image: none",
+                    "border: 1px solid @obsidian_graphite_border_strong", "box-shadow: none",
+                    "color: @obsidian_foreground", "border-radius: %dpx" % dim["radius-pill"],
+                    "padding: 2px 10px", "min-height: 24px"))
+    out.append(rule("button.ic-chip:hover", "background-color: @obsidian_glass_hover",
+                    "color: @obsidian_foreground_strong"))
+    out.append(rule("button.ic-chip.active", "background-color: @obsidian_glass_cursor",
+                    "border: 1px solid @obsidian_border_control", "color: @obsidian_foreground_strong"))
+    out.append(rule("button.ic-destructive", "background-color: @obsidian_red_dim", "background-image: none",
+                    "border: 1px solid @obsidian_red_border", "box-shadow: none",
+                    "color: @obsidian_red", "border-radius: %dpx" % dim["radius"],
+                    "padding: 0 %dpx" % dim["space-3"], "min-height: %dpx" % dim["control-h-sm"], "font-weight: 600"))
+    out.append(rule("button.ic-destructive:hover", "background-color: @obsidian_glass_destructive_wash",
+                    "color: @obsidian_glass_destructive"))
+    out.append(rule("entry.ic-input", "background-color: @obsidian_hover_wash", "background-image: none",
+                    "border: 1px solid @obsidian_graphite_border_strong", "box-shadow: none",
+                    "border-radius: %dpx" % dim["radius"], "color: @obsidian_foreground_strong",
+                    "min-height: %dpx" % dim["control-h-sm"], "padding: 2px 10px"))
+    out.append(rule("entry.ic-input placeholder,\nentry.ic-input > text > placeholder",
+                    "color: @obsidian_muted_foreground", "opacity: 1"))
+    out.append(rule("switch", "background-color: @obsidian_graphite_surface_4", "background-image: none",
+                    "border: 1px solid @obsidian_graphite_border_strong", "box-shadow: none",
+                    "border-radius: %dpx" % dim["radius-pill"], "min-width: 38px", "min-height: 20px"))
+    out.append(rule("switch:checked", "background-color: @obsidian_primary", "border: 1px solid @obsidian_primary"))
+    out.append(rule("switch > slider", "background-color: @obsidian_foreground_strong", "background-image: none",
+                    "border: none", "box-shadow: none", "border-radius: %dpx" % dim["radius-pill"],
+                    "min-width: 16px", "min-height: 16px", "margin: 1px"))
+    out.append(rule("switch:checked > slider", "background-color: @obsidian_primary_foreground"))
+    out.append(rule("scale > trough", "background-color: @obsidian_graphite_surface_4", "background-image: none",
+                    "border: none", "box-shadow: none", "border-radius: %dpx" % dim["radius-pill"], "min-height: 6px"))
+    out.append(rule("scale > trough > highlight", "background-color: @obsidian_foreground_strong", "background-image: none",
+                    "border: none", "box-shadow: none", "border-radius: %dpx" % dim["radius-pill"], "min-height: 6px"))
+    out.append(rule("scale > trough > slider", "background-color: @obsidian_primary", "background-image: none",
+                    "border: none", "box-shadow: none", "border-radius: %dpx" % dim["radius-pill"],
+                    "min-width: 14px", "min-height: 14px"))
+    out.append(rule(".emoji-cell", "border-radius: %dpx" % dim["radius"], "padding: 4px",
+                    "min-width: 36px", "min-height: 36px", "font-size: 20px"))
+    out.append(rule(".ic-swatch", "border-radius: %dpx" % dim["radius-sm"],
+                    "border: 1px solid @obsidian_graphite_border_strong", "min-width: 16px", "min-height: 16px"))
+    out.append(rule(".pill.pill-dim", "opacity: 0.45"))
     out.append(rule("button:disabled,\nentry:disabled,\nswitch:disabled,\ncheckbutton:disabled,\nscale:disabled,\nprogressbar:disabled",
                     "opacity: %s" % decimal(disabled, 2)))
     # GTK4 sets :focus-visible on every ancestor of the focused widget too.
