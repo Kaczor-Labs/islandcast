@@ -4,8 +4,8 @@
     python3 design/gtk/generate-gtk-css.py           # write the CSS
     python3 design/gtk/generate-gtk-css.py --check   # exit 1 when the committed CSS drifts
 
-Finish colors, inks, radii and spacing come from swift/ObsidianTokens.swift, so the desktop takes the
-Mac's values. The few roles that file lacks come from the graphite base block of tokens/*.css.
+Reads only dist/obsidian-tokens.css: its :root blocks are the graphite base, and the
+[data-obsidian-finish="liquid"] and ["noir"] blocks override it. The values are the web scale.
 The build stops when a declared text pair falls below 4.5:1 or a control pair below 3:1.
 """
 
@@ -18,50 +18,44 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OBSIDIAN = HERE.parent / "obsidian"
-SWIFT = "swift/ObsidianTokens.swift"
-CSS_FILES = ("tokens/palette.css", "tokens/theme.css", "tokens/spacing.css")
+DIST = "dist/obsidian-tokens.css"
 OUT = HERE / "obsidian-gtk.css"
 FINISHES = ("graphite", "liquid", "noir")
-# GTK name -> FinishTokens field.
-FINISH_COLORS = {
-    "background": "canvas", "surface-1": "card", "surface-2": "cardLow", "surface-3": "popover",
-    "surface-4": "elevated", "border": "border", "border-strong": "borderStrong", "border-subtle": "borderSubtle",
-    "edge-light": "edgeLight", "glass-bar": "barTint", "glass-pane": "paneTint", "glass-sheet": "sheetTint",
-    "glass-bar-solid": "barSolid", "glass-pane-solid": "paneSolid", "glass-sheet-solid": "sheetSolid",
-    "glass-edge": "glassEdge", "glass-rule": "glassRule",
-}
-# GTK name -> `Enum.member` in the Swift file, or `--css-variable` in the graphite base.
-SHARED_COLORS = {
-    "foreground-strong": "Ink.foregroundStrong", "foreground": "Ink.foreground",
-    "muted-foreground": "Ink.mutedForeground", "foreground-disabled": "--foreground-disabled",
-    "primary": "Ink.primary", "primary-foreground": "--primary-foreground", "primary-pressed": "--primary-pressed",
-    "ring": "--ring", "border-control": "--border-control", "row-selected": "Ink.rowSelected",
-    "glass-muted-foreground-secondary": "Ink.glassMutedForegroundSecondary",
-    "glass-muted-foreground-tertiary": "Ink.glassMutedForegroundTertiary", "glass-destructive": "Ink.glassDestructive",
-    "glass-hover": "Ink.glassHover", "glass-pressed": "Ink.glassPressed", "glass-cursor": "Ink.glassCursor",
-    "glass-destructive-wash": "Ink.glassDestructiveWash",
-    "green": "Palette.greenBright", "yellow": "Palette.amberBright", "red": "Palette.redBright",
-}
-DIMENSIONS = {
-    "space-half": "--space-half", "space-1": "Spacing.space1", "space-2": "Spacing.space2",
-    "space-3": "Spacing.space3", "space-4": "Spacing.space4", "radius-sm": "Spacing.radiusSm",
-    "radius": "Spacing.radius", "radius-lg": "Spacing.radiusLg", "radius-island": "Glass.radiusIsland",
-    "radius-pill": "Spacing.radiusPill", "meter-h": "--meter-h", "row-min-dense": "--row-min-dense",
-    "control-h": "--control-h",
-}
+FINISH_COLORS = (
+    "background", "surface-1", "surface-2", "surface-3", "surface-4", "border", "border-strong", "border-subtle",
+    "edge-light", "edge-light-strong", "edge-light-modal", "glass-bar", "glass-pane",
+    "glass-bar-solid", "glass-pane-solid", "glass-sheet-solid", "glass-edge", "glass-rule",
+)
+SHARED_COLORS = (
+    "foreground-strong", "foreground", "muted-foreground", "foreground-disabled",
+    "primary", "primary-foreground", "primary-pressed", "ring", "border-control", "row-selected",
+    "selection", "hover-wash", "active-wash", "glass-muted-foreground", "glass-destructive",
+    "glass-hover", "glass-pressed", "glass-cursor", "glass-destructive-wash",
+    "green", "green-dim", "green-border", "yellow", "yellow-dim", "yellow-border", "red", "red-dim", "red-border",
+)
+TEXT_SIZES = ("xs", "sm", "base", "md", "lg", "xl", "2xl", "3xl")
+WEIGHTS = ("regular", "medium", "semibold", "bold")
+TRACKING = ("tighter", "tight", "snug", "normal", "wide", "wider")
+ICONS = ("icon-size", "icon-size-lg", "icon-size-xl")
+DIMENSIONS = ("space-half", "space-1", "space-2", "space-3", "radius-sm", "radius", "radius-lg", "radius-island",
+              "radius-pill", "meter-h", "row-min-dense", "control-h", *("text-" + s for s in TEXT_SIZES), *ICONS)
+# The token's first family, then families an Arch or Omarchy desktop ships, then the generic family.
+SANS_FALLBACK = ('"Inter"', '"Noto Sans"', "sans-serif")
+MONO_FALLBACK = ('"JetBrainsMono Nerd Font"', "monospace")
+# Hyprland blurs layers with alpha above its ignore_alpha (0.3); a darker drop shadow halos.
+SHADOW_MAX = 0.28
 TEXT_MIN, CONTROL_MIN = 4.5, 3.0
-NUM = r"(\d+(?:\.\d+)?)"
-SWIFT_COLOR = re.compile(r"^Color\(\.sRGB, red: (\d+) / 255\.0, green: (\d+) / 255\.0, blue: (\d+) / 255\.0"
-                         r"(?:, opacity: %s)?\)$" % NUM)
-SWIFT_SCALAR = re.compile(r"^(?:CGFloat|Double)\(%s\)$" % NUM)
-SWIFT_ENUM = re.compile(r"^    public enum (\w+) \{\n(.*?)^    \}", re.M | re.S)
-SWIFT_LET = re.compile(r"^\s+public static let (\w+) = (.+)$", re.M)
-SWIFT_FINISH = re.compile(r"case \.(\w+): return FinishTokens\((.*?)\n\s*\)\n", re.S)
-SWIFT_FIELD = re.compile(r"^\s+(\w+): (Color\(.*\)),?$", re.M)
 HEX = re.compile(r"^#([0-9a-fA-F]{6})$")
 RGB = re.compile(r"^rgb\((\d+) (\d+) (\d+)(?: / ([0-9.]+))?\)$")
-VAR = re.compile(r"^var\(--([\w-]+)\)$")
+EDGE = re.compile(r"^inset 0 1px 0 (rgb\(.+\))$")
+SHADOW = re.compile(r"^((?:-?\d+(?:px)? ){4})(rgb\(.+\))$")
+VAR = re.compile(r"^var\((--[\w-]+)\)$")
 PX = re.compile(r"^(\d+)px$")
+EM = re.compile(r"^-?\d*\.?\d+(?:em)?$")
+FAMILY = re.compile(r'^("[^"]+")')
+NUMBER = re.compile(r"^\d*\.?\d+$")
+
+Color = tuple[int, int, int, float]
 
 
 class TokenError(SystemExit):
@@ -69,14 +63,31 @@ class TokenError(SystemExit):
         super().__init__("generate-gtk-css: " + message)
 
 
-Color = tuple[int, int, int, float]
+def read_dist(text: str) -> dict[str, dict[str, str]]:
+    """finish -> `--name` -> raw value. Graphite is the :root blocks; a finish block overrides them."""
+    base: dict[str, str] = {}
+    presets: dict[str, dict[str, str]] = {}
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", text, flags=re.S)):
+        decls = re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", body)
+        selectors = [s.strip() for s in selector.split(",")]
+        if ":root" in selectors:
+            for name, raw in decls:
+                base.setdefault(name, raw.strip())
+        for finish in FINISHES[1:]:
+            if '[data-obsidian-finish="%s"]' % finish in selectors:
+                presets.setdefault(finish, {}).update((n, v.strip()) for n, v in decls)
+    for finish in FINISHES[1:]:
+        if finish not in presets:
+            raise TokenError("%s has no %s finish block" % (DIST, finish))
+    return {finish: {**base, **presets.get(finish, {})} for finish in FINISHES}
 
 
-def swift_color(raw: str, name: str) -> Color:
-    m = SWIFT_COLOR.match(raw.strip())
-    if not m:
-        raise TokenError("%s is not a supported Swift color: %r" % (name, raw))
-    return checked(int(m.group(1)), int(m.group(2)), int(m.group(3)), float(m.group(4) or 1), name)
+def value(table: dict[str, str], name: str, seen: tuple[str, ...] = ()) -> str:
+    key = name if name.startswith("--") else "--" + name
+    if key in seen or key not in table:
+        raise TokenError("the export has no %s" % key)
+    ref = VAR.match(table[key])
+    return value(table, ref.group(1), seen + (key,)) if ref else table[key]
 
 
 def checked(r: int, g: int, b: int, a: float, name: str) -> Color:
@@ -85,36 +96,9 @@ def checked(r: int, g: int, b: int, a: float, name: str) -> Color:
     return r, g, b, a
 
 
-def read_swift(text: str) -> tuple[str, dict[str, str], dict[str, dict[str, Color]]]:
-    """Version, `Enum.member` -> raw Swift expression, and finish -> field -> color."""
-    version = re.search(r'public static let version = "([\d.]+)"', text)
-    if not version:
-        raise TokenError("%s has no version" % SWIFT)
-    statics = {"%s.%s" % (enum, name): expr.strip()
-               for enum, body in SWIFT_ENUM.findall(text) for name, expr in SWIFT_LET.findall(body)}
-    finishes = {finish: {field: swift_color(expr, "%s.%s" % (finish, field)) for field, expr in SWIFT_FIELD.findall(body)}
-                for finish, body in SWIFT_FINISH.findall(text)}
-    return version.group(1), statics, finishes
-
-
-def read_css(texts: list[str]) -> dict[str, str]:
-    """`--name` -> value from the first (graphite base) block of each file, var() chains followed."""
-    raw: dict[str, str] = {}
-    for text in texts:
-        block = re.search(r"\{([^}]*)\}", re.sub(r"/\*.*?\*/", "", text, flags=re.S))
-        for name, value in re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", block.group(1) if block else ""):
-            raw.setdefault(name, value.strip())
-
-    def resolve(name: str, seen: tuple[str, ...] = ()) -> str:
-        if name in seen or name not in raw:
-            raise TokenError("cannot resolve %s" % name)
-        ref = VAR.match(raw[name])
-        return resolve("--" + ref.group(1), seen + (name,)) if ref else raw[name]
-
-    return {name: resolve(name) for name in raw}
-
-
-def css_color(raw: str, name: str) -> Color:
+def color(raw: str, name: str) -> Color:
+    if m := EDGE.match(raw):
+        raw = m.group(1)
     if m := HEX.match(raw):
         h = m.group(1)
         return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 1.0
@@ -123,41 +107,41 @@ def css_color(raw: str, name: str) -> Color:
     raise TokenError("%s is not a supported color: %r" % (name, raw))
 
 
-def lookup(key: str, statics: dict[str, str], css: dict[str, str]) -> str:
-    source = css if key.startswith("--") else statics
-    if key not in source:
-        raise TokenError("the export has no %s" % key)
-    return source[key]
+def px(raw: str, name: str) -> int:
+    if m := PX.match(raw):
+        return int(m.group(1))
+    raise TokenError("%s is not a px dimension: %r" % (name, raw))
 
 
-def color_of(key: str, statics: dict[str, str], css: dict[str, str]) -> Color:
-    raw = lookup(key, statics, css)
-    return css_color(raw, key) if key.startswith("--") else swift_color(raw, key)
+def matching(pattern: re.Pattern, raw: str, name: str) -> str:
+    if not pattern.match(raw):
+        raise TokenError("%s has an unsupported value: %r" % (name, raw))
+    return raw
 
 
-def number_of(key: str, statics: dict[str, str], css: dict[str, str]) -> float:
-    raw = lookup(key, statics, css)
-    m = PX.match(raw) if key.startswith("--") else SWIFT_SCALAR.match(raw)
+def capped_shadow(raw: str, name: str) -> str:
+    m = SHADOW.match(raw)
     if not m:
-        raise TokenError("%s is not a number: %r" % (key, raw))
-    return float(m.group(1))
+        raise TokenError("%s is not a single drop shadow: %r" % (name, raw))
+    r, g, b, a = color(m.group(2), name)
+    return "%s%s" % (m.group(1), gtk_color((r, g, b, min(a, SHADOW_MAX))))
 
 
-def gtk_color(color: tuple[int, int, int, float]) -> str:
-    r, g, b, a = color
+def decimal(number: float, places: int) -> str:
+    return ("%.*f" % (places, number)).rstrip("0").rstrip(".")
+
+
+def gtk_color(c: Color) -> str:
+    r, g, b, a = c
     return "#%02x%02x%02x" % (r, g, b) if a == 1 else "rgba(%d, %d, %d, %s)" % (r, g, b, decimal(a, 3))
-
-
-def decimal(value: float, places: int) -> str:
-    return ("%.*f" % (places, value)).rstrip("0").rstrip(".")
 
 
 def over(top: tuple, bottom: tuple) -> tuple:
     return tuple(t * top[3] + b * (1 - top[3]) for t, b in zip(top[:3], bottom[:3])) + (1.0,)
 
 
-def luminance(color: tuple) -> float:
-    lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (v / 255 for v in color[:3])]
+def luminance(c: tuple) -> float:
+    lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in (x / 255 for x in c[:3])]
     return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
 
 
@@ -175,15 +159,15 @@ WHITE = (255, 255, 255, 1.0)
 def pairs() -> list[tuple[str, tuple[str, ...], float]]:
     """(ink, layers over the finish's background, minimum). Glass sits over a white backdrop, its worst case."""
     solid = [(s,) for s in ("background", "surface-1", "surface-2", "surface-3", "glass-bar-solid", "glass-pane-solid")]
-    glass = [("#white", t) for t in ("glass-bar", "glass-pane", "glass-sheet")]
+    glass = [("#white", t) for t in ("glass-bar", "glass-pane")]
     out = [(ink, bg, TEXT_MIN) for ink in ("foreground-strong", "foreground", "muted-foreground") for bg in solid]
-    out += [(ink, bg, TEXT_MIN) for ink in ("foreground-strong", "glass-muted-foreground-secondary",
-                                            "glass-muted-foreground-tertiary", "glass-destructive") for bg in glass]
+    out += [(ink, bg, TEXT_MIN) for ink in ("foreground-strong", "glass-muted-foreground", "glass-destructive")
+            for bg in glass]
     out += [(ink, (*bg, wash), TEXT_MIN) for bg in glass for ink, wash in (
-        ("glass-muted-foreground-secondary", "glass-hover"), ("glass-muted-foreground-secondary", "glass-pressed"),
-        ("foreground-strong", "glass-cursor"), ("foreground-strong", "glass-pressed"),
-        ("glass-destructive", "glass-destructive-wash"))]
+        ("glass-muted-foreground", "glass-hover"), ("foreground-strong", "glass-cursor"),
+        ("foreground-strong", "glass-pressed"), ("glass-destructive", "glass-destructive-wash"))]
     out += [("foreground-strong", (bg, "row-selected"), TEXT_MIN) for bg in ("surface-1", "surface-2")]
+    out += [(hue, (bg, hue + "-dim"), TEXT_MIN) for hue in ("green", "yellow", "red") for bg in ("surface-1", "surface-2")]
     out += [("primary-foreground", (fill,), TEXT_MIN) for fill in ("primary", "primary-pressed")]
     out += [("ring", bg, CONTROL_MIN) for bg in solid]
     out += [(ink, bg, CONTROL_MIN) for ink in ("foreground-strong", "green", "yellow", "red") for bg in solid + glass]
@@ -213,64 +197,95 @@ def rule(selector: str, *decls: str) -> str:
     return "%s {\n%s\n}\n" % (selector, "\n".join("  %s;" % d for d in decls))
 
 
-def generate(swift: str, css_texts: list[str]) -> str:
-    version, statics, finishes = read_swift(swift)
-    css = read_css(css_texts)
-    shared = {n: color_of(key, statics, css) for n, key in SHARED_COLORS.items()}
-    dim = {n: int(number_of(key, statics, css)) for n, key in DIMENSIONS.items()}
-    disabled = number_of("Theme.opacityDisabled", statics, css)
+def generate(dist: str) -> str:
+    tables = read_dist(dist)
+    base = tables[FINISHES[0]]
+    version = re.search(r"OBSIDIAN (\d+\.\d+\.\d+)", dist)
+    if not version:
+        raise TokenError("%s has no OBSIDIAN version stamp" % DIST)
+    shared = {n: color(value(base, n), n) for n in SHARED_COLORS}
+    dim = {n: px(value(base, n), n) for n in DIMENSIONS}
+    disabled = float(matching(NUMBER, value(base, "opacity-disabled"), "opacity-disabled"))
+    sans, mono = (FAMILY.match(value(base, n)) for n in ("font-sans", "font-mono"))
+    if not sans or not mono:
+        raise TokenError("font-sans and font-mono must start with a quoted family")
+    tnum = matching(re.compile(r'^"tnum" 1$'), value(base, "feature-numeric"), "feature-numeric")
     out = [
         "/* OBSIDIAN %s for GTK4. Generated by design/gtk/generate-gtk-css.py from\n"
         " * the public export in design/obsidian/; do not edit. Put one finish class\n"
         " * (.obsidian-graphite, .obsidian-liquid or .obsidian-noir) on the window;\n"
-        " * graphite is the default. */\n" % version,
-        "\n/* Shared inks and state hues */\n",
+        " * graphite is the default. */\n" % version.group(1),
+        "\n/* Shared inks, washes and state hues */\n",
     ]
     out += ["@define-color obsidian_%s %s;\n" % (n.replace("-", "_"), gtk_color(c)) for n, c in shared.items()]
+    lifts = {}
     for finish in FINISHES:
-        if finish not in finishes:
-            raise TokenError("%s has no finish %s" % (SWIFT, finish))
-        missing = set(FINISH_COLORS.values()) - set(finishes[finish])
-        if missing:
-            raise TokenError("%s.%s lacks %s" % (SWIFT, finish, ", ".join(sorted(missing))))
-        colors = {n: finishes[finish][field] for n, field in FINISH_COLORS.items()}
+        colors = {n: color(value(tables[finish], n), n) for n in FINISH_COLORS}
         check_contrast(finish, {**shared, **colors})
+        lifts[finish] = {n: capped_shadow(value(tables[finish], n), n) for n in ("glass-lift-rest", "glass-lift-open")}
         out.append("\n/* Finish: %s */\n" % finish)
         out += ["@define-color obsidian_%s_%s %s;\n" % (finish, n.replace("-", "_"), gtk_color(c)) for n, c in colors.items()]
+    out.append("\n/* Type */\n")
+    out.append(rule(",\n".join(".obsidian-" + f for f in FINISHES),
+                    "font-family: %s" % ", ".join((sans.group(1), *SANS_FALLBACK)), "font-size: %dpx" % dim["text-base"]))
     for finish in FINISHES:
         c = lambda n, f=finish: "@obsidian_%s_%s" % (f, n.replace("-", "_"))
         out.append("\n/* Surfaces: %s */\n" % finish)
         out.append(rule(scoped(finish, ".canvas"), "background-color: %s" % c("background"), "color: @obsidian_foreground"))
-        for kind in ("bar", "pane", "sheet"):
+        for kind, lift in (("bar", "glass-lift-rest"), ("pane", "glass-lift-open")):
             out.append(rule(scoped(finish, ".%s-tint" % kind), "background-color: %s" % c("glass-" + kind),
-                            "border: 1px solid %s" % c("glass-edge"), "color: @obsidian_foreground_strong"))
-            out.append(rule(scoped(finish, ".%s-solid" % kind), "background-color: %s" % c("glass-%s-solid" % kind),
-                            "border: 1px solid %s" % c("border"), "box-shadow: inset 0 1px 0 %s" % c("edge-light"),
+                            "border: 1px solid %s" % c("glass-edge"), "box-shadow: %s" % lifts[finish][lift],
                             "color: @obsidian_foreground_strong"))
-        out.append(rule(scoped(finish, ".bento-tile"), "background-color: %s" % c("surface-1"),
+        for kind, edge in (("bar", "edge-light"), ("pane", "edge-light-strong"), ("sheet", "edge-light-modal")):
+            out.append(rule(scoped(finish, ".%s-solid" % kind), "background-color: %s" % c("glass-%s-solid" % kind),
+                            "border: 1px solid %s" % c("border"), "box-shadow: inset 0 1px 0 %s" % c(edge),
+                            "color: @obsidian_foreground_strong"))
+        out.append(rule(scoped(finish, ".bento-tile"), "background-color: %s" % c("surface-2"),
                         "border: 1px solid %s" % c("border"), "box-shadow: inset 0 1px 0 %s" % c("edge-light")))
         out.append(rule(scoped(finish, "separator"), "background-color: %s" % c("glass-rule"), "min-width: 1px", "min-height: 1px"))
         out.append(rule(scoped(finish, "progressbar.usage-bar.horizontal > trough"), "background-color: %s" % c("surface-4")))
     out.append("\n/* Text */\n")
     for cls, ink in (("text-strong", "foreground_strong"), ("text", "foreground"), ("text-muted", "muted_foreground"),
-                     ("text-secondary", "glass_muted_foreground_secondary"),
-                     ("text-tertiary", "glass_muted_foreground_tertiary"), ("text-destructive", "glass_destructive")):
+                     ("text-secondary", "glass_muted_foreground"), ("text-destructive", "glass_destructive")):
         out.append(rule(".%s" % cls, "color: @obsidian_%s" % ink))
+    for size in TEXT_SIZES:
+        out.append(rule(".text-%s" % size, "font-size: %dpx" % dim["text-" + size]))
+    for weight in WEIGHTS:
+        out.append(rule(".fw-%s" % weight, "font-weight: %s" % matching(NUMBER, value(base, "fw-" + weight), weight)))
+    for step in TRACKING:
+        out.append(rule(".tracking-%s" % step, "letter-spacing: %s" % matching(EM, value(base, "tracking-" + step), step)))
+    out.append(rule(".mono", "font-family: %s" % ", ".join((mono.group(1), *MONO_FALLBACK)), "font-feature-settings: %s" % tnum))
+    out.append(rule(".numeric", "font-feature-settings: %s" % tnum))
+    out.append(rule("selection", "background-color: @obsidian_selection"))
+    out.append("\n/* Icons */\n")
+    for name in ICONS:
+        out.append(rule("." + name, "-gtk-icon-size: %dpx" % dim[name]))
     out.append("\n/* Rows on glass */\n")
-    out.append(rule(".glass-row", "border-radius: %dpx" % dim["radius"], "color: @obsidian_glass_muted_foreground_secondary"))
+    out.append(rule(".glass-row", "border-radius: %dpx" % dim["radius"], "color: @obsidian_glass_muted_foreground"))
     out.append(rule(".glass-row:hover", "background-color: @obsidian_glass_hover"))
     out.append(rule(".glass-row:active", "background-color: @obsidian_glass_pressed", "color: @obsidian_foreground_strong"))
     out.append(rule(".glass-row:selected,\n.glass-row.cursor", "background-color: @obsidian_glass_cursor",
                     "color: @obsidian_foreground_strong"))
     out.append(rule(".glass-row.destructive:selected,\n.glass-row.destructive.cursor",
                     "background-color: @obsidian_glass_destructive_wash", "color: @obsidian_glass_destructive"))
+    out.append("\n/* Rows on solid surfaces */\n")
+    out.append(rule(".solid-row", "border-radius: %dpx" % dim["radius"]))
+    out.append(rule(".solid-row:hover", "background-color: @obsidian_hover_wash"))
+    out.append(rule(".solid-row:active", "background-color: @obsidian_active_wash"))
+    out.append(rule(".solid-row:selected", "background-color: @obsidian_row_selected", "color: @obsidian_foreground_strong"))
+    out.append("\n/* Badges */\n")
+    out.append(rule(".badge", "border-radius: %dpx" % dim["radius-pill"],
+                    "padding: %dpx %dpx" % (dim["space-half"], dim["space-2"])))
+    for state, hue in (("ok", "green"), ("warning", "yellow"), ("critical", "red")):
+        out.append(rule(".badge.%s" % state, "background-color: @obsidian_%s_dim" % hue,
+                        "border: 1px solid @obsidian_%s_border" % hue, "color: @obsidian_%s" % hue))
     out.append("\n/* Shapes and spacing */\n")
     out.append(rule(".pill", "border-radius: %dpx" % dim["radius-pill"],
                     "padding: %dpx %dpx" % (dim["space-1"], dim["space-3"]), "min-height: %dpx" % dim["control-h"]))
     out.append(rule(".island", "border-radius: %dpx" % dim["radius-island"]))
     out.append(rule(".bento", "border-spacing: %dpx" % dim["space-2"], "padding: %dpx" % dim["space-2"]))
-    out.append(rule(".bento-tile", "border-radius: %dpx" % dim["radius"], "padding: %dpx" % dim["space-3"]))
-    out.append(rule(".launcher", "border-radius: %dpx" % dim["radius-lg"], "padding: %dpx" % dim["space-2"],
+    out.append(rule(".bento-tile", "border-radius: %dpx" % dim["radius-lg"], "padding: %dpx" % dim["space-3"]))
+    out.append(rule(".launcher", "border-radius: %dpx" % dim["radius-island"], "padding: %dpx" % dim["space-2"],
                     "border-spacing: %dpx" % dim["space-half"]))
     out.append(rule(".launcher-row", "border-radius: %dpx" % dim["radius"],
                     "padding: %dpx %dpx" % (dim["space-2"], dim["space-3"]), "min-height: %dpx" % dim["row-min-dense"]))
@@ -300,11 +315,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args(argv)
     try:
-        swift = (args.obsidian / SWIFT).read_text(encoding="utf-8")
-        css_texts = [(args.obsidian / name).read_text(encoding="utf-8") for name in CSS_FILES]
+        dist = (args.obsidian / DIST).read_text(encoding="utf-8")
     except OSError as err:
         raise TokenError("cannot read the export: %s" % err)
-    css = generate(swift, css_texts)
+    css = generate(dist)
     if args.check:
         current = args.out.read_text(encoding="utf-8") if args.out.exists() else None
         if current != css:
