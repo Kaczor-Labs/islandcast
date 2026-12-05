@@ -145,7 +145,11 @@ def number_of(key: str, statics: dict[str, str], css: dict[str, str]) -> float:
 
 def gtk_color(color: tuple[int, int, int, float]) -> str:
     r, g, b, a = color
-    return "#%02x%02x%02x" % (r, g, b) if a == 1 else "rgba(%d, %d, %d, %s)" % (r, g, b, ("%.3f" % a).rstrip("0"))
+    return "#%02x%02x%02x" % (r, g, b) if a == 1 else "rgba(%d, %d, %d, %s)" % (r, g, b, decimal(a, 3))
+
+
+def decimal(value: float, places: int) -> str:
+    return ("%.*f" % (places, value)).rstrip("0").rstrip(".")
 
 
 def over(top: tuple, bottom: tuple) -> tuple:
@@ -183,6 +187,9 @@ def pairs() -> list[tuple[str, tuple[str, ...], float]]:
     out += [("primary-foreground", (fill,), TEXT_MIN) for fill in ("primary", "primary-pressed")]
     out += [("ring", bg, CONTROL_MIN) for bg in solid]
     out += [(ink, bg, CONTROL_MIN) for ink in ("foreground-strong", "green", "yellow", "red") for bg in solid + glass]
+    # The AI Usage fill against its opaque trough (surface-4), on every ground the bar sits on.
+    out += [(ink, (*bg, "surface-4"), CONTROL_MIN) for ink in ("foreground-strong", "green", "yellow", "red")
+            for bg in solid + glass]
     return out
 
 
@@ -243,7 +250,7 @@ def generate(swift: str, css_texts: list[str]) -> str:
         out.append(rule(scoped(finish, ".bento-tile"), "background-color: %s" % c("surface-1"),
                         "border: 1px solid %s" % c("border"), "box-shadow: inset 0 1px 0 %s" % c("edge-light")))
         out.append(rule(scoped(finish, "separator"), "background-color: %s" % c("glass-rule"), "min-width: 1px", "min-height: 1px"))
-        out.append(rule(scoped(finish, "progressbar.usage-bar.horizontal > trough"), "background-color: %s" % c("border-strong")))
+        out.append(rule(scoped(finish, "progressbar.usage-bar.horizontal > trough"), "background-color: %s" % c("surface-4")))
     out.append("\n/* Text */\n")
     for cls, ink in (("text-strong", "foreground_strong"), ("text", "foreground"), ("text-muted", "muted_foreground"),
                      ("text-secondary", "glass_muted_foreground_secondary"),
@@ -280,8 +287,9 @@ def generate(swift: str, css_texts: list[str]) -> str:
                     "border-radius: %dpx" % dim["radius"]))
     out.append(rule("button.primary:active", "background-color: @obsidian_primary_pressed"))
     out.append(rule("button:disabled,\nentry:disabled,\nswitch:disabled,\ncheckbutton:disabled,\nscale:disabled,\nprogressbar:disabled",
-                    "opacity: %s" % ("%.2f" % disabled).rstrip("0")))
-    out.append(rule("*:focus-visible", "outline: 2px solid @obsidian_ring", "outline-offset: 1px"))
+                    "opacity: %s" % decimal(disabled, 2)))
+    # GTK4 sets :focus-visible on every ancestor of the focused widget too.
+    out.append(rule("*:focus:focus-visible", "outline: 2px solid @obsidian_ring", "outline-offset: 1px"))
     return "".join(out)
 
 

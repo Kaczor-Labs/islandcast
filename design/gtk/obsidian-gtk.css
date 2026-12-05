@@ -149,7 +149,7 @@ separator,
 }
 progressbar.usage-bar.horizontal > trough,
 .obsidian-graphite progressbar.usage-bar.horizontal > trough {
-  background-color: @obsidian_graphite_border_strong;
+  background-color: @obsidian_graphite_surface_4;
 }
 
 /* Surfaces: liquid */
@@ -209,7 +209,7 @@ progressbar.usage-bar.horizontal > trough,
   min-height: 1px;
 }
 .obsidian-liquid progressbar.usage-bar.horizontal > trough {
-  background-color: @obsidian_liquid_border_strong;
+  background-color: @obsidian_liquid_surface_4;
 }
 
 /* Surfaces: noir */
@@ -269,7 +269,7 @@ progressbar.usage-bar.horizontal > trough,
   min-height: 1px;
 }
 .obsidian-noir progressbar.usage-bar.horizontal > trough {
-  background-color: @obsidian_noir_border_strong;
+  background-color: @obsidian_noir_surface_4;
 }
 
 /* Text */
@@ -384,7 +384,7 @@ scale:disabled,
 progressbar:disabled {
   opacity: 0.45;
 }
-*:focus-visible {
+*:focus:focus-visible {
   outline: 2px solid @obsidian_ring;
   outline-offset: 1px;
 }
