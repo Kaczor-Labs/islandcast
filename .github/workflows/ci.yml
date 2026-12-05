@@ -120,8 +120,8 @@ jobs:
           python3 -B -m unittest scripts/test-repo-guards.py
           python3 -B scripts/repo-guards.py
       - run: bash crates/facade/tests/check-contract.sh
-      - run: cargo clippy -p islandcast-core -p islandcast-facade --all-targets --locked -- -D warnings
-      - run: cargo test -p islandcast-core -p islandcast-facade --locked -- --show-output
+      - run: cargo clippy -p islandcast-core -p islandcast-facade -p islandcast-linux --all-targets --locked -- -D warnings
+      - run: cargo test -p islandcast-core -p islandcast-facade -p islandcast-linux --locked -- --show-output
       - run: cargo build -p islandcast-facade --locked
       - run: bash crates/facade/tests/check-symbols.sh
       - run: bash crates/facade/tests/check-symbol-mutations.sh

@@ -1,0 +1,19 @@
+[package]
+name = "islandcast-linux"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+islandcast-core = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+rustix = { version = "1", features = ["event"] }
+tempfile = "3"
