@@ -146,6 +146,7 @@ pub mod glib_sources {
         listener_paused: bool,
         client_sources: HashMap<RawFd, SourceId>,
         deadline_timer: Option<SourceId>,
+        resume_timer: Option<SourceId>,
         handler: RequestHandler,
     }
 
@@ -165,6 +166,7 @@ pub mod glib_sources {
                 listener_paused: false,
                 client_sources: HashMap::new(),
                 deadline_timer: None,
+                resume_timer: None,
                 handler: Rc::new(handler),
             }));
             arm_listener(&state);
@@ -179,6 +181,9 @@ pub mod glib_sources {
                 id.remove();
             }
             if let Some(id) = st.deadline_timer.take() {
+                id.remove();
+            }
+            if let Some(id) = st.resume_timer.take() {
                 id.remove();
             }
             for (_, id) in st.client_sources.drain() {
@@ -197,7 +202,23 @@ pub mod glib_sources {
         if let Some(old) = st.listener_source.replace(id) {
             old.remove();
         }
+        if let Some(timer) = st.resume_timer.take() {
+            timer.remove();
+        }
         st.listener_paused = false;
+    }
+
+    /// One-shot backoff timer to resume the IPC listener after an accept error; cleared on drop or re-arm.
+    fn arm_resume_timer(state: &Rc<RefCell<IpcLoopState>>) {
+        if state.borrow().resume_timer.is_some() {
+            return;
+        }
+        let state_cb = state.clone();
+        let id = glib::timeout_add_local_once(Duration::from_millis(500), move || {
+            state_cb.borrow_mut().resume_timer = None;
+            maybe_resume_listener(&state_cb);
+        });
+        state.borrow_mut().resume_timer = Some(id);
     }
 
     fn maybe_resume_listener(state: &Rc<RefCell<IpcLoopState>>) {
@@ -219,6 +240,8 @@ pub mod glib_sources {
                     eprintln!("islandcast-ui: IPC accept failed, pausing listener: {err}");
                     st.listener_source = None;
                     st.listener_paused = true;
+                    drop(st);
+                    arm_resume_timer(state);
                     return ControlFlow::Break;
                 }
             }
@@ -423,7 +446,7 @@ mod tests {
     }
 
     #[cfg(all(target_os = "linux", feature = "gtk"))]
-    #[test]
+    #[gtk4::test]
     fn hyprland_watcher_eof_break_then_drop_does_not_panic() {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join(".socket2.sock");

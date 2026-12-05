@@ -82,3 +82,5 @@ crates/linux-ui/src/island/morph.rs	let id = self.add_tick_callback(|outline, cl
 crates/linux-ui/src/sources.rs	let id = glib::timeout_add_local_once(wait, move || {
 # One-shot deadline for the push board's next entry expiry; none armed when no entry expires.
 crates/linux-ui/src/sources.rs	let id = glib::timeout_add_local_once(wait, move || {
+# One-shot backoff timer to resume the IPC listener after an accept error; cleared on drop or re-arm.
+crates/linux-ui/src/sources.rs	let id = glib::timeout_add_local_once(Duration::from_millis(500), move || {

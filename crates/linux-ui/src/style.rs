@@ -89,11 +89,8 @@ pub fn install_styles(display: &gdk::Display) -> Result<(), Vec<String>> {
 mod tests {
     use super::*;
 
-    #[test]
+    #[gtk4::test]
     fn obsidian_gtk_css_loads_without_parsing_errors() {
-        gtk4::init().expect(
-            "GTK needs a Wayland display: run through crates/linux-ui/tests/with-weston.sh",
-        );
         let (_provider, errors) = build_obsidian_provider();
         assert!(
             errors.is_empty(),

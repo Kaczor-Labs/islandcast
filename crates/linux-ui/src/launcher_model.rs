@@ -188,7 +188,7 @@ mod tests {
     }
 
     #[cfg(all(target_os = "linux", feature = "gtk"))]
-    #[test]
+    #[gtk4::test]
     fn spawn_detached_reaps_exited_child_via_glib() {
         use std::cell::Cell;
         use std::rc::Rc;
