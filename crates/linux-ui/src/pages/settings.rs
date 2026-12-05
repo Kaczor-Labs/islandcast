@@ -7,8 +7,11 @@ use gtk4::prelude::*;
 use gtk4::{Align, Orientation, PolicyType};
 use islandcast_linux::omarchy::{self, Omarchy};
 
-use crate::pages::{make_badge, make_keycap};
-use crate::settings_store::{AppSettings, Finish, IslandMode, RendererChoice, SurfacePreference};
+use crate::pages::{make_badge, make_keycap, shortcut_modifier};
+use crate::settings_store::{
+    AppSettings, Finish, IslandMode, RendererChoice, ShortcutStyle, SurfacePreference,
+    detect_macos_shortcuts,
+};
 use crate::style::apply_finish_class;
 use crate::style_tokens;
 
@@ -219,6 +222,30 @@ pub fn create_settings_window(
         wrapped_cb,
     );
     win.set_child(Some(&content));
+
+    let keys = gtk4::EventControllerKey::new();
+    let win_keys = win.downgrade();
+    keys.connect_key_pressed(move |_, keyval, _, state| {
+        let primary = state
+            .intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SUPER_MASK)
+            && !state.contains(gdk::ModifierType::ALT_MASK);
+        let modified = state.intersects(
+            gdk::ModifierType::CONTROL_MASK
+                | gdk::ModifierType::SUPER_MASK
+                | gdk::ModifierType::ALT_MASK
+                | gdk::ModifierType::SHIFT_MASK,
+        );
+        let close = (keyval == gdk::Key::Escape && !modified)
+            || (primary && matches!(keyval, gdk::Key::w | gdk::Key::W));
+        if !close {
+            return glib::Propagation::Proceed;
+        }
+        if let Some(w) = win_keys.upgrade() {
+            w.close();
+        }
+        glib::Propagation::Stop
+    });
+    win.add_controller(keys);
     win
 }
 
@@ -634,35 +661,79 @@ fn build_section_page(
             page.append(&card);
         }
         SettingsSection::Shortcuts => {
-            let card = setting_group("Omarchy 4.6 & Panel Keybindings");
-            let bindings = [
-                ("Super + Space", "Toggle Launcher"),
-                ("Super + Alt + I", "Toggle Overview"),
-                ("Super + Alt + M", "Open Omarchy Root Menu"),
-                ("Super + Ctrl + V", "Toggle Clipboard History"),
-                ("Super + Ctrl + E", "Toggle Emoji Picker"),
-                ("Super + Ctrl + X", "Toggle AI Usage"),
-                ("Ctrl + 1..4", "Open Overview tile 1–4"),
-                ("Ctrl + K", "Launcher Actions / Jump to Launcher"),
-                ("Ctrl + R", "Refresh AI Usage"),
-                ("Ctrl + W / Esc", "Back / Close Island"),
-            ];
-            for (keys, desc) in bindings {
-                let row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
-                row.set_valign(Align::Center);
-                let d = gtk4::Label::new(Some(desc));
-                d.set_hexpand(true);
-                d.set_halign(Align::Start);
-                d.add_css_class("text-sm");
-                d.add_css_class("text-strong");
-                row.append(&d);
-                row.append(&make_keycap(keys));
-                card.append(&row);
+            let style_card = setting_group("Shortcut Labels");
+            let style_row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+            let current = settings.borrow().shortcut_style;
+            let mut style_btns = Vec::new();
+            for style in ShortcutStyle::ALL {
+                let btn = gtk4::Button::with_label(style.title());
+                btn.add_css_class("ic-chip");
+                if style == current {
+                    btn.add_css_class("active");
+                }
+                style_row.append(&btn);
+                style_btns.push((style, btn));
             }
+            style_card.append(&style_row);
+            page.append(&style_card);
+
+            let card = setting_group("Omarchy 4.6 & Panel Keybindings");
+            let table = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_2);
+            card.append(&table);
             page.append(&card);
+            let detected = detect_macos_shortcuts();
+            fill_shortcut_rows(&table, current.use_mac(detected));
+
+            let st = settings.clone();
+            let cb = callbacks.clone();
+            wire_chip_group(style_btns, move |chosen: ShortcutStyle| {
+                st.borrow_mut().shortcut_style = chosen;
+                fill_shortcut_rows(&table, chosen.use_mac(detected));
+                let next = st.borrow().clone();
+                (cb.on_change)(next);
+            });
         }
     }
     page
+}
+
+fn fill_shortcut_rows(table: &gtk4::Box, use_mac: bool) {
+    while let Some(child) = table.first_child() {
+        table.remove(&child);
+    }
+    let modifier = shortcut_modifier(use_mac);
+    let chord = |key: &str| {
+        if use_mac {
+            format!("{modifier} {key}")
+        } else {
+            format!("{modifier} + {key}")
+        }
+    };
+    let bindings = [
+        ("Super + Space".to_owned(), "Toggle Launcher"),
+        ("Super + Alt + I".to_owned(), "Toggle Overview"),
+        ("Super + Alt + M".to_owned(), "Open Omarchy Root Menu"),
+        ("Super + Ctrl + V".to_owned(), "Toggle Clipboard History"),
+        ("Super + Ctrl + E".to_owned(), "Toggle Emoji Picker"),
+        ("Super + Ctrl + X".to_owned(), "Toggle AI Usage"),
+        (chord("1..4"), "Open Overview tile 1–4"),
+        (chord("K"), "Launcher Actions / Jump to Launcher"),
+        (chord("R"), "Refresh AI Usage"),
+        (chord(","), "Open Settings"),
+        (format!("{} / Esc", chord("W")), "Back / Close Island"),
+    ];
+    for (keys, desc) in bindings {
+        let row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+        row.set_valign(Align::Center);
+        let d = gtk4::Label::new(Some(desc));
+        d.set_hexpand(true);
+        d.set_halign(Align::Start);
+        d.add_css_class("text-sm");
+        d.add_css_class("text-strong");
+        row.append(&d);
+        row.append(&make_keycap(&keys));
+        table.append(&row);
+    }
 }
 
 fn wire_chip_group<T, F>(items: Vec<(T, gtk4::Button)>, on_pick: F)

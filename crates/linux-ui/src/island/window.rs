@@ -19,6 +19,7 @@ pub struct IslandWindow {
     appearance: Rc<Cell<Appearance>>,
     layout_mode: Cell<LayoutMode>,
     preferred_monitor: Rc<RefCell<Option<String>>>,
+    bound_monitor_is_built_in: Rc<Cell<bool>>,
 }
 
 impl IslandWindow {
@@ -75,6 +76,7 @@ impl IslandWindow {
             appearance: Rc::new(Cell::new(appearance)),
             layout_mode: Cell::new(LayoutMode::Floating),
             preferred_monitor: Rc::new(RefCell::new(None)),
+            bound_monitor_is_built_in: Rc::new(Cell::new(false)),
         };
         this.bind_target_monitor();
         this
@@ -82,6 +84,15 @@ impl IslandWindow {
 
     pub fn set_layout_mode(&self, mode: LayoutMode) {
         self.layout_mode.set(mode);
+        // -1 lets a docked island cover the top bar's zone at y = 0 instead of sitting below it.
+        self.window.set_exclusive_zone(match mode {
+            LayoutMode::TopNotch { .. } => -1,
+            LayoutMode::Floating => 0,
+        });
+    }
+
+    pub fn bound_monitor_is_built_in(&self) -> bool {
+        self.bound_monitor_is_built_in.get()
     }
 
     pub fn set_preferred_monitor(&self, connector: Option<String>) {
@@ -121,12 +132,16 @@ impl IslandWindow {
                 .find(|m| m.connector().as_deref() == Some(wanted))
         {
             self.window.set_monitor(Some(mon));
+            self.bound_monitor_is_built_in
+                .set(is_built_in_connector(mon.connector().as_deref()));
             return true;
         }
         let target = select_monitor_index(&core_displays, self.appearance.get());
         match target.and_then(|idx| gdk_monitors.get(idx)) {
             Some(mon) => {
                 self.window.set_monitor(Some(mon));
+                self.bound_monitor_is_built_in
+                    .set(is_built_in_connector(mon.connector().as_deref()));
                 true
             }
             None => false,
@@ -140,6 +155,8 @@ impl IslandWindow {
         let monitors = display.monitors();
         let window = self.window.clone();
         let appearance = self.appearance.clone();
+        let preferred = self.preferred_monitor.clone();
+        let built_in = self.bound_monitor_is_built_in.clone();
         monitors.connect_items_changed(move |list, _, _, _| {
             let mut gdk_monitors = Vec::new();
             let mut core_displays = Vec::new();
@@ -161,11 +178,19 @@ impl IslandWindow {
                     gdk_monitors.push(mon);
                 }
             }
-            match select_monitor_index(&core_displays, appearance.get())
-                .and_then(|idx| gdk_monitors.get(idx))
-            {
+            let wanted = preferred.borrow().clone();
+            let preferred_mon = wanted.as_deref().and_then(|name| {
+                gdk_monitors
+                    .iter()
+                    .find(|m| m.connector().as_deref() == Some(name))
+            });
+            match preferred_mon.or_else(|| {
+                select_monitor_index(&core_displays, appearance.get())
+                    .and_then(|idx| gdk_monitors.get(idx))
+            }) {
                 Some(mon) => {
                     window.set_monitor(Some(mon));
+                    built_in.set(is_built_in_connector(mon.connector().as_deref()));
                     window.set_visible(true);
                     on_change(true);
                 }

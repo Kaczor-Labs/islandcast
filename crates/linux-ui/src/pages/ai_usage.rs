@@ -6,7 +6,9 @@ use islandcast_core::ai_usage::{Pace, countdown, pace};
 
 use crate::ai_usage_model::ProviderUsage;
 use crate::island::surface::SurfaceMode;
-use crate::pages::{apply_surface_classes, make_badge, make_keycap, make_status_dot};
+use crate::pages::{
+    apply_surface_classes, make_badge, make_keycap_chord, make_status_dot, shortcut_modifier,
+};
 use crate::style::Finish;
 use crate::style_tokens;
 
@@ -21,8 +23,10 @@ pub fn build_ai_usage_widget(
     now_unix: i64,
     finish: Finish,
     surface: SurfaceMode,
+    use_mac: bool,
     callbacks: AiUsageCallbacks,
 ) -> gtk4::Box {
+    let modifier = shortcut_modifier(use_mac);
     let root = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_2);
     root.add_css_class("island");
     root.set_hexpand(true);
@@ -64,7 +68,7 @@ pub fn build_ai_usage_widget(
     refresh_btn.connect_clicked(move |_| on_refresh());
     header.append(&refresh_btn);
 
-    let cap = make_keycap("Ctrl+R");
+    let cap = make_keycap_chord(Some(modifier), "R");
     header.append(&cap);
     root.append(&header);
 
@@ -83,9 +87,10 @@ pub fn build_ai_usage_widget(
         h.add_css_class("text-md");
         h.add_css_class("fw-medium");
         h.add_css_class("text-strong");
-        let sub = gtk4::Label::new(Some(
-            "Press Ctrl+R or Refresh to query installed Claude, Gemini, Codex or Grok collectors.",
-        ));
+        let sub = gtk4::Label::new(Some(&format!(
+            "Press {modifier}{} R or Refresh to query installed Claude, Gemini, Codex or Grok collectors.",
+            if use_mac { "" } else { " +" }
+        )));
         sub.add_css_class("text-sm");
         sub.add_css_class("text-secondary");
         empty.append(&h);

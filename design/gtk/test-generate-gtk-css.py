@@ -20,8 +20,6 @@ DIST = "dist/obsidian-tokens.css"
 FINISHES = ("graphite", "liquid", "noir")
 PUBLIC_INPUTS = (DIST,)
 SURFACES = ("bar-tint", "pane-tint", "bar-solid", "pane-solid")
-SANS = '"Instrument Sans", "Inter", "Noto Sans", sans-serif'
-MONO = '"JetBrains Mono", "JetBrainsMono Nerd Font", monospace'
 SHADOW_MAX = 0.28
 # Properties GTK4's CSS parser accepts that this file may use.
 GTK_PROPERTIES = {"background-color", "background-image", "border", "border-radius", "border-spacing", "box-shadow",
@@ -158,7 +156,7 @@ class GenerateGtkCssTest(unittest.TestCase):
         self.assertEqual(self.colors["obsidian_graphite_glass_bar"], "rgba(24, 25, 28, 0.82)")
         self.assertEqual(self.colors["obsidian_graphite_glass_pane"], "rgba(32, 33, 37, 0.86)")
         self.assertEqual(self.colors["obsidian_primary"], "#f4f5f7")
-        for selector, radius in ((".keycap", "4px"), (".glass-row", "8px"), (".launcher-row", "8px"),
+        for selector, radius in ((".keycap", "5px"), (".glass-row", "8px"), (".launcher-row", "8px"),
                                  ("button.primary", "8px"), (".bento-tile", "12px"), (".launcher", "26px"),
                                  (".island", "26px"), (".pill", "9999px")):
             self.assertEqual(self.decl(selector, "border-radius"), radius, selector)
@@ -169,15 +167,16 @@ class GenerateGtkCssTest(unittest.TestCase):
 
     def test_typography_and_icons(self) -> None:
         for finish in FINISHES:
-            self.assertEqual(self.decl(".obsidian-%s" % finish, "font-family"), SANS)
             self.assertEqual(self.decl(".obsidian-%s" % finish, "font-size"), "13px")
+            self.assertFalse([d for sels, d in self.rules if ".obsidian-%s" % finish in sels and "font-family" in d],
+                             "the finish root must inherit the system UI font")
         for size, px in (("xs", 11), ("sm", 12), ("base", 13), ("md", 14), ("lg", 16), ("xl", 18), ("2xl", 20), ("3xl", 24)):
             self.assertEqual(self.decl(".text-%s" % size, "font-size"), "%dpx" % px)
         for weight, value in (("regular", "400"), ("medium", "500"), ("semibold", "600"), ("bold", "700")):
             self.assertEqual(self.decl(".fw-%s" % weight, "font-weight"), value)
         self.assertEqual(self.decl(".tracking-tight", "letter-spacing"), "-0.018em")
         self.assertEqual(self.decl(".tracking-wide", "letter-spacing"), "0.06em")
-        self.assertEqual(self.decl(".mono", "font-family"), MONO)
+        self.assertEqual(self.decl(".mono", "font-family"), "monospace")
         for selector in (".mono", ".numeric"):
             self.assertEqual(self.decl(selector, "font-feature-settings"), '"tnum" 1')
         for name, px in (("icon-size", 14), ("icon-size-lg", 16), ("icon-size-xl", 28)):
@@ -274,6 +273,33 @@ class GenerateGtkCssTest(unittest.TestCase):
         self.assertEqual(self.decl("*:focus:focus-visible", "outline"), "2px solid @obsidian_ring")
         self.assertNotIn("\n*:focus-visible", self.css)
 
+    def test_focus_ring_is_suppressed_on_search_input_and_rows(self) -> None:
+        ring = self.body.index("*:focus:focus-visible")
+        for selector in ("entry.ic-search > text:focus-visible", "entry.ic-search:focus-within",
+                         "entry.ic-search:focus:focus-visible", "entry.ic-input > text:focus-visible",
+                         "list.ic-launcher-list > row:focus-visible", "list.ic-launcher-list > row:focus"):
+            self.assertEqual(self.decl(selector, "outline"), "none", selector)
+            self.assertGreater(self.body.index(selector), ring, selector)
+        self.assertEqual(self.decl("entry.ic-search:focus-within", "box-shadow"), "none")
+        self.assertEqual(self.decl("entry.ic-search:focus-within", "border"), "none")
+        self.assertEqual(self.decl("entry.ic-input:focus-within", "border"), "1px solid @obsidian_ring")
+
+    def test_launcher_hierarchy_and_notch_surfaces(self) -> None:
+        for selector in (".solid-row.cursor .text-secondary", ".solid-row.cursor .text-muted"):
+            self.assertEqual(self.decl(selector, "color"), "@obsidian_glass_muted_foreground", selector)
+        self.assertIn(("glass-muted-foreground", ("glass-pane-solid", "glass-cursor"), 4.5), gen.pairs())
+        self.assertEqual(self.decl(".glass-row.cursor .text-secondary", "color"), "@obsidian_foreground_strong")
+        self.assertEqual(self.decl(".launcher-icon-tile", "min-width"), "28px")
+        self.assertEqual(self.decl(".launcher-icon-tile", "min-height"), "28px")
+        self.assertEqual(self.decl(".launcher-icon-tile", "border-radius"), "7px")
+        self.assertEqual(self.decl(".launcher-icon-tile", "background-color"), "@obsidian_hover_wash")
+        for selector in (".island.top-notch", ".launcher.top-notch"):
+            self.assertEqual(self.decl(selector, "border-radius"), "0 0 26px 26px", selector)
+            self.assertEqual(self.decl(selector, "padding"), "32px 0 0 0", selector)
+        self.assertEqual(self.decl(".pill.top-notch", "border-radius"), "0 0 14px 14px")
+        self.assertGreater(self.body.index(".island.top-notch"), self.body.index("\n.island {"))
+        self.assertGreater(self.body.index(".pill.top-notch"), self.body.index("\n.pill {"))
+
     def test_numbers_have_no_trailing_dot(self) -> None:
         self.assertEqual(gen.gtk_color((0, 0, 0, 0.0)), "rgba(0, 0, 0, 0)")
         self.assertEqual(gen.gtk_color((1, 2, 3, 1.0)), "#010203")
@@ -340,10 +366,12 @@ class GenerateGtkCssTest(unittest.TestCase):
             self.assertEqual(self.decl(sel, "margin"), "0", sel)
         # V5: keycap chrome has surface fill, border, and min-height
         self.assertEqual(self.decl(".keycap", "background-color"), "@obsidian_active_wash")
-        self.assertEqual(self.decl(".keycap", "min-height"), "18px")
+        self.assertEqual(self.decl(".keycap", "min-height"), "20px")
+        self.assertEqual(self.decl(".keycap", "min-width"), "22px")
+        self.assertEqual(self.decl(".keycap", "padding"), "0 6px")
         for finish in FINISHES:
             self.assertEqual(self.decl(".obsidian-%s .keycap" % finish, "border"),
-                             "1px solid @obsidian_%s_border_strong" % finish)
+                             "1px solid @obsidian_%s_border" % finish)
         # V6: tint surfaces layer inset top-edge light with drop shadow
         for finish in FINISHES:
             self.assertIn("inset 0 1px 0 @obsidian_%s_edge_light" % finish,
@@ -351,12 +379,12 @@ class GenerateGtkCssTest(unittest.TestCase):
             self.assertIn("inset 0 1px 0 @obsidian_%s_edge_light_strong" % finish,
                           self.decl(".obsidian-%s .pane-tint" % finish, "box-shadow"))
         # V7 + V13 + V14: launcher list resets, 36px dense rows (28 + 4 + 4), placeholder opacity 1
-        self.assertEqual(self.decl(".launcher-row", "padding"), "4px 8px")
-        self.assertEqual(self.decl(".launcher-row", "min-height"), "28px")
+        self.assertEqual(self.decl(".launcher-row", "padding"), "6px 10px")
+        self.assertEqual(self.decl(".launcher-row", "min-height"), "36px")
         self.assertEqual(self.decl("list.ic-launcher-list > row", "padding"), "0")
         self.assertEqual(self.decl("list.ic-launcher-list > row", "margin"), "0")
         self.assertEqual(self.decl("entry.ic-search placeholder", "color"), "@obsidian_muted_foreground")
-        self.assertEqual(self.decl("entry.ic-search placeholder", "opacity"), "1")
+        self.assertEqual(self.decl("entry.ic-search placeholder", "opacity"), "0.78")
         # V8 + V15: elevated translucent bento tiles on both glass and solid panes + status dots
         for finish in FINISHES:
             self.assertEqual(self.decl(".obsidian-%s .pane-tint .bento-tile" % finish, "background-color"),
@@ -419,7 +447,7 @@ class GenerateGtkCssTest(unittest.TestCase):
         self.assertEqual(self.decl("switch > slider", "margin"), "2px")
         self.assertEqual(self.decl(".badge", "background-color"), "@obsidian_active_wash")
         self.assertEqual(self.decl(".badge", "color"), "@obsidian_foreground_strong")
-        self.assertEqual(self.decl(".pane-tint entry.ic-search placeholder", "color"), "@obsidian_glass_muted_foreground")
+        self.assertNotIn(".pane-tint entry.ic-search placeholder", self.css)
         self.assertEqual(self.decl("entry.ic-input placeholder", "color"), "@obsidian_glass_muted_foreground")
         self.assertEqual(self.decl(".pane-tint entry.ic-input placeholder", "color"), "@obsidian_foreground_strong")
         self.assertEqual(self.decl(".obsidian-graphite .settings-flush", "border"), "none")

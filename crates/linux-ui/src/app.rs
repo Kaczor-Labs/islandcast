@@ -45,7 +45,8 @@ use crate::island::focus::{
 use crate::island::focus_grab::{FocusGrab, FocusGrabManager};
 use crate::island::morph::{Frame, IslandOutline};
 use crate::island::region::{
-    IslandState, PANEL_MAX_H, PANEL_MAX_W, RectInt, centered_rect, input_region, keyboard_exclusive,
+    IslandState, LayoutMode, NOTCH_CLEARANCE, PANEL_MAX_H, PANEL_MAX_W, RectInt, centered_rect,
+    input_region, keyboard_exclusive,
 };
 use crate::island::surface::{SurfaceMode, probe_surface_mode};
 use crate::island::window::IslandWindow;
@@ -69,7 +70,10 @@ use crate::pages::timer_alarm::{
     TimerAlarmCallbacks, TimerAlarmTab, TimerAlarmView, build_timer_alarm_view,
 };
 use crate::pages::waiting::{WaitingCallbacks, build_waiting_widget};
-use crate::settings_store::{AppSettings, data_dir, load_settings, save_settings, settings_path};
+use crate::settings_store::{
+    AppSettings, data_dir, detect_hardware_notch, detect_macos_shortcuts, load_settings,
+    save_settings, settings_path,
+};
 use crate::sources::glib_sources::{
     ClipboardWatcher, DirWatcher, ExpiryTimer, HyprlandWatcher, IpcWatcher, JobHandle,
     PillTickTimer, VisibleTicker,
@@ -125,6 +129,8 @@ pub struct IslandApp {
     surface: Cell<SurfaceMode>,
     finish: Cell<Finish>,
     settings: Rc<RefCell<AppSettings>>,
+    hardware_notch: bool,
+    detected_mac_shortcuts: bool,
     settings_window: RefCell<Option<gtk4::Window>>,
     board: RefCell<Board>,
     started_at: Instant,
@@ -184,9 +190,14 @@ impl IslandApp {
         let probed = probe_surface_mode(false);
         let surface = loaded_settings.surface.resolve(probed);
         let window = IslandWindow::new(gtk_app, appearance, is_cairo);
-        window.set_layout_mode(loaded_settings.layout_mode());
         window.set_preferred_monitor(loaded_settings.preferred_monitor.clone());
+        let hardware_notch = detect_hardware_notch();
+        let detected_mac_shortcuts = detect_macos_shortcuts();
         let outline = IslandOutline::new();
+        let mode = loaded_settings
+            .resolved_layout_mode(window.bound_monitor_is_built_in(), hardware_notch);
+        window.set_layout_mode(mode);
+        outline.set_flat_top(matches!(mode, LayoutMode::TopNotch { .. }));
         window.window.set_child(Some(&outline));
 
         let grab_manager = FocusGrabManager::from_display(&display);
@@ -233,6 +244,8 @@ impl IslandApp {
             surface: Cell::new(surface),
             finish: Cell::new(loaded_settings.finish),
             settings: Rc::new(RefCell::new(loaded_settings)),
+            hardware_notch,
+            detected_mac_shortcuts,
             settings_window: RefCell::new(None),
             board: RefCell::new(Board::default()),
             started_at: Instant::now(),
@@ -286,6 +299,21 @@ impl IslandApp {
         Ok(app)
     }
 
+    fn use_mac(&self) -> bool {
+        self.settings
+            .borrow()
+            .shortcut_style
+            .use_mac(self.detected_mac_shortcuts)
+    }
+
+    fn apply_layout_mode(&self, settings: &AppSettings) {
+        let mode = settings
+            .resolved_layout_mode(self.window.bound_monitor_is_built_in(), self.hardware_notch);
+        self.window.set_layout_mode(mode);
+        self.outline
+            .set_flat_top(matches!(mode, LayoutMode::TopNotch { .. }));
+    }
+
     fn monotonic_now(&self) -> Duration {
         self.started_at.elapsed()
     }
@@ -324,7 +352,11 @@ impl IslandApp {
         match page {
             ActivePage::Closed => self.current_pill_rect(),
             ActivePage::Launcher if launcher_compact => {
-                centered_rect(PANEL_MAX_W, COMPACT_HEIGHT, mode)
+                let clearance = match mode {
+                    LayoutMode::TopNotch { .. } => NOTCH_CLEARANCE,
+                    LayoutMode::Floating => 0,
+                };
+                centered_rect(PANEL_MAX_W, COMPACT_HEIGHT + clearance, mode)
             }
             _ => centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode),
         }
@@ -410,11 +442,16 @@ impl IslandApp {
         };
 
         let dim = self.settings.borrow().dim_resting_pill;
+        let notch_width = match self.window.layout_mode() {
+            LayoutMode::TopNotch { notch_width } => Some(notch_width),
+            LayoutMode::Floating => None,
+        };
         let widget = build_pill_for_activity(
             activity.as_ref(),
             self.finish.get(),
             self.surface.get(),
             dim,
+            notch_width,
             callbacks,
         );
         self.outline.set_child(Some(&widget));
@@ -609,6 +646,7 @@ impl IslandApp {
         let compact = launcher.is_compact();
         let target = self.panel_rect_for(ActivePage::Launcher, compact);
         self.outline.set_child(Some(&launcher.root));
+        launcher.set_use_mac(self.use_mac(), &on_outcome);
         launcher.entry.grab_focus();
         *self.launcher_view.borrow_mut() = Some(launcher);
         self.morph_to_page(ActivePage::Launcher, was_closed, target, |app| {
@@ -811,6 +849,7 @@ impl IslandApp {
             unix_now(),
             self.finish.get(),
             self.surface.get(),
+            self.use_mac(),
             AiUsageCallbacks {
                 on_back: Rc::new(move || {
                     if let Some(app) = app_back.upgrade() {
@@ -1332,9 +1371,9 @@ impl IslandApp {
         self.finish.set(next.finish);
         let next_surface = next.surface.resolve(self.probed_surface.get());
         self.surface.set(next_surface);
-        self.window.set_layout_mode(next.layout_mode());
         self.window
             .set_preferred_monitor(next.preferred_monitor.clone());
+        self.apply_layout_mode(&next);
         self.clipboard_store.borrow_mut().set_limits(
             next.clipboard_max_items,
             next.clipboard_retention_days,
@@ -1707,8 +1746,17 @@ impl IslandApp {
             SurfaceMode::Solid => "solid",
         };
         let board = self.board.borrow();
+        let settings = self.settings.borrow();
+        let layout = match self.window.layout_mode() {
+            LayoutMode::TopNotch { .. } => "top-notch",
+            LayoutMode::Floating => "floating",
+        };
         serde_json::json!({
             "state": state,
+            "island_mode": settings.island_mode.slug(),
+            "island_layout": layout,
+            "shortcut_style": settings.shortcut_style.slug(),
+            "shortcut_labels": if self.use_mac() { "mac" } else { "linux" },
             "view": self.page.get().slug(),
             "surface": surface,
             "finish": self.finish.get().slug(),
@@ -1831,6 +1879,10 @@ impl IslandApp {
                     app.open_launcher(ch);
                     glib::Propagation::Stop
                 }
+                PanelAction::OpenSettings => {
+                    let _ = app.open_ipc_view_internal(IpcView::Settings, true);
+                    glib::Propagation::Stop
+                }
                 PanelAction::Refresh => {
                     if current_page == ActivePage::AiUsage {
                         app.trigger_ai_usage_refresh();
@@ -1942,7 +1994,11 @@ impl IslandApp {
             if let Some(app) = app_weak.upgrade() {
                 if !has_monitor {
                     app.state.set(IslandState::Hidden);
-                } else if app.page.get() == ActivePage::Closed {
+                    return;
+                }
+                let settings = app.settings.borrow().clone();
+                app.apply_layout_mode(&settings);
+                if app.page.get() == ActivePage::Closed {
                     app.mount_collapsed_pill(true);
                 }
             }

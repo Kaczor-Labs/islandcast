@@ -1,6 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use islandcast_core::launcher::index::{Entry, Index, Kind};
@@ -489,6 +489,96 @@ pub fn spawn_detached(spec: &LaunchSpec) -> io::Result<u32> {
     Ok(pid)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IconSource {
+    File(PathBuf),
+    ThemeName(String),
+}
+
+pub fn icon_search_dirs() -> Vec<PathBuf> {
+    let absolute = |v: std::ffi::OsString| Some(PathBuf::from(v)).filter(|p| p.is_absolute());
+    let data_home = std::env::var_os("XDG_DATA_HOME").and_then(absolute);
+    let home = std::env::var_os("HOME").and_then(absolute);
+    let mut dirs = Vec::new();
+    if let Some(d) = &data_home {
+        dirs.push(d.join("icons"));
+    }
+    if let Some(h) = &home {
+        dirs.push(h.join(".local/share/icons"));
+    }
+    if let Some(d) = &data_home {
+        dirs.push(d.join("pixmaps"));
+    }
+    dirs.push(PathBuf::from("/usr/share/pixmaps"));
+    dirs.dedup();
+    dirs
+}
+
+const ICON_EXTENSIONS: [&str; 3] = ["png", "svg", "xpm"];
+
+fn strip_icon_extension(name: &str) -> &str {
+    ICON_EXTENSIONS
+        .iter()
+        .find_map(|ext| {
+            name.strip_suffix(ext)
+                .and_then(|rest| rest.strip_suffix('.'))
+        })
+        .unwrap_or(name)
+}
+
+fn find_icon_file(stem: &str, exact: Option<&str>, search_dirs: &[PathBuf]) -> Option<PathBuf> {
+    // A bare file name only: an Icon= value with a separator must not walk out of the icon dirs.
+    if stem.is_empty() || stem.contains('/') || stem == "." || stem == ".." {
+        return None;
+    }
+    search_dirs.iter().find_map(|dir| {
+        exact
+            .into_iter()
+            .map(|name| dir.join(name))
+            .chain(
+                ICON_EXTENSIONS
+                    .iter()
+                    .map(|ext| dir.join(format!("{stem}.{ext}"))),
+            )
+            .find(|path| path.is_file())
+    })
+}
+
+pub fn resolve_desktop_icon(
+    icon: Option<&str>,
+    desktop_id: &str,
+    search_dirs: &[PathBuf],
+) -> Option<IconSource> {
+    if let Some(name) = icon.map(str::trim).filter(|s| !s.is_empty()) {
+        let path = Path::new(name);
+        if path.is_absolute() {
+            if path.is_file() {
+                return Some(IconSource::File(path.to_path_buf()));
+            }
+            let file = path
+                .file_name()
+                .and_then(|f| f.to_str())
+                .unwrap_or_default();
+            let stem = strip_icon_extension(file);
+            return (!stem.is_empty()).then(|| IconSource::ThemeName(stem.to_owned()));
+        }
+        let stem = strip_icon_extension(name);
+        if let Some(found) =
+            find_icon_file(stem, Some(name).filter(|n| !n.contains('/')), search_dirs)
+        {
+            return Some(IconSource::File(found));
+        }
+        if !stem.is_empty() {
+            return Some(IconSource::ThemeName(stem.to_owned()));
+        }
+    }
+    let id = desktop_id.trim();
+    let bare = id.strip_suffix(".desktop").unwrap_or(id);
+    find_icon_file(id, None, search_dirs)
+        .or_else(|| find_icon_file(bare, None, search_dirs))
+        .map(IconSource::File)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -613,6 +703,55 @@ mod tests {
         assert!(
             reaped,
             "exited child {pid} was not reaped by GLib child watch"
+        );
+    }
+
+    #[test]
+    fn resolve_desktop_icon_prefers_files_then_theme_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let abs = dir.path().join("abs.png");
+        fs::write(&abs, b"png").unwrap();
+        let user_icons = dir.path().join("share-icons");
+        fs::create_dir_all(&user_icons).unwrap();
+        fs::write(user_icons.join("antigravity.png"), b"png").unwrap();
+        fs::write(user_icons.join("com.example.App.desktop.png"), b"png").unwrap();
+        fs::write(user_icons.join("tool.svg"), b"svg").unwrap();
+        let dirs = vec![dir.path().join("missing"), user_icons.clone()];
+
+        assert_eq!(
+            resolve_desktop_icon(Some(abs.to_str().unwrap()), "x.desktop", &dirs),
+            Some(IconSource::File(abs.clone()))
+        );
+        assert_eq!(
+            resolve_desktop_icon(Some(" firefox.png "), "firefox.desktop", &dirs),
+            Some(IconSource::ThemeName("firefox".into()))
+        );
+        assert_eq!(
+            resolve_desktop_icon(Some("org.gnome.Nautilus"), "n.desktop", &dirs),
+            Some(IconSource::ThemeName("org.gnome.Nautilus".into()))
+        );
+        assert_eq!(
+            resolve_desktop_icon(Some("antigravity"), "antigravity.desktop", &dirs),
+            Some(IconSource::File(user_icons.join("antigravity.png")))
+        );
+        assert_eq!(
+            resolve_desktop_icon(Some("tool.svg"), "tool.desktop", &dirs),
+            Some(IconSource::File(user_icons.join("tool.svg")))
+        );
+        assert_eq!(
+            resolve_desktop_icon(None, "com.example.App.desktop", &dirs),
+            Some(IconSource::File(
+                user_icons.join("com.example.App.desktop.png")
+            ))
+        );
+        assert_eq!(
+            resolve_desktop_icon(Some("  "), "antigravity.desktop", &dirs),
+            Some(IconSource::File(user_icons.join("antigravity.png")))
+        );
+        assert_eq!(resolve_desktop_icon(None, "none.desktop", &dirs), None);
+        assert_eq!(
+            resolve_desktop_icon(Some("/nope/missing.png"), "none.desktop", &dirs),
+            Some(IconSource::ThemeName("missing".into()))
         );
     }
 }
