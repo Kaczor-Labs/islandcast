@@ -8,6 +8,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[[bin]]
+name = "islandcast"
+path = "src/bin/islandcast.rs"
+
 [dependencies]
 islandcast-core = { workspace = true }
 serde = { version = "1", features = ["derive"] }

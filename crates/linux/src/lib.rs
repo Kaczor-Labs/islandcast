@@ -1,7 +1,7 @@
-//! Linux adapters for a Hyprland host: desktop entries, Hyprland IPC, the island's control
-//! socket, Wayland command-line tools and Omarchy's theme. Pure Rust: no GTK or Wayland headers.
-//! Nothing here starts a thread or a timer; every reader exposes its descriptor for the host's
-//! event loop.
+//! Linux adapters for a Hyprland host: desktop entries, Hyprland IPC, the island's socket,
+//! Wayland command-line tools and Omarchy's state. Pure Rust: no GTK or Wayland headers.
+//! Nothing here starts a background thread or a timer; every reader is nonblocking and
+//! exposes its descriptor for the host's event loop.
 
 pub mod desktop;
 pub mod hyprland;

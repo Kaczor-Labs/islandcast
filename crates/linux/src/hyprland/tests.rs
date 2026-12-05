@@ -88,6 +88,28 @@ fn dispatch_sends_one_line_and_reports_hyprlands_refusal() {
 }
 
 #[test]
+fn blur_enabled_reads_the_option_and_refuses_an_unknown_one() {
+    let (dir, server) = fake(
+        r#"{"option":"decoration:blur:enabled","int":1,"set":true}"#,
+        "j/getoption decoration:blur:enabled",
+    );
+    assert!(Hyprland::new(dir.path()).blur_enabled().unwrap());
+    server.join().unwrap();
+    let (dir, server) = fake(
+        r#"{"option":"decoration:blur:enabled","bool":false}"#,
+        "j/getoption decoration:blur:enabled",
+    );
+    assert!(!Hyprland::new(dir.path()).blur_enabled().unwrap());
+    server.join().unwrap();
+    let (dir, server) = fake("no such option", "j/getoption a:b");
+    let error = Hyprland::new(dir.path()).get_option_int("a:b").unwrap_err();
+    server.join().unwrap();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    let error = Hyprland::new(dir.path()).get_option_int("a b").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+#[test]
 fn instance_dir_refuses_signatures_that_leave_hypr() {
     let runtime = Path::new("/run/user/1000");
     assert_eq!(
@@ -153,6 +175,7 @@ fn parse_event_reads_known_events_and_keeps_commas_in_titles() {
             },
         ),
         ("fullscreen>>1", Event::Fullscreen { on: true }),
+        ("configreloaded>>", Event::ConfigReloaded),
         (
             "urgent>>5a1",
             Event::Other {
@@ -214,5 +237,33 @@ fn events_refuse_a_line_without_end() {
         }
     };
     assert_eq!(error.kind(), ErrorKind::InvalidData);
+    writer.join().unwrap().unwrap();
+}
+
+#[test]
+fn events_refuse_a_complete_line_over_the_limit_and_recover() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = UnixListener::bind(dir.path().join(".socket2.sock")).unwrap();
+    let mut events = Events::connect(dir.path()).unwrap();
+    let (mut hyprland, _) = listener.accept().unwrap();
+    let mut long = b"activewindow>>kitty,".to_vec();
+    long.resize(MAX_EVENT_LINE + 1, b'x');
+    long.extend_from_slice(b"\nworkspace>>3\n");
+    let writer = thread::spawn(move || hyprland.write_all(&long));
+    let mut seen = Vec::new();
+    let error = loop {
+        crate::tests::wait_readable(&events);
+        match events.drain() {
+            Ok(batch) => seen.extend(batch),
+            Err(error) => break error,
+        }
+    };
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(seen, []);
+    while seen.is_empty() {
+        crate::tests::wait_readable(&events);
+        seen.extend(events.drain().unwrap());
+    }
+    assert_eq!(seen, [Event::Workspace { name: "3".into() }]);
     writer.join().unwrap().unwrap();
 }

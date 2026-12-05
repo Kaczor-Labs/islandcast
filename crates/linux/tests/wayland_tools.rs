@@ -49,6 +49,10 @@ esac"#,
     ("bad", "slurp", r#"printf '0,0 10x10\n'"#),
     ("bad", "grim", "echo 'no output found' >&2; exit 1"),
     ("bad", "hyprpicker", r#"printf 'oops\n'"#),
+    // 200,000 bytes each way, past any pipe buffer, through the same tool chain.
+    ("big", "slurp", r#"printf '0,0 10x10\n'"#),
+    ("big", "grim", r#"head -c 200000 /dev/zero | tr '\000' x"#),
+    ("big", "tesseract", "cat"),
 ];
 
 fn tools(kind: &str) -> Tools {
@@ -103,6 +107,13 @@ fn recognize_region_pipes_grim_into_tesseract() {
     assert_eq!(tools("empty").recognize_region("eng").unwrap(), None);
     let error = tools("bad").recognize_region("eng").unwrap_err();
     assert!(error.to_string().contains("no output found"), "{error}");
+}
+
+#[test]
+fn recognize_region_moves_payloads_over_the_pipe_buffer() {
+    let text = tools("big").recognize_region("eng").unwrap().unwrap();
+    assert_eq!(text.len(), 200_000);
+    assert!(text.bytes().all(|byte| byte == b'x'));
 }
 
 #[test]

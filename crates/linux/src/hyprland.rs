@@ -143,6 +143,40 @@ impl Hyprland {
             .map_err(|error| io::Error::new(ErrorKind::InvalidData, error))
     }
 
+    /// The integer value of a configuration option, such as `decoration:blur:enabled`.
+    /// Boolean options read as 0 or 1.
+    ///
+    /// # Errors
+    ///
+    /// `request`'s errors, a name with whitespace, and an answer without an integer, which is
+    /// how Hyprland answers an unknown option.
+    pub fn get_option_int(&self, name: &str) -> io::Result<i64> {
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            return Err(io::Error::new(ErrorKind::InvalidInput, "bad option name"));
+        }
+        let value: serde_json::Value = self.json(&format!("j/getoption {name}"))?;
+        value
+            .get("int")
+            .and_then(serde_json::Value::as_i64)
+            .or_else(|| value.get("bool")?.as_bool().map(i64::from))
+            .ok_or_else(|| {
+                io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("{name} has no integer value"),
+                )
+            })
+    }
+
+    /// Whether Hyprland blurs behind translucent surfaces, which decides glass or solid.
+    ///
+    /// # Errors
+    ///
+    /// As for `get_option_int`.
+    pub fn blur_enabled(&self) -> io::Result<bool> {
+        self.get_option_int("decoration:blur:enabled")
+            .map(|value| value != 0)
+    }
+
     /// Runs `dispatch <dispatcher> <args>`, such as `("workspace", "2")`.
     ///
     /// # Errors
@@ -214,6 +248,8 @@ pub enum Event {
     Fullscreen {
         on: bool,
     },
+    /// Hyprland read its configuration again; options such as blur may have changed.
+    ConfigReloaded,
     /// An event this build does not name, kept whole.
     Other {
         name: String,
@@ -288,6 +324,7 @@ pub fn parse_event(line: &str) -> Option<Event> {
             address: address(data),
         },
         "fullscreen" => Event::Fullscreen { on: data == "1" },
+        "configreloaded" => Event::ConfigReloaded,
         _ => Event::Other {
             name: name.into(),
             data: data.into(),
@@ -300,8 +337,17 @@ pub fn parse_event(line: &str) -> Option<Event> {
 #[derive(Debug)]
 pub struct Events {
     stream: UnixStream,
+    /// The current line so far, never over `MAX_EVENT_LINE`.
     pending: Vec<u8>,
+    /// Inside a line already refused, until its newline.
+    skipping: bool,
+    /// Events parsed before a refusal, handed out by the next call.
+    ready: Vec<Event>,
 }
+
+/// The most bytes one `drain` reads, so a flood cannot hold the caller. The descriptor stays
+/// readable and the event loop calls again.
+const DRAIN_BUDGET: usize = 1024 * 1024;
 
 impl Events {
     /// # Errors
@@ -313,6 +359,8 @@ impl Events {
         Ok(Self {
             stream,
             pending: Vec::new(),
+            skipping: false,
+            ready: Vec::new(),
         })
     }
 
@@ -321,45 +369,63 @@ impl Events {
     ///
     /// # Errors
     ///
-    /// `UnexpectedEof` once Hyprland closes the socket, `InvalidData` for a line over
-    /// `MAX_EVENT_LINE`, and read errors.
+    /// `InvalidData` for a line over `MAX_EVENT_LINE`, complete or not; that line is dropped
+    /// and the next call goes on after it. `UnexpectedEof` once Hyprland closes the socket and
+    /// every event before the close was handed out. Read errors.
     pub fn drain(&mut self) -> io::Result<Vec<Event>> {
         let mut chunk = [0_u8; 8192];
-        let mut closed = false;
-        loop {
-            match self.stream.read(&mut chunk) {
-                Ok(0) => {
-                    closed = true;
-                    break;
+        let mut budget = DRAIN_BUDGET;
+        while budget > 0 {
+            let read = match self.stream.read(&mut chunk) {
+                Ok(0) if self.ready.is_empty() => {
+                    return Err(io::Error::new(
+                        ErrorKind::UnexpectedEof,
+                        "Hyprland closed its events",
+                    ));
                 }
-                Ok(read) => self.pending.extend_from_slice(&chunk[..read]),
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                 Err(error) => return Err(error),
+            };
+            budget = budget.saturating_sub(read);
+            if self.take(&chunk[..read]) {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "event line too long",
+                ));
             }
         }
-        let complete = self.pending.iter().rposition(|byte| *byte == b'\n');
-        let rest = complete.map_or(0, |end| end + 1);
-        let events: Vec<Event> = self.pending[..rest]
-            .split(|byte| *byte == b'\n')
-            .filter_map(|line| parse_event(&String::from_utf8_lossy(line)))
-            .collect();
-        self.pending.drain(..rest);
-        if self.pending.len() > MAX_EVENT_LINE {
-            self.pending.clear();
-            return Err(io::Error::new(
-                ErrorKind::InvalidData,
-                "event line too long",
-            ));
+        Ok(std::mem::take(&mut self.ready))
+    }
+
+    /// Splits `bytes` into lines and parses the complete ones. True when a line was too long.
+    fn take(&mut self, bytes: &[u8]) -> bool {
+        let mut too_long = false;
+        for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
+            let (body, ends) = match piece.split_last() {
+                Some((b'\n', body)) => (body, true),
+                _ => (piece, false),
+            };
+            if self.skipping {
+                self.skipping = !ends;
+                continue;
+            }
+            if self.pending.len() + body.len() > MAX_EVENT_LINE {
+                self.pending.clear();
+                self.skipping = !ends;
+                too_long = true;
+                continue;
+            }
+            self.pending.extend_from_slice(body);
+            if ends {
+                self.ready
+                    .extend(parse_event(&String::from_utf8_lossy(&self.pending)));
+                self.pending.clear();
+            }
         }
-        // Events read with the close go out first; the next call reports the close.
-        if closed && events.is_empty() {
-            return Err(io::Error::new(
-                ErrorKind::UnexpectedEof,
-                "Hyprland closed its events",
-            ));
-        }
-        Ok(events)
+        too_long
     }
 }
 
