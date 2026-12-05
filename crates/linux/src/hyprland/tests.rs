@@ -267,3 +267,194 @@ fn events_refuse_a_complete_line_over_the_limit_and_recover() {
     assert_eq!(seen, [Event::Workspace { name: "3".into() }]);
     writer.join().unwrap().unwrap();
 }
+
+fn window(floating: bool) -> Client {
+    Client {
+        address: "0xabc".into(),
+        floating,
+        at: [100, 100],
+        size: [800, 600],
+        monitor: 1,
+        ..Client::default()
+    }
+}
+
+fn screen() -> Monitor {
+    Monitor {
+        id: 1,
+        width: 2560,
+        height: 1600,
+        x: 1920,
+        y: 0,
+        scale: 2.0,
+        reserved: [0, 30, 0, 0],
+        ..Monitor::default()
+    }
+}
+
+fn plan(command: WindowCommand, floating: bool) -> Option<Vec<(String, String)>> {
+    window_plan(command, &window(floating), &screen()).map(|steps| {
+        steps
+            .into_iter()
+            .map(|(dispatcher, args)| (dispatcher.to_owned(), args))
+            .collect()
+    })
+}
+
+fn steps(list: &[(&str, &str)]) -> Option<Vec<(String, String)>> {
+    Some(
+        list.iter()
+            .map(|(d, a)| ((*d).to_owned(), (*a).to_owned()))
+            .collect(),
+    )
+}
+
+#[test]
+fn floating_windows_get_exact_geometry_inside_the_reserved_area() {
+    assert_eq!(
+        plan(WindowCommand::Region(Region::LeftHalf), true),
+        steps(&[
+            ("resizewindowpixel", "exact 640 770,address:0xabc"),
+            ("movewindowpixel", "exact 1920 30,address:0xabc"),
+        ])
+    );
+    assert_eq!(
+        plan(WindowCommand::Region(Region::BottomHalf), true),
+        steps(&[
+            ("resizewindowpixel", "exact 1280 385,address:0xabc"),
+            ("movewindowpixel", "exact 1920 415,address:0xabc"),
+        ])
+    );
+    assert_eq!(
+        plan(WindowCommand::Region(Region::Third(1)), true),
+        steps(&[
+            ("resizewindowpixel", "exact 427 770,address:0xabc"),
+            ("movewindowpixel", "exact 2346 30,address:0xabc"),
+        ])
+    );
+    assert_eq!(
+        plan(WindowCommand::Center, true),
+        steps(&[("movewindowpixel", "exact 2160 115,address:0xabc")])
+    );
+    assert_eq!(
+        plan(WindowCommand::MoveTo { x: 5, y: 6 }, true),
+        steps(&[("movewindowpixel", "exact 5 6,address:0xabc")])
+    );
+    assert_eq!(
+        plan(
+            WindowCommand::ResizeTo {
+                width: 300,
+                height: 200
+            },
+            true
+        ),
+        steps(&[("resizewindowpixel", "exact 300 200,address:0xabc")])
+    );
+    assert_eq!(plan(WindowCommand::Region(Region::Third(3)), true), None);
+    for (width, height) in [(0, 10), (10, -1)] {
+        assert_eq!(plan(WindowCommand::ResizeTo { width, height }, true), None);
+    }
+}
+
+#[test]
+fn tiled_windows_get_the_nearest_dispatcher_and_no_exact_geometry() {
+    for command in [
+        WindowCommand::Region(Region::RightHalf),
+        WindowCommand::Center,
+        WindowCommand::MoveTo { x: 0, y: 0 },
+        WindowCommand::ResizeTo {
+            width: 1,
+            height: 1,
+        },
+    ] {
+        assert_eq!(plan(command, false), None);
+    }
+    assert_eq!(
+        plan(WindowCommand::Focus, false),
+        steps(&[("focuswindow", "address:0xabc")])
+    );
+    assert_eq!(
+        plan(WindowCommand::Move(Direction::Left), false),
+        steps(&[("focuswindow", "address:0xabc"), ("movewindow", "l")])
+    );
+    assert_eq!(
+        plan(WindowCommand::Fullscreen, false),
+        steps(&[("focuswindow", "address:0xabc"), ("fullscreen", "0")])
+    );
+    assert_eq!(
+        plan(WindowCommand::Close, true),
+        steps(&[("closewindow", "address:0xabc")])
+    );
+    assert_eq!(
+        plan(WindowCommand::ToggleFloating, false),
+        steps(&[("togglefloating", "address:0xabc")])
+    );
+}
+
+#[test]
+fn a_rotated_monitor_swaps_its_logical_size() {
+    let rotated = Monitor {
+        width: 1600,
+        height: 2560,
+        transform: 1,
+        ..screen()
+    };
+    assert_eq!(usable_area(&rotated), (1920, 30, 1280, 770));
+    assert_eq!(usable_area(&screen()), (1920, 30, 1280, 770));
+    let odd_scale = Monitor {
+        scale: f64::INFINITY,
+        ..screen()
+    };
+    assert_eq!(usable_area(&odd_scale), (1920, 30, 2560, 1570));
+    let far = Monitor {
+        x: i32::MAX,
+        width: i32::MAX,
+        scale: 1.0,
+        reserved: [10, 0, 0, 0],
+        ..screen()
+    };
+    assert_eq!(usable_area(&far), (i32::MAX, 0, i32::MAX - 10, 1600));
+    let wide = Client {
+        floating: true,
+        ..window(true)
+    };
+    assert!(window_plan(WindowCommand::Region(Region::Third(2)), &wide, &far).is_some());
+    assert_eq!(
+        window_plan(WindowCommand::Focus, &Client::default(), &screen()),
+        None
+    );
+}
+
+#[test]
+fn run_plan_dispatches_in_order_and_stops_at_the_first_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = UnixListener::bind(dir.path().join(".socket.sock")).unwrap();
+    let server = thread::spawn(move || {
+        let mut seen = Vec::new();
+        for answer in ["ok", "Invalid dispatcher"] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 256];
+            let read = stream.read(&mut request).unwrap();
+            seen.push(String::from_utf8_lossy(&request[..read]).into_owned());
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+        seen
+    });
+    let plan = window_plan(
+        WindowCommand::Move(Direction::Up),
+        &window(false),
+        &screen(),
+    )
+    .unwrap();
+    let mut longer = plan.clone();
+    longer.push(("closewindow", "address:0xabc".to_owned()));
+    let error = Hyprland::new(dir.path()).run_plan(&longer).unwrap_err();
+    assert_eq!(error.to_string(), "Invalid dispatcher");
+    assert_eq!(
+        server.join().unwrap(),
+        vec![
+            "dispatch focuswindow address:0xabc",
+            "dispatch movewindow u"
+        ]
+    );
+}

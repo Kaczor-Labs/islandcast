@@ -3,10 +3,17 @@
 //! Nothing here starts a background thread or a timer; every reader is nonblocking and
 //! exposes its descriptor for the host's event loop.
 
+pub mod data_control;
+pub mod dbus_model;
 pub mod desktop;
 pub mod hyprland;
 pub mod ipc;
 pub mod omarchy;
+#[cfg(target_os = "linux")]
+pub mod process;
+pub mod system_monitor;
+#[cfg(target_os = "linux")]
+pub mod watch;
 pub mod wayland_tools;
 
 use std::ffi::OsStr;
@@ -42,6 +49,17 @@ mod tests {
     pub(crate) fn wait_readable(fd: &impl std::os::fd::AsFd) {
         use rustix::event::{PollFd, PollFlags, poll};
         poll(&mut [PollFd::new(fd, PollFlags::IN)], None).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    /// True when `fd` becomes readable within `millis`, so a broken test fails instead of hanging.
+    pub(crate) fn readable_within(fd: &impl std::os::fd::AsFd, millis: i64) -> bool {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let timeout = Timespec {
+            tv_sec: millis / 1000,
+            tv_nsec: (millis % 1000) * 1_000_000,
+        };
+        poll(&mut [PollFd::new(fd, PollFlags::IN)], Some(&timeout)).unwrap() > 0
     }
     use std::ffi::OsStr;
     use std::fs;

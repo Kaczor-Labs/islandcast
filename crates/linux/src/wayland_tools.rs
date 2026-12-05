@@ -2,15 +2,84 @@
 //! and `wl-paste`, text from a screen region through `slurp`, `grim` and `tesseract`, and a
 //! colour through `hyprpicker`. Each call blocks until its tool exits, so run it off the
 //! interface thread.
+//!
+//! Volume, brightness and the paste keystroke are built as a `Command` for the host to run as
+//! a `process::Job`: Omarchy's own scripts when they are installed, so its overlay shows the
+//! change, else `wpctl`, `brightnessctl` and `wtype`.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use islandcast_core::capture::{Color, ColorFormat};
 
+use crate::hyprland::Hyprland;
 use crate::which;
+
+/// One volume or brightness change. `Raise` and `Lower` are the tool's own step; `By` is a
+/// relative change in percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Raise,
+    Lower,
+    MuteToggle,
+    By(i32),
+}
+
+/// The step that takes the volume from `current` to `target` percent, as Set Volume needs
+/// with Omarchy's script, which only moves relative to the current level.
+pub fn volume_step(current: u32, target: u32) -> Option<Step> {
+    let change = i64::from(target) - i64::from(current);
+    (change != 0).then(|| Step::By(change.clamp(-1000, 1000) as i32))
+}
+
+/// The volume in percent from `pactl get-sink-volume` (the channels' average) or from
+/// `wpctl get-volume` (a fraction, `[MUTED]` ignored).
+pub fn parse_volume(output: &str) -> Option<u32> {
+    let line = output
+        .lines()
+        .find(|line| line.trim_start().starts_with("Volume:"))?;
+    let percents: Vec<u32> = line
+        .split_whitespace()
+        .filter_map(|word| word.strip_suffix('%')?.parse().ok())
+        .collect();
+    if !percents.is_empty() {
+        let sum: u64 = percents.iter().map(|value| u64::from(*value)).sum();
+        let count = percents.len() as u64;
+        return u32::try_from((sum + count / 2) / count).ok();
+    }
+    let fraction: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    (fraction.is_finite() && fraction >= 0.0).then(|| (fraction * 100.0).round() as u32)
+}
+
+/// Folders where `tesseract` may keep its language data: `TESSDATA_PREFIX` first, then the
+/// Arch and Debian locations.
+pub fn tessdata_dirs(prefix: Option<&OsStr>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(prefix) = prefix.filter(|prefix| !prefix.is_empty()) {
+        dirs.push(PathBuf::from(prefix));
+        dirs.push(Path::new(prefix).join("tessdata"));
+    }
+    dirs.extend(
+        [
+            "/usr/share/tessdata",
+            "/usr/share/tesseract-ocr/5/tessdata",
+            "/usr/share/tesseract-ocr/4.00/tessdata",
+        ]
+        .map(PathBuf::from),
+    );
+    dirs
+}
+
+/// Capture Text's default language: `eng+pol` when Polish data is installed, else `eng`.
+pub fn ocr_language(dirs: &[PathBuf]) -> &'static str {
+    if dirs.iter().any(|dir| dir.join("pol.traineddata").is_file()) {
+        "eng+pol"
+    } else {
+        "eng"
+    }
+}
 
 /// The `PATH` the tools are looked up on.
 #[derive(Clone, Debug)]
@@ -168,6 +237,110 @@ impl Tools {
         ))
     }
 
+    /// `recognize_region` in the default language of `ocr_language`.
+    ///
+    /// # Errors
+    ///
+    /// As for `recognize_region`.
+    pub fn recognize_region_default(&self) -> io::Result<Option<String>> {
+        let dirs = tessdata_dirs(std::env::var_os("TESSDATA_PREFIX").as_deref());
+        self.recognize_region(ocr_language(&dirs))
+    }
+
+    fn command(&self, name: &str, args: &[&str]) -> io::Result<Command> {
+        let mut command = Command::new(self.find(name)?);
+        command.args(args);
+        Ok(command)
+    }
+
+    /// `omarchy-audio-output-volume`, which also shows Omarchy's overlay, else `wpctl` on the
+    /// default sink, never above 100%.
+    ///
+    /// # Errors
+    ///
+    /// `By(0)`, or neither tool on `PATH`.
+    pub fn volume_command(&self, step: Step) -> io::Result<Command> {
+        if step == Step::By(0) {
+            return Err(io::Error::new(ErrorKind::InvalidInput, "no volume change"));
+        }
+        if let Ok(omarchy) = self.find("omarchy-audio-output-volume") {
+            let arg = match step {
+                Step::Raise => "raise".to_owned(),
+                Step::Lower => "lower".to_owned(),
+                Step::MuteToggle => "mute-toggle".to_owned(),
+                Step::By(change) => format!("{change:+}"),
+            };
+            let mut command = Command::new(omarchy);
+            command.arg(arg);
+            return Ok(command);
+        }
+        const SINK: &str = "@DEFAULT_AUDIO_SINK@";
+        let set = |amount: String| self.command("wpctl", &["set-volume", "-l", "1", SINK, &amount]);
+        match step {
+            Step::Raise => set("5%+".into()),
+            Step::Lower => set("5%-".into()),
+            Step::MuteToggle => self.command("wpctl", &["set-mute", SINK, "toggle"]),
+            Step::By(change) if change > 0 => set(format!("{change}%+")),
+            Step::By(change) => set(format!("{}%-", change.unsigned_abs())),
+        }
+    }
+
+    /// The command whose output `parse_volume` reads: `pactl`, else `wpctl`, in the C locale.
+    ///
+    /// # Errors
+    ///
+    /// Neither tool on `PATH`.
+    pub fn volume_read_command(&self) -> io::Result<Command> {
+        let mut command = self
+            .command("pactl", &["get-sink-volume", "@DEFAULT_SINK@"])
+            .or_else(|_| self.command("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]))?;
+        // `pactl` translates its labels and a locale may write a decimal comma.
+        command.env("LC_ALL", "C");
+        Ok(command)
+    }
+
+    /// `omarchy-brightness-display`, which also shows Omarchy's overlay, else `brightnessctl`,
+    /// both with `brightnessctl`'s `+N%` and `N%-`. `Raise` and `Lower` move 5%.
+    ///
+    /// # Errors
+    ///
+    /// `MuteToggle` or `By(0)`, or neither tool on `PATH`.
+    pub fn brightness_command(&self, step: Step) -> io::Result<Command> {
+        let change = match step {
+            Step::Raise => 5,
+            Step::Lower => -5,
+            Step::By(change) if change != 0 => change,
+            _ => {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "not a brightness change",
+                ));
+            }
+        };
+        let amount = if change > 0 {
+            format!("+{change}%")
+        } else {
+            format!("{}%-", change.unsigned_abs())
+        };
+        self.command("omarchy-brightness-display", &[&amount])
+            .or_else(|_| self.command("brightnessctl", &["set", &amount]))
+    }
+
+    /// Pastes into the focused window. On Omarchy, given its Hyprland, this dispatches
+    /// `o.universal_paste` and returns `None`; elsewhere, or when Hyprland refuses, it returns
+    /// `wtype -M ctrl v -m ctrl` for the host to run.
+    ///
+    /// # Errors
+    ///
+    /// The fallback is needed and `wtype` is not on `PATH`.
+    pub fn universal_paste(&self, omarchy: Option<&Hyprland>) -> io::Result<Option<Command>> {
+        if omarchy.is_some_and(|hyprland| hyprland.dispatch("o.universal_paste", "").is_ok()) {
+            return Ok(None);
+        }
+        self.command("wtype", &["-M", "ctrl", "v", "-m", "ctrl"])
+            .map(Some)
+    }
+
     /// The colour the user picks with `hyprpicker`, as `#RRGGBB` like the macOS eyedropper.
     /// `None` when the pick is cancelled.
     ///
@@ -202,3 +375,6 @@ fn failure(name: &str, output: &Output) -> io::Error {
         stderr.trim()
     ))
 }
+
+#[cfg(test)]
+mod tests;
