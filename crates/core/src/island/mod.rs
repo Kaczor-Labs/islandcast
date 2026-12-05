@@ -2,9 +2,13 @@
 
 pub mod activity;
 pub mod appearance;
+pub mod nav;
 pub mod notice;
+pub mod spring;
 
 pub use appearance::{Appearance, DisplayPolicy, PillOpacity, PillSize};
+pub use nav::{Esc, Nav, Root, View};
+pub use spring::Morph;
 
 use crate::{Display, Rect};
 

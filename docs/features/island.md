@@ -11,11 +11,17 @@ The Island settings page stores `islandAppearance` in settings.json. Unknown or 
 - **Resting pill opacity**: the tint's alpha. Subtle 0.45, Balanced 0.60 (default), Solid 0.82.
 - **Reset to Defaults** restores all three.
 
+On Linux the default display placement is Primary display (`Appearance::linux_default`), so a laptop alone shows the pill at first start. Linux writes all three fields, so the placement never reads back as the macOS default.
+
 On a built-in display the pill hangs just below the menu bar, clear of the camera housing. Activity can widen the pill but never narrow it below the chosen size. A change moves the pill at once, from a task of its own.
 
 The native shell uses the display placement and size from core and responds to AppKit display changes. One nonactivating panel provides the resting pill and the launcher. Settings can become key in its own titled window. The pill uses native glass on macOS 26 and newer. It uses a solid surface on older systems and when Reduce Transparency or Increase Contrast is on.
 
-Code: `native/Islandcast/Island` (native panel and event handlers), `crates/core/src/island` (placement and activity priority).
+Code: `native/Islandcast/Island` (native panel and event handlers), `crates/core/src/island` (placement, activity priority, the `Esc` stack in `nav.rs` and the morph curve in `spring.rs`).
+
+`Nav` is the open panel's `Esc` stack for every host. One `Esc` closes an open action menu, else clears the Launcher's search, else folds its list into the bar, else returns a full page to the Overview or Launcher that opened it, else closes the panel. A page opened straight from the pill or a command closes on `Esc`. Returning to the Launcher brings back the search that opened the page. Jumping between pages keeps the first origin. Opening the Overview or the Launcher starts it at rest.
+
+`spring::Morph` is the grow and shrink curve: OBSIDIAN's spring (response 0.44, damping fraction 0.86) up to its first peak, divided by that peak and stretched over 0.18 s or 0.12 s. It starts at 0, ends at exactly 1 and never goes back or past 1.
 
 ## Invariants
 
@@ -52,6 +58,17 @@ scripts/idle-measure.py --app tinycast --config history-on --config history-off 
 - Stock Tinycast cannot be isolated: it runs on its real data, and its History switch is set with `defaults` and put back afterwards.
 - Leave the Mac alone for the whole run (about four minutes per config). A result is `"valid": false` when input arrived after launch, another copy of the app was running, or the Mac's CPU was under 70% idle before or after a run (`top`'s whole-Mac figure; an untouched Mac reads about 80%, a build under 30%).
 - Results from every Mac go into the comment that starts with `<!-- idle-measurements -->` on issue #87.
+
+On Linux, `--linux` measures the GTK island (`--binary` defaults to `/usr/lib/islandcast/islandcast-ui`) through `/proc`, with no permission and no `sudo`:
+
+```sh
+scripts/idle-measure.py --linux --binary target/release/islandcast-ui --enforce-budgets
+```
+
+- One bare config, with `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR` in a fresh folder. The session's Wayland display stays reachable.
+- CPU is `utime + stime` from `/proc/<pid>/stat`, in clock ticks (`SC_CLK_TCK`, usually 100 Hz, so 10 ms is the smallest step). Wake-ups are voluntary plus nonvoluntary context switches summed over `/proc/<pid>/task/*/status`. A thread that exits takes its count with it. Memory is the highest `Rss` and `Pss` from `/proc/<pid>/smaps_rollup`, in MB of 2^20 bytes.
+- `--enforce-budgets` checks every run: G-idle-cpu (mean and highest second at most 0.0%), G-wake (at most 0 context switches a minute) and G-rss (highest `Rss` under 100 MB). The limit flags loosen them.
+- Linux has no idle wake-up counter and no portable input reading under Wayland, so `input_checked` is false. The machine's idle share comes from `/proc/stat`.
 
 ## Native host
 

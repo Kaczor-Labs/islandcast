@@ -44,7 +44,8 @@ The pill sits at the top centre of the first external display, with its bottom e
 - `system_monitor` in core, mac and the native app: [the System page and the pill's warning](docs/features/system-monitor.md).
 - `timer` in core, mac and the native app: [the island's countdown timer](docs/features/timer.md).
 - `alarm` in core, mac and the native app: [alarms on the island](docs/features/alarms.md).
-- `scripts/idle-measure.py`: measures idle CPU, wake-ups and memory of a release build ([how](docs/features/island.md#measuring-idle-cost)).
+- `packaging/linux`: [the Linux session files](docs/features/linux-platform.md#packaging): the systemd user unit, the Hyprland Lua file and bindings, and the Omarchy setup script.
+- `scripts/idle-measure.py`: measures idle CPU, wake-ups and memory of a release build, on macOS or with `--linux` ([how](docs/features/island.md#measuring-idle-cost)).
 - `docs/features`: one document per feature, with the rules that must not break.
 - `crates/core/src/window_management` and `crates/mac/src/window_management`: [window placement and shortcuts](docs/features/window-management.md).
 - `processes` in core and mac: [Kill Process](docs/features/processes.md), the launcher command that ends a running process.
@@ -67,6 +68,7 @@ python3 -B -m unittest scripts/test-paired-bench.py
 python3 -B -m unittest scripts/test-repo-guards.py
 python3 -B -m unittest scripts/test-hot-reload.py
 python3 -B -m unittest scripts/test-require-skills.py
+python3 -B packaging/linux/test-packaging.py
 python3 -B scripts/repo-guards.py
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
