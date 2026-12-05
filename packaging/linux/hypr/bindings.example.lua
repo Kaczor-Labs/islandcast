@@ -1,4 +1,4 @@
--- Islandcast's lines for ~/.config/hypr/bindings.lua on Omarchy 4.6. Copy them; this file is not loaded.
+-- Islandcast's lines for $XDG_CONFIG_HOME/hypr/bindings.lua on Omarchy 4.6. Copy them; this file is not loaded.
 dofile("/usr/share/islandcast/hypr/islandcast.lua")
 
 -- Launcher: Islandcast takes Omarchy's menu chord, and the root menu gets a chord of its own.
