@@ -7,9 +7,35 @@ use islandcast_core::alarm::{Alarm, Ringing, Spec as AlarmSpec};
 use islandcast_core::timer::{Clock as TimerClock, Spec as TimerSpec, State as TimerState, Timer};
 
 use crate::island::surface::SurfaceMode;
-use crate::pages::apply_surface_classes;
+use crate::pages::{apply_surface_classes, make_badge};
 use crate::style::Finish;
 use crate::style_tokens;
+
+pub struct TimerAlarmView {
+    pub root: gtk4::Box,
+    countdown_label: Option<gtk4::Label>,
+}
+
+impl TimerAlarmView {
+    pub fn update_countdown(&self, timer: &Timer, now: Duration) {
+        let Some(lbl) = &self.countdown_label else {
+            return;
+        };
+        let clock_str = format_timer_clock(timer, now);
+        lbl.set_text(&clock_str);
+    }
+}
+
+fn format_timer_clock(timer: &Timer, now: Duration) -> String {
+    match timer.state() {
+        TimerState::Idle => "00:00".to_owned(),
+        TimerState::Finished { .. } => "Done".to_owned(),
+        _ => timer
+            .remaining(now)
+            .map(|rem| TimerClock::new(rem).to_string())
+            .unwrap_or_else(|| "00:00".to_owned()),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimerAlarmTab {
@@ -43,6 +69,23 @@ pub fn build_timer_alarm_widget(
     surface: SurfaceMode,
     callbacks: TimerAlarmCallbacks,
 ) -> gtk4::Box {
+    build_timer_alarm_view(
+        tab, timer, timer_now, alarms, ringing, finish, surface, callbacks,
+    )
+    .root
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_timer_alarm_view(
+    tab: TimerAlarmTab,
+    timer: &Timer,
+    timer_now: Duration,
+    alarms: &[Alarm],
+    ringing: Option<&Ringing>,
+    finish: Finish,
+    surface: SurfaceMode,
+    callbacks: TimerAlarmCallbacks,
+) -> TimerAlarmView {
     let root = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_2);
     root.add_css_class("island");
     root.set_hexpand(true);
@@ -98,11 +141,7 @@ pub fn build_timer_alarm_widget(
         banner.set_margin_start(style_tokens::SPACE_3);
         banner.set_margin_end(style_tokens::SPACE_3);
 
-        let badge = gtk4::Label::new(Some("RINGING"));
-        badge.add_css_class("badge");
-        badge.add_css_class("warning");
-        badge.add_css_class("text-xs");
-        badge.add_css_class("tracking-wide");
+        let badge = make_badge("RINGING", Some("warning"));
         banner.append(&badge);
 
         let desc = match ring.label() {
@@ -121,6 +160,7 @@ pub fn build_timer_alarm_widget(
         let snooze = gtk4::Button::with_label("Snooze 5m");
         snooze.add_css_class("ic-ghost");
         snooze.add_css_class("text-xs");
+        snooze.set_valign(Align::Center);
         let on_snz = callbacks.on_snooze_alarm.clone();
         snooze.connect_clicked(move |_| on_snz());
         banner.append(&snooze);
@@ -128,17 +168,24 @@ pub fn build_timer_alarm_widget(
         let dismiss = gtk4::Button::with_label("Dismiss");
         dismiss.add_css_class("primary");
         dismiss.add_css_class("text-xs");
+        dismiss.set_valign(Align::Center);
         let on_dis = callbacks.on_dismiss_alarm.clone();
         dismiss.connect_clicked(move |_| on_dis());
         banner.append(&dismiss);
         root.append(&banner);
     }
 
-    match tab {
-        TimerAlarmTab::Timer => build_timer_body(&root, timer, timer_now, &callbacks),
-        TimerAlarmTab::Alarms => build_alarms_body(&root, alarms, &callbacks),
+    let countdown_label = match tab {
+        TimerAlarmTab::Timer => Some(build_timer_body(&root, timer, timer_now, &callbacks)),
+        TimerAlarmTab::Alarms => {
+            build_alarms_body(&root, alarms, &callbacks);
+            None
+        }
+    };
+    TimerAlarmView {
+        root,
+        countdown_label,
     }
-    root
 }
 
 fn build_timer_body(
@@ -146,25 +193,19 @@ fn build_timer_body(
     timer: &Timer,
     now: Duration,
     callbacks: &TimerAlarmCallbacks,
-) {
+) -> gtk4::Label {
     let body = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_3);
-    body.set_margin_start(style_tokens::SPACE_4);
-    body.set_margin_end(style_tokens::SPACE_4);
-    body.set_margin_bottom(style_tokens::SPACE_4);
+    body.set_margin_top(style_tokens::SPACE_1);
+    body.set_margin_start(style_tokens::SPACE_3);
+    body.set_margin_end(style_tokens::SPACE_3);
+    body.set_margin_bottom(style_tokens::SPACE_3);
     body.set_vexpand(true);
-    body.set_valign(Align::Center);
+    body.set_valign(Align::Start);
 
     let card = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_3);
     card.add_css_class("bento-tile");
 
-    let clock_str = match timer.state() {
-        TimerState::Idle => "00:00".to_owned(),
-        TimerState::Finished { .. } => "Done".to_owned(),
-        _ => timer
-            .remaining(now)
-            .map(|rem| TimerClock::new(rem).to_string())
-            .unwrap_or_else(|| "00:00".to_owned()),
-    };
+    let clock_str = format_timer_clock(timer, now);
     let big = gtk4::Label::new(Some(&clock_str));
     big.add_css_class("text-3xl");
     big.add_css_class("fw-bold");
@@ -248,12 +289,15 @@ fn build_timer_body(
 
     // Custom timer input
     let custom_row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+    custom_row.set_valign(Align::Center);
     let custom_entry = gtk4::Entry::new();
     custom_entry.add_css_class("ic-input");
     custom_entry.set_hexpand(true);
+    custom_entry.set_valign(Align::Center);
     custom_entry.set_placeholder_text(Some("Custom timer, e.g. 10m Tea or 1h 30m"));
     let start_btn = gtk4::Button::with_label("Start");
     start_btn.add_css_class("primary");
+    start_btn.set_valign(Align::Center);
     let err_lbl = gtk4::Label::new(None);
     err_lbl.add_css_class("text-xs");
     err_lbl.add_css_class("text-destructive");
@@ -287,19 +331,23 @@ fn build_timer_body(
 
     body.append(&card);
     root.append(&body);
+    big
 }
 
 fn build_alarms_body(root: &gtk4::Box, alarms: &[Alarm], callbacks: &TimerAlarmCallbacks) {
     let add_row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+    add_row.set_valign(Align::Center);
     add_row.set_margin_start(style_tokens::SPACE_3);
     add_row.set_margin_end(style_tokens::SPACE_3);
 
     let entry = gtk4::Entry::new();
     entry.add_css_class("ic-input");
     entry.set_hexpand(true);
+    entry.set_valign(Align::Center);
     entry.set_placeholder_text(Some("Add alarm, e.g. 07:30 Standup weekdays"));
     let add_btn = gtk4::Button::with_label("Add");
     add_btn.add_css_class("primary");
+    add_btn.set_valign(Align::Center);
     let err_lbl = gtk4::Label::new(None);
     err_lbl.add_css_class("text-xs");
     err_lbl.add_css_class("text-destructive");
@@ -401,5 +449,6 @@ fn build_alarms_body(root: &gtk4::Box, alarms: &[Alarm], callbacks: &TimerAlarmC
         .hexpand(true)
         .child(&list)
         .build();
+    scroll.set_margin_bottom(style_tokens::SPACE_3);
     root.append(&scroll);
 }

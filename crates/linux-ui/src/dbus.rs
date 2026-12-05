@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gio::prelude::*;
 use glib::VariantClass;
@@ -40,6 +40,7 @@ struct Inner {
     hardware_subs: Vec<gio::SignalSubscription>,
     hardware_watching: bool,
     mpris_players: BTreeMap<String, MprisState>,
+    mpris_owners: BTreeMap<String, String>,
     active_mpris: Option<String>,
     hardware: HardwareSnapshot,
     bluez_devices: BTreeMap<String, BluezDevice>,
@@ -61,6 +62,7 @@ impl DbusHost {
             hardware_subs: Vec::new(),
             hardware_watching: false,
             mpris_players: BTreeMap::new(),
+            mpris_owners: BTreeMap::new(),
             active_mpris: None,
             hardware: HardwareSnapshot::default(),
             bluez_devices: BTreeMap::new(),
@@ -247,20 +249,29 @@ fn attach_session_bus(inner: &Rc<RefCell<Inner>>, conn: gio::DBusConnection) {
         Some("org.freedesktop.DBus"),
         Some("NameOwnerChanged"),
         Some("/org/freedesktop/DBus"),
-        None,
-        gio::DBusSignalFlags::NONE,
+        Some("org.mpris.MediaPlayer2"),
+        gio::DBusSignalFlags::MATCH_ARG0_NAMESPACE,
         move |sig| {
             let params = sig.parameters;
-            if params.n_children() < 3 {
+            let (Some(name_v), Some(old_v), Some(new_v)) = (
+                variant_child(params, 0),
+                variant_child(params, 1),
+                variant_child(params, 2),
+            ) else {
                 return;
-            }
-            let name = params.child_value(0).str().unwrap_or_default().to_owned();
-            let new_owner = params.child_value(2).str().unwrap_or_default().to_owned();
+            };
+            let name = name_v.str().unwrap_or_default().to_owned();
+            let old_owner = old_v.str().unwrap_or_default().to_owned();
+            let new_owner = new_v.str().unwrap_or_default().to_owned();
             if !is_mpris_name(&name) {
                 return;
             }
             if new_owner.is_empty() {
                 let mut st = inner_names.borrow_mut();
+                if !old_owner.is_empty() {
+                    st.mpris_owners.remove(&old_owner);
+                }
+                st.mpris_owners.retain(|_, v| v != &name);
                 st.mpris_players.remove(&name);
                 reselect_mpris(&mut st);
                 let current = current_mpris_locked(&st);
@@ -268,6 +279,14 @@ fn attach_session_bus(inner: &Rc<RefCell<Inner>>, conn: gio::DBusConnection) {
                 drop(st);
                 cb(current);
             } else {
+                {
+                    let mut st = inner_names.borrow_mut();
+                    if !old_owner.is_empty() {
+                        st.mpris_owners.remove(&old_owner);
+                    }
+                    st.mpris_owners.retain(|_, v| v != &name);
+                    st.mpris_owners.insert(new_owner, name.clone());
+                }
                 fetch_mpris_props(&inner_names, &conn_names, name);
             }
         },
@@ -284,33 +303,67 @@ fn attach_session_bus(inner: &Rc<RefCell<Inner>>, conn: gio::DBusConnection) {
         gio::DBusSignalFlags::NONE,
         move |sig| {
             let params = sig.parameters;
-            if params.n_children() < 3 {
+            let (Some(changed_v), Some(inv_v)) =
+                (variant_child(params, 1), variant_child(params, 2))
+            else {
                 return;
-            }
+            };
             let sender = sig.sender_name;
-            let changed = variant_to_props(&params.child_value(1));
-            let invalidated = variant_to_strings(&params.child_value(2));
+            let changed = variant_to_props(&changed_v);
+            let invalidated = variant_to_strings(&inv_v);
+            let now = Instant::now();
             let mut st = inner_props.borrow_mut();
-            let key = st
-                .mpris_players
-                .keys()
-                .find(|k| k.as_str() == sender)
-                .cloned()
-                .or_else(|| st.active_mpris.clone());
+            let key = resolve_mpris_sender(&st.mpris_owners, &st.mpris_players, sender);
             if let Some(bus_name) = key {
+                let mut need_pos_fetch = false;
                 if let Some(entry) = st.mpris_players.get_mut(&bus_name) {
-                    entry.player.apply(&changed, &invalidated);
-                    entry.updated_at = Instant::now();
+                    need_pos_fetch =
+                        apply_mpris_properties_changed(entry, &changed, &invalidated, now);
                 }
                 reselect_mpris(&mut st);
                 let current = current_mpris_locked(&st);
                 let cb = st.callbacks.on_mpris.clone();
                 drop(st);
                 cb(current);
+                if need_pos_fetch {
+                    fetch_mpris_position(&inner_props, &conn_props, bus_name);
+                }
             } else {
                 drop(st);
                 discover_mpris_players(&inner_props, &conn_props);
             }
+        },
+    );
+
+    let inner_seek = inner.clone();
+    let sub_seek = conn.subscribe_to_signal(
+        None,
+        Some("org.mpris.MediaPlayer2.Player"),
+        Some("Seeked"),
+        Some("/org/mpris/MediaPlayer2"),
+        None,
+        gio::DBusSignalFlags::NONE,
+        move |sig| {
+            let Some(pos_v) = variant_child(sig.parameters, 0) else {
+                return;
+            };
+            let Some(pos_us) = pos_v.get::<i64>() else {
+                return;
+            };
+            let mut st = inner_seek.borrow_mut();
+            let Some(bus_name) =
+                resolve_mpris_sender(&st.mpris_owners, &st.mpris_players, sig.sender_name)
+            else {
+                return;
+            };
+            if let Some(entry) = st.mpris_players.get_mut(&bus_name) {
+                entry.player.position = Some(Duration::from_micros(pos_us.max(0) as u64));
+                entry.updated_at = Instant::now();
+            }
+            let current = current_mpris_locked(&st);
+            let cb = st.callbacks.on_mpris.clone();
+            drop(st);
+            cb(current);
         },
     );
 
@@ -319,6 +372,7 @@ fn attach_session_bus(inner: &Rc<RefCell<Inner>>, conn: gio::DBusConnection) {
         st.session = Some(conn.clone());
         st.session_subs.push(sub_owner);
         st.session_subs.push(sub_props);
+        st.session_subs.push(sub_seek);
     }
 
     discover_mpris_players(inner, &conn);
@@ -341,16 +395,125 @@ fn discover_mpris_players(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnection
             let Ok(reply) = res else {
                 return;
             };
-            if reply.n_children() < 1 {
+            let Some(names_v) = variant_child(&reply, 0) else {
                 return;
-            }
-            for name in variant_to_strings(&reply.child_value(0)) {
+            };
+            for name in variant_to_strings(&names_v) {
                 if is_mpris_name(&name) {
+                    fetch_mpris_owner(&inner_cb, &conn_cb, name.clone());
                     fetch_mpris_props(&inner_cb, &conn_cb, name);
                 }
             }
         },
     );
+}
+
+fn fetch_mpris_owner(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnection, bus_name: String) {
+    let inner_cb = inner.clone();
+    let params = (bus_name.as_str(),).to_variant();
+    conn.call(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        Some(&params),
+        None,
+        gio::DBusCallFlags::NONE,
+        2000,
+        gio::Cancellable::NONE,
+        move |res| {
+            let Ok(reply) = res else {
+                return;
+            };
+            let Some(owner_v) = variant_child(&reply, 0) else {
+                return;
+            };
+            if let Some(owner) = owner_v.str().filter(|s| !s.is_empty()) {
+                let mut st = inner_cb.borrow_mut();
+                st.mpris_owners.retain(|_, v| v != &bus_name);
+                st.mpris_owners.insert(owner.to_owned(), bus_name);
+            }
+        },
+    );
+}
+
+fn fetch_mpris_position(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnection, bus_name: String) {
+    let inner_cb = inner.clone();
+    let dest = bus_name.clone();
+    let params = ("org.mpris.MediaPlayer2.Player", "Position").to_variant();
+    conn.call(
+        Some(&dest),
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(&params),
+        None,
+        gio::DBusCallFlags::NONE,
+        2000,
+        gio::Cancellable::NONE,
+        move |res| {
+            let Ok(reply) = res else {
+                return;
+            };
+            let Some(outer) = variant_child(&reply, 0) else {
+                return;
+            };
+            let val = variant_to_value(&outer);
+            let pos_us = match unwrap_variant(&val) {
+                Value::I64(us) => Some(*us),
+                Value::U64(us) => Some(*us as i64),
+                _ => None,
+            };
+            let Some(us) = pos_us else {
+                return;
+            };
+            let mut st = inner_cb.borrow_mut();
+            if let Some(entry) = st.mpris_players.get_mut(&bus_name) {
+                entry.player.position = Some(Duration::from_micros(us.max(0) as u64));
+                entry.updated_at = Instant::now();
+            }
+            let current = current_mpris_locked(&st);
+            let cb = st.callbacks.on_mpris.clone();
+            drop(st);
+            cb(current);
+        },
+    );
+}
+
+pub(crate) fn resolve_mpris_sender(
+    owners: &BTreeMap<String, String>,
+    players: &BTreeMap<String, MprisState>,
+    sender: &str,
+) -> Option<String> {
+    if let Some(bus_name) = owners.get(sender) {
+        return Some(bus_name.clone());
+    }
+    players.contains_key(sender).then(|| sender.to_owned())
+}
+
+pub(crate) fn apply_mpris_properties_changed(
+    entry: &mut MprisState,
+    changed: &Props,
+    invalidated: &[String],
+    now: Instant,
+) -> bool {
+    let prev_track_id = entry.player.track.id.clone();
+    let has_explicit_pos = changed.contains_key("Position");
+    if !has_explicit_pos
+        && let Some(pos) = entry
+            .player
+            .position_after(now.saturating_duration_since(entry.updated_at))
+    {
+        entry.player.position = Some(pos);
+    }
+    entry.player.apply(changed, invalidated);
+    let track_changed = entry.player.track.id != prev_track_id;
+    let need_pos_fetch = track_changed && !has_explicit_pos;
+    if need_pos_fetch {
+        entry.player.position = Some(Duration::ZERO);
+    }
+    entry.updated_at = now;
+    need_pos_fetch
 }
 
 fn fetch_mpris_props(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnection, bus_name: String) {
@@ -372,10 +535,10 @@ fn fetch_mpris_props(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnection, bus
             let Ok(reply) = res else {
                 return;
             };
-            if reply.n_children() < 1 {
+            let Some(props_v) = variant_child(&reply, 0) else {
                 return;
-            }
-            let props = variant_to_props(&reply.child_value(0));
+            };
+            let props = variant_to_props(&props_v);
             let player = Player::from_props(&props);
             let mut st = inner_cb.borrow_mut();
             st.mpris_players.insert(
@@ -430,9 +593,8 @@ fn attach_system_bus(inner: &Rc<RefCell<Inner>>, conn: gio::DBusConnection) {
         None,
         gio::DBusSignalFlags::NONE,
         move |sig| {
-            let params = sig.parameters;
-            if params.n_children() >= 1
-                && let Some(false) = params.child_value(0).get::<bool>()
+            if let Some(flag) = variant_child(sig.parameters, 0)
+                && let Some(false) = flag.get::<bool>()
             {
                 let cb = inner_sleep.borrow().callbacks.on_resume_from_sleep.clone();
                 cb();
@@ -462,12 +624,14 @@ fn attach_hardware_signals(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnectio
         Some("org.freedesktop.UPower.Device"),
         gio::DBusSignalFlags::NONE,
         move |sig| {
-            let params = sig.parameters;
-            if params.n_children() < 3 {
+            let (Some(changed_v), Some(inv_v)) = (
+                variant_child(sig.parameters, 1),
+                variant_child(sig.parameters, 2),
+            ) else {
                 return;
-            }
-            let changed = variant_to_props(&params.child_value(1));
-            let invalidated = variant_to_strings(&params.child_value(2));
+            };
+            let changed = variant_to_props(&changed_v);
+            let invalidated = variant_to_strings(&inv_v);
             let mut st = inner_bat.borrow_mut();
             let bat = st.hardware.battery.get_or_insert_with(Battery::default);
             bat.apply(&changed, &invalidated);
@@ -485,11 +649,10 @@ fn attach_hardware_signals(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnectio
         Some("org.freedesktop.UPower.PowerProfiles"),
         gio::DBusSignalFlags::NONE,
         move |sig| {
-            let params = sig.parameters;
-            if params.n_children() < 2 {
+            let Some(changed_v) = variant_child(sig.parameters, 1) else {
                 return;
-            }
-            let changed = variant_to_props(&params.child_value(1));
+            };
+            let changed = variant_to_props(&changed_v);
             let mut st = inner_pp.borrow_mut();
             apply_power_profile_props(&mut st.hardware, &changed);
             emit_hardware(&mut st);
@@ -506,12 +669,14 @@ fn attach_hardware_signals(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnectio
         None,
         gio::DBusSignalFlags::NONE,
         move |sig| {
-            let params = sig.parameters;
-            if params.n_children() < 2 {
+            let (Some(path_v), Some(ifaces_v)) = (
+                variant_child(sig.parameters, 0),
+                variant_child(sig.parameters, 1),
+            ) else {
                 return;
-            }
-            let obj_path = params.child_value(0).str().unwrap_or_default().to_owned();
-            let ifaces = variant_to_interfaces(&params.child_value(1));
+            };
+            let obj_path = path_v.str().unwrap_or_default().to_owned();
+            let ifaces = variant_to_interfaces(&ifaces_v);
             let mut st = inner_bz_add.borrow_mut();
             if let Some(dev) = BluezDevice::from_interfaces(&obj_path, &ifaces) {
                 st.bluez_devices.insert(obj_path, dev);
@@ -529,12 +694,14 @@ fn attach_hardware_signals(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnectio
         None,
         gio::DBusSignalFlags::NONE,
         move |sig| {
-            let params = sig.parameters;
-            if params.n_children() < 2 {
+            let (Some(path_v), Some(rem_v)) = (
+                variant_child(sig.parameters, 0),
+                variant_child(sig.parameters, 1),
+            ) else {
                 return;
-            }
-            let obj_path = params.child_value(0).str().unwrap_or_default().to_owned();
-            let removed = variant_to_strings(&params.child_value(1));
+            };
+            let obj_path = path_v.str().unwrap_or_default().to_owned();
+            let removed = variant_to_strings(&rem_v);
             let mut st = inner_bz_rem.borrow_mut();
             if removed.iter().any(|i| i == "org.bluez.Device1") {
                 st.bluez_devices.remove(&obj_path);
@@ -554,17 +721,20 @@ fn attach_hardware_signals(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnectio
         None,
         gio::DBusSignalFlags::NONE,
         move |sig| {
-            let params = sig.parameters;
-            if params.n_children() < 3 {
+            let (Some(iface_v), Some(changed_v), Some(inv_v)) = (
+                variant_child(sig.parameters, 0),
+                variant_child(sig.parameters, 1),
+                variant_child(sig.parameters, 2),
+            ) else {
                 return;
-            }
+            };
             let path = sig.object_path;
-            let iface = params.child_value(0).str().unwrap_or_default().to_owned();
+            let iface = iface_v.str().unwrap_or_default().to_owned();
             if iface != "org.bluez.Device1" && iface != "org.bluez.Battery1" {
                 return;
             }
-            let changed = variant_to_props(&params.child_value(1));
-            let invalidated = variant_to_strings(&params.child_value(2));
+            let changed = variant_to_props(&changed_v);
+            let invalidated = variant_to_strings(&inv_v);
             let mut st = inner_bz_props.borrow_mut();
             if let Some(dev) = st.bluez_devices.get_mut(path) {
                 dev.apply(&iface, &changed, &invalidated);
@@ -583,12 +753,14 @@ fn attach_hardware_signals(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnectio
         None,
         gio::DBusSignalFlags::NONE,
         move |sig| {
-            let params = sig.parameters;
-            if params.n_children() < 2 {
+            let (Some(path_v), Some(ifaces_v)) = (
+                variant_child(sig.parameters, 0),
+                variant_child(sig.parameters, 1),
+            ) else {
                 return;
-            }
-            let obj_path = params.child_value(0).str().unwrap_or_default().to_owned();
-            let ifaces = variant_to_interfaces(&params.child_value(1));
+            };
+            let obj_path = path_v.str().unwrap_or_default().to_owned();
+            let ifaces = variant_to_interfaces(&ifaces_v);
             let mut st = inner_ud_add.borrow_mut();
             st.udisks_objects
                 .entry(obj_path)
@@ -607,12 +779,14 @@ fn attach_hardware_signals(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnectio
         None,
         gio::DBusSignalFlags::NONE,
         move |sig| {
-            let params = sig.parameters;
-            if params.n_children() < 2 {
+            let (Some(path_v), Some(rem_v)) = (
+                variant_child(sig.parameters, 0),
+                variant_child(sig.parameters, 1),
+            ) else {
                 return;
-            }
-            let obj_path = params.child_value(0).str().unwrap_or_default().to_owned();
-            let removed = variant_to_strings(&params.child_value(1));
+            };
+            let obj_path = path_v.str().unwrap_or_default().to_owned();
+            let removed = variant_to_strings(&rem_v);
             let mut st = inner_ud_rem.borrow_mut();
             if let Some(ifaces) = st.udisks_objects.get_mut(&obj_path) {
                 for r in &removed {
@@ -654,9 +828,9 @@ fn attach_hardware_signals(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnectio
         gio::Cancellable::NONE,
         move |res| {
             if let Ok(reply) = res
-                && reply.n_children() >= 1
+                && let Some(v0) = variant_child(&reply, 0)
             {
-                let props = variant_to_props(&reply.child_value(0));
+                let props = variant_to_props(&v0);
                 let mut st = inner_init_bat.borrow_mut();
                 st.hardware.battery = Some(Battery::from_props(&props));
                 emit_hardware(&mut st);
@@ -677,9 +851,9 @@ fn attach_hardware_signals(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnectio
         gio::Cancellable::NONE,
         move |res| {
             if let Ok(reply) = res
-                && reply.n_children() >= 1
+                && let Some(v0) = variant_child(&reply, 0)
             {
-                let props = variant_to_props(&reply.child_value(0));
+                let props = variant_to_props(&v0);
                 let mut st = inner_init_pp.borrow_mut();
                 apply_power_profile_props(&mut st.hardware, &props);
                 emit_hardware(&mut st);
@@ -700,9 +874,9 @@ fn attach_hardware_signals(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnectio
         gio::Cancellable::NONE,
         move |res| {
             if let Ok(reply) = res
-                && reply.n_children() >= 1
+                && let Some(v0) = variant_child(&reply, 0)
             {
-                let objects = variant_to_objects(&reply.child_value(0));
+                let objects = variant_to_objects(&v0);
                 let mut st = inner_init_bz.borrow_mut();
                 st.bluez_devices.clear();
                 for (path, ifaces) in objects {
@@ -728,9 +902,9 @@ fn attach_hardware_signals(inner: &Rc<RefCell<Inner>>, conn: &gio::DBusConnectio
         gio::Cancellable::NONE,
         move |res| {
             if let Ok(reply) = res
-                && reply.n_children() >= 1
+                && let Some(v0) = variant_child(&reply, 0)
             {
-                let objects = variant_to_objects(&reply.child_value(0));
+                let objects = variant_to_objects(&v0);
                 let mut st = inner_init_ud.borrow_mut();
                 st.udisks_objects = objects;
                 sync_udisks(&mut st);
@@ -792,6 +966,17 @@ fn emit_hardware(st: &mut Inner) {
     cb(snap);
 }
 
+fn variant_len(v: &glib::Variant) -> usize {
+    if v.is_container() { v.n_children() } else { 0 }
+}
+
+fn variant_child(v: &glib::Variant, idx: usize) -> Option<glib::Variant> {
+    if !v.is_container() {
+        return None;
+    }
+    v.try_child_value(idx)
+}
+
 pub fn variant_to_value(v: &glib::Variant) -> Value {
     match v.classify() {
         VariantClass::Boolean => Value::Bool(v.get::<bool>().unwrap_or(false)),
@@ -807,29 +992,39 @@ pub fn variant_to_value(v: &glib::Variant) -> Value {
             Value::Str(v.str().unwrap_or_default().to_owned())
         }
         VariantClass::ObjectPath => Value::ObjectPath(v.str().unwrap_or_default().to_owned()),
-        VariantClass::Variant => Value::Variant(Box::new(variant_to_value(&v.child_value(0)))),
+        VariantClass::Variant => variant_child(v, 0)
+            .map(|inner| Value::Variant(Box::new(variant_to_value(&inner))))
+            .unwrap_or_else(|| Value::Str(String::new())),
         VariantClass::Array => {
             let ty = v.type_().as_str();
+            let len = variant_len(v);
             if ty == "ay" {
-                let mut bytes = Vec::with_capacity(v.n_children());
-                for idx in 0..v.n_children() {
-                    bytes.push(v.child_value(idx).get::<u8>().unwrap_or(0));
+                let mut bytes = Vec::with_capacity(len);
+                for idx in 0..len {
+                    if let Some(c) = variant_child(v, idx) {
+                        bytes.push(c.get::<u8>().unwrap_or(0));
+                    }
                 }
                 return Value::Bytes(bytes);
             }
             if ty.starts_with("a{") {
                 return Value::Dict(variant_to_props(v));
             }
-            let mut items = Vec::with_capacity(v.n_children());
-            for idx in 0..v.n_children() {
-                items.push(variant_to_value(&v.child_value(idx)));
+            let mut items = Vec::with_capacity(len);
+            for idx in 0..len {
+                if let Some(c) = variant_child(v, idx) {
+                    items.push(variant_to_value(&c));
+                }
             }
             Value::Array(items)
         }
         VariantClass::Tuple | VariantClass::DictEntry => {
-            let mut items = Vec::with_capacity(v.n_children());
-            for idx in 0..v.n_children() {
-                items.push(variant_to_value(&v.child_value(idx)));
+            let len = variant_len(v);
+            let mut items = Vec::with_capacity(len);
+            for idx in 0..len {
+                if let Some(c) = variant_child(v, idx) {
+                    items.push(variant_to_value(&c));
+                }
             }
             Value::Array(items)
         }
@@ -839,12 +1034,12 @@ pub fn variant_to_value(v: &glib::Variant) -> Value {
 
 pub fn variant_to_props(v: &glib::Variant) -> Props {
     let mut props = Props::new();
-    for idx in 0..v.n_children() {
-        let entry = v.child_value(idx);
-        if entry.n_children() >= 2 {
-            let key = entry.child_value(0).str().unwrap_or_default().to_owned();
-            let val = variant_to_value(&entry.child_value(1));
-            props.insert(key, val);
+    for idx in 0..variant_len(v) {
+        if let Some(entry) = variant_child(v, idx)
+            && let (Some(k), Some(val_v)) = (variant_child(&entry, 0), variant_child(&entry, 1))
+            && let Some(key) = k.str()
+        {
+            props.insert(key.to_owned(), variant_to_value(&val_v));
         }
     }
     props
@@ -852,12 +1047,12 @@ pub fn variant_to_props(v: &glib::Variant) -> Props {
 
 fn variant_to_interfaces(v: &glib::Variant) -> Interfaces {
     let mut ifaces = Interfaces::new();
-    for idx in 0..v.n_children() {
-        let entry = v.child_value(idx);
-        if entry.n_children() >= 2 {
-            let iface_name = entry.child_value(0).str().unwrap_or_default().to_owned();
-            let props = variant_to_props(&entry.child_value(1));
-            ifaces.insert(iface_name, props);
+    for idx in 0..variant_len(v) {
+        if let Some(entry) = variant_child(v, idx)
+            && let (Some(k), Some(p)) = (variant_child(&entry, 0), variant_child(&entry, 1))
+            && let Some(iface_name) = k.str()
+        {
+            ifaces.insert(iface_name.to_owned(), variant_to_props(&p));
         }
     }
     ifaces
@@ -865,20 +1060,20 @@ fn variant_to_interfaces(v: &glib::Variant) -> Interfaces {
 
 fn variant_to_objects(v: &glib::Variant) -> Objects {
     let mut objects = Objects::new();
-    for idx in 0..v.n_children() {
-        let entry = v.child_value(idx);
-        if entry.n_children() >= 2 {
-            let obj_path = entry.child_value(0).str().unwrap_or_default().to_owned();
-            let ifaces = variant_to_interfaces(&entry.child_value(1));
-            objects.insert(obj_path, ifaces);
+    for idx in 0..variant_len(v) {
+        if let Some(entry) = variant_child(v, idx)
+            && let (Some(k), Some(i)) = (variant_child(&entry, 0), variant_child(&entry, 1))
+            && let Some(obj_path) = k.str()
+        {
+            objects.insert(obj_path.to_owned(), variant_to_interfaces(&i));
         }
     }
     objects
 }
 
 fn variant_to_strings(v: &glib::Variant) -> Vec<String> {
-    (0..v.n_children())
-        .filter_map(|i| v.child_value(i).str().map(str::to_owned))
+    (0..variant_len(v))
+        .filter_map(|i| variant_child(v, i)?.str().map(str::to_owned))
         .collect()
 }
 
@@ -897,5 +1092,79 @@ mod tests {
         let player = Player::from_props(&props);
         assert_eq!(player.status, PlaybackStatus::Playing);
         assert!(player.can_go_next);
+    }
+
+    #[test]
+    fn malformed_scalar_variants_return_empty_without_abort() {
+        let scalar = 42_i32.to_variant();
+        assert!(variant_to_props(&scalar).is_empty());
+        assert!(variant_to_strings(&scalar).is_empty());
+        assert!(variant_to_interfaces(&scalar).is_empty());
+        assert!(variant_to_objects(&scalar).is_empty());
+        assert_eq!(variant_to_value(&scalar), Value::I32(42));
+    }
+
+    #[test]
+    fn mpris_sender_routes_by_unique_owner_across_multiple_players() {
+        let mut owners = BTreeMap::new();
+        owners.insert(
+            ":1.42".to_owned(),
+            "org.mpris.MediaPlayer2.spotify".to_owned(),
+        );
+        owners.insert(":1.99".to_owned(), "org.mpris.MediaPlayer2.mpv".to_owned());
+        let players = BTreeMap::new();
+        assert_eq!(
+            resolve_mpris_sender(&owners, &players, ":1.42").as_deref(),
+            Some("org.mpris.MediaPlayer2.spotify")
+        );
+        assert_eq!(
+            resolve_mpris_sender(&owners, &players, ":1.99").as_deref(),
+            Some("org.mpris.MediaPlayer2.mpv")
+        );
+        assert_eq!(resolve_mpris_sender(&owners, &players, ":1.unknown"), None);
+    }
+
+    #[test]
+    fn mpris_properties_changed_folds_position_before_pause_and_resets_on_track_change() {
+        let t0 = Instant::now();
+        let mut init_props = Props::new();
+        init_props.insert("PlaybackStatus".into(), Value::Str("Playing".into()));
+        init_props.insert("Position".into(), Value::I64(10_000_000)); // 10s
+        let mut meta = Props::new();
+        meta.insert("mpris:trackid".into(), Value::ObjectPath("/track/1".into()));
+        init_props.insert("Metadata".into(), Value::Dict(meta));
+
+        let mut entry = MprisState {
+            bus_name: "org.mpris.MediaPlayer2.spotify".into(),
+            player: Player::from_props(&init_props),
+            updated_at: t0,
+        };
+
+        // 5 seconds later, player pauses without sending Position: must fold 10s + 5s = 15s.
+        let mut pause_props = Props::new();
+        pause_props.insert("PlaybackStatus".into(), Value::Str("Paused".into()));
+        let need_fetch = apply_mpris_properties_changed(
+            &mut entry,
+            &pause_props,
+            &[],
+            t0 + Duration::from_secs(5),
+        );
+        assert!(!need_fetch);
+        assert_eq!(entry.player.status, PlaybackStatus::Paused);
+        assert_eq!(entry.player.position, Some(Duration::from_secs(15)));
+
+        // Track changes without Position: must reset to 0 and request async Position fetch.
+        let mut next_meta = Props::new();
+        next_meta.insert("mpris:trackid".into(), Value::ObjectPath("/track/2".into()));
+        let mut track_props = Props::new();
+        track_props.insert("Metadata".into(), Value::Dict(next_meta));
+        let need_fetch = apply_mpris_properties_changed(
+            &mut entry,
+            &track_props,
+            &[],
+            t0 + Duration::from_secs(6),
+        );
+        assert!(need_fetch);
+        assert_eq!(entry.player.position, Some(Duration::ZERO));
     }
 }

@@ -9,7 +9,7 @@ use islandcast_linux::ipc::View as IpcView;
 use crate::ai_usage_model::ProviderUsage;
 use crate::dbus::MprisState;
 use crate::island::surface::SurfaceMode;
-use crate::pages::apply_surface_classes;
+use crate::pages::{apply_surface_classes, make_badge, make_keycap, make_status_dot};
 use crate::style::Finish;
 use crate::style_tokens;
 
@@ -113,14 +113,11 @@ pub fn build_overview_with_data(
     footer.append(&spacer);
 
     for (cap, desc) in [("1–4", "Tile"), ("A–Z", "Search"), ("Esc", "Close")] {
-        let key = gtk4::Label::new(Some(cap));
-        key.add_css_class("keycap");
-        key.add_css_class("mono");
-        key.add_css_class("text-xs");
-        key.add_css_class("text-strong");
+        let key = make_keycap(cap);
         let hint = gtk4::Label::new(Some(desc));
         hint.add_css_class("text-xs");
         hint.add_css_class("text-secondary");
+        hint.set_valign(Align::Center);
         hint.set_margin_end(style_tokens::SPACE_2);
         footer.append(&key);
         footer.append(&hint);
@@ -131,7 +128,7 @@ pub fn build_overview_with_data(
 
 fn tile_shell(
     title: &str,
-    badge: Option<(&str, &str)>,
+    badge: Option<(&str, Option<&str>)>,
     shortcut: &str,
     tile_idx: u8,
     on_open_tile: Rc<dyn Fn(u8)>,
@@ -152,25 +149,14 @@ fn tile_shell(
     header.append(&title_lbl);
 
     if let Some((txt, cls)) = badge {
-        let b = gtk4::Label::new(Some(txt));
-        b.add_css_class("badge");
-        b.add_css_class(cls);
-        b.add_css_class("text-xs");
-        b.add_css_class("fw-semibold");
-        b.add_css_class("tracking-wide");
-        b.add_css_class("numeric");
-        header.append(&b);
+        header.append(&make_badge(txt, cls));
     }
 
     let spacer = gtk4::Box::new(Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     header.append(&spacer);
 
-    let cap = gtk4::Label::new(Some(shortcut));
-    cap.add_css_class("keycap");
-    cap.add_css_class("mono");
-    cap.add_css_class("text-xs");
-    cap.add_css_class("text-secondary");
+    let cap = make_keycap(shortcut);
     header.append(&cap);
     tile.append(&header);
 
@@ -189,9 +175,9 @@ fn build_waiting_tile(board: &Board, on_open_tile: Rc<dyn Fn(u8)>) -> gtk4::Box 
         count.to_string()
     };
     let cls = if board.alert_count() > 0 {
-        "warning"
+        Some("warning")
     } else {
-        "ok"
+        Some("ok")
     };
     let tile = tile_shell("Waiting", Some((&count_str, cls)), "1", 1, on_open_tile);
 
@@ -220,12 +206,7 @@ fn build_waiting_tile(board: &Board, on_open_tile: Rc<dyn Fn(u8)>) -> gtk4::Box 
             };
             let row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
             row.set_valign(Align::Center);
-            let dot = gtk4::Box::new(Orientation::Horizontal, 0);
-            dot.add_css_class("status-dot");
-            if let Some(c) = dot_class {
-                dot.add_css_class(c);
-            }
-            row.append(&dot);
+            row.append(&make_status_dot(dot_class));
             let label = gtk4::Label::new(Some(&line));
             label.set_halign(Align::Start);
             label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
@@ -250,9 +231,9 @@ fn build_ai_tile(ai_usage: &[ProviderUsage], on_open_tile: Rc<dyn Fn(u8)>) -> gt
         Some((
             &badge_text,
             if ai_usage.is_empty() {
-                "text-muted"
+                None
             } else {
-                "ok"
+                Some("ok")
             },
         )),
         "2",
@@ -302,7 +283,7 @@ fn build_ai_tile(ai_usage: &[ProviderUsage], on_open_tile: Rc<dyn Fn(u8)>) -> gt
             } else {
                 let st = gtk4::Label::new(Some(p.status_text.as_deref().unwrap_or("Ready")));
                 st.add_css_class("text-xs");
-                st.add_css_class("text-muted");
+                st.add_css_class("text-secondary");
                 line.append(&st);
                 row.append(&line);
             }
@@ -314,9 +295,9 @@ fn build_ai_tile(ai_usage: &[ProviderUsage], on_open_tile: Rc<dyn Fn(u8)>) -> gt
 
 fn build_media_tile(mpris: Option<&MprisState>, on_open_tile: Rc<dyn Fn(u8)>) -> gtk4::Box {
     let badge = mpris.map(|m| match m.player.status {
-        PlaybackStatus::Playing => ("PLAYING", "ok"),
-        PlaybackStatus::Paused => ("PAUSED", "warning"),
-        PlaybackStatus::Stopped => ("STOPPED", "text-muted"),
+        PlaybackStatus::Playing => ("PLAYING", Some("ok")),
+        PlaybackStatus::Paused => ("PAUSED", Some("warning")),
+        PlaybackStatus::Stopped => ("STOPPED", None),
     });
     let tile = tile_shell("Now Playing", badge, "3", 3, on_open_tile);
 
@@ -364,9 +345,9 @@ fn build_timer_tile(
         "READY".to_owned()
     };
     let cls = if timer_summary.is_some() {
-        "warning"
+        Some("warning")
     } else {
-        "ok"
+        Some("ok")
     };
     let tile = tile_shell(
         "Timer & Alarm",

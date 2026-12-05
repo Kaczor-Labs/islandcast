@@ -11,9 +11,67 @@ use islandcast_linux::wayland_tools::Step;
 
 use crate::dbus::HardwareSnapshot;
 use crate::island::surface::SurfaceMode;
-use crate::pages::apply_surface_classes;
+use crate::pages::{apply_surface_classes, make_badge, make_status_dot};
 use crate::style::Finish;
 use crate::style_tokens;
+
+pub struct SystemView {
+    pub root: gtk4::Box,
+    cpu_val: gtk4::Label,
+    cpu_bar: gtk4::ProgressBar,
+    mem_val: gtk4::Label,
+    mem_bar: gtk4::ProgressBar,
+    disk_val: gtk4::Label,
+    disk_bar: gtk4::ProgressBar,
+    net_val: gtk4::Label,
+    proc_card: gtk4::Box,
+    proc_list: gtk4::Box,
+}
+
+impl SystemView {
+    pub fn update_snapshot(&self, snapshot: &Snapshot) {
+        let (cpu_text, cpu_frac) = snapshot
+            .cpu
+            .map_or(("—".to_owned(), 0.0), |c| (percent(c), c.clamp(0.0, 1.0)));
+        let (mem_text, mem_frac) = {
+            let frac = if snapshot.memory.total > 0 {
+                (snapshot.memory.used as f64 / snapshot.memory.total as f64).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (
+                format!(
+                    "{} / {}",
+                    memory_size(snapshot.memory.used),
+                    memory_size(snapshot.memory.total)
+                ),
+                frac,
+            )
+        };
+        let (disk_text, disk_frac) = snapshot.disk.map_or(("—".to_owned(), 0.0), |d| {
+            let used = d.total.saturating_sub(d.free);
+            let frac = if d.total > 0 {
+                (used as f64 / d.total as f64).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (format!("{} free", disk_size(d.free)), frac)
+        });
+        let net_text = snapshot.network.map_or_else(
+            || "Measuring…".to_owned(),
+            |n| format!("↓ {}/s · ↑ {}/s", format_rate(n.down), format_rate(n.up)),
+        );
+
+        self.cpu_val.set_text(&cpu_text);
+        set_usage_bar(&self.cpu_bar, cpu_frac);
+        self.mem_val.set_text(&mem_text);
+        set_usage_bar(&self.mem_bar, mem_frac);
+        self.disk_val.set_text(&disk_text);
+        set_usage_bar(&self.disk_bar, disk_frac);
+        self.net_val.set_text(&net_text);
+        populate_process_rows(&self.proc_card, &self.proc_list, Some(snapshot));
+    }
+}
 
 pub struct SystemCallbacks {
     pub on_back: Rc<dyn Fn()>,
@@ -48,6 +106,16 @@ pub fn build_system_widget(
     surface: SurfaceMode,
     callbacks: SystemCallbacks,
 ) -> gtk4::Box {
+    build_system_view(snapshot, hardware, finish, surface, callbacks).root
+}
+
+pub fn build_system_view(
+    snapshot: Option<&Snapshot>,
+    hardware: &HardwareSnapshot,
+    finish: Finish,
+    surface: SurfaceMode,
+    callbacks: SystemCallbacks,
+) -> SystemView {
     let root = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_2);
     root.add_css_class("island");
     root.set_hexpand(true);
@@ -88,18 +156,14 @@ pub fn build_system_widget(
             BatteryState::Discharging => "BAT",
             _ => "PWR",
         };
-        let bat_badge = gtk4::Label::new(Some(&format!("{state_str} {:.0}%", bat.percentage)));
-        bat_badge.add_css_class("badge");
-        bat_badge.add_css_class(if bat.percentage <= 15.0 {
+        let tone = if bat.percentage <= 15.0 {
             "critical"
         } else if bat.percentage <= 30.0 {
             "warning"
         } else {
             "ok"
-        });
-        bat_badge.add_css_class("text-xs");
-        bat_badge.add_css_class("numeric");
-        bat_badge.add_css_class("tracking-wide");
+        };
+        let bat_badge = make_badge(&format!("{state_str} {:.0}%", bat.percentage), Some(tone));
         header.append(&bat_badge);
     }
     root.append(&header);
@@ -150,22 +214,15 @@ pub fn build_system_widget(
         |n| format!("↓ {}/s · ↑ {}/s", format_rate(n.down), format_rate(n.up)),
     );
 
-    metrics_grid.attach(&metric_card("CPU", &cpu_text, Some(cpu_frac)), 0, 0, 1, 1);
-    metrics_grid.attach(
-        &metric_card("Memory", &mem_text, Some(mem_frac)),
-        1,
-        0,
-        1,
-        1,
-    );
-    metrics_grid.attach(
-        &metric_card("Disk /", &disk_text, Some(disk_frac)),
-        0,
-        1,
-        1,
-        1,
-    );
-    metrics_grid.attach(&metric_card("Network", &net_text, None), 1, 1, 1, 1);
+    let (cpu_card, cpu_val, cpu_bar) = metric_card_with_bar("CPU", &cpu_text, cpu_frac);
+    let (mem_card, mem_val, mem_bar) = metric_card_with_bar("Memory", &mem_text, mem_frac);
+    let (disk_card, disk_val, disk_bar) = metric_card_with_bar("Disk /", &disk_text, disk_frac);
+    let (net_card, net_val) = metric_card_value_only("Network", &net_text);
+
+    metrics_grid.attach(&cpu_card, 0, 0, 1, 1);
+    metrics_grid.attach(&mem_card, 1, 0, 1, 1);
+    metrics_grid.attach(&disk_card, 0, 1, 1, 1);
+    metrics_grid.attach(&net_card, 1, 1, 1, 1);
     content.append(&metrics_grid);
 
     // 2. Volume, Brightness & Power Profile controls
@@ -252,42 +309,19 @@ pub fn build_system_widget(
     hw_card.append(&pp_row);
     content.append(&hw_card);
 
-    // 3. Top processes
-    if let Some(snap) = snapshot
-        && !snap.top.is_empty()
-    {
-        let proc_card = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
-        proc_card.add_css_class("bento-tile");
-        let h = gtk4::Label::new(Some("Top Processes"));
-        h.set_halign(Align::Start);
-        h.add_css_class("text-xs");
-        h.add_css_class("fw-semibold");
-        h.add_css_class("text-secondary");
-        proc_card.append(&h);
-
-        for p in snap.top.iter().take(5) {
-            let row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
-            let name = gtk4::Label::new(Some(&p.name));
-            name.set_hexpand(true);
-            name.set_halign(Align::Start);
-            name.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-            name.add_css_class("text-sm");
-            name.add_css_class("text-strong");
-            let cpu = gtk4::Label::new(Some(&format!("{:.1}%", p.cpu * 100.0)));
-            cpu.add_css_class("text-xs");
-            cpu.add_css_class("numeric");
-            cpu.add_css_class("text-secondary");
-            let rss = gtk4::Label::new(Some(&memory_size(p.footprint)));
-            rss.add_css_class("text-xs");
-            rss.add_css_class("numeric");
-            rss.add_css_class("text-muted");
-            row.append(&name);
-            row.append(&cpu);
-            row.append(&rss);
-            proc_card.append(&row);
-        }
-        content.append(&proc_card);
-    }
+    // 3. Top processes (updated in place on 1 Hz ticks)
+    let proc_card = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
+    proc_card.add_css_class("bento-tile");
+    let proc_heading = gtk4::Label::new(Some("Top Processes"));
+    proc_heading.set_halign(Align::Start);
+    proc_heading.add_css_class("text-xs");
+    proc_heading.add_css_class("fw-semibold");
+    proc_heading.add_css_class("text-secondary");
+    proc_card.append(&proc_heading);
+    let proc_list = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
+    proc_card.append(&proc_list);
+    populate_process_rows(&proc_card, &proc_list, snapshot);
+    content.append(&proc_card);
 
     // 4. Bluetooth devices (BlueZ)
     if !hardware.bluetooth_devices.is_empty() {
@@ -303,12 +337,7 @@ pub fn build_system_widget(
         for dev in &hardware.bluetooth_devices {
             let row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
             row.set_valign(Align::Center);
-            let dot = gtk4::Box::new(Orientation::Horizontal, 0);
-            dot.add_css_class("status-dot");
-            if dev.connected {
-                dot.add_css_class("ok");
-            }
-            row.append(&dot);
+            row.append(&make_status_dot(dev.connected.then_some("ok")));
 
             let name = gtk4::Label::new(Some(&dev.name));
             name.set_hexpand(true);
@@ -367,7 +396,7 @@ pub fn build_system_widget(
             path.set_ellipsize(gtk4::pango::EllipsizeMode::End);
             path.add_css_class("text-xs");
             path.add_css_class("mono");
-            path.add_css_class("text-muted");
+            path.add_css_class("text-secondary");
             let eject = gtk4::Button::with_label("Eject");
             eject.add_css_class("ic-chip");
             eject.add_css_class("text-xs");
@@ -389,11 +418,91 @@ pub fn build_system_widget(
         .hexpand(true)
         .child(&content)
         .build();
+    scroll.set_margin_bottom(style_tokens::SPACE_3);
     root.append(&scroll);
-    root
+    SystemView {
+        root,
+        cpu_val,
+        cpu_bar,
+        mem_val,
+        mem_bar,
+        disk_val,
+        disk_bar,
+        net_val,
+        proc_card,
+        proc_list,
+    }
 }
 
-fn metric_card(title: &str, value: &str, fraction: Option<f64>) -> gtk4::Box {
+fn populate_process_rows(
+    proc_card: &gtk4::Box,
+    proc_list: &gtk4::Box,
+    snapshot: Option<&Snapshot>,
+) {
+    while let Some(c) = proc_list.first_child() {
+        proc_list.remove(&c);
+    }
+    let Some(snap) = snapshot.filter(|s| !s.top.is_empty()) else {
+        proc_card.set_visible(false);
+        return;
+    };
+    proc_card.set_visible(true);
+    for p in snap.top.iter().take(5) {
+        let row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+        let name = gtk4::Label::new(Some(&p.name));
+        name.set_hexpand(true);
+        name.set_halign(Align::Start);
+        name.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        name.add_css_class("text-sm");
+        name.add_css_class("text-strong");
+        let cpu = gtk4::Label::new(Some(&format!("{:.1}%", p.cpu * 100.0)));
+        cpu.set_width_chars(6);
+        cpu.set_xalign(1.0);
+        cpu.add_css_class("text-xs");
+        cpu.add_css_class("numeric");
+        cpu.add_css_class("text-secondary");
+        let rss = gtk4::Label::new(Some(&memory_size(p.footprint)));
+        rss.set_width_chars(8);
+        rss.set_xalign(1.0);
+        rss.add_css_class("text-xs");
+        rss.add_css_class("numeric");
+        rss.add_css_class("text-secondary");
+        row.append(&name);
+        row.append(&cpu);
+        row.append(&rss);
+        proc_list.append(&row);
+    }
+}
+
+fn set_usage_bar(bar: &gtk4::ProgressBar, fraction: f64) {
+    for cls in ["ok", "warning", "critical"] {
+        bar.remove_css_class(cls);
+    }
+    bar.add_css_class(if fraction >= 0.90 {
+        "critical"
+    } else if fraction >= 0.75 {
+        "warning"
+    } else {
+        "ok"
+    });
+    bar.set_fraction(fraction.clamp(0.0, 1.0));
+}
+
+fn metric_card_with_bar(
+    title: &str,
+    value: &str,
+    fraction: f64,
+) -> (gtk4::Box, gtk4::Label, gtk4::ProgressBar) {
+    let (card, v) = metric_card_value_only(title, value);
+    let bar = gtk4::ProgressBar::new();
+    bar.add_css_class("usage-bar");
+    set_usage_bar(&bar, fraction);
+    bar.set_show_text(false);
+    card.append(&bar);
+    (card, v, bar)
+}
+
+fn metric_card_value_only(title: &str, value: &str) -> (gtk4::Box, gtk4::Label) {
     let card = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
     card.add_css_class("bento-tile");
     let top = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
@@ -411,22 +520,7 @@ fn metric_card(title: &str, value: &str, fraction: Option<f64>) -> gtk4::Box {
     top.append(&t);
     top.append(&v);
     card.append(&top);
-
-    if let Some(f) = fraction {
-        let bar = gtk4::ProgressBar::new();
-        bar.add_css_class("usage-bar");
-        bar.add_css_class(if f >= 0.90 {
-            "critical"
-        } else if f >= 0.75 {
-            "warning"
-        } else {
-            "ok"
-        });
-        bar.set_fraction(f.clamp(0.0, 1.0));
-        bar.set_show_text(false);
-        card.append(&bar);
-    }
-    card
+    (card, v)
 }
 
 fn format_rate(bps: u64) -> String {

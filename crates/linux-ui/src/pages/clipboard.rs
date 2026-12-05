@@ -9,9 +9,11 @@ use islandcast_linux::data_control::SELF_MARKER;
 
 use crate::clipboard_store::{ClipItem, ClipKind, ClipboardStore, format_bytes};
 use crate::island::surface::SurfaceMode;
-use crate::pages::apply_surface_classes;
+use crate::pages::{apply_surface_classes, make_badge, make_color_swatch, make_keycap};
 use crate::style::Finish;
 use crate::style_tokens;
+
+const MAX_PREVIEW_CHARS: usize = 8_000;
 
 const FILTERS: [(TypeFilter, &str); 5] = [
     (TypeFilter::All, "All"),
@@ -33,6 +35,7 @@ pub struct ClipboardView {
     list_box: gtk4::ListBox,
     preview_box: gtk4::Box,
     count_label: gtk4::Label,
+    chip_buttons: Vec<(TypeFilter, gtk4::Button)>,
     store: Rc<RefCell<ClipboardStore>>,
     filter: Cell<TypeFilter>,
     selected_idx: Cell<usize>,
@@ -77,17 +80,13 @@ impl ClipboardView {
         entry.set_valign(Align::Center);
         header.append(&entry);
 
-        let count_label = gtk4::Label::new(Some("0"));
-        count_label.add_css_class("badge");
-        count_label.add_css_class("text-xs");
-        count_label.add_css_class("numeric");
-        count_label.add_css_class("text-secondary");
-        count_label.set_valign(Align::Center);
+        let count_label = make_badge("0", None);
         header.append(&count_label);
 
         let clear_btn = gtk4::Button::with_label("Clear");
         clear_btn.add_css_class("ic-ghost");
         clear_btn.add_css_class("text-xs");
+        clear_btn.set_valign(Align::Center);
         clear_btn.set_tooltip_text(Some("Clear unpinned entries"));
         header.append(&clear_btn);
         root.append(&header);
@@ -101,6 +100,7 @@ impl ClipboardView {
             let btn = gtk4::Button::with_label(label);
             btn.add_css_class("ic-chip");
             btn.add_css_class("text-xs");
+            btn.set_valign(Align::Center);
             if kind == TypeFilter::All {
                 btn.add_css_class("active");
             }
@@ -132,9 +132,6 @@ impl ClipboardView {
             .build();
         body.append(&list_scroll);
 
-        let vsep = gtk4::Separator::new(Orientation::Vertical);
-        body.append(&vsep);
-
         let preview_box = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_2);
         preview_box.set_hexpand(true);
         preview_box.set_vexpand(true);
@@ -148,14 +145,13 @@ impl ClipboardView {
         footer.set_margin_end(style_tokens::SPACE_4);
         footer.set_margin_bottom(style_tokens::SPACE_2);
         footer.set_halign(Align::Center);
+        footer.set_valign(Align::Center);
         for (cap, desc) in [("Return", "Paste"), ("↑/↓", "Select"), ("Esc", "Back")] {
-            let k = gtk4::Label::new(Some(cap));
-            k.add_css_class("keycap");
-            k.add_css_class("mono");
-            k.add_css_class("text-xs");
+            let k = make_keycap(cap);
             let d = gtk4::Label::new(Some(desc));
             d.add_css_class("text-xs");
             d.add_css_class("text-secondary");
+            d.set_valign(Align::Center);
             d.set_margin_end(style_tokens::SPACE_2);
             footer.append(&k);
             footer.append(&d);
@@ -168,6 +164,7 @@ impl ClipboardView {
             list_box,
             preview_box,
             count_label,
+            chip_buttons,
             store,
             filter: Cell::new(TypeFilter::All),
             selected_idx: Cell::new(0),
@@ -186,20 +183,18 @@ impl ClipboardView {
             }
         });
 
-        let all_btns = Rc::new(chip_buttons);
-        for (kind, btn) in all_btns.iter() {
+        for (kind, btn) in &view.chip_buttons {
             let view_chip = Rc::downgrade(&view);
-            let btns_ref = all_btns.clone();
             let chosen = *kind;
             btn.connect_clicked(move |_| {
-                for (k, b) in btns_ref.iter() {
-                    if *k == chosen {
-                        b.add_css_class("active");
-                    } else {
-                        b.remove_css_class("active");
-                    }
-                }
                 if let Some(v) = view_chip.upgrade() {
+                    for (k, b) in &v.chip_buttons {
+                        if *k == chosen {
+                            b.add_css_class("active");
+                        } else {
+                            b.remove_css_class("active");
+                        }
+                    }
                     v.filter.set(chosen);
                     v.selected_idx.set(0);
                     v.render();
@@ -302,7 +297,7 @@ impl ClipboardView {
 
             let ph = gtk4::Label::new(Some("Nothing selected"));
             ph.add_css_class("text-sm");
-            ph.add_css_class("text-muted");
+            ph.add_css_class("text-secondary");
             ph.set_vexpand(true);
             ph.set_valign(Align::Center);
             ph.set_halign(Align::Center);
@@ -318,19 +313,23 @@ impl ClipboardView {
                 box_row.add_css_class("cursor");
             }
 
-            let icon_name = match &item.kind {
-                ClipKind::Image { .. } => "image-x-generic-symbolic",
-                ClipKind::Text(_) => match item.type_filter(&blobs_dir) {
-                    TypeFilter::Link => "emblem-web-symbolic",
-                    TypeFilter::Color => "color-select-symbolic",
-                    _ => "edit-copy-symbolic",
-                },
-            };
-            let icon = gtk4::Image::from_icon_name(icon_name);
-            icon.add_css_class("icon-size");
-            icon.add_css_class("text-secondary");
-            icon.set_valign(Align::Center);
-            box_row.append(&icon);
+            if let Some(rgba) = item.color_rgba(&blobs_dir) {
+                box_row.append(&make_color_swatch(rgba, 16, false));
+            } else {
+                let icon_name = match &item.kind {
+                    ClipKind::Image { .. } => "image-x-generic-symbolic",
+                    ClipKind::Text(_) => match item.type_filter(&blobs_dir) {
+                        TypeFilter::Link => "insert-link-symbolic",
+                        TypeFilter::Color => "color-select-symbolic",
+                        _ => "edit-copy-symbolic",
+                    },
+                };
+                let icon = gtk4::Image::from_icon_name(icon_name);
+                icon.add_css_class("icon-size");
+                icon.add_css_class("text-secondary");
+                icon.set_valign(Align::Center);
+                box_row.append(&icon);
+            }
 
             let excerpt = gtk4::Label::new(Some(&item.excerpt(&blobs_dir)));
             excerpt.set_hexpand(true);
@@ -341,12 +340,7 @@ impl ClipboardView {
             box_row.append(&excerpt);
 
             if item.pinned {
-                let pin_badge = gtk4::Label::new(Some("PIN"));
-                pin_badge.add_css_class("badge");
-                pin_badge.add_css_class("ok");
-                pin_badge.add_css_class("text-xs");
-                pin_badge.add_css_class("tracking-wide");
-                box_row.append(&pin_badge);
+                box_row.append(&make_badge("PIN", Some("ok")));
             }
 
             let click = gtk4::GestureClick::new();
@@ -372,9 +366,11 @@ impl ClipboardView {
         // Render preview pane for selected item
         if let Some(item) = matches.get(sel) {
             let actions = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_1);
+            actions.set_valign(Align::Center);
             let paste_btn = gtk4::Button::with_label("Paste");
             paste_btn.add_css_class("primary");
             paste_btn.add_css_class("text-xs");
+            paste_btn.set_valign(Align::Center);
             let item_paste = item.clone();
             let on_paste = self.callbacks.on_paste_item.clone();
             paste_btn.connect_clicked(move |_| on_paste(item_paste.clone()));
@@ -383,6 +379,7 @@ impl ClipboardView {
             let pin_btn = gtk4::Button::with_label(if item.pinned { "Unpin" } else { "Pin" });
             pin_btn.add_css_class("ic-ghost");
             pin_btn.add_css_class("text-xs");
+            pin_btn.set_valign(Align::Center);
             let pin_id = item.id;
             let view_pin = Rc::downgrade(self);
             pin_btn.connect_clicked(move |_| {
@@ -401,6 +398,7 @@ impl ClipboardView {
             let del_btn = gtk4::Button::with_label("Delete");
             del_btn.add_css_class("ic-destructive");
             del_btn.add_css_class("text-xs");
+            del_btn.set_valign(Align::Center);
             let del_id = item.id;
             let view_del = Rc::downgrade(self);
             del_btn.connect_clicked(move |_| {
@@ -422,16 +420,36 @@ impl ClipboardView {
 
             match &item.kind {
                 ClipKind::Text(text) => {
-                    let preview_lbl = gtk4::Label::new(Some(text));
-                    preview_lbl.set_wrap(true);
-                    preview_lbl.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
-                    preview_lbl.set_xalign(0.0);
-                    preview_lbl.set_yalign(0.0);
-                    preview_lbl.set_selectable(true);
-                    preview_lbl.add_css_class("text-sm");
-                    preview_lbl.add_css_class("text-strong");
-                    preview_lbl.add_css_class("mono");
-                    content_scroll.set_child(Some(&preview_lbl));
+                    let preview_text: String = if text.chars().count() > MAX_PREVIEW_CHARS {
+                        let truncated: String = text.chars().take(MAX_PREVIEW_CHARS).collect();
+                        format!("{truncated}\n… (truncated)")
+                    } else {
+                        text.clone()
+                    };
+                    if let Some(rgba) = item.color_rgba(&blobs_dir) {
+                        let swatch_row =
+                            gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+                        swatch_row.set_valign(Align::Center);
+                        swatch_row.append(&make_color_swatch(rgba, 28, false));
+                        let hex_lbl = gtk4::Label::new(Some(&preview_text));
+                        hex_lbl.set_selectable(true);
+                        hex_lbl.add_css_class("text-md");
+                        hex_lbl.add_css_class("text-strong");
+                        hex_lbl.add_css_class("mono");
+                        swatch_row.append(&hex_lbl);
+                        content_scroll.set_child(Some(&swatch_row));
+                    } else {
+                        let preview_lbl = gtk4::Label::new(Some(&preview_text));
+                        preview_lbl.set_wrap(true);
+                        preview_lbl.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+                        preview_lbl.set_xalign(0.0);
+                        preview_lbl.set_yalign(0.0);
+                        preview_lbl.set_selectable(true);
+                        preview_lbl.add_css_class("text-sm");
+                        preview_lbl.add_css_class("text-strong");
+                        preview_lbl.add_css_class("mono");
+                        content_scroll.set_child(Some(&preview_lbl));
+                    }
                 }
                 ClipKind::Image { .. } => {
                     if let Some(bytes) = store.load_blob(item)
@@ -445,7 +463,7 @@ impl ClipboardView {
                     } else {
                         let missing = gtk4::Label::new(Some("Image preview unavailable"));
                         missing.add_css_class("text-sm");
-                        missing.add_css_class("text-muted");
+                        missing.add_css_class("text-secondary");
                         content_scroll.set_child(Some(&missing));
                     }
                 }
@@ -472,7 +490,7 @@ impl ClipboardView {
             let size_lbl = gtk4::Label::new(Some(&size_text));
             size_lbl.add_css_class("text-xs");
             size_lbl.add_css_class("numeric");
-            size_lbl.add_css_class("text-muted");
+            size_lbl.add_css_class("text-secondary");
             meta.append(&size_lbl);
 
             let time_str = glib::DateTime::from_unix_local(item.copied_at)
@@ -484,7 +502,7 @@ impl ClipboardView {
                 let t_lbl = gtk4::Label::new(Some(&time_str));
                 t_lbl.add_css_class("text-xs");
                 t_lbl.add_css_class("numeric");
-                t_lbl.add_css_class("text-muted");
+                t_lbl.add_css_class("text-secondary");
                 meta.append(&t_lbl);
             }
             self.preview_box.append(&meta);

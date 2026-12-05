@@ -9,7 +9,7 @@ use islandcast_core::day::agenda::{countdown, today_events};
 use crate::ics::{CalendarEntry, is_safe_http_url};
 use crate::island::surface::SurfaceMode;
 use crate::launcher_model::{LaunchSpec, spawn_detached};
-use crate::pages::apply_surface_classes;
+use crate::pages::{apply_surface_classes, make_badge};
 use crate::style::Finish;
 use crate::style_tokens;
 
@@ -64,13 +64,7 @@ pub fn build_day_widget(
         .or_else(|| today.first())
     {
         let next_txt = format!("NEXT · {}", countdown(next_ev, now_unix, clock));
-        let badge = gtk4::Label::new(Some(&next_txt));
-        badge.add_css_class("badge");
-        badge.add_css_class("ok");
-        badge.add_css_class("text-xs");
-        badge.add_css_class("tracking-wide");
-        badge.add_css_class("numeric");
-        header.append(&badge);
+        header.append(&make_badge(&next_txt, Some("ok")));
     }
 
     let spacer = gtk4::Box::new(Orientation::Horizontal, 0);
@@ -80,6 +74,7 @@ pub fn build_day_widget(
     let cfg_btn = gtk4::Button::with_label("Calendars…");
     cfg_btn.add_css_class("ic-ghost");
     cfg_btn.add_css_class("text-xs");
+    cfg_btn.set_valign(Align::Center);
     let on_settings = callbacks.on_open_settings.clone();
     cfg_btn.connect_clicked(move |_| on_settings());
     header.append(&cfg_btn);
@@ -137,7 +132,7 @@ pub fn build_day_widget(
             cd.set_halign(Align::Start);
             cd.add_css_class("text-xs");
             cd.add_css_class("numeric");
-            cd.add_css_class("text-muted");
+            cd.add_css_class("text-secondary");
             time_col.append(&cd);
             card.append(&time_col);
 
@@ -168,6 +163,7 @@ pub fn build_day_widget(
                 let join = gtk4::Button::with_label("Join");
                 join.add_css_class("primary");
                 join.add_css_class("text-xs");
+                join.set_valign(Align::Center);
                 let url_owned = url.to_owned();
                 join.connect_clicked(move |_| {
                     let _ = spawn_detached(&LaunchSpec {
@@ -189,6 +185,7 @@ pub fn build_day_widget(
         .hexpand(true)
         .child(&list)
         .build();
+    scroll.set_margin_bottom(style_tokens::SPACE_3);
     root.append(&scroll);
     root
 }

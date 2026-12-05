@@ -7,6 +7,7 @@ use gtk4::prelude::*;
 use gtk4::{Align, Orientation, PolicyType};
 use islandcast_linux::omarchy::{self, Omarchy};
 
+use crate::pages::{make_badge, make_keycap};
 use crate::settings_store::{AppSettings, Finish, IslandMode, RendererChoice, SurfacePreference};
 use crate::style::apply_finish_class;
 use crate::style_tokens;
@@ -66,20 +67,17 @@ pub fn build_settings_content(
 
     let active_section = Rc::new(Cell::new(initial_section));
 
-    // Left sidebar
+    // Docked flush left sidebar + 1px divider + flush right detail pane (no double framing)
     let sidebar = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
     sidebar.set_size_request(210, -1);
     sidebar.add_css_class("bar-solid");
-    sidebar.set_margin_top(style_tokens::SPACE_3);
-    sidebar.set_margin_bottom(style_tokens::SPACE_3);
-    sidebar.set_margin_start(style_tokens::SPACE_3);
-    sidebar.set_margin_end(style_tokens::SPACE_2);
+    sidebar.add_css_class("settings-flush");
 
     let brand = gtk4::Label::new(Some("Islandcast"));
     brand.set_halign(Align::Start);
-    brand.set_margin_top(style_tokens::SPACE_3);
-    brand.set_margin_start(style_tokens::SPACE_3);
-    brand.set_margin_bottom(style_tokens::SPACE_2);
+    brand.set_margin_top(style_tokens::SPACE_5);
+    brand.set_margin_start(style_tokens::SPACE_4);
+    brand.set_margin_bottom(style_tokens::SPACE_3);
     brand.add_css_class("text-lg");
     brand.add_css_class("fw-semibold");
     brand.add_css_class("text-strong");
@@ -89,9 +87,7 @@ pub fn build_settings_content(
     detail_container.set_hexpand(true);
     detail_container.set_vexpand(true);
     detail_container.add_css_class("sheet-solid");
-    detail_container.set_margin_top(style_tokens::SPACE_3);
-    detail_container.set_margin_bottom(style_tokens::SPACE_3);
-    detail_container.set_margin_end(style_tokens::SPACE_3);
+    detail_container.add_css_class("settings-flush");
 
     let mut nav_buttons: Vec<(SettingsSection, gtk4::Button)> = Vec::new();
     for sec in SettingsSection::ALL {
@@ -110,29 +106,42 @@ pub fn build_settings_content(
         nav_buttons.push((sec, btn));
     }
 
+    let vsep = gtk4::Separator::new(Orientation::Vertical);
     root.append(&sidebar);
+    root.append(&vsep);
     root.append(&detail_container);
 
-    let nav_buttons = Rc::new(nav_buttons);
+    let nav_weak: Rc<Vec<(SettingsSection, glib::WeakRef<gtk4::Button>)>> = Rc::new(
+        nav_buttons
+            .iter()
+            .map(|(sec, btn)| (*sec, btn.downgrade()))
+            .collect(),
+    );
     let monitors = Rc::new(monitors);
     let omarchy_state = Rc::new(omarchy_state);
     let callbacks = Rc::new(callbacks);
 
     let render_section: Rc<dyn Fn(SettingsSection)> = {
-        let root_ref = root.clone();
-        let detail_ref = detail_container.clone();
-        let nav_ref = nav_buttons.clone();
+        let root_weak = root.downgrade();
+        let detail_weak = detail_container.downgrade();
+        let nav_ref = nav_weak.clone();
         let settings_ref = settings.clone();
         let monitors_ref = monitors.clone();
         let omarchy_ref = omarchy_state.clone();
         let cb_ref = callbacks.clone();
         Rc::new(move |sec: SettingsSection| {
+            let (Some(root_ref), Some(detail_ref)) = (root_weak.upgrade(), detail_weak.upgrade())
+            else {
+                return;
+            };
             apply_finish_class(&root_ref, settings_ref.borrow().finish);
-            for (s, b) in nav_ref.iter() {
-                if *s == sec {
-                    b.add_css_class("cursor");
-                } else {
-                    b.remove_css_class("cursor");
+            for (s, weak_b) in nav_ref.iter() {
+                if let Some(b) = weak_b.upgrade() {
+                    if *s == sec {
+                        b.add_css_class("cursor");
+                    } else {
+                        b.remove_css_class("cursor");
+                    }
                 }
             }
             while let Some(c) = detail_ref.first_child() {
@@ -157,7 +166,7 @@ pub fn build_settings_content(
         })
     };
 
-    for (sec, btn) in nav_buttons.iter() {
+    for (sec, btn) in &nav_buttons {
         let chosen = *sec;
         let active_ref = active_section.clone();
         let render_ref = render_section.clone();
@@ -191,10 +200,12 @@ pub fn create_settings_window(
         .map(|h| omarchy::read(Path::new(&h)))
         .unwrap_or_default();
 
-    let win_for_finish = win.clone();
+    let win_weak = win.downgrade();
     let wrapped_cb = SettingsCallbacks {
         on_change: Rc::new(move |next| {
-            apply_finish_class(&win_for_finish, next.finish);
+            if let Some(w) = win_weak.upgrade() {
+                apply_finish_class(&w, next.finish);
+            }
             (callbacks.on_change)(next);
         }),
         on_clear_clipboard: callbacks.on_clear_clipboard,
@@ -269,29 +280,30 @@ fn build_section_page(
             ];
             for (plugin, desc) in rows {
                 let row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+                row.set_valign(Align::Center);
                 let name = gtk4::Label::new(Some(plugin));
                 name.add_css_class("mono");
                 name.add_css_class("text-xs");
                 name.add_css_class("text-strong");
                 name.set_size_request(160, -1);
                 name.set_halign(Align::Start);
+                name.set_xalign(0.0);
+                name.set_valign(Align::Center);
 
                 let d = gtk4::Label::new(Some(desc));
                 d.set_hexpand(true);
                 d.set_halign(Align::Start);
+                d.set_xalign(0.0);
+                d.set_valign(Align::Center);
                 d.add_css_class("text-xs");
                 d.add_css_class("text-secondary");
 
                 let (status_txt, status_cls) = match omarchy_state.runs(plugin) {
-                    Some(true) => ("ACTIVE", "ok"),
-                    Some(false) => ("HANDED OFF", "warning"),
-                    None => ("N/A", "text-muted"),
+                    Some(true) => ("ACTIVE", Some("ok")),
+                    Some(false) => ("HANDED OFF", Some("warning")),
+                    None => ("N/A", None),
                 };
-                let badge = gtk4::Label::new(Some(status_txt));
-                badge.add_css_class("badge");
-                badge.add_css_class(status_cls);
-                badge.add_css_class("text-xs");
-                badge.add_css_class("tracking-wide");
+                let badge = make_badge(status_txt, status_cls);
 
                 row.append(&name);
                 row.append(&d);
@@ -300,12 +312,13 @@ fn build_section_page(
             }
 
             let hint = gtk4::Label::new(Some(
-                "Run `islandcast-omarchy-setup` to hand off Clipboard, Emoji, and AI Usage (reversible with `--undo`).",
+                "Run islandcast-omarchy-setup to hand off Clipboard, Emoji, and AI Usage (reversible with --undo).",
             ));
             hint.set_halign(Align::Start);
+            hint.set_xalign(0.0);
             hint.set_wrap(true);
             hint.add_css_class("text-xs");
-            hint.add_css_class("text-muted");
+            hint.add_css_class("text-secondary");
             card.append(&hint);
             page.append(&card);
         }
@@ -325,27 +338,17 @@ fn build_section_page(
                 fin_row.append(&btn);
                 fin_btns.push((finish, btn));
             }
-            let all_fin = Rc::new(fin_btns);
-            for (finish, btn) in all_fin.iter() {
-                let chosen = *finish;
-                let btns = all_fin.clone();
-                let st = settings.clone();
-                let cb = callbacks.clone();
-                let root_ref = root_for_finish.clone();
-                btn.connect_clicked(move |_| {
-                    for (f, b) in btns.iter() {
-                        if *f == chosen {
-                            b.add_css_class("active");
-                        } else {
-                            b.remove_css_class("active");
-                        }
-                    }
-                    st.borrow_mut().finish = chosen;
+            let st = settings.clone();
+            let cb = callbacks.clone();
+            let root_weak = root_for_finish.downgrade();
+            wire_chip_group(fin_btns, move |chosen| {
+                st.borrow_mut().finish = chosen;
+                if let Some(root_ref) = root_weak.upgrade() {
                     apply_finish_class(&root_ref, chosen);
-                    let next = st.borrow().clone();
-                    (cb.on_change)(next);
-                });
-            }
+                }
+                let next = st.borrow().clone();
+                (cb.on_change)(next);
+            });
             fin_card.append(&fin_row);
             page.append(&fin_card);
 
@@ -362,25 +365,13 @@ fn build_section_page(
                 surf_row.append(&btn);
                 surf_btns.push((pref, btn));
             }
-            let all_surf = Rc::new(surf_btns);
-            for (pref, btn) in all_surf.iter() {
-                let chosen = *pref;
-                let btns = all_surf.clone();
-                let st = settings.clone();
-                let cb = callbacks.clone();
-                btn.connect_clicked(move |_| {
-                    for (p, b) in btns.iter() {
-                        if *p == chosen {
-                            b.add_css_class("active");
-                        } else {
-                            b.remove_css_class("active");
-                        }
-                    }
-                    st.borrow_mut().surface = chosen;
-                    let next = st.borrow().clone();
-                    (cb.on_change)(next);
-                });
-            }
+            let st = settings.clone();
+            let cb = callbacks.clone();
+            wire_chip_group(surf_btns, move |chosen| {
+                st.borrow_mut().surface = chosen;
+                let next = st.borrow().clone();
+                (cb.on_change)(next);
+            });
             surf_card.append(&surf_row);
             page.append(&surf_card);
 
@@ -397,25 +388,13 @@ fn build_section_page(
                 mode_row.append(&btn);
                 mode_btns.push((mode, btn));
             }
-            let all_modes = Rc::new(mode_btns);
-            for (mode, btn) in all_modes.iter() {
-                let chosen = *mode;
-                let btns = all_modes.clone();
-                let st = settings.clone();
-                let cb = callbacks.clone();
-                btn.connect_clicked(move |_| {
-                    for (m, b) in btns.iter() {
-                        if *m == chosen {
-                            b.add_css_class("active");
-                        } else {
-                            b.remove_css_class("active");
-                        }
-                    }
-                    st.borrow_mut().island_mode = chosen;
-                    let next = st.borrow().clone();
-                    (cb.on_change)(next);
-                });
-            }
+            let st = settings.clone();
+            let cb = callbacks.clone();
+            wire_chip_group(mode_btns, move |chosen| {
+                st.borrow_mut().island_mode = chosen;
+                let next = st.borrow().clone();
+                (cb.on_change)(next);
+            });
             mode_card.append(&mode_row);
             page.append(&mode_card);
 
@@ -432,25 +411,13 @@ fn build_section_page(
                 ren_row.append(&btn);
                 ren_btns.push((ren, btn));
             }
-            let all_ren = Rc::new(ren_btns);
-            for (ren, btn) in all_ren.iter() {
-                let chosen = *ren;
-                let btns = all_ren.clone();
-                let st = settings.clone();
-                let cb = callbacks.clone();
-                btn.connect_clicked(move |_| {
-                    for (r, b) in btns.iter() {
-                        if *r == chosen {
-                            b.add_css_class("active");
-                        } else {
-                            b.remove_css_class("active");
-                        }
-                    }
-                    st.borrow_mut().renderer = chosen;
-                    let next = st.borrow().clone();
-                    (cb.on_change)(next);
-                });
-            }
+            let st = settings.clone();
+            let cb = callbacks.clone();
+            wire_chip_group(ren_btns, move |chosen| {
+                st.borrow_mut().renderer = chosen;
+                let next = st.borrow().clone();
+                (cb.on_change)(next);
+            });
             ren_card.append(&ren_row);
             page.append(&ren_card);
 
@@ -495,25 +462,13 @@ fn build_section_page(
                 row.append(&btn);
                 btns.push((opt.clone(), btn));
             }
-            let all_btns = Rc::new(btns);
-            for (opt, btn) in all_btns.iter() {
-                let chosen = opt.clone();
-                let list = all_btns.clone();
-                let st = settings.clone();
-                let cb = callbacks.clone();
-                btn.connect_clicked(move |_| {
-                    for (o, b) in list.iter() {
-                        if *o == chosen {
-                            b.add_css_class("active");
-                        } else {
-                            b.remove_css_class("active");
-                        }
-                    }
-                    st.borrow_mut().preferred_monitor = chosen.clone();
-                    let next = st.borrow().clone();
-                    (cb.on_change)(next);
-                });
-            }
+            let st = settings.clone();
+            let cb = callbacks.clone();
+            wire_chip_group(btns, move |chosen| {
+                st.borrow_mut().preferred_monitor = chosen;
+                let next = st.borrow().clone();
+                (cb.on_change)(next);
+            });
             card.append(&row);
             page.append(&card);
         }
@@ -532,25 +487,13 @@ fn build_section_page(
                 size_row.append(&btn);
                 size_btns.push((cap, btn));
             }
-            let all_size = Rc::new(size_btns);
-            for (cap, btn) in all_size.iter() {
-                let chosen = *cap;
-                let list = all_size.clone();
-                let st = settings.clone();
-                let cb = callbacks.clone();
-                btn.connect_clicked(move |_| {
-                    for (c, b) in list.iter() {
-                        if *c == chosen {
-                            b.add_css_class("active");
-                        } else {
-                            b.remove_css_class("active");
-                        }
-                    }
-                    st.borrow_mut().clipboard_max_items = chosen;
-                    let next = st.borrow().clone();
-                    (cb.on_change)(next);
-                });
-            }
+            let st = settings.clone();
+            let cb = callbacks.clone();
+            wire_chip_group(size_btns, move |chosen| {
+                st.borrow_mut().clipboard_max_items = chosen;
+                let next = st.borrow().clone();
+                (cb.on_change)(next);
+            });
             size_card.append(&size_row);
             page.append(&size_card);
 
@@ -571,31 +514,20 @@ fn build_section_page(
                 ret_row.append(&btn);
                 ret_btns.push((days, btn));
             }
-            let all_ret = Rc::new(ret_btns);
-            for (days, btn) in all_ret.iter() {
-                let chosen = *days;
-                let list = all_ret.clone();
-                let st = settings.clone();
-                let cb = callbacks.clone();
-                btn.connect_clicked(move |_| {
-                    for (d, b) in list.iter() {
-                        if *d == chosen {
-                            b.add_css_class("active");
-                        } else {
-                            b.remove_css_class("active");
-                        }
-                    }
-                    st.borrow_mut().clipboard_retention_days = chosen;
-                    let next = st.borrow().clone();
-                    (cb.on_change)(next);
-                });
-            }
+            let st = settings.clone();
+            let cb = callbacks.clone();
+            wire_chip_group(ret_btns, move |chosen| {
+                st.borrow_mut().clipboard_retention_days = chosen;
+                let next = st.borrow().clone();
+                (cb.on_change)(next);
+            });
             ret_card.append(&ret_row);
             page.append(&ret_card);
 
             let clear_row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
             let clear_btn = gtk4::Button::with_label("Clear All Clipboard History");
             clear_btn.add_css_class("ic-destructive");
+            clear_btn.set_valign(Align::Center);
             let on_clear = callbacks.on_clear_clipboard.clone();
             clear_btn.connect_clicked(move |_| on_clear());
             clear_row.append(&clear_btn);
@@ -604,19 +536,25 @@ fn build_section_page(
         SettingsSection::Day => {
             let card = setting_group("Calendar .ics Files & Folders");
             let add_row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+            add_row.set_valign(Align::Center);
             let entry = gtk4::Entry::new();
             entry.add_css_class("ic-input");
             entry.set_hexpand(true);
+            entry.set_valign(Align::Center);
             entry.set_placeholder_text(Some("/path/to/calendar.ics or folder"));
             let add_btn = gtk4::Button::with_label("Add");
             add_btn.add_css_class("primary");
+            add_btn.set_valign(Align::Center);
 
             let list_box = gtk4::Box::new(Orientation::Vertical, style_tokens::SPACE_1);
             let render_paths = Rc::new({
-                let list_ref = list_box.clone();
+                let list_weak = list_box.downgrade();
                 let st_ref = settings.clone();
                 let cb_ref = callbacks.clone();
                 move || {
+                    let Some(list_ref) = list_weak.upgrade() else {
+                        return;
+                    };
                     while let Some(c) = list_ref.first_child() {
                         list_ref.remove(&c);
                     }
@@ -625,12 +563,13 @@ fn build_section_page(
                         let empty = gtk4::Label::new(Some("No .ics calendars configured."));
                         empty.set_halign(Align::Start);
                         empty.add_css_class("text-xs");
-                        empty.add_css_class("text-muted");
+                        empty.add_css_class("text-secondary");
                         list_ref.append(&empty);
                         return;
                     }
                     for p in paths {
                         let row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+                        row.set_valign(Align::Center);
                         let lbl = gtk4::Label::new(Some(&p));
                         lbl.set_hexpand(true);
                         lbl.set_halign(Align::Start);
@@ -640,16 +579,21 @@ fn build_section_page(
                         let rem = gtk4::Button::with_label("Remove");
                         rem.add_css_class("ic-ghost");
                         rem.add_css_class("text-xs");
+                        rem.set_valign(Align::Center);
                         let st_rem = st_ref.clone();
                         let cb_rem = cb_ref.clone();
-                        let row_rm = row.clone();
-                        let list_rm = list_ref.clone();
+                        let row_weak = row.downgrade();
+                        let list_rm_weak = list_ref.downgrade();
                         let target = p.clone();
                         rem.connect_clicked(move |_| {
                             st_rem.borrow_mut().day_ics_paths.retain(|x| x != &target);
                             let next = st_rem.borrow().clone();
                             (cb_rem.on_change)(next);
-                            list_rm.remove(&row_rm);
+                            if let (Some(list_rm), Some(row_rm)) =
+                                (list_rm_weak.upgrade(), row_weak.upgrade())
+                            {
+                                list_rm.remove(&row_rm);
+                            }
                         });
                         row.append(&lbl);
                         row.append(&rem);
@@ -659,11 +603,14 @@ fn build_section_page(
             });
             render_paths();
 
-            let ent_add = entry.clone();
+            let ent_weak = entry.downgrade();
             let st_add = settings.clone();
             let cb_add = callbacks.clone();
             let rp_add = render_paths.clone();
             add_btn.connect_clicked(move |_| {
+                let Some(ent_add) = ent_weak.upgrade() else {
+                    return;
+                };
                 let raw = ent_add.text().trim().to_owned();
                 if raw.is_empty() {
                     return;
@@ -702,23 +649,51 @@ fn build_section_page(
             ];
             for (keys, desc) in bindings {
                 let row = gtk4::Box::new(Orientation::Horizontal, style_tokens::SPACE_2);
+                row.set_valign(Align::Center);
                 let d = gtk4::Label::new(Some(desc));
                 d.set_hexpand(true);
                 d.set_halign(Align::Start);
                 d.add_css_class("text-sm");
                 d.add_css_class("text-strong");
-                let cap = gtk4::Label::new(Some(keys));
-                cap.add_css_class("keycap");
-                cap.add_css_class("mono");
-                cap.add_css_class("text-xs");
                 row.append(&d);
-                row.append(&cap);
+                row.append(&make_keycap(keys));
                 card.append(&row);
             }
             page.append(&card);
         }
     }
     page
+}
+
+fn wire_chip_group<T, F>(items: Vec<(T, gtk4::Button)>, on_pick: F)
+where
+    T: Clone + PartialEq + 'static,
+    F: Fn(T) + 'static,
+{
+    let weak_items: Rc<Vec<(T, glib::WeakRef<gtk4::Button>)>> = Rc::new(
+        items
+            .iter()
+            .map(|(val, btn)| (val.clone(), btn.downgrade()))
+            .collect(),
+    );
+    let on_pick = Rc::new(on_pick);
+    for (val, btn) in items {
+        let chosen = val;
+        let group = weak_items.clone();
+        let cb = on_pick.clone();
+        btn.connect_clicked(move |_| {
+            for (item_val, weak_btn) in group.iter() {
+                if let Some(b) = weak_btn.upgrade() {
+                    if *item_val == chosen {
+                        b.add_css_class("active");
+                    } else {
+                        b.remove_css_class("active");
+                    }
+                }
+            }
+            cb(chosen.clone());
+        });
+    }
 }
 
 fn setting_group(title: &str) -> gtk4::Box {

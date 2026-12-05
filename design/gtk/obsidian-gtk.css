@@ -181,6 +181,11 @@ window.ic-settings {
 .obsidian-graphite.keycap {
   border: 1px solid @obsidian_graphite_border_strong;
 }
+.badge,
+.obsidian-graphite .badge,
+.obsidian-graphite.badge {
+  border: 1px solid @obsidian_graphite_border_strong;
+}
 separator,
 .obsidian-graphite separator {
   background-color: @obsidian_graphite_glass_rule;
@@ -190,6 +195,52 @@ separator,
 progressbar.usage-bar.horizontal > trough,
 .obsidian-graphite progressbar.usage-bar.horizontal > trough {
   background-color: @obsidian_graphite_surface_4;
+}
+.obsidian-graphite .pane-solid progressbar.usage-bar.horizontal > trough,
+.obsidian-graphite.pane-solid progressbar.usage-bar.horizontal > trough,
+.obsidian-graphite .pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,
+.obsidian-graphite.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough {
+  background-color: @obsidian_graphite_surface_1;
+  border: 1px solid @obsidian_graphite_border_strong;
+}
+popover > contents,
+.obsidian-graphite popover > contents {
+  background-color: @obsidian_graphite_surface_2;
+  border: 1px solid @obsidian_graphite_border_strong;
+  border-radius: 12px;
+  box-shadow: 0 30px 70px -26px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_graphite_edge_light_modal;
+  color: @obsidian_foreground_strong;
+  padding: 4px;
+}
+button.ic-chip,
+.obsidian-graphite button.ic-chip {
+  border: 1px solid @obsidian_graphite_border_strong;
+}
+button.ic-tone,
+.obsidian-graphite button.ic-tone {
+  border: 1px solid @obsidian_graphite_border_strong;
+}
+entry.ic-input,
+.obsidian-graphite entry.ic-input {
+  border: 1px solid @obsidian_graphite_border_strong;
+}
+dropdown > button,
+.obsidian-graphite dropdown > button {
+  border: 1px solid @obsidian_graphite_border_strong;
+}
+switch,
+.obsidian-graphite switch {
+  background-color: @obsidian_graphite_surface_4;
+  border: 1px solid @obsidian_graphite_border_strong;
+}
+scale > trough,
+.obsidian-graphite scale > trough {
+  background-color: @obsidian_graphite_surface_4;
+}
+.ic-swatch,
+.obsidian-graphite .ic-swatch,
+.obsidian-graphite.ic-swatch {
+  border: 1px solid @obsidian_graphite_border_strong;
 }
 
 /* Surfaces: liquid */
@@ -251,6 +302,10 @@ progressbar.usage-bar.horizontal > trough,
 .obsidian-liquid.keycap {
   border: 1px solid @obsidian_liquid_border_strong;
 }
+.obsidian-liquid .badge,
+.obsidian-liquid.badge {
+  border: 1px solid @obsidian_liquid_border_strong;
+}
 .obsidian-liquid separator {
   background-color: @obsidian_liquid_glass_rule;
   min-width: 1px;
@@ -258,6 +313,44 @@ progressbar.usage-bar.horizontal > trough,
 }
 .obsidian-liquid progressbar.usage-bar.horizontal > trough {
   background-color: @obsidian_liquid_surface_4;
+}
+.obsidian-liquid .pane-solid progressbar.usage-bar.horizontal > trough,
+.obsidian-liquid.pane-solid progressbar.usage-bar.horizontal > trough,
+.obsidian-liquid .pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,
+.obsidian-liquid.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough {
+  background-color: @obsidian_liquid_surface_1;
+  border: 1px solid @obsidian_liquid_border_strong;
+}
+.obsidian-liquid popover > contents {
+  background-color: @obsidian_liquid_surface_2;
+  border: 1px solid @obsidian_liquid_border_strong;
+  border-radius: 12px;
+  box-shadow: 0 36px 90px -24px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_liquid_edge_light_modal;
+  color: @obsidian_foreground_strong;
+  padding: 4px;
+}
+.obsidian-liquid button.ic-chip {
+  border: 1px solid @obsidian_liquid_border_strong;
+}
+.obsidian-liquid button.ic-tone {
+  border: 1px solid @obsidian_liquid_border_strong;
+}
+.obsidian-liquid entry.ic-input {
+  border: 1px solid @obsidian_liquid_border_strong;
+}
+.obsidian-liquid dropdown > button {
+  border: 1px solid @obsidian_liquid_border_strong;
+}
+.obsidian-liquid switch {
+  background-color: @obsidian_liquid_surface_4;
+  border: 1px solid @obsidian_liquid_border_strong;
+}
+.obsidian-liquid scale > trough {
+  background-color: @obsidian_liquid_surface_4;
+}
+.obsidian-liquid .ic-swatch,
+.obsidian-liquid.ic-swatch {
+  border: 1px solid @obsidian_liquid_border_strong;
 }
 
 /* Surfaces: noir */
@@ -319,6 +412,10 @@ progressbar.usage-bar.horizontal > trough,
 .obsidian-noir.keycap {
   border: 1px solid @obsidian_noir_border_strong;
 }
+.obsidian-noir .badge,
+.obsidian-noir.badge {
+  border: 1px solid @obsidian_noir_border_strong;
+}
 .obsidian-noir separator {
   background-color: @obsidian_noir_glass_rule;
   min-width: 1px;
@@ -326,6 +423,44 @@ progressbar.usage-bar.horizontal > trough,
 }
 .obsidian-noir progressbar.usage-bar.horizontal > trough {
   background-color: @obsidian_noir_surface_4;
+}
+.obsidian-noir .pane-solid progressbar.usage-bar.horizontal > trough,
+.obsidian-noir.pane-solid progressbar.usage-bar.horizontal > trough,
+.obsidian-noir .pane-solid .bento-tile progressbar.usage-bar.horizontal > trough,
+.obsidian-noir.pane-solid .bento-tile progressbar.usage-bar.horizontal > trough {
+  background-color: @obsidian_noir_surface_1;
+  border: 1px solid @obsidian_noir_border_strong;
+}
+.obsidian-noir popover > contents {
+  background-color: @obsidian_noir_surface_2;
+  border: 1px solid @obsidian_noir_border_strong;
+  border-radius: 12px;
+  box-shadow: 0 28px 72px -20px rgba(0, 0, 0, 0.28), inset 0 1px 0 @obsidian_noir_edge_light_modal;
+  color: @obsidian_foreground_strong;
+  padding: 4px;
+}
+.obsidian-noir button.ic-chip {
+  border: 1px solid @obsidian_noir_border_strong;
+}
+.obsidian-noir button.ic-tone {
+  border: 1px solid @obsidian_noir_border_strong;
+}
+.obsidian-noir entry.ic-input {
+  border: 1px solid @obsidian_noir_border_strong;
+}
+.obsidian-noir dropdown > button {
+  border: 1px solid @obsidian_noir_border_strong;
+}
+.obsidian-noir switch {
+  background-color: @obsidian_noir_surface_4;
+  border: 1px solid @obsidian_noir_border_strong;
+}
+.obsidian-noir scale > trough {
+  background-color: @obsidian_noir_surface_4;
+}
+.obsidian-noir .ic-swatch,
+.obsidian-noir.ic-swatch {
+  border: 1px solid @obsidian_noir_border_strong;
 }
 
 /* Text */
@@ -343,6 +478,16 @@ progressbar.usage-bar.horizontal > trough,
 }
 .text-destructive {
   color: @obsidian_glass_destructive;
+}
+.pane-tint .text-muted,
+.bar-tint .text-muted {
+  color: @obsidian_glass_muted_foreground;
+}
+.glass-row.cursor .text-secondary,
+.glass-row.cursor .text-muted,
+.solid-row.cursor .text-secondary,
+.solid-row.cursor .text-muted {
+  color: @obsidian_foreground_strong;
 }
 .text-xs {
   font-size: 11px;
@@ -457,6 +602,10 @@ selection {
   background-color: @obsidian_row_selected;
   color: @obsidian_foreground_strong;
 }
+.pane-solid .solid-row:selected {
+  background-color: @obsidian_glass_cursor;
+  color: @obsidian_foreground_strong;
+}
 .solid-row.cursor {
   background-color: @obsidian_glass_cursor;
   color: @obsidian_foreground_strong;
@@ -472,6 +621,8 @@ selection {
 
 /* Badges and status dots */
 .badge {
+  background-color: @obsidian_active_wash;
+  color: @obsidian_foreground;
   border-radius: 9999px;
   padding: 2px 7px;
 }
@@ -487,6 +638,63 @@ selection {
 }
 .badge.critical {
   background-color: @obsidian_red_dim;
+  border: 1px solid @obsidian_red_border;
+  color: @obsidian_red;
+}
+.cursor .badge.ok,
+.obsidian-graphite .cursor .badge.ok,
+.obsidian-graphite.cursor .badge.ok {
+  background-color: @obsidian_graphite_surface_1;
+  border: 1px solid @obsidian_green_border;
+  color: @obsidian_green;
+}
+.cursor .badge.warning,
+.obsidian-graphite .cursor .badge.warning,
+.obsidian-graphite.cursor .badge.warning {
+  background-color: @obsidian_graphite_surface_1;
+  border: 1px solid @obsidian_yellow_border;
+  color: @obsidian_yellow;
+}
+.cursor .badge.critical,
+.obsidian-graphite .cursor .badge.critical,
+.obsidian-graphite.cursor .badge.critical {
+  background-color: @obsidian_graphite_surface_1;
+  border: 1px solid @obsidian_red_border;
+  color: @obsidian_red;
+}
+.obsidian-liquid .cursor .badge.ok,
+.obsidian-liquid.cursor .badge.ok {
+  background-color: @obsidian_liquid_surface_1;
+  border: 1px solid @obsidian_green_border;
+  color: @obsidian_green;
+}
+.obsidian-liquid .cursor .badge.warning,
+.obsidian-liquid.cursor .badge.warning {
+  background-color: @obsidian_liquid_surface_1;
+  border: 1px solid @obsidian_yellow_border;
+  color: @obsidian_yellow;
+}
+.obsidian-liquid .cursor .badge.critical,
+.obsidian-liquid.cursor .badge.critical {
+  background-color: @obsidian_liquid_surface_1;
+  border: 1px solid @obsidian_red_border;
+  color: @obsidian_red;
+}
+.obsidian-noir .cursor .badge.ok,
+.obsidian-noir.cursor .badge.ok {
+  background-color: @obsidian_noir_surface_1;
+  border: 1px solid @obsidian_green_border;
+  color: @obsidian_green;
+}
+.obsidian-noir .cursor .badge.warning,
+.obsidian-noir.cursor .badge.warning {
+  background-color: @obsidian_noir_surface_1;
+  border: 1px solid @obsidian_yellow_border;
+  color: @obsidian_yellow;
+}
+.obsidian-noir .cursor .badge.critical,
+.obsidian-noir.cursor .badge.critical {
+  background-color: @obsidian_noir_surface_1;
   border: 1px solid @obsidian_red_border;
   color: @obsidian_red;
 }
@@ -707,12 +915,11 @@ button.primary:active {
 button.ic-chip {
   background-color: @obsidian_hover_wash;
   background-image: none;
-  border: 1px solid @obsidian_graphite_border_strong;
   box-shadow: none;
   color: @obsidian_foreground;
   border-radius: 9999px;
   padding: 2px 10px;
-  min-height: 24px;
+  min-height: 22px;
 }
 button.ic-chip:hover {
   background-color: @obsidian_glass_hover;
@@ -723,6 +930,22 @@ button.ic-chip.active {
   border: 1px solid @obsidian_border_control;
   color: @obsidian_foreground_strong;
 }
+button.ic-tone {
+  background-color: @obsidian_hover_wash;
+  background-image: none;
+  box-shadow: none;
+  border-radius: 9999px;
+  padding: 0;
+  min-width: 22px;
+  min-height: 22px;
+}
+button.ic-tone:hover {
+  background-color: @obsidian_glass_hover;
+}
+button.ic-tone.active {
+  background-color: @obsidian_glass_cursor;
+  border: 2px solid @obsidian_foreground_strong;
+}
 button.ic-destructive {
   background-color: @obsidian_red_dim;
   background-image: none;
@@ -731,7 +954,7 @@ button.ic-destructive {
   color: @obsidian_red;
   border-radius: 8px;
   padding: 0 12px;
-  min-height: 28px;
+  min-height: 26px;
   font-weight: 600;
 }
 button.ic-destructive:hover {
@@ -741,26 +964,63 @@ button.ic-destructive:hover {
 entry.ic-input {
   background-color: @obsidian_hover_wash;
   background-image: none;
-  border: 1px solid @obsidian_graphite_border_strong;
   box-shadow: none;
   border-radius: 8px;
   color: @obsidian_foreground_strong;
-  min-height: 28px;
+  min-height: 22px;
   padding: 2px 10px;
+}
+entry.ic-input:focus-within {
+  border: 1px solid @obsidian_ring;
 }
 entry.ic-input placeholder,
 entry.ic-input > text > placeholder {
   color: @obsidian_muted_foreground;
   opacity: 1;
 }
-switch {
-  background-color: @obsidian_graphite_surface_4;
+dropdown > button {
+  background-color: @obsidian_hover_wash;
   background-image: none;
-  border: 1px solid @obsidian_graphite_border_strong;
+  box-shadow: none;
+  border-radius: 8px;
+  color: @obsidian_foreground_strong;
+  min-height: 22px;
+  padding: 2px 10px;
+}
+dropdown > button:hover {
+  background-color: @obsidian_glass_hover;
+}
+popover.menu modelbutton {
+  border-radius: 8px;
+  color: @obsidian_foreground;
+  padding: 4px 10px;
+  min-height: 24px;
+}
+popover.menu modelbutton:hover,
+popover.menu modelbutton:selected {
+  background-color: @obsidian_glass_cursor;
+  color: @obsidian_foreground_strong;
+}
+flowboxchild {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 8px;
+  padding: 0;
+  margin: 0;
+}
+flowboxchild:selected {
+  background-color: @obsidian_glass_cursor;
+  color: @obsidian_foreground_strong;
+}
+switch {
+  background-image: none;
   box-shadow: none;
   border-radius: 9999px;
-  min-width: 38px;
+  min-width: 40px;
   min-height: 20px;
+  padding: 0;
 }
 switch:checked {
   background-color: @obsidian_primary;
@@ -774,13 +1034,12 @@ switch > slider {
   border-radius: 9999px;
   min-width: 16px;
   min-height: 16px;
-  margin: 1px;
+  margin: 2px;
 }
 switch:checked > slider {
   background-color: @obsidian_primary_foreground;
 }
 scale > trough {
-  background-color: @obsidian_graphite_surface_4;
   background-image: none;
   border: none;
   box-shadow: none;
@@ -806,16 +1065,22 @@ scale > trough > slider {
 }
 .emoji-cell {
   border-radius: 8px;
-  padding: 4px;
-  min-width: 36px;
-  min-height: 36px;
+  padding: 0;
+  min-width: 40px;
+  min-height: 40px;
   font-size: 20px;
 }
 .ic-swatch {
   border-radius: 4px;
-  border: 1px solid @obsidian_graphite_border_strong;
   min-width: 16px;
   min-height: 16px;
+}
+.settings-flush,
+.obsidian-graphite .settings-flush,
+.obsidian-liquid .settings-flush,
+.obsidian-noir .settings-flush {
+  border: none;
+  border-radius: 0;
 }
 .pill.pill-dim {
   opacity: 0.45;

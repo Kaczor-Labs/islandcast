@@ -25,7 +25,7 @@ use crate::launcher_model::{
     CMD_WAITING, build_index_with_scripts, launch_spec_for_entry, omarchy_menu_launch,
     spawn_detached, window_command_for_id,
 };
-use crate::pages::apply_surface_classes;
+use crate::pages::{apply_surface_classes, make_keycap};
 use crate::style::Finish;
 use crate::style_tokens;
 
@@ -105,7 +105,7 @@ impl LauncherView {
 
         let search_icon = gtk4::Image::from_icon_name("system-search-symbolic");
         search_icon.add_css_class("icon-size-lg");
-        search_icon.add_css_class("text-muted");
+        search_icon.add_css_class("text-secondary");
         search_icon.set_valign(Align::Center);
         search_bar.append(&search_icon);
 
@@ -138,6 +138,8 @@ impl LauncherView {
             .hexpand(true)
             .child(&list_box)
             .build();
+        list_scroll.set_margin_top(style_tokens::SPACE_1);
+        list_scroll.set_margin_bottom(style_tokens::SPACE_2);
         list_scroll.set_visible(false);
         root.append(&list_scroll);
 
@@ -168,12 +170,7 @@ impl LauncherView {
         primary_label.add_css_class("text-xs");
         primary_label.add_css_class("text-secondary");
 
-        let ret_cap = gtk4::Label::new(Some("Return"));
-        ret_cap.add_css_class("keycap");
-        ret_cap.add_css_class("mono");
-        ret_cap.add_css_class("text-xs");
-        ret_cap.add_css_class("text-secondary");
-        ret_cap.set_valign(Align::Center);
+        let ret_cap = make_keycap("Return");
 
         let act_hint = gtk4::Label::new(Some("Actions"));
         act_hint.add_css_class("text-xs");
@@ -181,12 +178,7 @@ impl LauncherView {
         act_hint.set_valign(Align::Center);
         act_hint.set_margin_start(style_tokens::SPACE_2);
 
-        let act_cap = gtk4::Label::new(Some("Ctrl+K"));
-        act_cap.add_css_class("keycap");
-        act_cap.add_css_class("mono");
-        act_cap.add_css_class("text-xs");
-        act_cap.add_css_class("text-secondary");
-        act_cap.set_valign(Align::Center);
+        let act_cap = make_keycap("Ctrl+K");
 
         footer.append(&primary_label);
         footer.append(&ret_cap);
@@ -519,12 +511,7 @@ impl LauncherView {
                     box_row.append(&kind);
 
                     if let Some(digit) = slot {
-                        let cap = gtk4::Label::new(Some(&format!("Ctrl+{digit}")));
-                        cap.add_css_class("keycap");
-                        cap.add_css_class("mono");
-                        cap.add_css_class("text-xs");
-                        cap.set_valign(Align::Center);
-                        box_row.append(&cap);
+                        box_row.append(&make_keycap(&format!("Ctrl+{digit}")));
                     }
 
                     let click = gtk4::GestureClick::new();

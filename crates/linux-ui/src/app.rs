@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -34,7 +35,9 @@ use crate::ai_usage_model::{
 use crate::clipboard_store::{ClipItem, ClipKind, ClipboardStore};
 use crate::dbus::{DbusCallbacks, DbusHost, HardwareSnapshot, MprisState};
 use crate::emoji_store::EmojiState;
-use crate::ics::{CalendarEntry, load_calendar_entries};
+use crate::ics::{
+    CalendarEntry, detect_local_timezone_name, ics_file_fingerprint, load_calendar_entries,
+};
 use crate::island::focus::{
     CloseReason, PanelAction, capture_active_window, gdk_to_panel_key, hyprland_client,
     restore_active_window, route_key, should_restore_focus,
@@ -55,19 +58,21 @@ use crate::pages::clipboard::{ClipboardCallbacks, ClipboardView, copy_bytes_with
 use crate::pages::day::{DayCallbacks, build_day_widget};
 use crate::pages::emoji::{EmojiCallbacks, EmojiView};
 use crate::pages::launcher::{COMPACT_HEIGHT, LauncherOutcome, LauncherView};
-use crate::pages::now_playing::{NowPlayingCallbacks, build_now_playing_widget};
+use crate::pages::now_playing::{NowPlayingCallbacks, NowPlayingView, build_now_playing_view};
 use crate::pages::overview::{OverviewData, build_overview_with_data};
 use crate::pages::pill::{
     PillActivity, PillCallbacks, build_pill_for_activity, pill_rect_for_activity,
 };
 use crate::pages::settings::{SettingsCallbacks, create_settings_window};
-use crate::pages::system::{SystemCallbacks, build_system_widget, sample_system_monitor};
-use crate::pages::timer_alarm::{TimerAlarmCallbacks, TimerAlarmTab, build_timer_alarm_widget};
+use crate::pages::system::{SystemCallbacks, SystemView, build_system_view, sample_system_monitor};
+use crate::pages::timer_alarm::{
+    TimerAlarmCallbacks, TimerAlarmTab, TimerAlarmView, build_timer_alarm_view,
+};
 use crate::pages::waiting::{WaitingCallbacks, build_waiting_widget};
 use crate::settings_store::{AppSettings, data_dir, load_settings, save_settings, settings_path};
 use crate::sources::glib_sources::{
     ClipboardWatcher, DirWatcher, ExpiryTimer, HyprlandWatcher, IpcWatcher, JobHandle,
-    VisibleTicker,
+    PillTickTimer, VisibleTicker,
 };
 use crate::style::{Finish, install_styles};
 use crate::timer_alarm::{SystemAlarmClock, TimerAlarmState, local_utc_offset};
@@ -125,13 +130,17 @@ pub struct IslandApp {
     started_at: Instant,
     expiry_timer: ExpiryTimer,
     timer_alarm_timer: ExpiryTimer,
-    paste_timer: ExpiryTimer,
+    pill_tick_timer: PillTickTimer,
     visible_ticker: VisibleTicker,
+    pending_paste: Cell<bool>,
     captured_window: RefCell<Option<String>>,
     current_panel_rect: Cell<RectInt>,
     launcher_view: RefCell<Option<Rc<LauncherView>>>,
     clipboard_view: RefCell<Option<Rc<ClipboardView>>>,
     emoji_view: RefCell<Option<Rc<EmojiView>>>,
+    now_playing_view: RefCell<Option<NowPlayingView>>,
+    timer_alarm_view: RefCell<Option<TimerAlarmView>>,
+    system_view: RefCell<Option<SystemView>>,
     desktop_entries: RefCell<Vec<DesktopEntry>>,
     script_commands: RefCell<Vec<ScriptCommand>>,
     clipboard_store: Rc<RefCell<ClipboardStore>>,
@@ -142,6 +151,7 @@ pub struct IslandApp {
     sys_monitor: RefCell<SystemMonitor>,
     sys_snapshot: RefCell<Option<SystemSnapshot>>,
     calendar_entries: RefCell<Vec<CalendarEntry>>,
+    day_fingerprint: RefCell<BTreeMap<PathBuf, (Option<SystemTime>, u64)>>,
     mpris: RefCell<Option<MprisState>>,
     hardware: RefCell<HardwareSnapshot>,
     dbus: RefCell<Option<Rc<DbusHost>>>,
@@ -182,15 +192,22 @@ impl IslandApp {
         let grab_manager = FocusGrabManager::from_display(&display);
         let initial_pill = pill_rect_for_activity(appearance, window.layout_mode(), None);
 
-        let data_root = data_dir().unwrap_or_else(|| PathBuf::from("/tmp/islandcast-data"));
-        let clipboard_store = Rc::new(RefCell::new(ClipboardStore::open(
-            data_root.join("clipboard"),
+        let data_root = data_dir();
+        if data_root.is_none() {
+            eprintln!(
+                "islandcast-ui: XDG_DATA_HOME/HOME unavailable; running clipboard, emoji, and alarms in memory only"
+            );
+        }
+        let clipboard_store = Rc::new(RefCell::new(ClipboardStore::open_optional(
+            data_root.as_ref().map(|r| r.join("clipboard")),
             loaded_settings.clipboard_max_items,
             loaded_settings.clipboard_retention_days,
         )));
-        let emoji_state = Rc::new(RefCell::new(EmojiState::open(data_root.join("emoji.json"))));
-        let timer_alarm = RefCell::new(TimerAlarmState::open(
-            data_root.join("alarms.json"),
+        let emoji_state = Rc::new(RefCell::new(EmojiState::open_optional(
+            data_root.as_ref().map(|r| r.join("emoji.json")),
+        )));
+        let timer_alarm = RefCell::new(TimerAlarmState::open_optional(
+            data_root.as_ref().map(|r| r.join("alarms.json")),
             &SystemAlarmClock,
         ));
         let cached_ai = omarchy_usage_dir()
@@ -198,6 +215,7 @@ impl IslandApp {
             .unwrap_or_default();
         let desktop_entries = scan_visible_desktop_entries();
         let script_commands = scan_script_commands();
+        let day_fp = ics_file_fingerprint(&loaded_settings.day_ics_paths);
         let cal_entries =
             load_calendar_entries(&loaded_settings.day_ics_paths, local_utc_offset(unix_now()));
 
@@ -220,13 +238,17 @@ impl IslandApp {
             started_at: Instant::now(),
             expiry_timer: ExpiryTimer::default(),
             timer_alarm_timer: ExpiryTimer::default(),
-            paste_timer: ExpiryTimer::default(),
+            pill_tick_timer: PillTickTimer::default(),
             visible_ticker: VisibleTicker::default(),
+            pending_paste: Cell::new(false),
             captured_window: RefCell::new(None),
             current_panel_rect: Cell::new(initial_pill),
             launcher_view: RefCell::new(None),
             clipboard_view: RefCell::new(None),
             emoji_view: RefCell::new(None),
+            now_playing_view: RefCell::new(None),
+            timer_alarm_view: RefCell::new(None),
+            system_view: RefCell::new(None),
             desktop_entries: RefCell::new(desktop_entries),
             script_commands: RefCell::new(script_commands),
             clipboard_store,
@@ -237,6 +259,7 @@ impl IslandApp {
             sys_monitor: RefCell::new(SystemMonitor::default()),
             sys_snapshot: RefCell::new(None),
             calendar_entries: RefCell::new(cal_entries),
+            day_fingerprint: RefCell::new(day_fp),
             mpris: RefCell::new(None),
             hardware: RefCell::new(HardwareSnapshot::default()),
             dbus: RefCell::new(None),
@@ -309,6 +332,7 @@ impl IslandApp {
 
     fn clear_active_views(&self) {
         self.visible_ticker.stop();
+        self.pill_tick_timer.arm(None, || {});
         if self.page.get() == ActivePage::System {
             self.sys_monitor.borrow_mut().stop();
             if let Some(d) = self.dbus.borrow().as_ref() {
@@ -318,6 +342,9 @@ impl IslandApp {
         self.launcher_view.borrow_mut().take();
         self.clipboard_view.borrow_mut().take();
         self.emoji_view.borrow_mut().take();
+        self.now_playing_view.borrow_mut().take();
+        self.timer_alarm_view.borrow_mut().take();
+        self.system_view.borrow_mut().take();
     }
 
     fn apply_region_for_state(
@@ -402,6 +429,22 @@ impl IslandApp {
         } else {
             self.window.set_input_region(rects);
         }
+        if matches!(activity, Some(PillActivity::Timer(_))) {
+            let next_tick = self
+                .timer_alarm
+                .borrow_mut()
+                .next_timer_tick(&SystemAlarmClock);
+            let app_weak = Rc::downgrade(self);
+            self.pill_tick_timer.arm(next_tick, move || {
+                if let Some(app) = app_weak.upgrade()
+                    && app.page.get() == ActivePage::Closed
+                {
+                    app.mount_collapsed_pill(false);
+                }
+            });
+        } else {
+            self.pill_tick_timer.arm(None, || {});
+        }
     }
 
     fn arm_focus_grab(self: &Rc<Self>) {
@@ -431,6 +474,7 @@ impl IslandApp {
     }
 
     fn begin_open_if_closed(self: &Rc<Self>) -> bool {
+        self.pending_paste.set(false);
         let was_closed = self.page.get() == ActivePage::Closed;
         if was_closed {
             *self.captured_window.borrow_mut() = capture_active_window();
@@ -698,7 +742,7 @@ impl IslandApp {
                     if let Some(app) = app_pick.upgrade() {
                         app.emoji_state
                             .borrow_mut()
-                            .record_use(&base_glyph, unix_now());
+                            .record_use(&base_glyph, unix_now_ms());
                         let copied = copy_bytes_with_self_marker(
                             &app.display,
                             "text/plain;charset=utf-8",
@@ -724,21 +768,8 @@ impl IslandApp {
     }
 
     fn close_and_universal_paste(self: &Rc<Self>) {
+        self.pending_paste.set(true);
         self.close_panel(CloseReason::User);
-        self.paste_timer
-            .arm(Some(Duration::from_millis(80)), move || {
-                let hypr = hyprland_client();
-                if let Ok(Some(mut cmd)) = Tools::from_env().universal_paste(hypr.as_ref()) {
-                    let _ = cmd
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn()
-                        .map(|child| {
-                            glib::child_watch_add_local(glib::Pid(child.id() as i32), |_, _| {});
-                        });
-                }
-            });
     }
 
     fn reload_cached_ai_if_empty(&self) {
@@ -849,6 +880,7 @@ impl IslandApp {
         self.nav.borrow_mut().open_page();
         let target = self.panel_rect_for(ActivePage::NowPlaying, false);
         self.mount_now_playing_widget();
+        self.page.set(ActivePage::NowPlaying);
         self.sync_now_playing_ticker();
         self.morph_to_page(ActivePage::NowPlaying, was_closed, target, |_| {});
     }
@@ -858,7 +890,7 @@ impl IslandApp {
         let app_prev = Rc::downgrade(self);
         let app_pp = Rc::downgrade(self);
         let app_next = Rc::downgrade(self);
-        let widget = build_now_playing_widget(
+        let view = build_now_playing_view(
             self.mpris.borrow().as_ref(),
             self.finish.get(),
             self.surface.get(),
@@ -891,7 +923,8 @@ impl IslandApp {
                 }),
             },
         );
-        self.outline.set_child(Some(&widget));
+        self.outline.set_child(Some(&view.root));
+        *self.now_playing_view.borrow_mut() = Some(view);
     }
 
     fn sync_now_playing_ticker(self: &Rc<Self>) {
@@ -905,8 +938,12 @@ impl IslandApp {
             self.visible_ticker.start(Duration::from_secs(1), move || {
                 if let Some(app) = app_weak.upgrade()
                     && app.page.get() == ActivePage::NowPlaying
+                    && let (Some(view), Some(mpris)) = (
+                        app.now_playing_view.borrow().as_ref(),
+                        app.mpris.borrow().as_ref(),
+                    )
                 {
-                    app.mount_now_playing_widget();
+                    view.update_progress(mpris);
                 }
             });
         } else if self.page.get() == ActivePage::NowPlaying {
@@ -942,11 +979,11 @@ impl IslandApp {
         let app_snz = Rc::downgrade(self);
         let app_dis = Rc::downgrade(self);
 
-        let (tnow, widget) = {
+        let view = {
             let mut st = self.timer_alarm.borrow_mut();
             let tnow = st.timer_now(&SystemAlarmClock);
             let ringing = st.alarms.ringing();
-            let w = build_timer_alarm_widget(
+            build_timer_alarm_view(
                 tab,
                 &st.timer,
                 tnow,
@@ -1053,11 +1090,10 @@ impl IslandApp {
                         }
                     }),
                 },
-            );
-            (tnow, w)
+            )
         };
-        let _ = tnow;
-        self.outline.set_child(Some(&widget));
+        self.outline.set_child(Some(&view.root));
+        *self.timer_alarm_view.borrow_mut() = Some(view);
     }
 
     fn sync_timer_ticker(self: &Rc<Self>) {
@@ -1071,8 +1107,11 @@ impl IslandApp {
             self.visible_ticker.start(Duration::from_secs(1), move || {
                 if let Some(app) = app_weak.upgrade()
                     && app.page.get() == ActivePage::TimerAlarm(TimerAlarmTab::Timer)
+                    && let Some(view) = app.timer_alarm_view.borrow().as_ref()
                 {
-                    app.mount_timer_alarm_widget(TimerAlarmTab::Timer);
+                    let mut st = app.timer_alarm.borrow_mut();
+                    let now = st.timer_now(&SystemAlarmClock);
+                    view.update_countdown(&st.timer, now);
                 }
             });
         } else if matches!(self.page.get(), ActivePage::TimerAlarm(_)) {
@@ -1146,8 +1185,11 @@ impl IslandApp {
                 && app.page.get() == ActivePage::System
             {
                 let next = sample_system_monitor(&mut app.sys_monitor.borrow_mut());
+                if let (Some(view), Some(snap)) = (app.system_view.borrow().as_ref(), next.as_ref())
+                {
+                    view.update_snapshot(snap);
+                }
                 *app.sys_snapshot.borrow_mut() = next;
-                app.mount_system_widget();
             }
         });
         self.morph_to_page(ActivePage::System, was_closed, target, |_| {});
@@ -1162,7 +1204,7 @@ impl IslandApp {
         let app_ej = Rc::downgrade(self);
         let snap = self.sys_snapshot.borrow();
         let hw = self.hardware.borrow();
-        let widget = build_system_widget(
+        let view = build_system_view(
             snap.as_ref(),
             &hw,
             self.finish.get(),
@@ -1204,7 +1246,8 @@ impl IslandApp {
                 }),
             },
         );
-        self.outline.set_child(Some(&widget));
+        self.outline.set_child(Some(&view.root));
+        *self.system_view.borrow_mut() = Some(view);
     }
 
     fn open_day(self: &Rc<Self>, from_open_panel: bool) {
@@ -1223,10 +1266,7 @@ impl IslandApp {
     fn mount_day_widget(self: &Rc<Self>) {
         let app_back = Rc::downgrade(self);
         let app_settings = Rc::downgrade(self);
-        let clock = LocalClock::new(
-            &std::env::var("TZ").unwrap_or_else(|_| "UTC".to_owned()),
-            false,
-        );
+        let clock = LocalClock::new(&detect_local_timezone_name(), false);
         let widget = build_day_widget(
             &self.calendar_entries.borrow(),
             unix_now(),
@@ -1306,6 +1346,7 @@ impl IslandApp {
 
     fn reload_calendar_entries(&self) {
         let paths = self.settings.borrow().day_ics_paths.clone();
+        *self.day_fingerprint.borrow_mut() = ics_file_fingerprint(&paths);
         let loaded = load_calendar_entries(&paths, local_utc_offset(unix_now()));
         *self.calendar_entries.borrow_mut() = loaded;
     }
@@ -1394,11 +1435,15 @@ impl IslandApp {
                     && app.page.get() == ActivePage::Closed
                 {
                     app.mount_collapsed_pill(true);
-                    if should_restore_focus(reason)
-                        && let Some(addr) = app.captured_window.borrow_mut().take()
-                    {
-                        restore_active_window(&addr);
-                    }
+                    let paste_requested = app.pending_paste.replace(false);
+                    let captured = app.captured_window.borrow_mut().take();
+                    finish_close_restore_then_paste(
+                        should_restore_focus(reason),
+                        captured,
+                        paste_requested,
+                        restore_active_window,
+                        trigger_universal_paste,
+                    );
                 }
             });
     }
@@ -2018,7 +2063,14 @@ impl IslandApp {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            app.reload_calendar_entries();
+            let paths = app.settings.borrow().day_ics_paths.clone();
+            let next_fp = ics_file_fingerprint(&paths);
+            if next_fp == *app.day_fingerprint.borrow() {
+                return;
+            }
+            *app.day_fingerprint.borrow_mut() = next_fp;
+            let loaded = load_calendar_entries(&paths, local_utc_offset(unix_now()));
+            *app.calendar_entries.borrow_mut() = loaded;
             if app.page.get() == ActivePage::Day {
                 app.mount_day_widget();
             }
@@ -2066,6 +2118,37 @@ fn unix_now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+fn unix_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn finish_close_restore_then_paste<R, P>(
+    should_restore: bool,
+    captured_window: Option<String>,
+    paste_requested: bool,
+    restore: R,
+    paste: P,
+) where
+    R: FnOnce(&str),
+    P: FnOnce(),
+{
+    if should_restore && let Some(addr) = captured_window.as_deref() {
+        restore(addr);
+    }
+    if paste_requested {
+        paste();
+    }
+}
+
+fn trigger_universal_paste() {
+    let hypr = hyprland_client();
+    if let Ok(Some(mut cmd)) = Tools::from_env().universal_paste(hypr.as_ref()) {
+        spawn_fire_and_forget(&mut cmd);
+    }
+}
+
 fn spawn_fire_and_forget(cmd: &mut Command) {
     if let Ok(child) = cmd
         .stdin(Stdio::null())
@@ -2091,4 +2174,25 @@ fn notify_omarchy_osd(message: &str) {
 
 pub fn check_nav_view(view: NavView) -> bool {
     view != NavView::Closed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::finish_close_restore_then_paste;
+
+    #[test]
+    fn universal_paste_runs_strictly_after_focus_restore() {
+        let order = std::cell::RefCell::new(Vec::new());
+        finish_close_restore_then_paste(
+            true,
+            Some("0x1234".to_owned()),
+            true,
+            |addr| {
+                assert_eq!(addr, "0x1234");
+                order.borrow_mut().push("restore");
+            },
+            || order.borrow_mut().push("paste"),
+        );
+        assert_eq!(*order.borrow(), vec!["restore", "paste"]);
+    }
 }

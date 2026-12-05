@@ -1,15 +1,104 @@
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use islandcast_core::day::agenda::DayEvent;
 
 use crate::ai_usage_model::days_from_civil;
+
+pub const MAX_ICS_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalendarEntry {
     pub event: DayEvent,
     pub join_url: Option<String>,
     pub location: Option<String>,
+}
+
+pub fn detect_local_timezone_from(
+    tz_env: Option<&str>,
+    localtime_target: Option<&Path>,
+) -> Option<String> {
+    if let Some(tz) = tz_env.map(str::trim).filter(|s| !s.is_empty()) {
+        let stripped = tz.strip_prefix(':').unwrap_or(tz);
+        if let Some(iana) = extract_zoneinfo_name(stripped) {
+            return Some(iana);
+        }
+        if !stripped.starts_with('/') {
+            return Some(stripped.to_owned());
+        }
+    }
+    if let Some(target) = localtime_target
+        && let Some(iana) = extract_zoneinfo_name(&target.to_string_lossy())
+    {
+        return Some(iana);
+    }
+    None
+}
+
+fn extract_zoneinfo_name(raw: &str) -> Option<String> {
+    let marker = "zoneinfo/";
+    let idx = raw.rfind(marker)?;
+    let rest = raw[idx + marker.len()..].trim_matches('/');
+    (!rest.is_empty()).then(|| rest.to_owned())
+}
+
+pub fn detect_local_timezone_name() -> String {
+    let tz_env = std::env::var("TZ").ok();
+    let localtime = fs::read_link("/etc/localtime").ok();
+    if let Some(tz) = detect_local_timezone_from(tz_env.as_deref(), localtime.as_deref()) {
+        return tz;
+    }
+    #[cfg(feature = "gtk")]
+    {
+        let tz = gtk4::glib::TimeZone::local();
+        let id = tz.identifier();
+        if !id.is_empty() {
+            return id.to_string();
+        }
+    }
+    "UTC".to_owned()
+}
+
+pub fn ics_file_fingerprint(paths: &[String]) -> BTreeMap<PathBuf, (Option<SystemTime>, u64)> {
+    let mut out = BTreeMap::new();
+    for raw in paths {
+        let path = Path::new(raw);
+        if path.is_file() {
+            if let Ok(meta) = fs::metadata(path) {
+                out.insert(path.to_path_buf(), (meta.modified().ok(), meta.len()));
+            }
+        } else if path.is_dir()
+            && let Ok(read) = fs::read_dir(path)
+        {
+            for dir_entry in read.flatten() {
+                let p = dir_entry.path();
+                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ics"))
+                    && let Ok(meta) = fs::metadata(&p)
+                    && meta.is_file()
+                {
+                    out.insert(p, (meta.modified().ok(), meta.len()));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn read_bounded_ics(path: &Path) -> Option<String> {
+    let file = fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_ICS_BYTES {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(meta.len().min(MAX_ICS_BYTES) as usize);
+    file.take(MAX_ICS_BYTES + 1).read_to_end(&mut buf).ok()?;
+    if buf.len() as u64 > MAX_ICS_BYTES {
+        return None;
+    }
+    String::from_utf8(buf).ok()
 }
 
 pub fn is_safe_http_url(url: &str) -> bool {
@@ -28,7 +117,7 @@ pub fn load_calendar_entries(paths: &[String], local_offset_secs: i32) -> Vec<Ca
     for raw in paths {
         let path = Path::new(raw);
         if path.is_file() {
-            if let Ok(text) = fs::read_to_string(path) {
+            if let Some(text) = read_bounded_ics(path) {
                 entries.extend(parse_ics(&text, local_offset_secs));
             }
         } else if path.is_dir()
@@ -37,7 +126,7 @@ pub fn load_calendar_entries(paths: &[String], local_offset_secs: i32) -> Vec<Ca
             for dir_entry in read.flatten() {
                 let p = dir_entry.path();
                 if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ics"))
-                    && let Ok(text) = fs::read_to_string(&p)
+                    && let Some(text) = read_bounded_ics(&p)
                 {
                     entries.extend(parse_ics(&text, local_offset_secs));
                 }
@@ -51,6 +140,7 @@ pub fn parse_ics(raw: &str, local_offset_secs: i32) -> Vec<CalendarEntry> {
     let unfolded = unfold_lines(raw);
     let mut out = Vec::new();
     let mut in_event = false;
+    let mut nested_depth = 0_usize;
     let mut uid = String::new();
     let mut summary = String::new();
     let mut start: Option<(i64, bool)> = None;
@@ -61,8 +151,9 @@ pub fn parse_ics(raw: &str, local_offset_secs: i32) -> Vec<CalendarEntry> {
     let mut seq = 0_usize;
 
     for line in unfolded {
-        if line == "BEGIN:VEVENT" {
+        if line.eq_ignore_ascii_case("BEGIN:VEVENT") {
             in_event = true;
+            nested_depth = 0;
             uid.clear();
             summary.clear();
             start = None;
@@ -72,7 +163,7 @@ pub fn parse_ics(raw: &str, local_offset_secs: i32) -> Vec<CalendarEntry> {
             description = None;
             continue;
         }
-        if line == "END:VEVENT" {
+        if line.eq_ignore_ascii_case("END:VEVENT") {
             if in_event && let Some((start_unix, is_all_day)) = start {
                 seq += 1;
                 let end_unix = end
@@ -110,9 +201,22 @@ pub fn parse_ics(raw: &str, local_offset_secs: i32) -> Vec<CalendarEntry> {
                 });
             }
             in_event = false;
+            nested_depth = 0;
             continue;
         }
         if !in_event {
+            continue;
+        }
+        let upper_line = line.to_ascii_uppercase();
+        if upper_line.starts_with("BEGIN:") {
+            nested_depth += 1;
+            continue;
+        }
+        if upper_line.starts_with("END:") {
+            nested_depth = nested_depth.saturating_sub(1);
+            continue;
+        }
+        if nested_depth > 0 {
             continue;
         }
         let Some((left, value)) = line.split_once(':') else {
@@ -150,10 +254,26 @@ fn unfold_lines(raw: &str) -> Vec<String> {
 }
 
 fn unescape_ics(s: &str) -> String {
-    s.replace("\\n", " ")
-        .replace("\\,", ",")
-        .replace("\\;", ";")
-        .replace("\\\\", "\\")
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n' | 'N') => out.push(' '),
+                Some(',') => out.push(','),
+                Some(';') => out.push(';'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn parse_ics_time(val: &str, params: &str, local_offset_secs: i32) -> Option<(i64, bool)> {
@@ -241,5 +361,55 @@ END:VCALENDAR\r\n";
         assert_eq!(entries[1].event.title, "All Day Offsite");
         assert!(entries[1].event.is_all_day);
         assert_eq!(entries[1].join_url, None);
+    }
+
+    #[test]
+    fn valarm_inside_vevent_does_not_overwrite_summary_and_unescape_is_single_pass() {
+        let ics = "\
+BEGIN:VCALENDAR\r\n\
+BEGIN:VEVENT\r\n\
+UID:ev-valarm\r\n\
+SUMMARY:Real\\\\nTitle\\, Part 1\r\n\
+DTSTART:20261205T100000Z\r\n\
+DTEND:20261205T110000Z\r\n\
+BEGIN:VALARM\r\n\
+ACTION:DISPLAY\r\n\
+SUMMARY:Alarm Reminder\r\n\
+DESCRIPTION:Alarm Desc\r\n\
+END:VALARM\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        let entries = parse_ics(ics, 0);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].event.title, "Real\\nTitle, Part 1");
+    }
+
+    #[test]
+    fn timezone_detection_reads_tz_env_and_localtime_zoneinfo() {
+        assert_eq!(
+            detect_local_timezone_from(Some("Europe/Warsaw"), None).as_deref(),
+            Some("Europe/Warsaw")
+        );
+        assert_eq!(
+            detect_local_timezone_from(Some(":/usr/share/zoneinfo/America/New_York"), None)
+                .as_deref(),
+            Some("America/New_York")
+        );
+        assert_eq!(
+            detect_local_timezone_from(None, Some(Path::new("/usr/share/zoneinfo/Asia/Tokyo")))
+                .as_deref(),
+            Some("Asia/Tokyo")
+        );
+    }
+
+    #[test]
+    fn oversized_ics_file_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("huge.ics");
+        let f = fs::File::create(&big).unwrap();
+        f.set_len(MAX_ICS_BYTES + 1).unwrap();
+        let entries = load_calendar_entries(&[big.to_string_lossy().into_owned()], 0);
+        assert!(entries.is_empty());
     }
 }

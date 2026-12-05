@@ -77,7 +77,7 @@ enum Scene {
     Alarm,
     System,
     Day,
-    Settings,
+    Settings(SettingsSection),
 }
 
 impl Scene {
@@ -114,7 +114,12 @@ impl Scene {
             Self::Alarm => "alarm",
             Self::System => "system",
             Self::Day => "day",
-            Self::Settings => "settings",
+            Self::Settings(SettingsSection::General) => "settings",
+            Self::Settings(SettingsSection::Appearance) => "settings-appearance",
+            Self::Settings(SettingsSection::Display) => "settings-display",
+            Self::Settings(SettingsSection::Clipboard) => "settings-clipboard",
+            Self::Settings(SettingsSection::Day) => "settings-day",
+            Self::Settings(SettingsSection::Shortcuts) => "settings-shortcuts",
         }
     }
 }
@@ -409,9 +414,10 @@ fn build_scene_widget(
     surface: SurfaceMode,
     scratch: &std::path::Path,
 ) -> (gtk4::Widget, PathBuf, i32, i32) {
-    if matches!(scene, Scene::Settings) {
+    if let Scene::Settings(section) = scene {
         let s = AppSettings {
             finish,
+            day_ics_paths: vec!["/tmp/work.ics".into(), "/tmp/personal.ics".into()],
             ..Default::default()
         };
         let omarchy = Omarchy {
@@ -425,14 +431,14 @@ fn build_scene_widget(
             Rc::new(RefCell::new(s)),
             vec!["eDP-1".into(), "DP-1".into()],
             omarchy,
-            SettingsSection::General,
+            section,
             SettingsCallbacks {
                 on_change: Rc::new(|_| {}),
                 on_clear_clipboard: Rc::new(|| {}),
             },
         );
         content.set_size_request(SETTINGS_WIDTH, SETTINGS_HEIGHT);
-        let name = PathBuf::from(format!("settings-{}-solid.png", finish.slug()));
+        let name = PathBuf::from(format!("{}-{}-solid.png", scene.slug(), finish.slug()));
         return (content.upcast(), name, SETTINGS_WIDTH, SETTINGS_HEIGHT);
     }
 
@@ -530,7 +536,7 @@ fn build_scene_widget(
         }
         Scene::Clipboard => {
             let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode);
-            let mut store = ClipboardStore::open(scratch.join("clip"), 50, 30);
+            let mut store = ClipboardStore::open_at(scratch.join("clip"), 50, 30, FIXED_NOW);
             store.clear_all();
             store.push_clip(
                 Clip::Text("cargo test --workspace --locked".into()),
@@ -560,8 +566,8 @@ fn build_scene_widget(
         Scene::Emoji => {
             let rect = centered_rect(PANEL_MAX_W, PANEL_MAX_H, mode);
             let mut st = EmojiState::open(scratch.join("emoji.json"));
-            st.record_use("🔥", FIXED_NOW);
-            st.record_use("🚀", FIXED_NOW);
+            st.record_use("🔥", FIXED_NOW * 1_000);
+            st.record_use("🚀", FIXED_NOW * 1_000 + 1);
             let view = EmojiView::new(
                 Rc::new(RefCell::new(st)),
                 finish,
@@ -689,7 +695,7 @@ fn build_scene_widget(
             outline.set_child(Some(&w));
             outline.snap(Frame::panel(rect));
         }
-        Scene::Settings => unreachable!(),
+        Scene::Settings(_) => unreachable!(),
     }
 
     overlay.add_overlay(&outline);
@@ -713,6 +719,16 @@ fn render_widget_2x(
     width: i32,
     height: i32,
 ) -> Result<(), String> {
+    if widget.width() != width || widget.height() != height {
+        return Err(format!(
+            "allocation mismatch for {}: expected {}x{}, got {}x{}",
+            dest.display(),
+            width,
+            height,
+            widget.width(),
+            widget.height()
+        ));
+    }
     let paintable = gtk4::WidgetPaintable::new(Some(widget));
     let snapshot = gtk4::Snapshot::new();
     snapshot.scale(SCALE, SCALE);
@@ -725,6 +741,129 @@ fn render_widget_2x(
     texture
         .save_to_png(dest)
         .map_err(|err| format!("save_to_png({}): {err}", dest.display()))
+}
+
+fn run_window_queue(
+    renderer_rc: &Rc<gsk::CairoRenderer>,
+    width: i32,
+    height: i32,
+    css_classes: &[&str],
+    mut queue: Vec<(Scene, Finish, SurfaceMode)>,
+    out_dir: &std::path::Path,
+    scratch_path: &std::path::Path,
+) -> Result<(), String> {
+    if queue.is_empty() {
+        return Ok(());
+    }
+    let window = gtk4::Window::builder()
+        .decorated(false)
+        .resizable(false)
+        .default_width(width)
+        .default_height(height)
+        .build();
+    for cls in css_classes {
+        window.add_css_class(cls);
+    }
+    window.set_focusable(false);
+
+    let main_loop = glib::MainLoop::new(None, false);
+    queue.reverse();
+    let queue_cell = Rc::new(RefCell::new(queue));
+    let current_job: Rc<RefCell<Option<(PathBuf, i32, i32)>>> = Rc::new(RefCell::new(None));
+    let error_cell: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let ready_to_capture = Rc::new(RefCell::new(false));
+    let out_dir_owned = out_dir.to_path_buf();
+    let scratch_owned = scratch_path.to_path_buf();
+
+    let load_next = {
+        let window = window.clone();
+        let queue_cell = queue_cell.clone();
+        let current_job = current_job.clone();
+        let ready = ready_to_capture.clone();
+        Rc::new(move || -> bool {
+            let next = queue_cell.borrow_mut().pop();
+            let Some((scene, finish, surface)) = next else {
+                return false;
+            };
+            let (widget, filename, w, h) =
+                build_scene_widget(scene, finish, surface, &scratch_owned);
+            *current_job.borrow_mut() = Some((out_dir_owned.join(filename), w, h));
+            *ready.borrow_mut() = false;
+            window.set_child(Some(&widget));
+            window.queue_draw();
+            true
+        })
+    };
+
+    let _ = load_next();
+    window.present();
+
+    let attach_paint_handler = {
+        let win_ref = window.clone();
+        let loop_ref = main_loop.clone();
+        let err_ref = error_cell.clone();
+        let job_ref = current_job.clone();
+        let ready_ref = ready_to_capture.clone();
+        let load_ref = load_next.clone();
+        let renderer_rc = renderer_rc.clone();
+        move |clock: &gdk::FrameClock| {
+            let win_ref = win_ref.clone();
+            let loop_ref = loop_ref.clone();
+            let err_ref = err_ref.clone();
+            let job_ref = job_ref.clone();
+            let ready_ref = ready_ref.clone();
+            let load_ref = load_ref.clone();
+            let renderer_cb = renderer_rc.clone();
+            clock.connect_after_paint(move |_| {
+                let Some(child) = win_ref.child() else {
+                    return;
+                };
+                if child.width() != width || child.height() != height {
+                    win_ref.queue_draw();
+                    return;
+                }
+                if !*ready_ref.borrow() {
+                    *ready_ref.borrow_mut() = true;
+                    win_ref.queue_draw();
+                    return;
+                }
+                let Some((dest, w, h)) = job_ref.borrow_mut().take() else {
+                    return;
+                };
+                if let Err(err) = render_widget_2x(&renderer_cb, &child, &dest, w, h) {
+                    *err_ref.borrow_mut() = Some(err);
+                    win_ref.close();
+                    loop_ref.quit();
+                    return;
+                }
+                let load_idle = load_ref.clone();
+                let win_idle = win_ref.clone();
+                let loop_idle = loop_ref.clone();
+                glib::idle_add_local_once(move || {
+                    if !load_idle() {
+                        win_idle.close();
+                        loop_idle.quit();
+                    }
+                });
+            });
+        }
+    };
+
+    if let Some(clock) = window.frame_clock() {
+        attach_paint_handler(&clock);
+    } else {
+        window.connect_map(move |w| {
+            if let Some(clock) = w.frame_clock() {
+                attach_paint_handler(&clock);
+            }
+        });
+    }
+
+    main_loop.run();
+    if let Some(err) = error_cell.borrow().as_ref() {
+        return Err(err.clone());
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {
@@ -768,130 +907,63 @@ fn main() -> ExitCode {
         eprintln!("shots: CairoRenderer::realize failed: {err}");
         return ExitCode::FAILURE;
     }
+    let renderer_rc = Rc::new(renderer);
 
-    let mut queue = Vec::new();
+    let mut island_queue = Vec::new();
     for scene in Scene::ISLAND_ALL {
         for finish in Finish::ALL {
             for surface in [SurfaceMode::Glass, SurfaceMode::Solid] {
-                queue.push((scene, finish, surface));
+                island_queue.push((scene, finish, surface));
             }
         }
     }
+
+    let mut settings_queue = Vec::new();
     for finish in Finish::ALL {
-        queue.push((Scene::Settings, finish, SurfaceMode::Solid));
+        settings_queue.push((
+            Scene::Settings(SettingsSection::General),
+            finish,
+            SurfaceMode::Solid,
+        ));
+    }
+    for section in [
+        SettingsSection::Appearance,
+        SettingsSection::Display,
+        SettingsSection::Clipboard,
+        SettingsSection::Day,
+        SettingsSection::Shortcuts,
+    ] {
+        settings_queue.push((
+            Scene::Settings(section),
+            Finish::Graphite,
+            SurfaceMode::Solid,
+        ));
     }
 
-    let window = gtk4::Window::builder()
-        .decorated(false)
-        .resizable(true)
-        .default_width(ENVELOPE_W)
-        .default_height(ENVELOPE_H)
-        .build();
-    window.add_css_class("ic-envelope");
-    window.add_css_class("cairo-renderer");
-    window.set_focusable(false);
+    let res = run_window_queue(
+        &renderer_rc,
+        ENVELOPE_W,
+        ENVELOPE_H,
+        &["ic-envelope", "cairo-renderer"],
+        island_queue,
+        &out_dir,
+        scratch.path(),
+    )
+    .and_then(|()| {
+        run_window_queue(
+            &renderer_rc,
+            SETTINGS_WIDTH,
+            SETTINGS_HEIGHT,
+            &["ic-settings", "cairo-renderer"],
+            settings_queue,
+            &out_dir,
+            scratch.path(),
+        )
+    });
 
-    let main_loop = glib::MainLoop::new(None, false);
-    queue.reverse();
-    let queue_cell = Rc::new(RefCell::new(queue));
-    let current_job: Rc<RefCell<Option<(PathBuf, i32, i32)>>> = Rc::new(RefCell::new(None));
-    let error_cell: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-    let ready_to_capture = Rc::new(RefCell::new(false));
-    let scratch_path = scratch.path().to_path_buf();
-
-    let load_next = {
-        let window = window.clone();
-        let queue_cell = queue_cell.clone();
-        let current_job = current_job.clone();
-        let ready = ready_to_capture.clone();
-        let out_dir = out_dir.clone();
-        let scratch_path = scratch_path.clone();
-        Rc::new(move || -> bool {
-            let next = queue_cell.borrow_mut().pop();
-            let Some((scene, finish, surface)) = next else {
-                return false;
-            };
-            let (widget, filename, w, h) =
-                build_scene_widget(scene, finish, surface, &scratch_path);
-            *current_job.borrow_mut() = Some((out_dir.join(filename), w, h));
-            *ready.borrow_mut() = false;
-            window.set_default_size(w, h);
-            window.set_child(Some(&widget));
-            window.queue_resize();
-            window.queue_draw();
-            true
-        })
-    };
-
-    let _ = load_next();
-    window.present();
-
-    let renderer_rc = Rc::new(renderer);
-    let attach_paint_handler = {
-        let win_ref = window.clone();
-        let loop_ref = main_loop.clone();
-        let err_ref = error_cell.clone();
-        let job_ref = current_job.clone();
-        let ready_ref = ready_to_capture.clone();
-        let load_ref = load_next.clone();
-        let renderer_rc = renderer_rc.clone();
-        move |clock: &gdk::FrameClock| {
-            let win_ref = win_ref.clone();
-            let loop_ref = loop_ref.clone();
-            let err_ref = err_ref.clone();
-            let job_ref = job_ref.clone();
-            let ready_ref = ready_ref.clone();
-            let load_ref = load_ref.clone();
-            let renderer_cb = renderer_rc.clone();
-            clock.connect_after_paint(move |_| {
-                let Some(child) = win_ref.child() else {
-                    return;
-                };
-                if child.width() <= 0 || child.height() <= 0 {
-                    win_ref.queue_draw();
-                    return;
-                }
-                if !*ready_ref.borrow() {
-                    *ready_ref.borrow_mut() = true;
-                    win_ref.queue_draw();
-                    return;
-                }
-                let Some((dest, w, h)) = job_ref.borrow_mut().take() else {
-                    return;
-                };
-                if let Err(err) = render_widget_2x(&renderer_cb, &child, &dest, w, h) {
-                    *err_ref.borrow_mut() = Some(err);
-                    win_ref.close();
-                    loop_ref.quit();
-                    return;
-                }
-                let load_idle = load_ref.clone();
-                let win_idle = win_ref.clone();
-                let loop_idle = loop_ref.clone();
-                glib::idle_add_local_once(move || {
-                    if !load_idle() {
-                        win_idle.close();
-                        loop_idle.quit();
-                    }
-                });
-            });
-        }
-    };
-
-    if let Some(clock) = window.frame_clock() {
-        attach_paint_handler(&clock);
-    } else {
-        window.connect_map(move |w| {
-            if let Some(clock) = w.frame_clock() {
-                attach_paint_handler(&clock);
-            }
-        });
-    }
-
-    main_loop.run();
     renderer_rc.unrealize();
 
-    if let Some(err) = error_cell.borrow().as_ref() {
+    if let Err(err) = res {
         eprintln!("shots: {err}");
         return ExitCode::FAILURE;
     }

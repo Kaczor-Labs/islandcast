@@ -7,10 +7,11 @@ use serde_json::{Value, json};
 
 use crate::settings_store::atomic_write_private;
 
-const MAX_USAGE: usize = 128;
+const MAX_USAGE: usize = 300;
+const MAX_PINS: usize = 3_000;
 
 pub struct EmojiState {
-    path: PathBuf,
+    path: Option<PathBuf>,
     catalog: Catalog,
     pub library: Library,
     pub tone: Tone,
@@ -18,6 +19,10 @@ pub struct EmojiState {
 
 impl EmojiState {
     pub fn open(path: PathBuf) -> Self {
+        Self::open_optional(Some(path))
+    }
+
+    pub fn open_optional(path: Option<PathBuf>) -> Self {
         let catalog = Catalog::load(&["en".to_owned(), "pl".to_owned()]);
         let mut state = Self {
             path,
@@ -33,21 +38,21 @@ impl EmojiState {
         &self.catalog
     }
 
-    pub fn record_use(&mut self, glyph: &str, now_unix: i64) {
+    pub fn record_use(&mut self, glyph: &str, now_unix_ms: i64) {
         if let Some(existing) = self.library.usage.iter_mut().find(|u| u.glyph == glyph) {
             existing.count = existing.count.saturating_add(1);
-            existing.last_used = now_unix;
+            existing.last_used = now_unix_ms;
         } else {
             self.library.usage.push(Usage {
                 glyph: glyph.to_owned(),
                 count: 1,
-                last_used: now_unix,
+                last_used: now_unix_ms,
             });
         }
         self.library.usage.sort_by(|a, b| {
-            b.count
-                .cmp(&a.count)
-                .then_with(|| b.last_used.cmp(&a.last_used))
+            b.last_used
+                .cmp(&a.last_used)
+                .then_with(|| b.count.cmp(&a.count))
         });
         self.library.usage.truncate(MAX_USAGE);
         let _ = self.save();
@@ -60,7 +65,7 @@ impl EmojiState {
             false
         } else {
             self.library.pins.insert(0, glyph.to_owned());
-            self.library.pins.truncate(64);
+            self.library.pins.truncate(MAX_PINS);
             let _ = self.save();
             true
         }
@@ -76,7 +81,10 @@ impl EmojiState {
     }
 
     fn load(&mut self) {
-        let Ok(text) = fs::read_to_string(&self.path) else {
+        let Some(path) = &self.path else {
+            return;
+        };
+        let Ok(text) = fs::read_to_string(path) else {
             return;
         };
         let Ok(value) = serde_json::from_str::<Value>(&text) else {
@@ -90,7 +98,7 @@ impl EmojiState {
                 .iter()
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
-                .take(64)
+                .take(MAX_PINS)
                 .collect();
         }
         if let Some(usage) = value.get("usage").and_then(Value::as_array) {
@@ -106,10 +114,18 @@ impl EmojiState {
                 })
                 .take(MAX_USAGE)
                 .collect();
+            self.library.usage.sort_by(|a, b| {
+                b.last_used
+                    .cmp(&a.last_used)
+                    .then_with(|| b.count.cmp(&a.count))
+            });
         }
     }
 
     pub fn save(&self) -> io::Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
         let usage: Vec<Value> = self
             .library
             .usage
@@ -129,11 +145,11 @@ impl EmojiState {
             "usage": usage,
         }))
         .map_err(|err| io::Error::other(err.to_string()))?;
-        atomic_write_private(&self.path, &body)
+        atomic_write_private(path, &body)
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
     }
 }
 
@@ -199,5 +215,21 @@ mod tests {
         assert!(reloaded.is_pinned("🚀"));
         assert_eq!(reloaded.library.usage.len(), 1);
         assert_eq!(reloaded.library.usage[0].glyph, "🔥");
+    }
+
+    #[test]
+    fn emoji_usage_is_mru_ordered_and_capped_at_300() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = EmojiState::open(dir.path().join("emoji.json"));
+        state.record_use("🔥", 1_000);
+        state.record_use("🔥", 2_000);
+        state.record_use("🚀", 3_000);
+        // MRU order: 🚀 used most recently must come first even though 🔥 has count 2.
+        assert_eq!(state.library.usage[0].glyph, "🚀");
+        assert_eq!(state.library.usage[1].glyph, "🔥");
+        for i in 0..320 {
+            state.record_use(&format!("e{i}"), 10_000 + i);
+        }
+        assert_eq!(state.library.usage.len(), 300);
     }
 }

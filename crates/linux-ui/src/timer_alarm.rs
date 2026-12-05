@@ -45,15 +45,20 @@ pub struct AdvanceEvents {
 pub struct TimerAlarmState {
     pub timer: Timer,
     pub alarms: Alarms,
-    alarms_path: PathBuf,
+    alarms_path: Option<PathBuf>,
     timer_clock_base: Duration,
     last_wall_secs: i64,
 }
 
 impl TimerAlarmState {
     pub fn open(alarms_path: PathBuf, clock: &impl AlarmClock) -> Self {
-        let stored: Vec<Alarm> = fs::read_to_string(&alarms_path)
-            .ok()
+        Self::open_optional(Some(alarms_path), clock)
+    }
+
+    pub fn open_optional(alarms_path: Option<PathBuf>, clock: &impl AlarmClock) -> Self {
+        let stored: Vec<Alarm> = alarms_path
+            .as_ref()
+            .and_then(|p| fs::read_to_string(p).ok())
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         let alarms = Alarms::new(stored, clock);
@@ -198,10 +203,18 @@ impl TimerAlarmState {
         self.timer.pill_text(tnow).map(|c| c.to_string())
     }
 
+    pub fn next_timer_tick(&mut self, clock: &impl AlarmClock) -> Option<Duration> {
+        let tnow = self.timer_now(clock);
+        self.timer.next_tick(tnow)
+    }
+
     pub fn save_alarms(&self) -> io::Result<()> {
+        let Some(path) = self.alarms_path.as_ref() else {
+            return Ok(());
+        };
         let body = serde_json::to_vec_pretty(self.alarms.list())
             .map_err(|err| io::Error::other(err.to_string()))?;
-        atomic_write_private(&self.alarms_path, &body)
+        atomic_write_private(path, &body)
     }
 }
 
