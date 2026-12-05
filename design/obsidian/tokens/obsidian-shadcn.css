@@ -103,7 +103,7 @@
   --tracking-normal: var(--tracking-normal);
   --tracking-wide: var(--tracking-wide);
 
-  /* Radius: shadcn uses rounded-lg for controls and rounded-xl for dialogs. */
+  /* Radius: rounded-lg for controls, rounded-xl for cards and panes, rounded-2xl for dialogs. */
   --radius-sm: var(--radius-sm); /* 4 */
   --radius-md: var(--radius); /* 8 */
   --radius-lg: var(--radius); /* 8 default control radius */

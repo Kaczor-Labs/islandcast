@@ -1,13 +1,13 @@
 /* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
- * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN 3.2.0 (CHANGELOG.md).
  * Floating bars and panes use glass when available. Sheets and dialogs use solid surfaces.
  */
 
-:root {
+:root, [data-obsidian-finish="graphite"] {
   /* Tints — the fill over --glass-backdrop */
   --glass-bar: rgb(24 25 28 / 0.82);
   --glass-pane: rgb(32 33 37 / 0.86);
-  --glass-sheet: rgb(40 42 46 / 0.92); /* Tint used by the legacy contrast audit. Web sheets and dialogs use the solid role. */
+  --glass-sheet: rgb(40 42 46 / 0.92); /* The Mac's sheet tint. Web sheets and dialogs use the solid role. */
 
   /* No-blur solids — used alone where backdrop-filter is unavailable, reduced transparency or increased contrast is on, or the product's own less-transparency switch is set; --glass-sheet-solid is also every web dialog and sheet */
   --glass-bar-solid: var(--surface-2);

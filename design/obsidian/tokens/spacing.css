@@ -1,5 +1,5 @@
 /* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
- * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN 3.2.0 (CHANGELOG.md).
  * OBSIDIAN — space, radii, containers, sizing. 4px base, no off-scale literals.
  */
 
@@ -24,11 +24,11 @@
   --space-half: 2px; /* the one half step: pill and inline-code padding, the segmented control's inset and gap, the switch knob inset, the title-to-body gap in alerts and toasts */
 
   /* Chips, controls, cards and dialogs use the radii in ascending order. */
-  --radius-sm: 4px; /* small: chips, small buttons; macOS keycaps */
-  --radius: 8px; /* default: controls and rows */
+  --radius-sm: 4px; /* small: chips, small buttons; a macOS keycap is 10 */
+  --radius: 8px; /* default: controls and rows; a macOS row is 18 */
   --radius-md: var(--radius);
-  --radius-lg: 12px; /* large: cards, panes, sheets; macOS panels */
-  --radius-xl: 16px;
+  --radius-lg: 12px; /* large: cards and panes; a macOS panel is 26 */
+  --radius-xl: 16px; /* dialogs */
   --radius-2xl: 24px;
   --radius-pill: 9999px;
   --radius-chip: var(--radius-sm);

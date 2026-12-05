@@ -1,5 +1,5 @@
 /* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
- * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN 3.2.0 (CHANGELOG.md).
  * Neutral and state primitives.
  */
 
@@ -31,14 +31,14 @@
 }
 
 /* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
- * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN 3.2.0 (CHANGELOG.md).
  * Semantic roles for the dark web profiles.
  */
 
-:root, [data-theme="dark"] {
+:root, [data-theme="dark"], [data-obsidian-finish="graphite"] {
   color-scheme: dark;
 
-  /* Surfaces — black ladder lit from above */
+  /* Surfaces — a graphite ladder lit from above: canvas, base, card, raised */
   --background: var(--gray-975);
   --card-low: var(--surface-2);
   --card: var(--surface-1);
@@ -48,9 +48,9 @@
   --input: var(--well);
   --well: var(--ground);
   --ground: var(--background);
-  --surface-1: #0d0e11;
-  --surface-2: #141519;
-  --surface-3: #1b1d22;
+  --surface-1: #101215;
+  --surface-2: #17191e;
+  --surface-3: #1b1d23;
   --surface-4: #24262c;
 
   /* Text — white with distance, never gray-mud */
@@ -75,7 +75,7 @@
   --accent-emphasis: var(--gray-0);
   --accent-foreground: var(--ground);
   --accent-dim: rgb(255 255 255 / 0.08);
-  --row-selected: rgb(255 255 255 / 0.39); /* the fill of a selected row on a solid page or card */
+  --row-selected: rgb(255 255 255 / 0.37); /* the fill of a selected row on a solid page or card */
   --accent-muted: var(--gray-200);
   --primary: var(--accent);
   --primary-foreground: var(--ground);
@@ -84,14 +84,14 @@
   --primary-pressed: #dcdcde;
 
   /* Elevation — depth from caught light + ink shadow for overlays */
-  --edge-light: inset 0 1px 0 rgb(255 255 255 / 0.06); /* @kind shadow */
-  --edge-light-strong: inset 0 1px 0 rgb(255 255 255 / 0.09); /* @kind shadow */
-  --edge-light-modal: inset 0 1px 0 rgb(255 255 255 / 0.13); /* @kind shadow */
+  --edge-light: inset 0 1px 0 rgb(255 255 255 / 0.08); /* @kind shadow */
+  --edge-light-strong: inset 0 1px 0 rgb(255 255 255 / 0.12); /* @kind shadow */
+  --edge-light-modal: inset 0 1px 0 rgb(255 255 255 / 0.16); /* @kind shadow */
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.40);
   --shadow-popover: 0 16px 48px rgb(0 0 0 / 0.60);
   --shadow-modal: 0 28px 90px rgb(0 0 0 / 0.72);
   --glow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 0 24px rgb(255 255 255 / 0.06);
-  --glow-top: radial-gradient(60% 40% at 50% 0%, rgb(120 150 210 / 0.06), transparent); /* @kind other */
+  --glow-top: radial-gradient(60% 40% at 50% 0%, rgb(255 255 255 / 0.05), transparent); /* @kind other */
 
   /* Washes */
   --hover-wash: rgb(255 255 255 / 0.04);
@@ -122,7 +122,7 @@
 }
 
 /* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
- * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN 3.2.0 (CHANGELOG.md).
  * Web typography. Instrument Sans for UI and reading. JetBrains Mono for code.
  */
 
@@ -183,7 +183,7 @@
 }
 
 /* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
- * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN 3.2.0 (CHANGELOG.md).
  * OBSIDIAN — space, radii, containers, sizing. 4px base, no off-scale literals.
  */
 
@@ -208,11 +208,11 @@
   --space-half: 2px; /* the one half step: pill and inline-code padding, the segmented control's inset and gap, the switch knob inset, the title-to-body gap in alerts and toasts */
 
   /* Chips, controls, cards and dialogs use the radii in ascending order. */
-  --radius-sm: 4px; /* small: chips, small buttons; macOS keycaps */
-  --radius: 8px; /* default: controls and rows */
+  --radius-sm: 4px; /* small: chips, small buttons; a macOS keycap is 10 */
+  --radius: 8px; /* default: controls and rows; a macOS row is 18 */
   --radius-md: var(--radius);
-  --radius-lg: 12px; /* large: cards, panes, sheets; macOS panels */
-  --radius-xl: 16px;
+  --radius-lg: 12px; /* large: cards and panes; a macOS panel is 26 */
+  --radius-xl: 16px; /* dialogs */
   --radius-2xl: 24px;
   --radius-pill: 9999px;
   --radius-chip: var(--radius-sm);
@@ -268,7 +268,7 @@
 }
 
 /* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
- * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN 3.2.0 (CHANGELOG.md).
  * OBSIDIAN — layout: z-index order + responsive breakpoints.
  */
 
@@ -291,7 +291,7 @@
 }
 
 /* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
- * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN 3.2.0 (CHANGELOG.md).
  * Web interaction motion and shared spring parameters.
  */
 
@@ -316,15 +316,15 @@
 }
 
 /* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
- * OBSIDIAN 2.2.1 (CHANGELOG.md).
+ * OBSIDIAN 3.2.0 (CHANGELOG.md).
  * Floating bars and panes use glass when available. Sheets and dialogs use solid surfaces.
  */
 
-:root {
+:root, [data-obsidian-finish="graphite"] {
   /* Tints — the fill over --glass-backdrop */
   --glass-bar: rgb(24 25 28 / 0.82);
   --glass-pane: rgb(32 33 37 / 0.86);
-  --glass-sheet: rgb(40 42 46 / 0.92); /* Tint used by the legacy contrast audit. Web sheets and dialogs use the solid role. */
+  --glass-sheet: rgb(40 42 46 / 0.92); /* The Mac's sheet tint. Web sheets and dialogs use the solid role. */
 
   /* No-blur solids — used alone where backdrop-filter is unavailable, reduced transparency or increased contrast is on, or the product's own less-transparency switch is set; --glass-sheet-solid is also every web dialog and sheet */
   --glass-bar-solid: var(--surface-2);
@@ -349,4 +349,83 @@
   --glass-destructive-wash: rgb(255 130 122 / 0.16); /* an active destructive row and a destructive button at rest; carries --glass-destructive */
 
   --radius-island: 26px; /* the island (notch) corner */
+}
+
+/* Generated from tokens/tokens.json by scripts/build-tokens.py. Edit tokens.json, not this file.
+ * OBSIDIAN 3.2.0 (CHANGELOG.md).
+ * Finish presets. Set data-obsidian-finish on <html> or on any element. A preset overrides surface,
+ * line, elevation and glass values only; text, state hues, type, space and motion are shared. Each
+ * compiled block sets every value that any preset changes, so one finish can sit inside another.
+ */
+
+[data-obsidian-finish="liquid"] {
+  /* Liquid Obsidian: pure black tiers, clearer and deeper glass, specular edges. */
+  --background: #000000;
+  --card-low: var(--surface-2);
+  --card: var(--surface-1);
+  --popover: var(--surface-3);
+  --secondary: var(--surface-2);
+  --muted: var(--surface-4);
+  --input: var(--well);
+  --well: var(--ground);
+  --ground: var(--background);
+  --surface-1: #0a0a0a;
+  --surface-2: #0f0f0f;
+  --surface-3: #1a1a1a;
+  --surface-4: #292929;
+  --border: rgb(255 255 255 / 0.10);
+  --border-strong: rgb(255 255 255 / 0.16);
+  --border-subtle: rgb(255 255 255 / 0.06);
+  --accent-foreground: var(--ground);
+  --primary-foreground: var(--ground);
+  --edge-light: inset 0 1px 0 rgb(255 255 255 / 0.16);
+  --edge-light-strong: inset 0 1px 0 rgb(255 255 255 / 0.24);
+  --edge-light-modal: inset 0 1px 0 rgb(255 255 255 / 0.30);
+  --glow-top: radial-gradient(60% 40% at 50% 0%, rgb(255 255 255 / 0.05), transparent);
+  --glass-bar: rgb(0 0 0 / 0.76);
+  --glass-pane: rgb(0 0 0 / 0.80);
+  --glass-bar-solid: var(--surface-2);
+  --glass-pane-solid: var(--surface-3);
+  --glass-sheet-solid: var(--surface-3);
+  --glass-backdrop: blur(40px) brightness(1.3) saturate(1.7);
+  --glass-edge: rgb(255 255 255 / 0.24);
+  --glass-rule: rgb(255 255 255 / 0.16);
+  --glass-lift-rest: 0 10px 28px -8px rgb(0 0 0 / 0.70);
+  --glass-lift-open: 0 36px 90px -24px rgb(0 0 0 / 0.85);
+}
+
+[data-obsidian-finish="noir"] {
+  /* Editorial Noir: a pitch-black gallery canvas, near-flat tiers parted by hairlines, smoked glass. */
+  --background: #030305;
+  --card-low: var(--surface-2);
+  --card: var(--surface-1);
+  --popover: var(--surface-3);
+  --secondary: var(--surface-2);
+  --muted: var(--surface-4);
+  --input: var(--well);
+  --well: var(--ground);
+  --ground: var(--background);
+  --surface-1: #050507;
+  --surface-2: #0b0b0d;
+  --surface-3: #121214;
+  --surface-4: #1a1a1d;
+  --border: rgb(255 255 255 / 0.09);
+  --border-strong: rgb(255 255 255 / 0.16);
+  --border-subtle: rgb(255 255 255 / 0.065);
+  --accent-foreground: var(--ground);
+  --primary-foreground: var(--ground);
+  --edge-light: inset 0 1px 0 rgb(255 255 255 / 0.04);
+  --edge-light-strong: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  --edge-light-modal: inset 0 1px 0 rgb(255 255 255 / 0.14);
+  --glow-top: radial-gradient(60% 40% at 50% 0%, rgb(255 255 255 / 0.065), transparent);
+  --glass-bar: rgb(8 8 10 / 0.78);
+  --glass-pane: rgb(8 8 10 / 0.82);
+  --glass-bar-solid: var(--surface-2);
+  --glass-pane-solid: var(--surface-3);
+  --glass-sheet-solid: var(--surface-3);
+  --glass-backdrop: blur(32px) brightness(1.2) saturate(1.2);
+  --glass-edge: rgb(255 255 255 / 0.13);
+  --glass-rule: rgb(255 255 255 / 0.10);
+  --glass-lift-rest: 0 8px 24px -8px rgb(0 0 0 / 0.70);
+  --glass-lift-open: 0 28px 72px -20px rgb(0 0 0 / 0.82);
 }
