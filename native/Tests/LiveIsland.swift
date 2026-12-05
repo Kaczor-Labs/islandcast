@@ -234,19 +234,26 @@ func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = 
     RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
 }
 
-// A list tracks the mouse in its own loop that dequeues mouse-up, so mouse-up waits in the queue before
-// mouse-down is sent, and is sent here when nothing took it.
+// Both events go through the queue, as the system's do: AppKit's stuck-gesture watchdog reads them there, and a
+// mouse-down that skips it leaves the watchdog cancelling a later click (#295). A list tracks the mouse in its own
+// loop that dequeues mouse-up, so mouse-up waits in the queue while mouse-down is sent, and is sent here when
+// nothing took it. The down and up of one click share an event number, and mouse-up has no pressure.
+@MainActor
+private var clickNumber = 0
+
 @MainActor
 func click(_ point: NSPoint, in window: NSWindow) {
-    let events = [NSEvent.EventType.leftMouseDown, .leftMouseUp].compactMap { type in
+    clickNumber += 1
+    let events = [(NSEvent.EventType.leftMouseDown, Float(1)), (.leftMouseUp, 0)].compactMap { type, pressure in
         NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            windowNumber: window.windowNumber, context: nil, eventNumber: clickNumber, clickCount: 1, pressure: pressure)
     }
     guard events.count == 2 else { return XCTFail("Could not make a click") }
-    NSApp.postEvent(events[1], atStart: false)
-    NSApp.sendEvent(events[0])
-    if let up = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
-        NSApp.sendEvent(up)
+    events.forEach { NSApp.postEvent($0, atStart: false) }
+    for type in [NSEvent.EventTypeMask.leftMouseDown, .leftMouseUp] {
+        if let event = NSApp.nextEvent(matching: type, until: .distantPast, inMode: .default, dequeue: true) {
+            NSApp.sendEvent(event)
+        }
     }
     RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
 }

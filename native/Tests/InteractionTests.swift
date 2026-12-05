@@ -268,6 +268,37 @@ final class InteractionTests: XCTestCase {
         settle("The General page did not open") { field("City", in: window) == nil }
     }
 
+    // AppKit's stuck-gesture watchdog reads mouse events as they leave the queue. Each mouse-up starts it and the
+    // next mouse-down stops it; when it fires, two seconds on, it cancels every gesture still in progress. A click
+    // whose mouse-down skips the queue leaves it running, and it cancelled a later test's click (#295).
+    @MainActor
+    func testClickStopsTheStuckGestureWatchdog() throws {
+        guard let tracker = (NSClassFromString("NSStuckGestureTracker") as? NSObject.Type)?
+            .perform(NSSelectorFromString("sharedTracker"))?.takeUnretainedValue() as? NSObject else {
+            throw XCTSkip("This AppKit has no stuck-gesture watchdog")
+        }
+        let island = LiveIsland()
+        defer { island.stop() }
+        let panel = island.place()
+        var running: [Bool] = []
+        var numbers: [Int] = []
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
+            if event.type == .leftMouseDown { running.append(tracker.value(forKey: "timer") != nil) }
+            numbers.append(event.eventNumber)
+            return event
+        }
+        defer { monitor.map(NSEvent.removeMonitor) }
+        let point = NSPoint(x: panel.frame.width / 2, y: panel.frame.height / 2)
+        click(point, in: panel)
+        click(point, in: panel)
+        XCTAssertEqual(running, [false, false], "A mouse-down left the watchdog running")
+        XCTAssertEqual(numbers.count, 4)
+        if numbers.count == 4 {
+            XCTAssertEqual(numbers[0], numbers[1], "A click's down and up must share an event number")
+            XCTAssertNotEqual(numbers[1], numbers[2], "Each click needs its own event number")
+        }
+    }
+
     @MainActor
     func testShortcutRecorderTakesKeysUntilEscape() throws {
         let island = LiveIsland()
