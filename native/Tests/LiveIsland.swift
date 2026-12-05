@@ -234,33 +234,28 @@ func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = 
     RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
 }
 
-// A list tracks the mouse in its own loop that dequeues mouse-up, so mouse-up waits in the queue before
-// mouse-down is sent, and is sent here when nothing took it. Like the system's, each event has its own number
-// and mouse-up has no pressure. AppKit ignores every gesture recognizer for a mouse-down that comes while one
-// is still in Began (#295), so the click ends once no recognizer in the window is tracking it.
+// Both events go through the queue, as the system's do: AppKit's stuck-gesture watchdog reads them there, and a
+// mouse-down that skips it leaves the watchdog cancelling a later click (#295). A list tracks the mouse in its own
+// loop that dequeues mouse-up, so mouse-up waits in the queue while mouse-down is sent, and is sent here when
+// nothing took it. The down and up of one click share an event number, and mouse-up has no pressure.
 @MainActor
-private var mouseEventNumber = 0
+private var clickNumber = 0
 
 @MainActor
 func click(_ point: NSPoint, in window: NSWindow) {
+    clickNumber += 1
     let events = [(NSEvent.EventType.leftMouseDown, Float(1)), (.leftMouseUp, 0)].compactMap { type, pressure in
-        mouseEventNumber += 1
-        return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-            eventNumber: mouseEventNumber, clickCount: 1, pressure: pressure)
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: clickNumber, clickCount: 1, pressure: pressure)
     }
     guard events.count == 2 else { return XCTFail("Could not make a click") }
-    NSApp.postEvent(events[1], atStart: false)
-    NSApp.sendEvent(events[0])
-    if let up = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
-        NSApp.sendEvent(up)
-    }
-    RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
-    settle("A gesture recognizer is still tracking the click") {
-        all(NSView.self, in: window.contentView).allSatisfy { view in
-            view.gestureRecognizers.allSatisfy { $0.state != .began && $0.state != .changed }
+    events.forEach { NSApp.postEvent($0, atStart: false) }
+    for type in [NSEvent.EventTypeMask.leftMouseDown, .leftMouseUp] {
+        if let event = NSApp.nextEvent(matching: type, until: .distantPast, inMode: .default, dequeue: true) {
+            NSApp.sendEvent(event)
         }
     }
+    RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
 }
 
 @MainActor
